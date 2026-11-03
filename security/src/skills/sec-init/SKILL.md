@@ -11,15 +11,15 @@ user-invocable: true
 Run once per project after installing the plugin. Once committed, it takes effect for the whole project team.
 
 ## Steps
-1. **Detect domains**: look for the following markers at the project root to derive the domain list (may be several):
-   - web: `package.json` (express/nest/next/koa/fastify…), `requirements.txt`/`pyproject.toml` (django/fastapi/flask), `pom.xml`/`build.gradle` (spring), `go.mod`, `composer.json`
+1. **Detect domains**: look for the following markers in the project (root and module directories such as `app/`, `android/`, `ios/`, `packages/*`) to derive the domain list (may be several):
+   - web: `package.json` (express/nest/next/koa/fastify…), `requirements.txt`/`pyproject.toml` (django/fastapi/flask), `pom.xml`/`build.gradle(.kts)` with Spring dependencies or plugins, `go.mod`, `composer.json`
    - web3-evm: `*.sol`, `foundry.toml`, `hardhat.config.*`
    - web3-soroban: `Cargo.toml` contains `soroban-sdk`
    - web3-solana: `Anchor.toml`, depends on `solana-program` / `anchor-lang`
    - web3-move: `Move.toml`
    - web3-ton: `*.fc` `*.func` `*.tact` `*.tolk`
    - ai-llm: depends on openai / anthropic / langchain / llamaindex / ai-sdk / vector stores
-   - mobile: `pubspec.yaml`, react-native, `*.xcodeproj`, `AndroidManifest.xml`
+   - mobile: `pubspec.yaml`, react-native / expo, `*.xcodeproj` / `*.xcworkspace` / `Podfile`, any `AndroidManifest.xml` (native Android keeps it under `app/src/main/`), `build.gradle(.kts)` applying `com.android.application` or `com.android.library`. A Gradle project is mobile, not web, unless it also has Spring dependencies.
    - wallet-dapp: wagmi / viem / ethers / web3.js / @solana/wallet-adapter / stellar-wallets-kit / freighter
 2. **Write the always-on rule** (if a `<!-- 57blocks-security:start -->` block already exists, replace it instead of appending again):
    - Claude Code → `CLAUDE.md` at the project root

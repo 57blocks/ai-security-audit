@@ -8,7 +8,7 @@
 - Nobody can take tokens out except via proportional LP burns or valid swap math.
 - Swap output equals exactly what the invariant derives, and rounding always favors the pool.
 - With an empty pool (`totalSupply == 0`), the first LP cannot manipulate the share price by donation (`MINIMUM_LIQUIDITY` is actually minted to an unredeemable address and counted in supply).
-- Strictness of the invariant comparison: if the invariant computation contains truncating division (StableSwap, etc.), `after >= before` lets value leakage hidden by truncation pass the check; use strict `>`, or round after down and before up (bench aptos-1 OS-PLS-ADV-01).
+- Rounding of the invariant comparison: if the invariant computation contains truncating division (StableSwap, etc.), `after >= before` on truncated values lets value leakage hidden by truncation pass the check. Fix it by rounding in the pool's favor (compute `after` rounded down and `before` rounded up, or charge at least one unit of fee per swap), not by switching to strict `>`, which rejects legitimate trades that preserve the invariant exactly (zero-fee pools, swaps whose fee rounds to 0). Report only when you can show a sequence of swaps that lowers the pool's real value (bench aptos-1 OS-PLS-ADV-01).
 - Pool uniqueness: each pair has only one canonical pool (guaranteed by a registry/deterministic address); the LP type or pool address cannot be chosen freely by the creator.
 
 ## Main attack patterns
@@ -31,4 +31,4 @@
 - **Balancer V2 (2025)**: rounding errors in Composable Stable pool batch swaps were amplified repeatedly to manipulate the invariant.
 
 ## Audit first
-1. Swap math, invariant check, rounding direction. 2. Empty-pool branches of LP mint/burn. 3. Whether price functions are exposed externally (external blast radius). 4. Router default slippage/deadline. 5. Ordering of transfers and reserve updates. 6. Whether the invariant comparison is strict and affected by truncation. 7. Whether multiple pools can be created for the same pair.
+1. Swap math, invariant check, rounding direction. 2. Empty-pool branches of LP mint/burn. 3. Whether price functions are exposed externally (external blast radius). 4. Router default slippage/deadline. 5. Ordering of transfers and reserve updates. 6. Whether truncation in the invariant comparison can be exploited (rounding direction, not just `>=` vs `>`). 7. Whether multiple pools can be created for the same pair.

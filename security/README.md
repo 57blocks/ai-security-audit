@@ -24,7 +24,7 @@ AI writes most of our code now, and the security quality of that code varies. Th
 
 ## What it does
 
-| Stage | What happens | Command |
+| Stage | What happens | Skill to invoke (in the agent chat) |
 |---|---|---|
 | **While coding** | Always-on security rules. The matching knowledge pack loads automatically for the code being written (Solidity, Anchor, Django, React Native…). Before finishing each task the AI self-checks its diff and fixes any P0/P1 on the spot. | `sec-init` once per project; `sec-check` before a commit or PR |
 | **Before delivery** | Full-project audit: runs the scanners for each domain, reviews the code from several perspectives in parallel, verifies every P0/P1 adversarially (PoC tests where possible), and writes findings plus an internal report and a client report. | `sec-audit` |
@@ -122,26 +122,26 @@ Update with `git pull`, then run the install script again.
 
 ## Usage
 
-Run `sec-init` once in each project. It writes the always-on rules to `CLAUDE.md`, `AGENTS.md` or `.cursor/rules/`.
+These are **skills you invoke inside the AI agent's chat**, not terminal commands — there is nothing to run in a shell. Type them where you talk to Claude Code, Cursor or Codex, and the agent carries out the steps (reading code, running the scanners, writing the reports).
 
-| Command | When | Output |
+| Platform | How to invoke | Example |
 |---|---|---|
-| `sec-init` | Once per project; again when the project adds a domain | Always-on security rules for the project |
-| `sec-check` | Before a commit or PR | P0–P3 list for the current diff, with fixes (read-only) |
-| `sec-audit [paths…]` | Before delivery or at a milestone | `security-audit/findings.json`, `report-internal.md`, `report-client.md`, `report-client.html` |
-| `sec-fix SEC-001` | After an audit | Fix, verification, and updated report status |
-| `sec-fix SEC-002 accept "reason" by <name>` | When a P0/P1 cannot be fixed before delivery | Risk acceptance recorded and listed in the client report |
-| `sec-sync-upstream` | Maintainers, monthly | Suggested updates from upstream security sources |
+| Claude Code | slash command with the plugin prefix | `/security:sec-audit` |
+| Cursor | slash command | `/sec-audit` |
+| Codex | `$` mention, or ask in plain words | `$sec-audit`, or "run sec-audit" |
 
-How to invoke:
+Start by invoking `sec-init` once in each project; it writes the always-on rules to `CLAUDE.md`, `AGENTS.md` or `.cursor/rules/`. The table uses the Claude Code form.
 
-| Platform | Example |
-|---|---|
-| Claude Code | `/security:sec-audit` |
-| Cursor | `/sec-audit` |
-| Codex | `$sec-audit`, or say "run sec-audit" |
+| Skill (in the agent chat) | When | Output |
+|---|---|---|
+| `/security:sec-init` | Once per project; again when the project adds a domain | Always-on security rules for the project |
+| `/security:sec-check` | Before a commit or PR | P0–P3 list for the current diff, with fixes (read-only) |
+| `/security:sec-audit [paths…]` | Before delivery or at a milestone | `security-audit/findings.json`, `report-internal.md`, `report-client.md`, `report-client.html` |
+| `/security:sec-fix SEC-001` | After an audit | Fix, verification, and updated report status |
+| `/security:sec-fix SEC-002 accept "reason" by <name>` | When a P0/P1 cannot be fixed before delivery | Risk acceptance recorded and listed in the client report |
+| `/security:sec-sync-upstream` | Maintainers, monthly | Suggested updates from upstream security sources |
 
-A typical delivery flow:
+A typical delivery flow, typed in the Claude Code chat:
 
 ```text
 /security:sec-audit            # audit, read the P0/P1 list in the reply
@@ -162,7 +162,7 @@ Web findings follow the OWASP Risk Rating Methodology and contract findings foll
 
 ## Design principles
 
-- **Lightweight.** Skills, rules and commands only. No hooks, no CI integration, no service to run.
+- **Lightweight.** Skills and rules only. No hooks, no CI integration, no service to run.
 - **One source, three platforms.** Everything is written once in `src/` and built into Claude Code, Codex and Cursor packages.
 - **Load only what applies.** A short always-on rule set routes to domain knowledge packs, which load only when matching code is touched.
 - **Tools are mandatory for audits.** Scanners give a reproducible baseline. Missing required tools stop the audit; missing recommended tools are reported, never silently skipped.

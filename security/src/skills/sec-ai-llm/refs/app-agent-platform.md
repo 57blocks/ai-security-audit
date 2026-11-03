@@ -20,6 +20,7 @@
 7. **File upload and path traversal**: uploaded files or node file arguments escape the storage directory (AI-12).
 8. **Malicious community nodes and templates**: unreviewed custom nodes or imported flows carry stealer code (AI-50, AI-51).
 9. **Cross-tenant flows**: flow, credential or run IDs are not bound to the caller's workspace (AI-09, AI-39).
+10. **Delegated access and remote agents**: integrations store broad, shared or long-lived user tokens (AI-65); remote agents are trusted from self-declared cards and their outputs drive local tools (AI-64); browser/computer-use nodes act inside users' logged-in sessions (AI-63).
 
 ## Real incidents (examples)
 - **Langflow (2025)**: an unauthenticated code-validation endpoint executed Python, and the bug was exploited in the wild.

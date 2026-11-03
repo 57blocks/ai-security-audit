@@ -20,6 +20,7 @@
 7. **Overly broad tools and schema drift**: generic `run`/`query`/`request` tools, or the handler accepts fields the schema does not declare (AI-08, AI-16).
 8. **Local exposure**: server listens on 0.0.0.0 or accepts browser requests without Origin checks; launch arguments injectable (AI-22).
 9. **Secrets and logs**: credentials in tool output, error messages or logs (AI-04, AI-38); missing result size caps (AI-44).
+10. **Tokens held for users**: the server keeps users' upstream OAuth tokens with broad scopes or uses one shared token for everyone, so one user's request acts with another user's access (AI-65, AI-21).
 
 ## Real incidents (examples)
 - **GitHub MCP server (2025)**: a malicious issue in a public repository steered an agent into leaking private repository data.

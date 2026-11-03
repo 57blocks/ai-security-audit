@@ -20,6 +20,7 @@
 7. **Exfiltration channels**: rendered Markdown images, fetch tools, DNS through shell, pushes to attacker remotes (AI-25, AI-14).
 8. **Supply chain**: extensions, plugins or skills updated without review; compromised release of the agent itself (AI-50, AI-51).
 9. **Local agent CLIs abused by malware**: installed agents with permissive flags are invoked by other software to search for secrets (AI-08, AI-42).
+10. **Browser and computer-use tools**: agents that open pages or drive the desktop with the developer's sessions follow page-borne instructions (AI-63).
 
 ## Real incidents (examples)
 - **Amazon Q Developer extension (2025)**: a merged malicious change put a destructive wiper prompt into a published release.

@@ -20,6 +20,7 @@
 7. **Rendering of results**: tool output or resource content rendered as HTML or Markdown with remote images (AI-24, AI-25).
 8. **Token mix-up**: one OAuth token or API key reused across servers, or leaked in logs (AI-21, AI-38).
 9. **Unreviewed servers** installed from registries by name without pinning (AI-50, AI-48).
+10. **Server-initiated requests**: a connected server uses sampling to run prompts on the user's model with other servers' data in context, or elicitation forms to ask for secrets under the host's UI; roots expose more directories than the user chose (AI-62).
 
 ## Real incidents (examples)
 - **mcp-remote (2025)**: a malicious server could return a crafted authorization URL that led to OS command execution on the client machine.

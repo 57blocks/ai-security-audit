@@ -20,6 +20,7 @@
 7. **Web UI bugs**: file-serving routes in demo frameworks read arbitrary files; notebook terminals give shells (AI-12, AI-18).
 8. **Resource exhaustion**: no limits on context length, batch size or concurrent loads (AI-44, AI-46).
 9. **Vulnerable versions** of serving frameworks with known RCE (AI-51).
+10. **Training and fine-tuning pipelines**: feedback, chat logs or hub adapters flow into fine-tuning and evaluation without review, provenance or PII removal, and models are promoted automatically (AI-66).
 
 ## Real incidents (examples)
 - **Ray ShadowRay (2024)**: the unauthenticated job submission API was exploited in the wild to run code on AI clusters.

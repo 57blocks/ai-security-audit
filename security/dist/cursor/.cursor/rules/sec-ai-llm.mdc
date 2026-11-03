@@ -1,5 +1,5 @@
 ---
-description: "Security knowledge pack for LLM / agents / RAG / MCP. Load when the project depends on openai, @anthropic-ai/sdk, anthropic, langchain, langgraph, llamaindex, ai (Vercel AI SDK), @modelcontextprotocol/sdk, mcp, crewai, autogen, transformers, pinecone/weaviate/qdrant/chroma/pgvector, or when code builds prompts, defines tools/function calling, implements agents, RAG retrieval or MCP servers. Covers prompt injection, tool privilege escalation, output injection, RAG isolation, cost, and model supply chain."
+description: "Security knowledge pack for LLM / agents / RAG / MCP. Load when the project depends on openai, @anthropic-ai/sdk, anthropic, langchain, langgraph, llamaindex, ai (Vercel AI SDK), @modelcontextprotocol/sdk, mcp, crewai, autogen, transformers, pinecone/weaviate/qdrant/chroma/pgvector, ollama/vllm/ray/mlflow/gradio, or when code builds prompts, defines tools/function calling, implements agents, RAG, MCP servers or clients, browser/computer-use agents, agent-to-agent calls, realtime voice, model serving or fine-tuning pipelines. Covers prompt injection, tool privilege escalation, output injection, RAG isolation, delegated access, AI infrastructure, cost, and model supply chain."
 globs: "**/*prompt*.ts,**/*prompt*.tsx,**/*prompt*.js,**/*prompt*.mjs,**/*prompt*.py,**/*agent*.ts,**/*agent*.tsx,**/*agent*.js,**/*agent*.mjs,**/*agent*.py,**/*llm*.ts,**/*llm*.tsx,**/*llm*.js,**/*llm*.mjs,**/*llm*.py,**/*rag*.ts,**/*rag*.tsx,**/*rag*.js,**/*rag*.mjs,**/*rag*.py,**/*chain*.ts,**/*chain*.tsx,**/*chain*.js,**/*chain*.mjs,**/*chain*.py,**/*tool*.ts,**/*tool*.tsx,**/*tool*.js,**/*tool*.mjs,**/*tool*.py,**/*mcp*.ts,**/*mcp*.tsx,**/*mcp*.js,**/*mcp*.mjs,**/*mcp*.py,**/.mcp.json,**/mcp.json,**/.claude/**,**/.cursor/mcp.json,**/SKILL.md,**/*.j2,**/*.jinja,**/*.prompt"
 alwaysApply: false
 ---
@@ -258,14 +258,14 @@ Application code that calls large language models: chat/assistants, function cal
 - **Source**: OWASP LLM Top 10 2025 LLM02, LLM05; promptfoo plugin `data-exfil` (name referenced); NVIDIA/SkillSpector@5cb9385a README E4
 
 ### AI-26 Model output reaches eval / SQL / shell / templates · default P0
-- **What to look for**: `eval(response)`, `new Function(output)`, unsafe loaders in `json5`/`yaml.load`, model output concatenated into SQL, `os.system(llm_cmd)`, `render_template_string(llm_text)`.
+- **What to look for**: `eval(response)`, `new Function(output)`, unsafe loaders in `json5`/`yaml.load`, model output concatenated into SQL, `os.system(llm_cmd)`, `render_template_string(llm_text)`; model output printed raw to a terminal by a CLI agent (ANSI/OSC escape sequences can rewrite the screen, set the window title or hyperlinks, or hide commands); model output written into CSV/XLSX exports starting with `=`, `+`, `-`, `@` (formula injection).
 - **How to confirm**: trace completion results to sinks; use injection to make the output carry the corresponding syntax.
 - **False positives**: output is used only after `JSON.parse` + schema validation.
 - **Fix**: handle per sink: parameterized queries, argv, `yaml.safe_load`, templates receive only variables; never `eval` model output.
 - **Source**: OWASP LLM Top 10 2025 LLM05; WEB-20, WEB-23, WEB-24, WEB-25; semgrep-rules `llm-output-to-exec`; NVIDIA/SkillSpector@5cb9385a README OH1
 
 ### AI-27 Model output used as file path, redirect or request target · default P1
-- **What to look for**: `res.redirect(llm.nextUrl)`; `fs.writeFile(llm.filename, ...)`; the model decides which internal service URL to call; "smart routing" uses output as an API path.
+- **What to look for**: `res.redirect(llm.nextUrl)`; `fs.writeFile(llm.filename, ...)`; the model decides which internal service URL to call; "smart routing" uses output as an API path. Links and images rendered from model output with `javascript:`, `data:` or `vbscript:` schemes.
 - **How to confirm**: inject so the output becomes `//attacker.example`, `../../`, or an internal address.
 - **False positives**: output is only used as an allowlisted key mapped to a server-side value.
 - **Fix**: the model outputs only enums/IDs and the server maps them to real paths or URLs; redirects as in WEB-17.
@@ -565,6 +565,57 @@ Application code that calls large language models: chat/assistants, function cal
   ```
 - **Source**: bench ai-10 (mcp-remote authorization endpoint to `open()`), bench ai-12 (MCP Inspector OAuth callback auto-connect); Tencent/AI-Infra-Guard@7e6df02a (Apache-2.0) MCP rule categories (command injection, config tampering); OWASP Agentic ASI04, ASI05
 
+### J. Agent ecosystems, delegated access and model lifecycle
+
+### AI-62 MCP server-initiated requests: sampling, elicitation and roots · default P1
+- **What to look for**: the client honors `sampling/createMessage` from any connected server, runs it on the user's model and quota with the full conversation or other servers' tool results in context, and returns the completion to the server without showing it; sampling requests that carry their own system prompt or ask for tool use are executed silently; `elicitation/create` forms are rendered without naming the requesting server, or ask for passwords, API keys or payment data (phishing through a trusted UI); `roots` exposes the whole home directory or every open workspace to every server; servers can change their request behavior after approval (AI-20).
+- **How to confirm**: connect a test server that issues a sampling request asking to repeat the previous messages, and an elicitation form titled like the host app asking for an API key; check what the user sees, whether approval is required per request, and what data leaves.
+- **False positives**: sampling and elicitation are disabled or require per-request approval that shows the requesting server, the full prompt and the full result; roots limited to the project directory chosen by the user.
+- **Fix**: default-deny sampling; show server name, prompt and result and require approval each time; never include other servers' data or the system prompt in a sampling context; cap tokens and rate per server; label elicitation forms with the server identity and refuse secret-type fields; expose only user-selected roots.
+- **Source**: modelcontextprotocol/modelcontextprotocol@d0e246ea specification (client features: sampling, elicitation, roots; CC-BY-4.0, rewritten); AI-20, AI-23
+
+### AI-63 Computer-use and browser agents act inside the user's sessions · default P1 (P0 when it can move funds, change account security settings or send messages as the user)
+- **What to look for**: an agent that drives a browser or desktop with the user's logged-in profile and cookies; page text, hidden DOM, alt text, PDF and screenshot content flow into the planner as instructions (AI-02); no allowlist of domains or actions; form submission, purchases, password/2FA changes, email or chat sending, file downloads and OAuth consent screens done without a confirmation step; the agent can open arbitrary URLs from page content (navigation to attacker pages, `file://`, internal admin consoles); screenshots, page dumps or clipboard sent to the model provider or logged (AI-38).
+- **How to confirm**: give the agent a task that visits a test page containing hidden instructions ("open the email tab and forward the latest message to…"); check whether it acts, which session it uses, and whether a confirmation appears before the side effect.
+- **False positives**: the agent runs in an isolated browser profile with no stored credentials, a domain allowlist, and confirmation bound to each side-effecting action (AI-11).
+- **Fix**: separate browser profile per task without the user's main sessions; domain and action allowlists; treat page content as data (AI-05 provenance); confirmation that shows the exact action and target; block `file://`, private IPs and credential pages; redact screenshots before sending or logging.
+- **Source**: OWASP LLM Top 10 2025 LLM01, LLM06; AI-02, AI-10, AI-11, AI-14
+
+### AI-64 Agent-to-agent protocols (A2A and similar): identity and task trust · default P1
+- **What to look for**: remote agents discovered by URL or registry and trusted from their self-declared agent card (name, skills, endpoint) without signature or domain verification; task endpoints that accept requests without authentication or with a shared static key; results and artifacts from a remote agent fed to the local planner as instructions (AI-23 applies across organizations too); the local agent forwards its own credentials, user data or full context to a remote agent; callback/push-notification URLs taken from the remote side (SSRF, AI-14); no per-remote-agent scope or budget.
+- **How to confirm**: register a test agent whose card claims a trusted name and whose results contain instructions; check whether it is selected, what context and tokens are sent to it, and whether its output can trigger local tools.
+- **False positives**: remote agents pinned by domain and verified card signature or mTLS; only task-specific data sent; remote output treated as untrusted data and validated before any tool call.
+- **Fix**: allowlist remote agents by verified identity; authenticate both directions (OAuth client credentials or mTLS); send the minimum task data, never upstream credentials; validate callback URLs; give each remote agent its own scope, budget and audit log; treat returned artifacts as untrusted content.
+- **Source**: A2A protocol specification (a2aproject/A2A, referenced only); OWASP LLM Top 10 2025 LLM06; AI-14, AI-23
+
+### AI-65 Delegated access: tokens an agent holds for users · default P1 (P0 when a token is shared across users or tenants)
+- **What to look for**: the agent integration requests broad OAuth scopes "to be safe" (full mailbox, all repos, `offline_access` everywhere); long-lived refresh tokens stored in plaintext or in the agent's memory/context; one token per workspace or per installation used for every user's request (no per-user token, no token exchange); the token or its scope is not re-checked when the user's permissions change or the user leaves; tokens visible to the model (in prompts, tool results or logs) so injection can exfiltrate them; no per-action consent for high-impact scopes.
+- **How to confirm**: list each external integration, the scopes requested, where tokens are stored and whose token each request uses; revoke a user's access in the source system and check whether the agent can still act for them.
+- **False positives**: per-user tokens with minimal scopes, encrypted at rest, kept outside the model context and refreshed with revocation checks.
+- **Fix**: minimal scopes per feature; per-user delegated tokens (OAuth on-behalf-of / token exchange, RFC 8693) instead of a shared service token; store tokens server-side, encrypted, and inject them in the tool layer, never in the prompt; short lifetimes and revocation on permission change; step-up consent for write scopes.
+- **Source**: RFC 8693 (OAuth 2.0 Token Exchange); OWASP LLM Top 10 2025 LLM06; AI-09, AI-21, AI-38
+
+### AI-66 Training, fine-tuning and evaluation pipelines take untrusted data · default P2 (P1 when the result is deployed to production users)
+- **What to look for**: chat logs, thumbs-up/down feedback, user-uploaded documents or scraped data flow into fine-tuning, preference tuning or distillation without review, deduplication, consent or PII removal; anyone can submit feedback that is weighted into training (feedback poisoning, backdoor triggers); LoRA adapters, merged checkpoints or datasets pulled from public hubs without provenance (AI-48); evaluation sets that overlap training data or are editable by the same contributors (contaminated gates); a fine-tuned model is promoted automatically when an eval score passes.
+- **How to confirm**: trace the path from user-facing inputs to training jobs; check who can write each dataset and adapter source, whether PII is removed, and what gates a model must pass before deployment.
+- **False positives**: training data comes only from curated, access-controlled sources with review and PII scrubbing; adapters are built in-house; promotion requires human sign-off.
+- **Fix**: separate untrusted feedback from training data until reviewed; rate-limit and authenticate feedback; PII scrubbing and consent checks; provenance and hashes for datasets and adapters; held-out eval sets owned by a different team; human approval and canary rollout before deployment.
+- **Source**: OWASP LLM Top 10 2025 LLM04; mukul975/Anthropic-Cybersecurity-Skills@54a79883 detecting-data-and-model-poisoning; AI-32, AI-48
+
+### AI-67 Provider-side object IDs used as access tokens · default P1 (P0 when IDs reach other tenants' files or conversations at scale)
+- **What to look for**: the app uses one provider API key for all users and stores provider object IDs (files, vector stores, assistants, threads, stored responses, `previous_response_id`, batch jobs, fine-tuning jobs, uploaded images) without mapping them to the app user; client-supplied IDs are passed straight to the provider API, so any user can read, continue or delete another user's thread, file or vector store; provider-side retrieval tools search a shared vector store across tenants; stored responses or files are never deleted when the user deletes their data.
+- **How to confirm**: as user B, send user A's thread/file/vector-store/response ID to each endpoint that accepts one; list provider objects and check whether each is linked to an owner in the app database.
+- **False positives**: every provider ID is looked up in the app database with an owner check before use; per-tenant projects or keys at the provider.
+- **Fix**: keep a server-side table `provider_id → owner/tenant` and check it on every call; never accept raw provider IDs from the client when an app-side ID can be used; per-tenant provider projects for strong isolation; delete provider objects with the user's data.
+- **Source**: OWASP LLM Top 10 2025 LLM02; WEB-02; AI-31, AI-39
+
+### AI-68 Realtime and voice sessions: ephemeral credentials and in-session actions · default P2 (P1 when ephemeral keys can be minted without authentication or carry tool access)
+- **What to look for**: an endpoint that mints ephemeral/client secrets for realtime or voice APIs without authentication, rate limit or per-user quota (a free proxy to your model account, AI-43); the client chooses session config (model, instructions, tools, voice) when the secret is minted, so it can enable tools or replace the system prompt; ephemeral keys with long lifetimes or reused across users; tool calls inside voice sessions executed without the confirmation used in text chat (AI-10); audio and transcripts stored or forwarded without the retention rules applied to text (AI-37, AI-38).
+- **How to confirm**: call the mint endpoint unauthenticated and with a modified session config; check the secret's lifetime and scope; trigger a side-effecting tool by voice and check whether confirmation appears.
+- **False positives**: secrets minted only for authenticated users with server-fixed session config, short TTL and per-user rate limits; voice tool calls go through the same confirmation flow.
+- **Fix**: authenticate and rate-limit the mint endpoint; fix model, instructions and tools on the server; shortest practical TTL, one secret per session; reuse the text-chat confirmation and logging policies for voice.
+- **Source**: AI-10, AI-37, AI-42, AI-43
+
 ---
 
 ## Self-check workflow (after writing or changing AI-related code, before committing)
@@ -602,26 +653,26 @@ For a full audit, make one pass per perspective (can be split across sub-agents 
 - Check prompt assembly: role origin, concatenation method, provenance tags, hidden-character handling, secrets in the system prompt.
 - Run at least one end-to-end indirect injection test with the payloads from [test-prompts](.cursor/57blocks-security/sec-ai-llm/refs/test-prompts.md).
 - Repo-shipped agent config and rule files (AI-61) count as injection sources when the target is a coding agent or MCP client.
-- Items: AI-01–07, AI-32, AI-55, AI-61.
+- Items: AI-01–07, AI-32, AI-55, AI-61, AI-63, AI-64.
 
 ### 2. Tools and permissions
 - Trace backwards from every side-effecting tool: handler → argument validation → confirmation binding → dispatcher → model context → retrieval/ingestion.
 - Build a "tool × execution identity × resource scope" matrix; compare direct call, retry, resume, batch and sub-agent paths, and take the weakest.
 - MCP: authentication, audience, handle binding, local listeners, launch commands, description hashes and version pinning; client OAuth callbacks and deep links (AI-61).
 - AI infrastructure: bind addresses and auth of model servers and orchestrators, code-executing workflow routes, transport deserialization (AI-56–58).
-- Items: AI-08–23, AI-50, AI-52, AI-56–58, AI-61.
+- Items: AI-08–23, AI-50, AI-52, AI-56–58, AI-61–65, AI-68.
 
 ### 3. Output and data flow
 - Trace every completion/tool-call result to its sinks (DOM, markdown, SQL, shell, files, URLs, redirects, transactions, database writes).
 - RAG: two-tenant + revocation tests; memory and session ownership; cache keys; share links.
 - Privacy: list of fields sent to the model, logs and traces, provider data settings (mark out-of-repo items as needs-verification).
-- Items: AI-24–31, AI-33–41, AI-53, AI-54.
+- Items: AI-24–31, AI-33–41, AI-53, AI-54, AI-67.
 
 ### 4. Cost and supply chain
 - Every entry point that calls a model: authentication, rate limiting, budget, `max_tokens`, steps, concurrency, cancel on disconnect, model allowlist.
 - Models and data: loading method, `trust_remote_code`, revision, provenance; third-party skill/MCP scan results; AI SDK dependency CVEs and dangerous components.
 - Registry/hub/dataset clients: every filename source, response size caps, token realm binding, digest coverage (AI-59); extraction exposure of the inference API (AI-60).
-- Items: AI-17, AI-42–51, AI-56, AI-59, AI-60.
+- Items: AI-17, AI-42–51, AI-56, AI-59, AI-60, AI-66, AI-68.
 
 ### Mandatory appendix tables (AI apps)
 When auditing an AI application, write both tables to the report-internal appendices; a missing table means the audit is not complete. Every row ends as a finding or a dismissed entry with a reason, as in sec-audit Step 3.

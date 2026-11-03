@@ -21,6 +21,8 @@
 8. **Unsafe index loading**: FAISS/pickle indexes or embeddings caches loaded from writable paths (AI-47), and an unauthenticated vector database (AI-35).
 9. **Denial of wallet and leaky logs**: no per-user caps (AI-43, AI-44), full prompts with PII in logs (AI-38), sensitive data sent to providers without review (AI-37).
 10. **Forged citations and overreliance**: sources the model claims are not checked against the retrieved set (AI-36, AI-30).
+11. **Provider-side object IDs**: thread, file, vector store or stored-response IDs from the model provider are accepted from the client without an owner check, under one shared API key (AI-67).
+12. **Realtime and voice**: ephemeral keys minted without auth or with client-chosen session config, and voice tool calls that skip text-chat confirmation (AI-68).
 
 ## Real incidents (examples)
 - **ChatGPT (2023)**: a caching library bug showed some users other users' chat titles and partial billing details.

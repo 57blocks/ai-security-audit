@@ -126,8 +126,9 @@ def run_audit(t, root):
         subprocess.run(cmd, cwd=root, stdout=f, stderr=err)
     # claude -p's duration_ms only covers the last turn (with background subagents the last turn may just be a wrap-up reminder), so record wall-clock time here
     (RESULTS / f"{t['id']}.wall").write_text(f"{time.time() - started:.0f}")
-    audit_dir = root / "security-audit"
-    if audit_dir.exists():
+    # For a subdirectory root the agent may write security-audit/ at the repository top level instead
+    audit_dir = next((d for d in (root / "security-audit", WORK / t["id"] / "security-audit") if d.exists()), None)
+    if audit_dir:
         dest = RESULTS / t["id"]
         shutil.copytree(audit_dir, dest, ignore=shutil.ignore_patterns("raw"))
 
@@ -181,7 +182,9 @@ def main():
         try:
             root = prepare(t)
         except subprocess.CalledProcessError as e:
-            print(f"  {t['id']} prepare failed: {e}")
+            # Remove the half-prepared checkout so a failed fetch (e.g. network loss) is not mistaken for a target
+            shutil.rmtree(WORK / t["id"], ignore_errors=True)
+            print(f"  {t['id']} prepare failed (check network access and the commit), not run: {e}")
             return
         if cmd == "run":
             run_audit(t, root)

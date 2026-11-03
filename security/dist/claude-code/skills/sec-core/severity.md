@@ -58,5 +58,5 @@ Not valid reasons to downgrade:
 - Placeholder secrets in sample configs (`.env.example`, docs) → P3; rate as a leak only when the code falls back to that value at runtime.
 
 ### Mandatory upgrades
-- The victim's **own client** automatically attaches a session token, API key or Basic credentials to requests sent to an attacker-controlled host (triggerable with zero or one click) → P0 (equivalent to account takeover). This does not apply to a server replaying a user's saved third-party secret on their behalf (webhooks, integrations); rate those under the SSRF/credential-leak items.
+- The victim's **own client** automatically attaches a session token, API key or Basic credentials to requests sent to an attacker-controlled host, with zero clicks or one ordinary click, and the credential gives account-level access → P0 (equivalent to account takeover). A narrowly scoped or short-lived token, or a chain that needs several unusual user actions, stays at the matching item's level. This does not apply to a server replaying a user's saved third-party secret on their behalf (webhooks, integrations); rate those under the SSRF/credential-leak items.
 - A signed voucher/claim ticket not bound to the claiming address, so any holder can claim on someone's behalf → P0.

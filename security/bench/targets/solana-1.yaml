@@ -1,0 +1,22 @@
+id: solana-1
+domain: web3-solana
+name: Pump Science bonding curve (Code4rena 2025-01)
+repo: https://github.com/code-423n4/2025-01-pump-science.git
+commit: 768ef58478724bf6b464c9f0952e3e5a3b2a2613
+root: .
+scope:
+  - programs/pump-science/src
+nsloc: 2030
+build: anchor build   # Anchor 0.29.0; README also offers `pnpm install && pnpm programs:build`
+remove_before_audit: [audits/]
+license: none
+report:
+  auditor: Code4rena (contest, judged)
+  url: https://code4rena.com/reports/2025-01-pump-science
+  date: 2025-02
+notes: >
+  Anchor 0.29.0 (anchor-lang/anchor-spl 0.29 with init-if-needed, event-cpi, metadata features);
+  Anchor.toml [toolchain] is empty -> use Solana 1.17/1.18 + avm anchor 0.29.0. Integrates Meteora
+  dynamic AMM + lock escrow via CPI (create_pool.rs / lock_pool.rs). nSLOC 2030 is C4's raw SLOC
+  (slightly above the 1500 target). audits/ holds a Pashov PDF of an earlier version -> remove.
+  Answer key is small (2H/3M); -findings repo is not public, key taken from the report page.

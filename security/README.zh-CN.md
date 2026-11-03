@@ -1,0 +1,202 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="57blocks Security" width="100%">
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · <b>简体中文</b>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/version-0.1.0-0ea5e9" alt="version 0.1.0">
+  <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
+  <img src="https://img.shields.io/badge/Codex-supported-34d399" alt="Codex">
+  <img src="https://img.shields.io/badge/Cursor-supported-34d399" alt="Cursor">
+  <img src="https://img.shields.io/badge/severity-P0%E2%80%93P3-f59e0b" alt="P0–P3">
+</p>
+
+# 57blocks Security
+
+我们为没有使用 agb 生成的项目，单独开发了这个独立的安全插件，适用于 AI 编码助手。AI 写代码时，它让安全基线始终生效；交付前，它对整个项目做审计，给出 P0–P3 分级的问题、修复方案和可以直接交给客户的报告。支持 Claude Code、Codex 和 Cursor。
+
+## 为什么需要它
+
+现在大部分代码由 AI 编写，安全质量参差不齐。代价最大的问题（资金被盗、数据泄露、账号被接管）往往来自少数几类常见错误，只是交付前没人检查。这个插件在项目构建完成后加一道安全扫描，把“安全吗？”变成一份排好序的清单：哪些**必须**修（P0/P1），哪些可以排期（P2/P3）。
+
+## 它做什么
+
+| 阶段 | 做什么 | 命令 |
+|---|---|---|
+| **编码时** | 常驻安全规则；按正在写的代码（Solidity、Anchor、Django、React Native……）自动加载对应知识包；每个任务结束前 AI 自查改动，P0/P1 当场修复 | 每个项目运行一次 `sec-init`；提交或发 PR 前运行 `sec-check` |
+| **交付前** | 全项目审计：按领域运行扫描器，多个视角并行审查代码，对每个 P0/P1 做对抗复核（尽量写 PoC 测试），输出发现清单、内部版报告和客户版报告 | `sec-audit` |
+| **修复** | 逐条修复，重跑相关测试和 PoC，更新报告状态；接受风险只能由具名的人签署 | `sec-fix SEC-001` |
+
+## 支持的领域
+
+| 领域 | 覆盖范围 | 知识包 |
+|---|---|---|
+| **Web** | 后端、前端、API；框架：Django / FastAPI、Express / NestJS、Next.js / React、Spring、Laravel、Go | [sec-web](src/skills/sec-web/README.md) |
+| **Web3 · 通用** | 跨链共性问题（权限、升级、预言机、精度、重入、签名重放、MEV）及协议页：DEX/AMM、借贷、金库/收益、质押、跨链桥、稳定币、治理、多签、空投/Launchpad、NFT | [sec-web3-common](src/skills/sec-web3-common/README.md) |
+| **Web3 · EVM** | Ethereum 及 EVM 兼容链，Solidity | [sec-web3-evm](src/skills/sec-web3-evm/README.md) |
+| **Web3 · Solana** | Anchor、原生程序、Pinocchio | [sec-web3-solana](src/skills/sec-web3-solana/README.md) |
+| **Web3 · Stellar** | Soroban 智能合约 | [sec-web3-soroban](src/skills/sec-web3-soroban/README.md) |
+| **Web3 · Move** | Sui、Aptos、Initia | [sec-web3-move](src/skills/sec-web3-move/README.md) |
+| **Web3 · TON** | FunC、Tact、Tolk | [sec-web3-ton](src/skills/sec-web3-ton/README.md) |
+| **钱包 / DApp** | 钱包、DApp 前端、relayer：私钥与助记词、签名展示（EIP-712）、授权钓鱼、RPC 与供应链 | [sec-wallet-dapp](src/skills/sec-wallet-dapp/README.md) |
+| **AI** | LLM 应用、Agent、RAG、MCP server：提示注入、工具越权、输出处理、数据外泄 | [sec-ai-llm](src/skills/sec-ai-llm/README.md) |
+| **Mobile** | Flutter、React Native / Expo、iOS（Swift）、Android（Kotlin），参照 OWASP MASVS | [sec-mobile](src/skills/sec-mobile/README.md) |
+
+## 环境要求
+
+**AI 编码助手：** Claude Code、Codex 或 Cursor。Claude Code 用子 agent 并行审计各个视角；Codex 和 Cursor 依次执行。
+
+**`sec-audit` 用到的扫描工具。** 编码时规则和 `sec-check` 不需要任何工具。`sec-audit` 开始前会检查工具：
+- **必需**工具缺失：停止审计，并给出安装命令。
+- **建议**工具缺失：继续审计，改为人工核查，并在报告“局限”中注明。
+- **条件**工具：只有项目满足条件时才需要。
+
+下表为 macOS 安装命令；Linux 命令和具体检测方式见 [tools.yaml](src/skills/sec-core/tools.yaml)。
+
+| 领域 | 工具 | 级别 | 安装（macOS） |
+|---|---|---|---|
+| 全部 | gitleaks | 必需 | `brew install gitleaks` |
+| 全部 | osv-scanner | 必需 | `brew install osv-scanner` |
+| Web、钱包/DApp、AI、Mobile | semgrep | 必需 | `brew install semgrep` |
+| EVM | slither | 必需 | `pipx install slither-analyzer` |
+| EVM | forge（Foundry） | 必需 | `curl -L https://foundry.paradigm.xyz \| bash && foundryup` |
+| Soroban | cargo-scout-audit | 必需 | `cargo install cargo-scout-audit` |
+| Soroban | stellar-cli | 必需 | `brew install stellar-cli` |
+| Solana | cargo-clippy | 必需 | `rustup component add clippy` |
+| Solana | cargo build-sbf（Agave） | 必需 | `sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"` |
+| Solana | anchor（通过 avm） | 项目有 `Anchor.toml` 时 | `cargo install --git https://github.com/solana-foundation/anchor avm --locked --force && avm install latest && avm use latest` |
+| Solana | radar（需要 Docker） | 建议 | `git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"` |
+| Move（Sui） | sui | 使用 Sui framework 时 | `brew install sui` |
+| Move（Aptos） | aptos | 使用 AptosFramework 时 | `brew install aptos` |
+| Move（Initia） | initiad | 建议，使用 initia_std 时 | 从 `initia-labs/initia` 按项目对应的版本标签编译 |
+| TON | misti | 项目有 `*.tact` 时 | `npm install -g @nowarp/misti` |
+| TON | souffle | 建议，项目有 `*.tact` 时 | `brew install souffle` |
+| TON | blueprint | `package.json` 依赖 `@ton/blueprint` 时 | `npm install`（项目本地） |
+| Mobile | mobsfscan | 必需 | `pipx install mobsfscan` |
+| Mobile | flutter | 项目有 `pubspec.yaml` 时 | `brew install --cask flutter` |
+| Mobile | Android Lint | 建议，原生 Android 或带 Gradle 的 Flutter | `brew install --cask android-commandlinetools && brew install openjdk@17` |
+| Mobile | MobSF（需要 Docker） | 建议 | `docker pull opensecurity/mobile-security-framework-mobsf:latest` |
+| AI | SkillSpector | 建议，仓库含 skill、agent 配置或 `.mcp.json` 时 | `uv tool install git+https://github.com/NVIDIA/skillspector.git` |
+| AI | modelscan | 建议，有模型文件（`.pt`、`.pkl`、`.h5`……）时 | `pipx install modelscan` |
+| AI | promptfoo | 建议，有可用的测试环境时 | `npm install -g promptfoo` |
+
+## 安装
+
+本仓库为私有仓库，需要有 GitHub 上 `57blocks/skills` 的读权限（配置 SSH key 或执行 `gh auth login`）。
+
+### Claude Code
+```bash
+claude plugin marketplace add 57blocks/skills
+```
+```bash
+claude plugin install security@57blocks
+```
+升级：`claude plugin marketplace update 57blocks`。
+
+### Codex
+```bash
+git clone git@github.com:57blocks/skills.git ~/57blocks-skills
+```
+在 `~/.codex/config.toml` 中加入：
+```toml
+[marketplaces.57blocks]
+source_type = "local"
+source = "/Users/<you>/57blocks-skills"
+```
+```bash
+codex plugin add security@57blocks
+```
+升级：`git -C ~/57blocks-skills pull`。
+
+### Cursor
+```bash
+git clone git@github.com:57blocks/skills.git ~/57blocks-skills
+```
+```bash
+sh ~/57blocks-skills/security/scripts/install-cursor.sh /path/to/your/project
+```
+升级：`git pull` 后重新运行安装脚本。
+
+## 使用
+
+每个项目先运行一次 `sec-init`，把常驻规则写进 `CLAUDE.md`、`AGENTS.md` 或 `.cursor/rules/`。
+
+| 命令 | 何时用 | 产出 |
+|---|---|---|
+| `sec-init` | 每个项目一次；项目新增领域时再运行 | 项目的常驻安全规则 |
+| `sec-check` | 提交或发 PR 前 | 当前改动的 P0–P3 列表和修复建议（只读） |
+| `sec-audit [路径…]` | 交付前、里程碑结束时 | `security-audit/findings.json`、`report-internal.md`、`report-client.md`、`report-client.html` |
+| `sec-fix SEC-001` | 审计之后 | 修复、验证，并更新报告状态 |
+| `sec-fix SEC-002 accept "理由" by <姓名>` | 交付前无法修复的 P0/P1 | 记录风险接受，并列入客户版报告 |
+| `sec-sync-upstream` | 维护者每月一次 | 上游安全来源的更新建议 |
+
+调用方式：
+
+| 平台 | 示例 |
+|---|---|
+| Claude Code | `/security:sec-audit` |
+| Cursor | `/sec-audit` |
+| Codex | `$sec-audit`，或直接说“运行 sec-audit” |
+
+典型的交付流程：
+
+```text
+/security:sec-audit            # 审计，看回复里的 P0/P1 列表
+/security:sec-fix SEC-001      # 逐条修复
+/security:sec-audit            # 重新审计，报告显示最新状态
+```
+
+## 分级
+
+| 等级 | 含义 | 交付前 |
+|---|---|---|
+| **P0** Critical | 无需特殊条件即可造成直接、不可逆的损失：资金被盗或冻结、批量越权读写他人数据、RCE、密钥泄露 | 必须修复 |
+| **P1** High | 需要一定条件的严重损失、权限提升、长期 DoS | 必须修复 |
+| **P2** Medium | 需要多步串联或特权；纵深防御缺失 | 建议修复 |
+| **P3** Low / Info | 最佳实践 | 可选 |
+
+Web 问题参照 OWASP Risk Rating Methodology，合约问题参照 Immunefi Vulnerability Severity Classification。完整规则（含校准规则）见 [severity.md](src/skills/sec-core/severity.md)。未修复的 P0/P1 必须由人书面接受风险，不能由 AI 接受。
+
+## 设计原则
+
+- **轻量。** 只有 skill、规则和命令；不做 hook，不接 CI，不需要运行任何服务。
+- **一份源码，三个平台。** 所有内容只在 `src/` 写一次，构建成 Claude Code、Codex、Cursor 三个安装包。
+- **按需加载。** 简短的常驻规则负责路由，只有碰到对应代码时才加载领域知识包。
+- **审计必须用工具。** 扫描器提供可复现的基线。缺必需工具就停止；缺建议工具要在报告里写明，不会悄悄跳过。
+- **用证据说话。** 每个 P0/P1 都要有位置、利用路径和影响，并经过第二轮对抗复核；合约尽量写 PoC 测试。拿不出证据的降级并标为“待验证”。
+- **校准过的分级。** 分级规则用专业审计过的项目反复校准，P0 就是真正的 P0。
+- **审计只读，人来签字。** `sec-audit` 不改代码；修复走 `sec-fix`，未修复的 P0/P1 只能由具名的人接受风险。
+- **知识注明出处。** 检查清单改写自开源安全 skill、审计报告和标准，每个来源都在 [sources.yaml](sources.yaml) 中锁定到具体 commit，并列在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 基准测试
+
+插件用公开的、经过专业审计或发布过安全公告的项目来衡量，代码固定在被审计时的 commit。结果见 [bench/results](bench/results/README.md)，运行和计分方法见 [bench/README.md](bench/README.md)。
+
+## 目录结构
+
+```text
+security/
+├── src/skills/<name>/     # 单一来源：SKILL.md（给 AI）、README.md（给人）、refs/
+├── dist/                  # 构建产物：claude-code / codex / cursor（提交入库）
+├── scripts/build.mjs      # 生成 dist/，并校验 README、名称和链接
+├── scripts/install-cursor.sh
+├── sources.yaml           # 上游来源、锁定的 commit、许可证
+├── docs/pack-format.md    # 知识包写作规范
+├── bench/                 # 基准测试目标、参考答案、运行脚本、结果
+└── THIRD_PARTY_NOTICES.md
+```
+
+## 参与贡献
+
+- 修改 `src/` 下的文件，在 `security/` 下运行 `npm run build`，把 `src/` 和 `dist/` 一起提交。
+- 新知识包按 [docs/pack-format.md](docs/pack-format.md) 编写，并登记到 `sec-core` 的路由表和 `sources.yaml`。
+- 修改知识包或分级规则后，重跑受影响的[基准测试](bench/README.md)目标。
+
+## 局限
+
+- 没有 hook，编码时的自查依赖 AI 遵守规则，可能被跳过；最终由 `sec-audit` 兜底。
+- 缺少建议工具（例如依赖 Docker 的 radar、MobSF）时，审计改为人工核查，并在报告中写明。
+- AI 辅助审计不能替代专业人工审计。高价值合约仍应请外部机构审计。

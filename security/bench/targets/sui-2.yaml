@@ -1,0 +1,31 @@
+id: sui-2
+domain: web3-move
+chain: sui
+name: Volo liquid staking (MoveBit, 2023-09)
+repo: https://github.com/Sui-Volo/volo-liquid-staking-contracts.git
+commit: d088758139f34f27a2acf65cdc3e1f89dfcd6596
+root: liquid_staking
+scope:
+  - sources/native_pool.move
+  - sources/validator_set.move
+  - sources/unstake_ticket.move
+  - sources/cert.move
+  - sources/ownership.move
+  - sources/math.move
+nsloc: 1090   # non-blank/non-comment lines of the 6 source files
+build: sui move build
+remove_before_audit: []
+license: none
+report:
+  auditor: MoveBit
+  url: https://movebit.xyz/reports/Volo-Smart-Contract-Audit-Report.pdf
+  date: 2023-09
+notes: >
+  Single audited commit ("initial commit", 2023-09-11). I verified that the SHA-1 of every in-scope file
+  at this commit equals the hash table in the report (Move.toml, native_pool, math, validator_set,
+  ownership, unstake_ticket, cert) -> exact match.
+  Move.toml pins Sui/MoveStdlib to mainnet-v1.8.2 but SuiSystem to rev="main" (floating!). For a
+  reproducible build change SuiSystem rev to "mainnet-v1.8.2" (or add override=true) before building;
+  old 2023 framework + new CLI may need --skip-fetch-latest-git-deps or an older sui binary.
+  MoveBit severity scale: Critical / Major / Medium / Minor; Major mapped to High (P1).
+  OtterSec also audited Volo (Oct 2023, 3 Medium) at an unverified commit; not used here.

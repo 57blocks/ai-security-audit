@@ -1,0 +1,178 @@
+# Upstream source registry. Read by sec-sync-upstream.
+# rewrite: true  = license permits it; content has been rewritten into knowledge packs (attribution required)
+# rewrite: false = only a "Further reading" link (no license or share-alike); must not be rewritten into this repo
+# Before adding a source: scan the repo with NVIDIA/SkillSpector first and record the result in docs/.
+# License and commit verification date: 2026-11-02
+
+sources:
+  - repo: stellar/stellar-dev-skill
+    commit: 313832e98b76
+    license: Apache-2.0
+    rewrite: true
+    paths: [skills/smart-contracts]
+    maps_to: [sec-web3-soroban]
+
+  - repo: coinfabrik/scout-audit
+    commit: f99a7982e2fd
+    license: MIT
+    rewrite: true
+    paths: [docs, detectors]
+    maps_to: [sec-web3-soroban]
+
+  - repo: pashov/skills
+    commit: eacfc09b365d
+    license: MIT
+    rewrite: true
+    paths: ["."]
+    maps_to: [sec-web3-evm, sec-web3-common]
+
+  - repo: cloudflare/security-audit-skill
+    commit: c1c8a8c14710
+    license: MIT
+    rewrite: true
+    paths: ["."]
+    maps_to: [sec-web, sec-audit, sec-ai-llm, sec-wallet-dapp]
+
+  - repo: anthropics/claude-code-security-review
+    commit: 0c6a49f1fa56
+    license: MIT
+    rewrite: true
+    paths: ["."]
+    maps_to: [sec-web, sec-check]
+
+  - repo: affaan-m/ECC
+    commit: b38be6a7f635
+    license: MIT
+    rewrite: true
+    paths: [skills]
+    maps_to: [sec-web, sec-ai-llm, sec-wallet-dapp]
+
+  - repo: mukul975/Anthropic-Cybersecurity-Skills
+    commit: 54a798831d22
+    license: Apache-2.0
+    rewrite: true
+    paths: ["."]
+    maps_to: [sec-web, sec-ai-llm, sec-mobile]
+
+  - repo: slowmist/solana-smart-contract-security-best-practices
+    commit: 1efbc2e9dae3
+    license: Apache-2.0
+    rewrite: true
+    paths: ["."]
+    maps_to: [sec-web3-solana]
+
+  - repo: NVIDIA/SkillSpector
+    commit: 5cb9385ab0df
+    license: Apache-2.0
+    rewrite: true
+    paths: ["."]
+    maps_to: [sec-ai-llm]
+
+  - repo: solana-foundation/anchor
+    commit: d5b56d8dc420
+    license: Apache-2.0
+    rewrite: true
+    paths: [docs]
+    maps_to: [sec-web3-solana]
+
+  - repo: MystenLabs/sui
+    commit: 4f46db796a68
+    license: Apache-2.0
+    rewrite: true
+    paths: [crates/sui-prompt/src/skills/sui-move-security-review]
+    maps_to: [sec-web3-move]
+
+  - repo: aptos-labs/aptos-docs
+    commit: 07181b6c5733
+    license: Apache-2.0
+    rewrite: true
+    paths: ["."]
+    maps_to: [sec-web3-move]
+
+  - repo: ton-org/docs
+    commit: a474c2a58cff
+    license: MIT
+    rewrite: true
+    paths: ["."]
+    maps_to: [sec-web3-ton]
+
+  - repo: nowarp/misti
+    commit: 2d6a5613b967
+    license: Apache-2.0
+    rewrite: true
+    paths: [docs, src/detectors]
+    maps_to: [sec-web3-ton]
+
+  - repo: MystenLabs/sui-docs
+    commit: 1c8d524f
+    license: CC-BY-4.0
+    rewrite: true
+    paths: ["."]
+    maps_to: [sec-web3-move]
+    note: Attribution required (stated in the README)
+
+  - repo: modelcontextprotocol/modelcontextprotocol
+    commit: d0e246ea
+    license: CC-BY-4.0 (docs)
+    rewrite: true
+    paths: [docs]
+    maps_to: [sec-ai-llm]
+    note: security_best_practices (2026-07-28 version); attribution required
+
+  # ---- link only ----
+  - repo: trailofbits/skills
+    commit: 2be6433b39e0
+    license: CC-BY-SA-4.0
+    rewrite: false
+    note: Rewrites must use the same license; if cited, put them in refs/*.ccbysa.md
+
+  - repo: slowmist/Sui-MOVE-Smart-Contract-Auditing-Primer
+    commit: 91410909872b
+    license: none
+    rewrite: false
+
+  - repo: slowmist/APTOS-MOVE-Smart-Contract-Auditing-Primer
+    commit: 58915fdef03e
+    license: none
+    rewrite: false
+
+  - repo: slowmist/Toncoin-Smart-Contract-Security-Best-Practices
+    commit: 3fd01629a715
+    license: none
+    rewrite: false
+
+  - repo: slowmist/Knowledge-Base
+    commit: 5bdfbeb8167b
+    license: none
+    rewrite: false
+
+  - repo: softstack/Smart-Contract-Security-Audits
+    commit: 2385ab123933
+    license: none
+    rewrite: false
+
+  - repo: coral-xyz/sealevel-attacks
+    commit: 24555d044802
+    license: none
+    rewrite: false
+
+  - repo: crytic/building-secure-contracts
+    commit: 0e679905ce33
+    license: AGPL-3.0
+    rewrite: false
+
+  - repo: sui-foundation/sui-move-intro-course
+    commit: 9dd51f962d2e
+    license: CC-BY-SA-4.0
+    rewrite: false
+
+  - repo: MetaMask/eth-phishing-detect
+    commit: ec9e16b28334
+    license: NOASSERTION
+    rewrite: false
+
+  - repo: auditware/radar
+    commit: 3439053d
+    license: GPL-3.0
+    rewrite: false
+    note: Solana static analyzer, invoked only as an external tool; knowledge packs only reference its rule names

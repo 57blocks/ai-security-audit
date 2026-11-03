@@ -1,0 +1,34 @@
+id: mobile-1
+domain: mobile
+name: Rocket.Chat React Native app (Android + iOS)
+repo: https://github.com/RocketChat/Rocket.Chat.ReactNative.git
+commit: 0332c78ad714df674f3e669e36fbdffad9ffac4d
+version: 4.76.0
+root: .
+scope:
+  - android/app/src/main/AndroidManifest.xml
+  - android/app/src/main/java/chat/rocket/reactnative/notification/
+  - android/app/src/main/java/chat/rocket/reactnative/share/
+  - android/app/src/main/java/chat/rocket/reactnative/MainActivity.kt
+  - android/app/src/main/java/chat/rocket/reactnative/MainApplication.kt
+  - app/sagas/
+  - app/lib/methods/helpers/
+  - app/lib/methods/getServerInfo.ts
+loc: 9500
+build: none (static review only)   # full build needs Node/yarn + Android SDK / Xcode; not required
+remove_before_audit: []            # SECURITY.md is a 5-line reporting policy
+license: MIT
+report:
+  type: ghsa
+  auditor: GitHub advisories (RocketChat/Rocket.Chat.ReactNative; GHSA-j266 originally via HackerOne)
+  url:
+    - https://github.com/RocketChat/Rocket.Chat.ReactNative/security/advisories/GHSA-j266-j67c-xmc2
+    - https://github.com/RocketChat/Rocket.Chat.ReactNative/security/advisories/GHSA-p8rp-xgj3-272h
+    - https://github.com/RocketChat/Rocket.Chat.ReactNative/security/advisories/GHSA-gwg8-fvp7-mp2x
+  date: 2026-10
+notes: >
+  4.76.0 is the last release before 4.77.0 (exported receiver fix, PR #7447) and 4.77.1 (two critical
+  token-leak fixes). All three vulnerable code sites verified present in the 4.76.0 tree. Classic mobile
+  classes: exported Android component, browsable deep link trusting an attacker host, session token
+  appended to attacker-controlled URLs. Advisories carry no CVSS vectors; severities are GitHub's ratings.
+  Only 3 key issues -> recall granularity is coarse; consider pairing with mobile-2 when reporting.

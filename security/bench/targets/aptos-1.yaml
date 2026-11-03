@@ -1,0 +1,37 @@
+id: aptos-1
+domain: web3-move
+chain: aptos
+name: Pontem Liquidswap AMM v0.2 (OtterSec 2022-07, + Halborn 2022-08 cross-check)
+repo: https://github.com/pontem-network/liquidswap.git
+commit: 9cd6904710b529fe0a4a030e5d4d76e717c6bb34
+root: .
+scope:
+  - sources/swap/liquidity_pool.move
+  - sources/swap/router.move
+  - sources/swap/scripts.move
+  - sources/swap/dao_storage.move
+  - sources/libs/stable_curve.move
+  - sources/libs/math.move
+  - sources/libs/compare.move
+  - sources/libs/coin_helper.move
+nsloc: 850   # ~1080 non-blank/non-comment lines incl. in-file #[test] functions in stable_curve.move
+build: aptos move compile --named-addresses liquidswap=0x43417434fd869edee76cca2a4d2301e528a1551b1d719b75c350c3c97d15b8b9
+remove_before_audit: []
+license: BUSL-1.1
+report:
+  auditor: OtterSec (primary) + Halborn (one cross-referenced finding)
+  url: https://github.com/pontem-network/liquidswap-docs/blob/master/.gitbook/assets/pontem-liquidswap-ottersec-audit.pdf
+  date: 2022-07
+notes: >
+  OtterSec states "audit was performed against commit 9cd6904" (verified: 9cd6904710b5…, 2022-07-21, in the
+  public pontem-network/liquidswap repo). Halborn report (same docs repo, pontem-liquidswap-halborn-audit.pdf)
+  audited the later commit 46bb75a7 (2022-08-26); its only High (HAL-01, duplicate pools) is present
+  unchanged at 9cd6904 (register<X,Y,LP> keys uniqueness on a creator-chosen LP type), so it is included.
+  BUILD RISK (high): Move.toml pins AptosFramework/MoveStdlib/MoveNursery to aptos-core rev a3143756 (July 2022)
+  plus pontem U256/UQ64x64 v0.3.0 git deps. A current aptos CLI may fail on that framework; use an
+  aptos CLI from ~Aug 2022 (v0.2.x/0.3.x) or accept "builds: no". Addresses in Move.toml are already set,
+  so plain `aptos move compile` may also work. External libs U256/UQ64x64 are out of scope.
+  Answer key is small (1C/2H); OtterSec suggestions and Halborn Lows/Infos are not itemised.
+  Chosen because public Aptos Move code with a commit-pinned professional report and >=3 C/H/M is very scarce
+  (most Aptos audited repos — Thala, Aries, Echelon, Cetus-Aptos, PancakeSwap-Aptos, MSafe, Tortuga,
+  Securitize, Kofi, BaptSwap — are private or the audited commit is gone).

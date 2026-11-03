@@ -1,0 +1,62 @@
+# Severity levels (P0–P3)
+
+Level = impact × exploitability. Client reports also show the industry label.
+
+| Level | Industry label | Definition | Typical examples |
+|---|---|---|---|
+| **P0** | Critical | Direct, irreversible loss with no special conditions | Funds stolen or permanently frozen; arbitrary mint / arbitrary transfer out; unauthorized read/write of other users' data (IDOR exploitable in bulk); authentication bypass; RCE / SQL injection that can read the database; leaked private keys, seed phrases or production secrets; contract can be upgraded or re-initialized by anyone |
+| **P1** | High | Serious loss but requires certain conditions, or limited scope | Fund loss requiring specific market conditions (price manipulation, flash loans); privilege escalation to admin; stored XSS that can hijack sessions; SSRF reaching internal metadata; protocol can be DoS'd long-term; LLM prompt injection can trigger side-effecting tool calls |
+| **P2** | Medium | Requires multi-step chaining or privileges to exploit, or missing defense in depth | Missing rate limiting; CSRF on low-value actions; information disclosure (stack traces, internal IDs); missing contract events preventing monitoring; missing certificate pinning |
+| **P3** | Low / Info | Best practice, code quality, not directly exploitable | Dependency a minor version behind; gas optimization; non-standard logging |
+
+## Rating rules
+- **Exploitability**: triggerable by anonymous users → high; by ordinary registered users → medium; requires admin privileges or chaining several vulnerabilities → low. Lower one level when exploitability is low (P0 → P1), but **private-key/fund issues are at least P1**.
+- **Evidence**: P0/P1 must give `location (file:line)` + `exploit path` + `impact`; if these cannot be produced, downgrade to P2 and mark it "needs-verification".
+- **web** follows the OWASP Risk Rating Methodology; **contracts** follow the Immunefi Vulnerability Severity Classification v2.3 (Critical = direct theft or permanent freezing of funds / protocol insolvency).
+- **Blocking requirement**: P0 and P1 must be fixed before delivery, or a human (not an AI) signs off accepting the risk with a written reason.
+
+## Calibration rules (correct systematic over- or under-rating)
+**Starting point**: the default level of the matched checklist item; a variant level written in the item body ("P1 when …", "rate as P1") takes precedence over the default. Write a `severityRationale` when deviating.
+
+### General (all domains)
+Not valid reasons to downgrade:
+- "Masked by another issue", "SEC-xxx already allows something worse": rate independently as if all other issues were fixed (except chained dependencies). Any downgrade whose `severityRationale` cites another SEC number is withdrawn.
+- "Consistent with the SPEC, README or comments": when the spec itself causes fund mismatch or unauthorized access, mark it "spec defect" and keep the level.
+- States an ordinary user can naturally reach (empty pool, first deposit, everyone exited, zero fee rate, first purchase, tiny reserves) are not a "privileged precondition"; neither are states produced by a trusted role's **routine operations** (withdrawals, rebalancing, config rotation).
+- Enabling an optional feature (SSO, plugins, public sharing, import) is not a "privileged precondition"; the external inputs of these features (IdP profile fields, imported files, webhook payloads) are treated as attacker input.
+- User exit (sell, withdraw, redeem) blocked, requiring a third-party donation or admin action to recover: do not downgrade for "small amounts involved" or "anyone can unblock it".
+- Rate by the **worst reachable state**, not the typical state: e.g. if with tiny reserves a pre-check value truncates to 0 and any swap passes, rate by the impact in that state.
+
+### web3 / funds
+- When an external program's/contract's semantics can be confirmed from a public IDL or source, it is not "insufficient evidence": keep the level, `confidence: likely`.
+- Fund accounting errors (overcharge, undercharge, locked funds) are at least P2.
+- A blocked time-windowed flow (presale, auction, claim period, graduation/migration, vesting cliff) counts as a permanently lost opportunity: at least P1.
+- Estimate rounding/inflation losses at the **supply at attack time**: with a tiny supply "one share" may equal the attacker's entire donation; do not write "at most 1 wei / one share".
+- Downgrade caps:
+  - Liveness issues with no attacker that an admin can recover (backfill loop too long, misconfiguration causing a pause) → P2.
+  - Griefing where the attacker gains nothing (only makes others pay more gas, delays, requires repeated payment to sustain) → at most P1; not P0 when it causes no fund loss or permanent freeze.
+  - Things only the owner/admin can do (centralized privileges, upgrade key custody, can set arbitrary fee rates; an owner setter that hurts a beneficiary/fee recipient the owner itself designated) → P3, unless there is a path showing the privilege can be obtained by a non-admin or has been abused; listing "the admin can do bad things" as P1/P2 is noise.
+- An accounting floor ("at least P2") is only a floor, not a target to push down to; "the deviation is bounded" is not a reason to go below the floor.
+- When P0 is justified by "profitable", `severityRationale` states the net profit of a single call; if the net profit is on the order of one call's gas or depends on the gas price, treat it as griefing (at most P1).
+- P3 is only for issues with no fund or functional impact. Anything that makes a function **permanently unusable** (always reverts, state can never be changed again) is not P3: at least P2.
+
+### web / AI (commonly over-rated in benchmarks)
+- IDOR / missing object-level authorization that needs an ordinary logged-in account:
+  - Only leaks names/counts/existence → P2 (floor; must not be P3).
+  - Only reads other users' configuration metadata (server addresses, usernames, rules, settings) → P2.
+  - Reading, modifying or deleting other users' non-credential data (documents, files, conversations, settings) within the same instance/tenant → P2.
+  - Crossing a tenant/organization boundary, or bulk enumeration of all users' sensitive personal data (ID documents, financial, medical, full private documents) → P1.
+  - P0 only when: reachable anonymously; or any **newly registered user with no granted permissions** can bulk-obtain this application's credentials, password hashes or session tokens. Third-party service secrets (email, storage, integration passwords) are not this application's credentials: rate P1.
+  - The attacker must first be granted some model/object permission (add_*/change_*, object-level sharing) that new users do not have by default → lower one more level, floor P2.
+  - A delegated admin role exceeding its authority with destructive actions (delete users, delete objects) but unable to escalate privileges with it → at most P2.
+- A **local stdio MCP server / local CLI tool** whose precondition is "prompt injection succeeds + client auto-approves tool calls" → lower the item's default level by two, floor P2; only one of these conditions needed → lower by one. Do not downgrade for "requires injection" for server-side agents, remote/unauthenticated servers, or when a zero-interaction injection source exists (web fetching, mail ingestion, document sync enabled by default); the same injection source cannot be used in one place to keep the level and in another to downgrade.
+- Requires a privileged role such as manager / delegated admin to trigger (writing a stored-XSS field, changing settings) → lower one level. Escalating from such a role to admin → P2; can only change admin-only settings without obtaining an admin session or permissions → P3. P1's "privilege escalation to admin" refers only to ordinary users.
+- The attacker must already hold another secret (API key, invite link) to exploit → lower one level, floor P2; must already hold **the victim's own authentication factor** (password, recovery code, TOTP seed) → at most P2. Public identifiers or identifiers visible on the page (embed IDs, public link IDs) are not secrets and cannot justify a downgrade.
+- Issues that appear only when the operator **changes the default configuration** (disabling auth, exposing internal addresses, turning on a switch that defaults to `NO`/`false`) → P2; no downgrade when the default configuration is affected. Difference from "enabling an optional feature" above: features like SSO, sharing and import are normal product usage and their external inputs are treated as attacker input; only settings that are off by default and documented as risky count as changing the default configuration.
+- Functional bugs unrelated to security (no attacker, no leak, no unauthorized access) are not findings; the web3 rule "permanently unusable ≥ P2" applies only to fund and protocol functions.
+- Merely listing a dependency CVE without explaining a reachable code path is not a P0/P1 finding.
+- Placeholder secrets in sample configs (`.env.example`, docs) → P3; rate as a leak only when the code falls back to that value at runtime.
+
+### Mandatory upgrades
+- The victim's **own client** automatically attaches a session token, API key or Basic credentials to requests sent to an attacker-controlled host (triggerable with zero or one click) → P0 (equivalent to account takeover). This does not apply to a server replaying a user's saved third-party secret on their behalf (webhooks, integrations); rate those under the SSRF/credential-leak items.
+- A signed voucher/claim ticket not bound to the claiming address, so any holder can claim on someone's behalf → P0.

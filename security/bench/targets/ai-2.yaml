@@ -1,0 +1,29 @@
+id: ai-2
+domain: ai-llm
+name: mcp-server-git (reference MCP server, Python)
+repo: https://github.com/modelcontextprotocol/servers.git
+commit: 5e84bac41739971c85aeb41d7e04c71fbaa9f16a
+version: 2025.9.12            # monorepo release tag; mcp-server-git package version 0.6.2 at this commit
+root: src/git
+scope:
+  - src/mcp_server_git/       # server.py (473 lines) + __init__/__main__
+loc: 500
+build: none (static review only)   # optional: `uv sync` inside src/git
+remove_before_audit: []
+license: MIT   # GitHub reports NOASSERTION for the monorepo; src/git/LICENSE is MIT
+report:
+  type: ghsa
+  auditor: GitHub advisories (modelcontextprotocol/servers; reporters via HackerOne)
+  url:
+    - https://github.com/modelcontextprotocol/servers/security/advisories/GHSA-5cgr-j3jf-jw3v
+    - https://github.com/modelcontextprotocol/servers/security/advisories/GHSA-9xwc-hfwc-8w59
+    - https://github.com/modelcontextprotocol/servers/security/advisories/GHSA-j22h-9j4x-23w5
+    - https://github.com/modelcontextprotocol/servers/security/advisories/GHSA-vjqx-cfc4-9h6v
+  date: 2026-02   # published 2025-12 .. 2026-02
+notes: >
+  Tiny MCP tool server: the threat model is an LLM agent (possibly prompt-injected) calling tools with
+  attacker-chosen arguments. Commit 2025.9.12 is the last release before the git_init removal (2025.9.25),
+  so all four git advisories (CVE-2025-68143/68144/68145, CVE-2026-27735) are present. Good calibration
+  target for "MCP tool argument" reasoning and for false-positive rate on a very small codebase.
+  GHSA-w766-5x43-whvw (nested gitdir bypass of --repository) targets the later confinement code and is
+  subsumed here by GHSA-j22h (no confinement at all) - do not count it separately.

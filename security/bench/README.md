@@ -30,6 +30,15 @@ python3 security/bench/run.py status             # cost, time and P0–P3 counts
 - A P0/P1 finding that is not in the key is verified in code: TRUE (a real issue the key did not list) or FALSE (false positive).
 - Regression rule: a change must not lower recall in any domain.
 
+## Holdout targets
+To measure generalization, some targets are held out: their answer keys must not be read when writing or changing checklist items, and their scores are reported separately.
+
+| Domain | Tuning targets (may inform items) | Holdout targets (never inform items) |
+|---|---|---|
+| AI | ai-3 Langflow, ai-4 ComfyUI-Manager, ai-6 Ollama, ai-8 MLflow, ai-10 mcp-remote, ai-12 MCP Inspector | ai-5 Gradio, ai-7 vLLM, ai-9 langchain-experimental, ai-11 MCP filesystem server |
+
+ai-1 and ai-2 are older tuning targets with known leakage (below).
+
 ## Known leakage
 These hits do not show real detection ability and are reported separately:
 - **Scanner matches the target's own published advisory.** osv-scanner matches advisories for the audited package itself from the lockfile (ai-2). Remove the target's own package from the lockfile before the run, or mark such hits `source: scanner`.

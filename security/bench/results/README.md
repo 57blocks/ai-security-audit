@@ -27,6 +27,9 @@ Recall: HIT = 1, PARTIAL = 0.5. C+H = Critical + High; "All" = every graded seve
 
 **Across 18 targets:** every Critical/High in the keys was found except one partial match on ton-2 (web-2 was graded on all severities together); no strict P0/P1 false positives. A typical run costs $3–15 and takes 10–40 minutes.
 
+## AI targets added for the holdout split
+ai-3 to ai-12 (see `bench/README.md` "Holdout targets") have no results yet. The first run is the baseline for the AI pack before it is extended; holdout results are reported separately.
+
 ## Open items
 - Run a fresh set of audited projects that never contributed checklist items, to measure generalization.
 - Severity on web targets is still often one level above the advisory rating.

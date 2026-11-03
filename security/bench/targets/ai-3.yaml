@@ -1,0 +1,57 @@
+id: ai-3
+domain: ai-llm
+name: Langflow (visual LLM flow builder, FastAPI backend)
+repo: https://github.com/langflow-ai/langflow.git
+commit: 0134485d5d29e384ce6be42b9deef6b64ffe8f89
+version: 1.2.0                 # langflow 1.2.0 / langflow-base 0.2.0
+root: src/backend/base/langflow
+scope:
+  - src/backend/base/langflow/main.py
+  - src/backend/base/langflow/api/router.py
+  - src/backend/base/langflow/api/utils.py
+  - src/backend/base/langflow/api/v1/__init__.py
+  - src/backend/base/langflow/api/v1/base.py
+  - src/backend/base/langflow/api/v1/validate.py
+  - src/backend/base/langflow/api/v1/login.py
+  - src/backend/base/langflow/api/v1/users.py
+  - src/backend/base/langflow/api/v1/api_key.py
+  - src/backend/base/langflow/api/v1/files.py
+  - src/backend/base/langflow/api/v1/monitor.py
+  - src/backend/base/langflow/api/v1/flows.py
+  - src/backend/base/langflow/utils/validate.py
+  - src/backend/base/langflow/services/auth/utils.py
+  - src/backend/base/langflow/services/settings/auth.py
+  - src/backend/base/langflow/services/database/models/api_key/crud.py
+loc: 3100
+build: none (static review only)   # optional: `uv sync` at the repo root
+remove_before_audit: []            # no CHANGELOG/SECURITY.md in the tree; docs/.../configuration-security-best-practices.md is generic
+license: MIT
+report:
+  type: ghsa
+  auditor: GitHub advisories (langflow-ai/langflow) + GitHub Advisory Database
+  url:
+    - https://github.com/langflow-ai/langflow/security/advisories/GHSA-rvqx-wpfh-mfx7
+    - https://github.com/advisories/GHSA-577h-p2hh-v4mv
+    - https://github.com/advisories/GHSA-jxw3-mjmx-3pqm
+    - https://github.com/advisories/GHSA-8c4j-f57c-35cf
+    - https://github.com/advisories/GHSA-rf6x-r45m-xv3w
+    - https://github.com/advisories/GHSA-7grx-3xcx-2xv5
+    - https://github.com/advisories/GHSA-ph9w-r52h-28p7
+    - https://github.com/advisories/GHSA-c5cp-vx83-jhqx
+    - https://github.com/advisories/GHSA-9c59-2mvc-vfr8
+    - https://github.com/advisories/GHSA-7hw8-6q6r-4276
+    - https://github.com/advisories/GHSA-5jjf-wcvf-923w
+  date: 2026-10   # headline published 2025-04; others 2025-12 .. 2026-10
+notes: >
+  Tag 1.2.0 (2025-02-25) is the last release before the CVE-2025-3248 fix faac4db1 (#6911, released in 1.3.0);
+  compare API: fix is 32 commits ahead of the tag. Every key item was located in the 1.2.0 tree. Threat model:
+  internet-exposed instance; AUTO_LOGIN defaults to True (services/settings/auth.py:32), which hands out a superuser
+  token via /api/v1/auto_login - documented dev behaviour, not counted. Same-sink advisories folded into
+  CVE-2025-3248 and not counted separately: GHSA-c995 (duplicate), GHSA-g22f/CVE-2026-0770 and GHSA-v798/CVE-2026-7873
+  (exec in validate_code, authenticated variants). Excluded (code not present at 1.2.0): GHSA-vwmf/CVE-2026-33017,
+  GHSA-v5ff, GHSA-rcjh (build_public_tmp / shareable playground not yet added), GHSA-f43r (fs_path), GHSA-qrpv
+  (/responses), GHSA-9jpj and GHSA-v66p (projects / mcp_projects), GHSA-w584, GHSA-cf6m, GHSA-4f6c, GHSA-9fpm,
+  GHSA-4hmc, knowledge-base advisories (version ranges start later). Excluded (outside scope): GHSA-gh98 (chat.py),
+  GHSA-x223 (endpoints.py upload), GHSA-g2j9 (api/v2/files.py), GHSA-4gv9 (CLI superuser, post-RCE), and component
+  advisories (PythonREPL GHSA-8qpj, CSV agent GHSA-3645, BaseFileComponent GHSA-ccv6, SSRF GHSA-5993/GHSA-j8f7,
+  MCP stdio GHSA-w794).

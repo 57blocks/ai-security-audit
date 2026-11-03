@@ -1,0 +1,38 @@
+id: ai-4
+domain: ai-llm
+name: ComfyUI-Manager (ComfyUI extension manager, aiohttp routes)
+repo: https://github.com/Comfy-Org/ComfyUI-Manager.git   # ltdrdata/ComfyUI-Manager redirects here
+commit: 8db932afd9c508fde14a7a721720d13f8a5c0680
+version: 2.51                  # pyproject/manager_core version at this commit; no release tag exists for 2.51
+root: .
+scope:
+  - __init__.py
+  - prestartup_script.py
+  - git_helper.py
+  - glob/manager_server.py
+  - glob/manager_core.py
+  - glob/manager_util.py
+  - glob/manager_downloader.py
+  - glob/cm_global.py
+  - glob/security_check.py
+  - glob/share_3rdparty.py
+loc: 4500
+build: none (static review only)   # runs inside a ComfyUI checkout (custom_nodes/); not needed for static review
+remove_before_audit: []            # README security-policy section describes levels only, nothing about the pip field
+license: GPL-3.0
+report:
+  type: ghsa
+  auditor: GitHub Advisory Database (CVE-2024-21574 via Snyk) + GitHub advisories (Comfy-Org/ComfyUI-Manager)
+  url:
+    - https://github.com/advisories/GHSA-7p9r-9x76-5h9r
+    - https://github.com/Comfy-Org/ComfyUI-Manager/security/advisories/GHSA-562r-8445-54r2
+  date: 2026-01   # CVE-2024-21574 published 2024-12; GHSA-562r 2026-01
+notes: >
+  The vulnerable commit is the direct parent of fix ffc095a3 ("robust validation", 2024-09-23, bumps 2.51 -> 2.51.1);
+  the repo has no 2.51 tag. Threat model: ComfyUI has no authentication, so every Manager route is reachable by anyone
+  who can reach the server (`--listen`) and, for GET routes, by cross-site requests; the only control is the
+  config `security_level`. Excluded: GHSA-95pq-hr8p-f5g7 / CVE-2025-67303 (config stored under user/default and
+  readable via ComfyUI userdata API) - at 2.51 config.ini lives in the extension directory (glob/manager_core.py:38),
+  that layout came later. GHSA-562r's GitHub record lists comfy-cli as the package, but the advisory text and fix
+  commits (f4fa394e, ef8703a3) are for ComfyUI-Manager < 3.39.2; the same write_config/query-setter code exists here.
+  Small target: good for checking whether the agent follows a request field into a subprocess sink.

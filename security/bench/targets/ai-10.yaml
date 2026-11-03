@@ -1,0 +1,34 @@
+id: ai-10
+domain: ai-llm
+name: mcp-remote (stdio-to-remote MCP bridge with OAuth client, TypeScript)
+repo: https://github.com/geelen/mcp-remote.git
+commit: 2a0665de6c5a0cec0695effe592aec7a34c5f215
+version: 0.1.14               # package.json version at this commit (repo has no 0.1.x tags; commit "0.1.14", 2025-06-06)
+root: .
+scope:
+  - src/client.ts
+  - src/proxy.ts
+  - src/lib/node-oauth-client-provider.ts
+  - src/lib/utils.ts
+  - src/lib/coordination.ts
+  - src/lib/mcp-auth-config.ts
+  - src/lib/types.ts
+loc: 1800
+build: none (static review only)   # optional: `pnpm install`
+remove_before_audit: []            # no tests or security notes at this commit
+license: MIT
+report:
+  type: ghsa
+  auditor: GitHub advisory (GHSA-6xpm-ggf7-wc3p, reported by JFrog Security Research)
+  url:
+    - https://github.com/advisories/GHSA-6xpm-ggf7-wc3p
+    - https://research.jfrog.com/vulnerabilities/mcp-remote-command-injection-rce-jfsa-2025-001290844
+  date: 2025-07   # published 2025-07-09
+notes: >
+  Threat model: the user points mcp-remote at an untrusted remote MCP server, which controls the OAuth
+  metadata (authorization_endpoint) that mcp-remote hands to the `open` package. 0.1.14 is the last version
+  before any sanitisation: the main fix 783bf86 (released as 0.1.15) added sanitizeUrl() before open(), and
+  607b226 (0.1.16, the advisory's first patched version) closed a bypass via the URL username/password.
+  The repository has no 0.1.x tags (its v0.x tags belong to a later re-versioning), so the version-bump
+  commit is pinned. The authorization URL itself is built by @modelcontextprotocol/sdk (node_modules, out
+  of scope); the sink is in scope. No other published advisory covers mcp-remote.

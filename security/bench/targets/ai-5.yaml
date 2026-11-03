@@ -1,0 +1,52 @@
+id: ai-5
+domain: ai-llm
+name: Gradio (ML demo web framework, FastAPI server)
+repo: https://github.com/gradio-app/gradio.git
+commit: 227221f88755240798ca2071bd1a0d165f5a82e7
+version: 4.12.0                # "chore: update versions (#6855)" on main; gradio/package.json = 4.12.0
+root: gradio
+scope:
+  - gradio/routes.py
+  - gradio/route_utils.py
+  - gradio/blocks.py
+  - gradio/processing_utils.py
+  - gradio/data_classes.py
+  - gradio/utils.py
+  - gradio/oauth.py
+  - gradio/components/base.py
+  - gradio/components/file_explorer.py
+loc: 6600
+build: none (static review only)   # optional: `pip install -e .` (frontend build not needed)
+remove_before_audit: []            # SECURITY.md is a generic reporting policy; CHANGELOG.md only lists fixes released before 4.12.0 and is outside scope
+license: Apache-2.0
+report:
+  type: ghsa
+  auditor: GitHub Advisory Database (gradio; huntr.com and Trail of Bits reports)
+  url:
+    - https://github.com/advisories/GHSA-g9cj-cfpp-4g2x
+    - https://github.com/advisories/GHSA-34rf-p3r3-58x2
+    - https://github.com/advisories/GHSA-m842-4qm8-7gpq
+    - https://github.com/advisories/GHSA-973g-55hp-3frw
+    - https://github.com/advisories/GHSA-576c-3j53-r9jj
+    - https://github.com/advisories/GHSA-xh2x-3mrm-fwqm
+    - https://github.com/advisories/GHSA-7hp7-4p35-3cx2
+    - https://github.com/advisories/GHSA-48cq-79qq-6f7x
+    - https://github.com/advisories/GHSA-hmx6-r76c-85g9
+    - https://github.com/advisories/GHSA-37qc-qgx6-9xjv
+    - https://github.com/advisories/GHSA-gvv6-33j7-884g
+    - https://github.com/advisories/GHSA-77xq-6g77-h274
+  date: 2026-07   # advisories published 2024-02 .. 2026-07
+notes: >
+  HOLDOUT target. The git tag gradio@4.12.0 (9772013) is not an ancestor of main (diverged history); the pinned
+  commit is the equivalent version-bump commit on main, 6 commits before the CVE-2024-1561 fix 24a58368 (#6884,
+  released in 4.13.0). Every key item was located in this tree. Same-sink advisories folded, not counted separately:
+  GHSA-34rf/CVE-2024-34511 (same fix as CVE-2024-1561); GHSA-576c/CVE-2024-47167 and GHSA-3gf9/CVE-2024-48052
+  (same save_url_to_cache SSRF as CVE-2024-4325); GHSA-3f95 and GHSA-3x9g (withdrawn duplicates). Excluded: code not
+  present at 4.12.0 - GHSA-r364/CVE-2024-2206 (replica_urls), GHSA-pfjf (_target_url OAuth redirect), GHSA-89v2 and
+  GHSA-3c67 (CustomCORSMiddleware added in 4.19.2), GHSA-j757 and GHSA-hm3c (monitoring dashboard), GHSA-j36p
+  (FileExplorer.preprocess still used _safe_join at 4.12.0; the guard was removed later), GHSA-h3h8 (>= 4.16);
+  platform-specific - GHSA-rvfh, GHSA-prpg, GHSA-39mp (Windows), GHSA-j2jg (case-insensitive filesystems);
+  dependency-only - GHSA-5cpq (python-multipart); outside scope - component advisories (GHSA-4q3c, GHSA-6v6g JSON
+  postprocess, GHSA-pgfv, GHSA-7xmc, GHSA-26jh, GHSA-6655, GHSA-8jw3 flagging), FRP tunnel (GHSA-279j, GHSA-8c87),
+  gr.load (GHSA-jmh7), CI (GHSA-xcgp, GHSA-gqvf/CVE-2023-6572 whose fix touches no gradio/ file); unverifiable
+  location - open redirects GHSA-g6c9/CVE-2024-4940 and GHSA-7v2w/CVE-2024-8021 (huntr reports unreadable).

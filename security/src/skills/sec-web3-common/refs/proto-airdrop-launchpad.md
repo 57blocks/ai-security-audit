@@ -14,7 +14,7 @@
 ## Main attack patterns
 1. **Double claims**: the claimed flag uses the wrong key, is written after the transfer, or different rounds share a bitmap (W3-25).
 2. **Merkle leaf construction flaws**: 64-byte leaves collide with internal nodes (second preimage); `abi.encodePacked` collisions with dynamic types (EVM-24).
-3. **Signature-based allowlists replayable / reused across chains** (W3-28, W3-29); signature not bound to `msg.sender`, so the claim can be front-run (W3-36).
+3. **Signature-based allowlists replayable / reused across chains** (W3-28, W3-29); the signed payload does not fix the recipient, so whoever submits it first receives the tokens (W3-36). A front-run is harmless when the payout always goes to the account named in the signature or Merkle leaf.
 4. **Initialization/permission flaws**: `init`/`setOwner`/`emergencyExit` on vesting or IDO contracts callable by anyone (W3-01, W3-07).
 5. **Graduation/listing front-running**: anyone can create the DEX pool early and set the initial price, or sandwich the graduation transaction (W3-08, W3-33).
 6. **Sybils and bots**: per-address caps and "anti-contract" checks like `tx.origin == msg.sender` fail (EVM-38).
@@ -25,7 +25,7 @@
 - **DAO Maker (2021)**: the initialization function of the vesting/distribution contract lacked protection; the attacker reset the owner and called emergency withdrawal.
 - **Wintermute / Optimism (2022)**: the multisig address meant to receive 20M OP was not yet deployed on Optimism; the attacker replayed the Safe factory deployment transactions to gain control of the same address.
 - **Pump.fun (2024, Solana)**: an insider used a privileged account and flash-loaned funds to buy on bonding curves before graduation and withdraw.
-- **Various Merkle airdrop double claims**: a common cause is `claimed[account]` recording only by address while the Merkle tree allows multiple entries for the same address, or the flag being written after the transfer callback.
+- **Various Merkle airdrop claim bugs**: double claims usually come from a claimed key that is not unique per leaf (e.g. keyed by a hash that omits the index or round, or bitmaps shared across rounds) or from writing the flag after the transfer callback. The opposite mistake, `claimed[account]` keyed only by address while the tree has several entries for that address, locks the later entries and makes them unclaimable.
 
 ## Audit first
 1. Key and write timing of the claimed flag. 2. Leaf encoding and proof library version (OZ `MerkleProof` + double-hashed leaves). 3. All owner functions (withdraw, pause, change parameters). 4. Atomicity of the graduation/listing flow. 5. Multi-chain deployment scripts and address assumptions.

@@ -5,11 +5,31 @@ set -eu
 SRC="$(cd "$(dirname "$0")/.." && pwd)/dist/cursor/.cursor"
 DEST="${1:?usage: install-cursor.sh /path/to/project}/.cursor"
 [ -d "$SRC" ] || { echo "$SRC not found; run npm run build in security/ first"; exit 1; }
+MANIFEST="$DEST/57blocks-security/.installed"
 mkdir -p "$DEST/rules" "$DEST/commands"
-# Remove only what this plugin installed before, so rules of renamed or removed skills do not linger
+
+# Remove only the rule and command files the previous install recorded, so project-owned files are never touched
+if [ -f "$MANIFEST" ]; then
+  while IFS= read -r f; do
+    case "$f" in rules/sec-*.mdc|commands/sec-*.md) rm -f "$DEST/$f" ;; esac
+  done < "$MANIFEST"
+fi
+
+# Refuse to overwrite a project-owned file with the same name
+for f in "$SRC"/rules/*.mdc "$SRC"/commands/*.md; do
+  rel="${f#"$SRC"/}"
+  if [ -e "$DEST/$rel" ]; then
+    echo "$DEST/$rel already exists and was not installed by this plugin; rename or remove it, then re-run."
+    exit 1
+  fi
+done
+
 rm -rf "$DEST/57blocks-security"
-rm -f "$DEST"/rules/sec-*.mdc "$DEST"/commands/sec-*.md
 cp -R "$SRC/57blocks-security" "$DEST/57blocks-security"
-cp "$SRC"/rules/sec-*.mdc "$DEST/rules/"
-cp "$SRC"/commands/sec-*.md "$DEST/commands/"
+: > "$MANIFEST"
+for f in "$SRC"/rules/*.mdc "$SRC"/commands/*.md; do
+  rel="${f#"$SRC"/}"
+  cp "$f" "$DEST/$rel"
+  echo "$rel" >> "$MANIFEST"
+done
 echo "Installed to $DEST (rules / commands / 57blocks-security). Run /sec-init in Cursor to finish project setup."

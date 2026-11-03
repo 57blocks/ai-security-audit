@@ -31,7 +31,7 @@ When writing or reviewing the code below, read the matching skill before startin
 | Cargo.toml contains `soroban-sdk` | `sec-web3-soroban` |
 | Anchor.toml / `solana-program` | `sec-web3-solana` |
 | `Move.toml` (Sui / Aptos) | `sec-web3-move` |
-| `*.fc` / `*.tact` / `*.tolk` | `sec-web3-ton` |
+| `*.fc` / `*.func` / `*.tact` / `*.tolk` | `sec-web3-ton` |
 | LLM calls, agents, tool calling, RAG, vector stores | `sec-ai-llm` |
 | Flutter / React Native / iOS / Android | `sec-mobile` |
 | Wallets, signing, seed phrases, DApp frontends connecting wallets | `sec-wallet-dapp` |

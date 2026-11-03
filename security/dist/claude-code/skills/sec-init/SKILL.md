@@ -14,7 +14,7 @@ Run once per project after installing the plugin. Once committed, it takes effec
    - web3-soroban: `Cargo.toml` contains `soroban-sdk`
    - web3-solana: `Anchor.toml`, depends on `solana-program` / `anchor-lang`
    - web3-move: `Move.toml`
-   - web3-ton: `*.fc` `*.tact` `*.tolk`
+   - web3-ton: `*.fc` `*.func` `*.tact` `*.tolk`
    - ai-llm: depends on openai / anthropic / langchain / llamaindex / ai-sdk / vector stores
    - mobile: `pubspec.yaml`, react-native, `*.xcodeproj`, `AndroidManifest.xml`
    - wallet-dapp: wagmi / viem / ethers / web3.js / @solana/wallet-adapter / stellar-wallets-kit / freighter

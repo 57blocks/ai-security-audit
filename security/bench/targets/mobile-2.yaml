@@ -1,0 +1,38 @@
+id: mobile-2
+domain: mobile
+name: Element Android (Matrix client, Kotlin)
+repo: https://github.com/element-hq/element-android.git
+commit: 493093c2a75dc252d5e63fff751349b0182e78af
+version: v1.6.10
+root: .
+scope:
+  - vector/src/main/AndroidManifest.xml
+  - vector-app/src/main/AndroidManifest.xml
+  - vector/src/main/java/im/vector/app/features/MainActivity.kt
+  - vector/src/main/java/im/vector/app/features/home/HomeActivity.kt
+  - vector/src/main/java/im/vector/app/features/navigation/
+  - vector/src/main/java/im/vector/app/features/link/
+  - vector/src/main/java/im/vector/app/features/pin/
+  - vector/src/main/java/im/vector/app/features/share/
+  - vector/src/main/java/im/vector/app/features/attachments/
+  - library/multipicker/src/main/
+loc: 9900
+build: none (static review only)   # Gradle/Android SDK build possible but not needed
+remove_before_audit: []
+license: Apache-2.0   # at this tag (repo relicensed to AGPL-3.0 later)
+report:
+  type: ghsa
+  auditor: GitHub advisories (element-hq/element-android; CVE-2024-26131, CVE-2024-26132, CVE-2025-27606)
+  url:
+    - https://github.com/element-hq/element-android/security/advisories/GHSA-j6pr-fpc8-q9vm
+    - https://github.com/element-hq/element-android/security/advisories/GHSA-8wj9-cx7h-pvm4
+    - https://github.com/element-hq/element-android/security/advisories/GHSA-632v-9pm3-m8ch
+    - https://element.io/blog/security-release-element-android-1-6-12/
+  date: 2025-03   # published 2024-02 and 2025-03
+notes: >
+  v1.6.10 is the last release before the 1.6.12 security release; GHSA-632v (fixed 1.6.34) also applies
+  (vulnerable call verified at this tag). Classic Android IPC classes: intent redirection via a parcelable
+  "next intent" extra on an exported activity, exported share target + over-broad FileProvider path
+  exposing the private files dir, and a PIN-lockout logic flaw. No CVSS on the first two advisories
+  (GitHub severity only; NVD lists CVE-2024-26131 as High). Scope is intentionally narrowed to the IPC /
+  share / PIN surfaces of an otherwise ~250k-LOC app — note this biases toward the answers.

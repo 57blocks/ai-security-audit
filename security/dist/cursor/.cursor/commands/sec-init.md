@@ -1,0 +1,35 @@
+
+# sec-init: enable the security baseline in a project
+
+Run once per project after installing the plugin. Once committed, it takes effect for the whole project team.
+
+## Steps
+1. **Detect domains**: look for the following markers in the project (root and module directories such as `app/`, `android/`, `ios/`, `packages/*`) to derive the domain list (may be several):
+   - web: `package.json` (express/nest/next/koa/fastify…), `requirements.txt`/`pyproject.toml` (django/fastapi/flask), `pom.xml`/`build.gradle(.kts)` with Spring dependencies or plugins, `go.mod`, `composer.json`
+   - web3-evm: `*.sol`, `foundry.toml`, `hardhat.config.*`
+   - web3-soroban: `Cargo.toml` contains `soroban-sdk`
+   - web3-solana: `Anchor.toml`, depends on `solana-program` / `anchor-lang`
+   - web3-move: `Move.toml`
+   - web3-ton: `*.fc` `*.func` `*.tact` `*.tolk`
+   - ai-llm: depends on openai / anthropic / langchain / llamaindex / ai-sdk / vector stores
+   - mobile: `pubspec.yaml`, react-native / expo, `*.xcodeproj` / `*.xcworkspace` / `Podfile`, any `AndroidManifest.xml` (native Android keeps it under `app/src/main/`), `build.gradle(.kts)` applying `com.android.application` or `com.android.library`. A Gradle project is mobile, not web, unless it also has Spring dependencies.
+   - wallet-dapp: wagmi / viem / ethers / web3.js / @solana/wallet-adapter / stellar-wallets-kit / freighter
+2. **Write the always-on rule** (if a `<!-- 57blocks-security:start -->` block already exists, replace it instead of appending again):
+   - Claude Code → `CLAUDE.md` at the project root
+   - Codex and other tools that read AGENTS.md → `AGENTS.md` at the project root
+   - Cursor → `.cursor/rules/57blocks-security.mdc` (frontmatter `alwaysApply: true`)
+   Write all three files so it works whichever tool team members use. The content is the template below, with `{{domains}}` replaced by the detection result.
+3. Make sure `.gitignore` contains `.env`, `.env.*` (keep `.env.example`), `*.pem`, `*.key`, `security-audit/raw/`; add any that are missing.
+4. Tell the user: the detected domains, which files were changed, and recommend committing these changes.
+
+## Always-on rule template
+```markdown
+<!-- 57blocks-security:start -->
+## Security baseline (57blocks security plugin)
+Project domains: {{domains}}.
+- Before writing or changing code, load the `sec-core` skill and load the matching domain knowledge packs per its table.
+- Before ending each task, do the security self-check (sec-core "Pre-delivery self-check"); P0/P1 must be fixed on the spot; output `Security self-check: ...` on the last line.
+- Never: hardcode secrets; concatenate SQL/commands/paths; trust identity, amounts or prices sent by the client; add entry points without permission checks; disable security checks to silence errors; execute LLM output directly without validation.
+- Optionally run `sec-check` before committing; `sec-audit` must be run before delivery.
+<!-- 57blocks-security:end -->
+```

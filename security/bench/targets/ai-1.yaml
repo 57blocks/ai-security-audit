@@ -1,0 +1,55 @@
+id: ai-1
+domain: ai-llm
+name: AnythingLLM (RAG / agent chat app, Node + React)
+repo: https://github.com/Mintplex-Labs/anything-llm.git
+commit: e145c391e986bfdde82da098450f09da56ba7bf5
+version: v1.11.1
+root: .
+scope:
+  - server/index.js
+  - collector/index.js
+  - server/endpoints/workspaces.js
+  - server/endpoints/workspacesParsedFiles.js
+  - server/endpoints/admin.js
+  - server/endpoints/agentWebsocket.js
+  - server/models/workspaceParsedFiles.js
+  - server/models/systemSettings.js
+  - server/utils/middleware/
+  - server/utils/PasswordRecovery/
+  - server/utils/boot/
+  - server/utils/agents/imported.js
+  - server/utils/agents/aibitat/plugins/sql-agent/
+  - server/utils/agents/aibitat/plugins/rechart.js
+  - frontend/src/utils/chat/
+  - frontend/src/components/WorkspaceChat/ChatContainer/ChatHistory/
+loc: 9500
+build: none (static review only)   # optional: `yarn setup` (server/collector/frontend workspaces)
+remove_before_audit: []            # SECURITY.md at this tag is a generic reporting policy
+license: MIT
+report:
+  type: ghsa
+  auditor: GitHub advisories (Mintplex-Labs/anything-llm)
+  url:
+    - https://github.com/Mintplex-Labs/anything-llm/security/advisories/GHSA-rrmw-2j6x-4mf2
+    - https://github.com/Mintplex-Labs/anything-llm/security/advisories/GHSA-jwjx-mw2p-5wc7
+    - https://github.com/Mintplex-Labs/anything-llm/security/advisories/GHSA-24qj-pw4h-3jmm
+    - https://github.com/Mintplex-Labs/anything-llm/security/advisories/GHSA-rh66-4w74-cf4m
+    - https://github.com/Mintplex-Labs/anything-llm/security/advisories/GHSA-p5rf-8p88-979c
+    - https://github.com/Mintplex-Labs/anything-llm/security/advisories/GHSA-2qmm-82f7-8qj5
+    - https://github.com/Mintplex-Labs/anything-llm/security/advisories/GHSA-jwqg-jfg3-x5vv
+    - https://github.com/Mintplex-Labs/anything-llm/security/advisories/GHSA-4q6m-qh3w-9gf5
+    - https://github.com/Mintplex-Labs/anything-llm/security/advisories/GHSA-rh3m-xv7m-9jhf
+    - https://github.com/Mintplex-Labs/anything-llm/security/advisories/GHSA-vv8w-wg6r-hq56
+    - https://github.com/Mintplex-Labs/anything-llm/security/advisories/GHSA-wfq3-65gm-3g2p
+    - https://github.com/Mintplex-Labs/anything-llm/security/advisories/GHSA-7754-8jcc-2rg3
+  date: 2026-09   # advisories published 2026-03..2026-09
+notes: >
+  Use the v1.11.1 tag (2026-03-02). Several advisories cite "Git commit e7ebeb47" as tested — that commit
+  is 52 commits AFTER the tag; every fix commit referenced in the key was verified to be a descendant of
+  the tag (compare API "ahead"), and every vulnerable line was located in the tag tree. LLM-specific
+  classes present: prompt-injection-driven XSS in streamed/chart output, LLM-chosen table_name SQLi in the
+  SQL agent tool, malicious community-hub agent plugin (zip slip). GHSA-rrmw is rated Critical because the
+  closed-source Electron desktop shell enables nodeIntegration; in this repo it manifests as XSS, so accept
+  P0 or P1. Excluded on purpose: GHSA-6hrp (filesystem agent plugin does not exist at v1.11.1),
+  GHSA-47vr (enumeration already fixed at this tag), GHSA-j4m9 (Windows-only, route not verified),
+  GHSA-3f4c (verified only against 1.16.1-era code).

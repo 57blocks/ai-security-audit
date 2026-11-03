@@ -1,0 +1,35 @@
+id: ton-1
+domain: web3-ton
+chain: ton
+name: MeMeStore bonding-curve jetton launchpad (Tact; TonBit 2024-07)
+repo: https://github.com/ton-awesome/memestore-contracts-ton.git
+commit: a9dcb39423aa71266386a6f1223690fae46d267e
+root: .
+scope:
+  - sources/BondCurveJetton.tact
+  - sources/FairMintJetton.tact
+  - sources/jetton.tact
+  - sources/Payouts.tact
+  - sources/ReferrerParent.tact
+  - sources/messages.tact
+  - sources/stonfi.tact
+nsloc: 1150   # non-blank/non-comment lines of the 7 .tact files
+build: npm install && npx tact --config ./tact.config.json   # package.json "build" script; not blueprint
+remove_before_audit: []
+license: MIT
+report:
+  auditor: TonBit (BitsLab)
+  url: http://tonbit.xyz/reports/20240708-MeMeStore-Final-Audit-Report.pdf
+  date: 2024-07
+notes: >
+  Report names repo MeMeStoreJack/memestore-contracts-ton and lists 6 commits starting at 0ae5de03; the
+  MeMeStoreJack repo no longer contains them, but ton-awesome/memestore-contracts-ton (same project, MIT,
+  non-fork) has 0ae5de03, a9dcb394, eb793d13, 82d9a21d, 453f2f7b (235db8d2 and 1c0b2cdc are missing).
+  Chosen commit a9dcb394 (2024-06-18) is in the report's commit list and is the last commit BEFORE
+  eb793d13 "fix: BCJ-1, BCJ-2, BCJ-3, PAY-1, PAY-2, PAY-3"; I grepped it and the vulnerable code for every
+  finding in expected/ton-1.md is present. BCJ-4 and JET-1 target code introduced after this commit and are
+  excluded. The report's per-file SHA-1 table matches none of these commits exactly (it reflects a later
+  review round), so treat the commit as "pre-fix snapshot", not a hash-verified match.
+  Tact: package.json pins @tact-lang/compiler ^1.2.0 (mid-2024). misti requires a newer Tact grammar;
+  if misti fails to parse, try @tact-lang/compiler 1.4.x/1.5.x (minor syntax drift possible).
+  TonBit scale Critical/Major/Medium/Minor -> Major mapped to High (P1).

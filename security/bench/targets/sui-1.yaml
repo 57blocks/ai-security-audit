@@ -1,0 +1,37 @@
+id: sui-1
+domain: web3-move
+chain: sui
+name: Elixir deUSD / sdeUSD on Sui (Pashov Audit Group, 2025-08)
+repo: https://github.com/ElixirProtocol/move-contracts-v2.git
+commit: 594a240937946e77e72d03a73a2e8001580ee78c
+root: .
+scope:
+  - sources/acl.move
+  - sources/admin_cap.move
+  - sources/config.move
+  - sources/deusd.move
+  - sources/deusd_lp_staking.move
+  - sources/deusd_minting.move
+  - sources/locked_funds.move
+  - sources/roles.move
+  - sources/sdeusd.move
+  - sources/staking_rewards_distributor.move
+  - sources/libs/clock_utils.move
+  - sources/libs/cryptography.move
+  - sources/libs/math_u64.move
+  - sources/libs/set.move
+nsloc: 1800   # ~2150 non-blank/non-comment lines incl. braces and #[test_only] helpers; report gives no nSLOC
+build: sui move build
+remove_before_audit: []
+license: none
+report:
+  auditor: Pashov Audit Group
+  url: https://github.com/pashov/audits/blob/master/team/pdf/Elixir-security-review_2025-08-17.pdf
+  date: 2025-08
+notes: >
+  Move.toml uses edition 2024.beta and declares NO explicit Sui dependency -> needs a recent Sui CLI
+  (>= ~1.45) that injects the system packages implicitly; on an older CLI add
+  Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "framework/mainnet" }.
+  Scope = exactly the 14 files listed in the report. Fix-review commit is 301af958 (do not use).
+  Answer key is small (1H/2M); 10 Lows also listed in expected/ for context.
+  Repo was re-verified via gh api (commit exists, dated 2025-08-18). No audit files at this commit.

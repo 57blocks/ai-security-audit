@@ -1,0 +1,40 @@
+id: web-1
+domain: web
+name: paperless-ngx (Django REST backend)
+repo: https://github.com/paperless-ngx/paperless-ngx.git
+commit: d1aa76e4cee0ba74416bf23f1a4dfbeb5be46b5e
+version: v2.20.5
+root: .
+scope:
+  - src/documents/views.py
+  - src/documents/serialisers.py
+  - src/documents/permissions.py
+  - src/documents/templating/filepath.py
+  - src/paperless/views.py
+  - src/paperless_mail/views.py
+  - src/paperless_mail/serialisers.py
+loc: 7300
+build: none (static review only)   # optional: `uv sync` in repo root, Django 5 / DRF
+remove_before_audit: []            # changelog at this tag predates all listed GHSAs
+license: GPL-3.0
+report:
+  type: ghsa
+  auditor: GitHub advisories (paperless-ngx maintainers)
+  url:
+    - https://github.com/paperless-ngx/paperless-ngx/security/advisories/GHSA-w47q-3m69-84v8
+    - https://github.com/paperless-ngx/paperless-ngx/security/advisories/GHSA-jqwv-hx7q-fxh3
+    - https://github.com/paperless-ngx/paperless-ngx/security/advisories/GHSA-x395-6h48-wr8v
+    - https://github.com/paperless-ngx/paperless-ngx/security/advisories/GHSA-7qqc-wrcw-2fj9
+    - https://github.com/paperless-ngx/paperless-ngx/security/advisories/GHSA-386h-chg4-cfw9
+    - https://github.com/paperless-ngx/paperless-ngx/security/advisories/GHSA-59xh-5vwx-4c4q
+    - https://github.com/paperless-ngx/paperless-ngx/security/advisories/GHSA-96jx-fj7m-qh6x
+    - https://github.com/paperless-ngx/paperless-ngx/security/advisories/GHSA-8c6x-pfjq-9gr7
+  date: 2026-04   # advisories published 2026-01..2026-04
+notes: >
+  Answer key = GHSAs fixed in v2.20.6..v2.20.15 whose vulnerable code is present at v2.20.5
+  (verified by grepping the tag). Bug class is almost entirely broken object-level / function-level
+  authorization in DRF viewsets & serializers, so the audit must understand paperless's owner-aware
+  permission model (documents/permissions.py: get_objects_for_user_owner_aware, has_perms_owner_aware).
+  Several advisories redact exploitation details; locations were taken from the public fix commits.
+  Extra (non-GHSA) hardening fixes in the same window are listed as "bonus" in expected/web-1.md and
+  should be scored as true positives if found, not as misses.

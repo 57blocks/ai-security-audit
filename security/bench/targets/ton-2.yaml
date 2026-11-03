@@ -1,0 +1,35 @@
+id: ton-2
+domain: web3-ton
+chain: ton
+name: TON Foundation multisig-contract-v2 (FunC; Trail of Bits 2024-03)
+repo: https://github.com/ton-blockchain/multisig-contract-v2.git
+commit: 1a5005cd32a27ff4e4180fa2d80400b34ac0081e
+root: .
+scope:
+  - contracts/multisig.func
+  - contracts/order.func
+  - contracts/order_helpers.func
+  - contracts/messages.func
+  - contracts/types.func
+  - contracts/errors.func
+  - contracts/op-codes.func
+  - contracts/helper/librarian.func
+  - contracts/multisig.tlb
+nsloc: 560   # non-blank/non-comment FunC lines excluding imports/stdlib.fc and auto/order_code.func
+build: npm install && npx blueprint build --all
+remove_before_audit: []
+license: none
+report:
+  auditor: Trail of Bits
+  url: https://github.com/trailofbits/publications/blob/master/reviews/2024-03-tonfoundation-multisignaturewallet-securityreview.pdf
+  date: 2024-03
+notes: >
+  ToB "Project Targets" gives the exact version 1a5005cd32a27ff4e4180fa2d80400b34ac0081e (verified via gh api,
+  2024-02-11). Fixes landed in fd34ee5 (do not use). No audit files at this commit; build/*.compiled.json,
+  TESTING.md and description.md are project docs (keep).
+  Toolchain: package.json uses @ton/blueprint ^0.15 with overrides pinning @ton-community/func-js
+  0.6.3-tvmbeta.3 / func-js-bin 0.4.5-tvmbeta.3 and sandbox 0.16.0-tvmbeta.3 — these beta pins must
+  resolve from npm or the build fails; fall back to standard func-js if needed. FunC only (misti does
+  not apply).
+  TOB-6 and TOB-7 (High) were disputed by the client (asked to downgrade to Informational) and left
+  "Unresolved"; ToB kept them High — counted as valid but flagged.

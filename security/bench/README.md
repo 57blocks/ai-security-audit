@@ -1,0 +1,36 @@
+# Benchmark
+
+Measures whether the plugin finds the issues that professional auditors found. Each target is a public project pinned to the commit that was audited; the published audit report or security advisories are the answer key. After changing a knowledge pack, a command or the severity rules, rerun the affected targets and compare.
+
+## Layout
+| Path | Contents |
+|---|---|
+| `targets/<id>.yaml` | Repository, audited commit, scope, and files removed before the audit (anything that would leak the answer) |
+| `expected/<id>.md` | Answer key: reference issues, expected P level, location and root cause. Never given to the AI during a run |
+| `run.py` | Runner: shallow-fetches the audited commit, runs `/security:sec-audit` with Claude Code, collects the outputs |
+| `results/README.md` | Latest results per target |
+
+## Running
+From the repository root:
+
+```bash
+python3 security/bench/run.py check              # which tools each target needs, and which are missing
+python3 security/bench/run.py run evm-2 ai-1     # prepare and audit selected targets (all when no id is given)
+python3 security/bench/run.py status             # cost, time and P0–P3 counts of the last run
+```
+
+> **Run it isolated.** The audit agent runs unattended with Bash inside freshly cloned third-party repositories, and building or testing PoCs may execute their install and build scripts (`npm install`, `build.rs`, `uv sync`). Run the benchmark in a VM, a container, or a separate user account that cannot read your SSH keys, cloud credentials or other projects.
+
+`BENCH_JOBS=3` runs targets in parallel. Targets are checked out under `~/57blocks-bench` (override with `BENCH_WORK`). Outputs go to `results/runs/`, which is not committed.
+
+## Scoring
+- Match every reference issue against the run's `findings.json`: HIT = 1, PARTIAL (right location, incomplete root cause) = 0.5, MISS = 0.
+- Recall is reported for Critical+High and for Critical+High+Medium.
+- Severity delta = plugin P − expected P (positive = under-rated).
+- A P0/P1 finding that is not in the key is verified in code: TRUE (a real issue the key did not list) or FALSE (false positive).
+- Regression rule: a change must not lower recall in any domain.
+
+## Known leakage
+These hits do not show real detection ability and are reported separately:
+- **Scanner matches the target's own published advisory.** osv-scanner matches advisories for the audited package itself from the lockfile (ai-2). Remove the target's own package from the lockfile before the run, or mark such hits `source: scanner`.
+- **Checklist items written from an answer key.** An item rewritten from a target's answer key inflates that target's recall: ton-2 (multisig protocol page), sui-2 (MOV-51), aptos-1 (MOV-27), ton-1 (TON-43, TON-41, TON-36 notes), and items whose **Source** line cites `bench <target> …` in general. Judge generalization on targets that did not contribute items, or on a fresh target of the same kind.

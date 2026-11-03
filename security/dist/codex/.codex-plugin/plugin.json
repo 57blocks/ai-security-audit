@@ -1,0 +1,31 @@
+{
+  "name": "security",
+  "version": "0.1.0",
+  "description": "57blocks security plugin: security baseline and self-check while coding, pre-delivery full-project audit with P0–P3 reports (web2 / web3 / AI / mobile)",
+  "author": {
+    "name": "57Blocks"
+  },
+  "homepage": "https://github.com/57blocks/skills/tree/main/security",
+  "repository": "https://github.com/57blocks/skills",
+  "keywords": [
+    "security",
+    "audit",
+    "web3",
+    "smart-contract",
+    "owasp"
+  ],
+  "license": "UNLICENSED",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "57blocks Security",
+    "shortDescription": "Secure coding baseline + pre-delivery audit",
+    "longDescription": "57blocks security plugin: security baseline and self-check while coding, pre-delivery full-project audit with P0–P3 reports (web2 / web3 / AI / mobile)",
+    "developerName": "57Blocks",
+    "category": "Coding",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/57blocks/skills/tree/main/security"
+  }
+}

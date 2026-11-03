@@ -1,0 +1,35 @@
+id: soroban-1
+domain: web3-soroban
+name: Reflector v3 oracle (Code4rena 2025-10)
+repo: https://github.com/code-423n4/2025-10-reflector.git
+commit: 21676f3d353ed72e53d53ee9a3538542221a1cb2
+root: .
+scope:
+  - oracle/src/assets.rs
+  - oracle/src/auth.rs
+  - oracle/src/events.rs
+  - oracle/src/lib.rs
+  - oracle/src/mapping.rs
+  - oracle/src/price_oracle.rs
+  - oracle/src/prices.rs
+  - oracle/src/protocol.rs
+  - oracle/src/settings.rs
+  - oracle/src/timestamps.rs
+  - oracle/src/types.rs
+  - beam-contract/src/cost.rs
+  - beam-contract/src/lib.rs
+  - pulse-contract/src/lib.rs
+nsloc: 1201
+build: stellar contract build   # or: cargo build --target wasm32v1-none --release (soroban-sdk 23.0.3)
+remove_before_audit: [audits/, 4naly3er-report.md]
+license: MIT
+report:
+  auditor: Code4rena (contest, judged)
+  url: https://code4rena.com/reports/2025-10-reflector-v3
+  date: 2026-02
+notes: >
+  Cargo workspace (oracle lib + pulse-contract + beam-contract), soroban-sdk 23.0.3; needs a recent
+  stable Rust with the wasm32v1-none target (sdk 23) and stellar-cli. Report links cite this commit
+  (contest repo HEAD); the report also names upstream scope commit ba7a401 which is not in this repo
+  (it lives in Reflector's own repo). audits/ holds a 2024 OtterSec PDF of an earlier version -> remove.
+  The -findings repo is not public; answer key was taken from the published report page.

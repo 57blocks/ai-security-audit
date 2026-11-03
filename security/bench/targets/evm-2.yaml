@@ -1,0 +1,28 @@
+id: evm-2
+domain: web3-evm
+name: PoolTogether V5 PrizeVault (Code4rena 2024-03)
+repo: https://github.com/code-423n4/2024-03-pooltogether.git
+commit: 480d58b9e8611c13587f28811864aea138a0021a
+root: pt-v5-vault
+scope:
+  - src/PrizeVault.sol
+  - src/PrizeVaultFactory.sol
+  - src/TwabERC20.sol
+  - src/abstract/Claimable.sol
+  - src/abstract/HookManager.sol
+  - src/interfaces/IVaultHooks.sol
+nsloc: 650
+build: forge build   # run `git submodule update --init --recursive` at repo root first
+remove_before_audit: [../bot-report.md, ../bot-report.json, ../4naly3er-report.md]   # paths relative to root (they sit at repo root)
+license: MIT
+report:
+  auditor: Code4rena (contest, judged)
+  url: https://code4rena.com/reports/2024-03-pooltogether
+  findings_md: https://github.com/code-423n4/2024-03-pooltogether-findings/blob/main/report.md
+  date: 2024-04
+notes: >
+  Foundry project in pt-v5-vault/ (solc 0.8.24). Dependencies are git submodules under pt-v5-vault/lib
+  (forge-std, openzeppelin, pt-v5-prize-pool, pt-v5-twab-controller, ...), some nested -> clone with
+  --recurse-submodules. foundry.toml references RPC/etherscan env vars only for scripts/fork tests;
+  `forge build` does not need them. M-01 is partly about interaction with the external pt-v5-claimer
+  (out of scope repo); the in-scope location is Claimable.claimPrize hook handling.

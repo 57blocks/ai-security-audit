@@ -1,0 +1,14 @@
+{
+  "name": "57blocks",
+  "description": "57blocks internal skills and plugins",
+  "owner": {
+    "name": "57Blocks"
+  },
+  "plugins": [
+    {
+      "name": "security",
+      "source": "./security/dist/claude-code",
+      "description": "Security baseline and self-check while coding; full-project audit with P0–P3 reports before delivery (web, web3, AI, mobile)"
+    }
+  ]
+}

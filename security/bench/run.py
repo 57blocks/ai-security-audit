@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Batch runner for the benchmark.
+
+Usage (from the skills repo root):
+  python3 security/bench/run.py check            # check whether the tools each target needs are installed
+  python3 security/bench/run.py prepare [id ...] # only clone and prepare the target code
+  python3 security/bench/run.py run [id ...]     # prepare + run sec-audit with Claude Code
+  python3 security/bench/run.py status           # show the run results of each target
+
+Concurrency: BENCH_JOBS=3 python3 security/bench/run.py run   (default 1, one at a time)
+
+Targets are defined in bench/targets/<id>.yaml, reference answers in bench/expected/<id>.md (not given to the AI during the audit).
+The working directory defaults to ~/57blocks-bench; override with the BENCH_WORK environment variable.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:
+    # System python usually lacks PyYAML: borrow it temporarily via uv if available, otherwise ask to install
+    if shutil.which("uv") and not os.environ.get("BENCH_REEXEC"):
+        os.execvpe("uv", ["uv", "run", "--quiet", "--no-project", "--with", "pyyaml", "python3", __file__, *sys.argv[1:]],
+                   {**os.environ, "BENCH_REEXEC": "1"})
+    sys.exit("PyYAML required: brew install uv and retry, or python3 -m pip install --user pyyaml")
+
+BENCH = Path(__file__).resolve().parent
+SECURITY = BENCH.parent
+PLUGIN_DIR = SECURITY / "dist" / "claude-code"
+TOOLS = SECURITY / "src" / "skills" / "sec-core" / "tools.yaml"
+WORK = Path(os.environ.get("BENCH_WORK", Path.home() / "57blocks-bench"))
+RESULTS = BENCH / "results" / "runs"
+
+ALLOWED_TOOLS = "Bash Read Write Edit Glob Grep Agent TodoWrite"
+# Disable git-lfs filters: without git-lfs installed, the global config makes checkout fail; keeping LFS pointers is fine, the audit does not need binary assets
+NO_LFS = "-c filter.lfs.required=false -c filter.lfs.smudge= -c filter.lfs.process="
+
+
+def load_targets(ids):
+    targets = []
+    for f in sorted((BENCH / "targets").glob("*.yaml")):
+        t = yaml.safe_load(f.read_text())
+        if not ids or t["id"] in ids:
+            targets.append(t)
+    missing = set(ids) - {t["id"] for t in targets}
+    if missing:
+        sys.exit(f"Targets not found: {', '.join(sorted(missing))}")
+    return targets
+
+
+def sh(cmd, cwd=None, check=True):
+    print(f"  $ {cmd}")
+    return subprocess.run(cmd, shell=True, cwd=cwd, check=check)
+
+
+def check_tools(targets):
+    tools = yaml.safe_load(TOOLS.read_text())
+    domains = ["all"] + sorted({t["domain"] for t in targets})
+    ok = True
+    for d in domains:
+        for tool in tools.get(d, []):
+            found = subprocess.run(tool["check"], shell=True, capture_output=True).returncode == 0
+            level = tool.get("level", "required")
+            when = f" (when {tool['when']})" if tool.get("when") else ""
+            mark = "✔" if found else ("·" if level != "required" else ("○" if tool.get("when") else "✘"))
+            if not found and "npx" in tool["check"]:
+                mark = "?"
+            print(f"{mark} {d:13} {tool['name']:28} {level}{when}")
+            if not found:
+                print(f"    install: {tool['install'].get('macos')}")
+                if level == "required" and not tool.get("when"):
+                    ok = False
+    print("\n? = project-local dependency (npx), can only be detected in the target project, ignorable; ✘ = required and missing (sec-audit will stop); ○ = required only when the condition holds, ignorable if the target does not need it; · = recommended tool missing (degraded mode); tools marked \"when\" are required only when the condition holds.")
+    return ok
+
+
+def prepare(t):
+    """Shallow-clone the audited commit without later history, and delete files that would leak the answers."""
+    dest = WORK / t["id"]
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    sh("git init -q", cwd=dest)
+    sh(f"git remote add origin {t['repo']}", cwd=dest)
+    sh(f"git fetch -q --depth 1 origin {t['commit']}", cwd=dest)
+    sh(f"git {NO_LFS} checkout -q FETCH_HEAD", cwd=dest)
+    sh(f"git {NO_LFS} submodule update -q --init --recursive --depth 1", cwd=dest, check=False)
+    sh("git remote remove origin", cwd=dest)
+    root = dest / t.get("root", ".")
+    for p in t.get("remove_before_audit") or []:
+        target = root / p
+        if target.is_dir():
+            shutil.rmtree(target)
+        elif target.exists():
+            target.unlink()
+    return root
+
+
+def run_audit(t, root):
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    # Clear this target's previous outputs so a run that produces nothing is not reported with old findings
+    shutil.rmtree(RESULTS / t["id"], ignore_errors=True)
+    for ext in ("json", "stderr", "wall"):
+        (RESULTS / f"{t['id']}.{ext}").unlink(missing_ok=True)
+    scope = " ".join(t.get("scope") or [])
+    prompt = f"/security:sec-audit {scope}".strip()
+    out = RESULTS / f"{t['id']}.json"
+    cmd = [
+        "claude", "-p", prompt,
+        "--plugin-dir", str(PLUGIN_DIR),
+        "--allowedTools", ALLOWED_TOOLS,
+        "--permission-mode", "acceptEdits",
+        "--output-format", "json",
+    ]
+    print(f"  $ (cd {root} && {' '.join(cmd[:3])} …) > {out}")
+    started = time.time()
+    # Store stderr separately: the user's SessionEnd hook etc. print to stderr, which would make out invalid JSON
+    with open(out, "w") as f, open(RESULTS / f"{t['id']}.stderr", "w") as err:
+        subprocess.run(cmd, cwd=root, stdout=f, stderr=err)
+    # claude -p's duration_ms only covers the last turn (with background subagents the last turn may just be a wrap-up reminder), so record wall-clock time here
+    (RESULTS / f"{t['id']}.wall").write_text(f"{time.time() - started:.0f}")
+    audit_dir = root / "security-audit"
+    if audit_dir.exists():
+        dest = RESULTS / t["id"]
+        shutil.copytree(audit_dir, dest, ignore=shutil.ignore_patterns("raw"))
+
+
+def status(targets):
+    for t in targets:
+        out = RESULTS / f"{t['id']}.json"
+        findings = RESULTS / t["id"] / "findings.json"
+        wall = RESULTS / f"{t['id']}.wall"
+        if not out.exists() and not findings.exists():
+            print(f"{t['id']:12} not run")
+            continue
+        wall_min = f"{int(wall.read_text()) / 60:.1f} min" if wall.exists() else "wall clock not recorded"
+        if not out.exists():
+            meta = f"{wall_min} · cost not recorded (claude output missing)"
+        else:
+            try:
+                # Parse only the leading JSON object, tolerating hook output appended to old results
+                r, _ = json.JSONDecoder().raw_decode(out.read_text())
+                meta = f"{wall_min} · API {r.get('duration_api_ms', 0) / 60000:.1f} min · ${r.get('total_cost_usd', 0):.2f}"
+            except json.JSONDecodeError:
+                meta = f"{wall_min} · output is not JSON (may have failed midway, check the file)"
+        if not findings.exists():
+            print(f"{t['id']:12} {meta} · no findings.json (stopped early; see the .json result and .stderr)")
+            continue
+        try:
+            f = json.loads(findings.read_text())["findings"]
+        except (json.JSONDecodeError, KeyError, TypeError) as e:
+            print(f"{t['id']:12} {meta} · findings.json is invalid ({type(e).__name__}: {e})")
+            continue
+        counts = {p: sum(1 for x in f if x.get("severity") == p) for p in ("P0", "P1", "P2", "P3")}
+        print(f"{t['id']:12} {meta} · " + " ".join(f"{k}:{v}" for k, v in counts.items()))
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in {"check", "prepare", "run", "status"}:
+        sys.exit(__doc__)
+    cmd, ids = sys.argv[1], sys.argv[2:]
+    targets = load_targets(ids)
+    if cmd == "check":
+        sys.exit(0 if check_tools(targets) else 1)
+    if cmd == "status":
+        return status(targets)
+    if not PLUGIN_DIR.exists():
+        sys.exit("Run npm run build in security/ first")
+    if cmd == "run":
+        print("Note: the audit agent runs with Bash inside third-party repositories and may execute their build and install scripts. "
+              "Run the benchmark in a VM, container or a user account without access to your credentials (see bench/README.md).")
+    def one(t):
+        print(f"\n== {t['id']} · {t['name']} @ {t['commit'][:8]}")
+        try:
+            root = prepare(t)
+        except subprocess.CalledProcessError as e:
+            print(f"  {t['id']} prepare failed: {e}")
+            return
+        if cmd == "run":
+            run_audit(t, root)
+            print(f"  {t['id']} done")
+
+    with ThreadPoolExecutor(max_workers=int(os.environ.get("BENCH_JOBS", "1"))) as pool:
+        list(pool.map(one, targets))
+    if cmd == "run":
+        print()
+        status(targets)
+
+
+if __name__ == "__main__":
+    main()

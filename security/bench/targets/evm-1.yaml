@@ -1,0 +1,27 @@
+id: evm-1
+domain: web3-evm
+name: Curves (Code4rena 2024-01)
+repo: https://github.com/code-423n4/2024-01-curves.git
+commit: 516aedb7b9a8d341d0d2666c23780d2bd8a9a600
+root: .
+scope:
+  - contracts/Curves.sol
+  - contracts/FeeSplitter.sol
+  - contracts/Security.sol
+  - contracts/CurvesERC20.sol
+  - contracts/CurvesERC20Factory.sol
+nsloc: 553
+build: yarn install && npx hardhat compile   # hardhat project, no foundry.toml
+remove_before_audit: [bot-report.md, bot-report.json, 4naly3er-report.md]
+license: none   # no LICENSE file in repo (sources carry SPDX headers)
+report:
+  auditor: Code4rena (contest, judged)
+  url: https://code4rena.com/reports/2024-01-curves
+  findings_md: https://github.com/code-423n4/2024-01-curves-findings/blob/main/report.md
+  date: 2024-03
+notes: >
+  Commit 516aedb is the "bot findings" commit cited by the report links; the contracts are identical
+  to the contest start commit d6e4ff0. Later commits only add a discord export. bot-report.* and
+  4naly3er-report.md are automated findings (H-05 came from the bot report) -> remove. README.md is the
+  contest brief; it does not list findings but links the bot report; keep or strip at runner's discretion.
+  packageManager is yarn@4 rc; `npm install` also works. Node version in .nvmrc.

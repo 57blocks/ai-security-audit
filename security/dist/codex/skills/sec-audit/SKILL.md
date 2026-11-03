@@ -1,0 +1,126 @@
+---
+name: "sec-audit"
+description: "Pre-delivery security audit of the whole project: runs the required scanners, multi-perspective review and adversarial verification, and outputs findings.json plus internal and client reports (P0/P1/P2/P3 + fixes). Use when the user says \"sec-audit\", \"full project security audit\", \"produce a security report\" or \"pre-delivery audit\". Read-only; does not change business code."
+---
+
+# sec-audit: full-project security audit
+
+Output directory: `security-audit/` at the project root
+```
+security-audit/
+├── findings.json          # single source of truth, conforms to ../sec-core/templates/findings.schema.json
+├── report-internal.md
+├── report-client.md
+├── report-client.html
+└── raw/                   # raw scanner output (add to .gitignore)
+```
+
+## Input
+- Audits the whole project by default.
+- When the user gives a scope (e.g. `sec-audit src/core/ contracts/Vault.sol`, or "only audit module xxx"), only those paths are in scope; code outside the scope is used only to understand call relationships, and issues in it are not reported. Write the scope to `scope.paths` in findings.json and the rest to `scope.excluded`.
+
+**Read-only principle**: modify no files other than `security-audit/` and PoC test files. Put PoC tests in `security-audit/poc/` or in the project's test directory named `sec_poc_`, and tell the user at the end.
+
+## Step 0 Pre-check (tools must be complete)
+1. Detect domains per Step 1 of [sec-init](../sec-init/SKILL.md).
+2. Read [tools.yaml](../sec-core/tools.yaml), take the tools under `all` and under each domain, and run each `check`. Tools with `when` are required only when the condition holds (e.g. Sui or Aptos, chosen by the Move.toml dependency); use only four `tools` statuses: `ran` (actually run and results read), `failed` (errored or could not read its input, e.g. osv-scanner cannot parse Gradle dependencies; write the reason in note), `skipped` (not run because the tool, a build artifact, SDK or runtime is missing), `not-applicable` (**only** for tools whose `when` condition does not hold). "No APK so MobSF was not run" is `skipped`, not `not-applicable`.
+3. **Required tool (no `level` or `level: required`) missing: stop the audit**, list the missing tools and their `install` commands for the user's OS, and ask the user to install them and re-run. Do not substitute an "LLM-only review".
+   **Recommended tool (`level: recommended`) missing: continue the audit** with that tool's `fallback`; record it as `skipped` in `tools` in findings.json, state the tools not run and their install commands under "Limitations" in both reports, and remind the user in the final reply.
+4. Confirm the project compiles (especially contract projects):
+   - Cannot compile because a tool listed in tools.yaml is missing → handle per item 3 (stop for required tools, degrade for recommended tools).
+   - The project uses a chain or toolchain **not covered** by tools.yaml (e.g. Move variants such as Initia / Movement, private frameworks) → **do not stop**: tell the user which toolchain is missing and how to install it, then continue with static review; record scanners and PoCs that cannot run as `skipped`, replace PoCs for P0/P1 with code-path reasoning, cap confidence at `likely`; state it under "Limitations" in the report.
+   - The project's own code does not compile (missing dependencies, version drift) → try one reasonable fix (e.g. pin dependency versions); if it still fails, continue with static review as above and state the compile failure reason under "Limitations".
+
+## Step 1 Reconnaissance and threat model
+- Read the README, deployment scripts, configs, entry files and contract interfaces.
+- List: assets (funds, user data, secrets), privileged roles and what they can do, trust boundaries (client/server, on-chain/off-chain, LLM/tools, third parties).
+- web3: determine the protocol type (DEX, lending, vault, staking, bridge, stablecoin, governance, airdrop, NFT…), then load `sec-web3-common/refs/proto-*.md`.
+- **Design assumption table**: write out each assumption implicit in docs, comments and naming ("accounts are unique", "the PDA is fixed", "only this contract can call", "only the parent contract is trusted", "this address will not be a contract"), and mark for each "is it enforced by code (file:line)". Unenforced assumptions go directly into candidate issues.
+- Record into `project` and `threatModel` in findings.json.
+
+## Step 2 Run scanners and triage
+- Run per `run` in tools.yaml, writing results to `security-audit/raw/`.
+- Check each result against the code to decide true or false positive. True issues go into the candidate list (`source: scanner`); false positives go into `dismissed`.
+- In `tools`, record each tool's version, number of raw results and number confirmed true.
+
+## Step 3 Multi-perspective review
+For each domain, read the matching knowledge pack (`../sec-<domain>/SKILL.md` and its refs) and review all relevant code one perspective at a time, following the pack's "Audit perspectives".
+
+**When subagents are available (e.g. Claude Code)**: dispatch one subagent per perspective in parallel and give it: the domain knowledge pack path, the perspective name, the threat model, the directories to review, and the output format (candidate issue list: location, item ID, description, exploit path, initial severity). Subagents are read-only. While waiting for subagents, wait for the completion notification; do not set timers or poll.
+**When subagents are not available**: go through the perspectives one by one, writing down the candidate issues at the end of each perspective before moving to the next.
+
+Default perspectives:
+- web: access control / injection and input / authentication and sessions / business logic and funds
+- contracts (each chain): permissions / fund flow / oracles and prices / state and upgrades (plus perspectives added by that chain's knowledge pack)
+- ai-llm, mobile, wallet-dapp: per each knowledge pack
+
+Three tables every audit must produce (written to the report-internal appendices; a missing table means that perspective is not complete):
+1. **authorization matrix (entry point × action)**: every action of every route/ViewSet/Controller (including framework-inherited list/retrieve/create/update/partial_update/destroy, custom actions, bulk/test/preview endpoints), plus every external contract function and every message/instruction handler: caller identity, actual permission check (file:line), object-level condition (owner/tenant/visibility/sender/receiver). **One row per action**; do not merge into one row as "CRUD" or "same as above". Check each half of a compound condition (`owner or is_staff`, `A and B`) separately. Focus on asymmetries: create/update guarded but destroy/bulk/custom actions not; entry points that override or skip permission checks; write operations reusing the read operation's check.
+2. **sibling-function diff table**: compare same-semantics variants (single/bulk, buy/sell, deposit/mint, withdraw/redeem, single-asset/cross price, add/remove/has, twap/x_twap) item by item on pre-checks, timestamp/index source, charged amount, rounding direction, state cleanup and events. Also pair:
+   - **Query/estimate functions ↔ real execution paths**: maxDeposit/maxMint/maxWithdraw ↔ deposit/mint/withdraw, preview*/convertTo* ↔ actual settlement, quote ↔ swap, get_* price ↔ price used for settlement. Compare limits, pending amounts, fees, rounding and the amounts actually returned by external sources. Each row names the **functions actually called** on both sides (e.g. `convertToAssets(maxRedeem)` ↔ `previewWithdraw`→`redeem`); write "same source" only when the function names are identical.
+   - **All variants of the same read family**: checking only `last_price` does not count as checking `x_last_price`; each variant gets its own row.
+   Give an "OK / candidate issue" verdict for each difference.
+3. **funds/accounting write table** (when funds or points are involved): every write site of every exchange rate, share, total and accumulator variable, pairing the "credit ↔ debit" basis (gross/net, fee-rate snapshot, precision). Add an "**outer guard**" column to each write site: the `if`/early-return condition wrapping this write, and which variable is not updated in sync when the condition is false.
+
+Every row in the three tables marked "candidate issue", and every row concluded "OK (handled elsewhere / excluded by README / by design)", must end up as either a finding or a dismissed entry with a reason; it cannot stop in the appendix. These dismissed entries must also satisfy the dismissal rules of Step 4.
+When a `proto-*.md` protocol page is loaded, after the appendices write one row per attack pattern on that page: applicable / not applicable (reason) / became SEC-xxx. "not applicable" is also written to dismissed and must satisfy the Step 4 dismissal rules; "that is how the standard interface works" and "handled by the router/integrator" are not reasons.
+
+## Step 4 Adversarial verification (mandatory for P0/P1)
+For each P0/P1 candidate, try from a different angle to **disprove** it:
+- Is there upstream validation, a modifier, middleware or a framework default protection that already blocks it?
+- Can the attacker really reach this code path (permissions, preconditions)?
+- Is the impact overstated?
+
+**The reason to dismiss (move to dismissed) must be verifiable**; otherwise do not dismiss, keep it as P2 `needs-verification`:
+- The dismissal reason must address the kind of harm the item describes and prove that the item's applicability conditions do not hold in this code; merely showing "it is not some other attack" (e.g. "no manipulable price source", "not MEV") does not count as a dismissal.
+- "By design": must cite docs/README/UI copy/maintainer statements, and the docs must cover the issue at the same granularity as the issue being dismissed ("charged per call" cannot dismiss "skipped records are also charged"; "prices may be stale" cannot dismiss "cross price returns empty after a partial update"). A test case asserting the behavior does **not** count as evidence of design intent. Code comments such as "no security issue / only trusts itself / cannot happen" and README statements such as "slashing handled / protected" are assumptions to be falsified, not evidence; find the corresponding implementation in the code.
+- When an item's "False positives" field lists several conditions (e.g. "resolve + prefix check + reject symlinks"), find the corresponding line in the code for **each condition**; if one is missing, it cannot be dismissed.
+- Range checks: a `>=`/`<=` lower or upper bound is not an equality constraint. Before dismissing, re-trace with caller-controlled extreme values (far above the lower bound, 0, the maximum).
+- Scanner results: only gas, style and naming detectors may be dismissed in bulk; security detectors (message mode, reentrancy, permissions, unchecked return values, etc.) are triaged one by one.
+- "The library/framework already protects against it": write the locked version number and read the source of the corresponding function at that version; if the source cannot be read, this cannot be used to dismiss.
+- "Depends on configuration": confirm the configuration's default value; if the default is dangerous, it is not a precondition.
+- General claims ("all pools/accounts are constrained", "consistent everywhere"): list the constraint/assertion line numbers field by field; if any is missing, withdraw the dismissal.
+- Accounting issues (`_unsafe`, `sub_`/`add_`, exchange-rate/share inputs): write out a concrete counterexample sequence; "algebraically conserved" is not a reason.
+- Reentrancy: list all in-scope and out-of-scope external functions callable from the callback (including other contracts' claim/withdraw), and explain for each why it cannot read intermediate state; analyzing only "reentering the same function" is not enough to dismiss.
+- When an external program's/contract's semantics can be confirmed from a public IDL or source, "not in the repo" is not a reason for insufficient evidence.
+- Executors that can perform arbitrary calls/messages (multisigs, DAOs, wallets, routers): check whether they can reach their own or child contracts' privileged entry points under their own identity.
+- Dismissals involving fund flow also go through this step.
+Verification verdicts:
+- Holds → `confidence: confirmed` or `likely`; complete `exploit` and `impact`.
+- For contract P0/P1, write a runnable PoC test where possible (Foundry / soroban testutils / anchor test), run it and record the result in `poc`.
+- Insufficient evidence → downgrade to P2 and mark `needs-verification`.
+- Does not hold → move to `dismissed` with a reason (meeting the verifiability requirements above).
+
+**Merging and severity**:
+- Merge only issues with **the same root cause**; criterion: one code change fixes them all (list the multiple locations in `location`). Variants that need different exploit paths or different fixes are separate findings, even when they match the same checklist item. Different root causes must not be merged into "edge cases / business logic / misc" summary findings; each missing object-level authorization and each accounting error is its own finding.
+- `category` must be the matched checklist item ID (e.g. W3-24, EVM-02, WEB-60); if there is no matching item use `NEW` and list it in the "Knowledge pack gaps" section of the internal report for maintainers to add. Check that the item ID matches the title before writing results.
+- Severity starting point = the matched item's default level (a variant level written in the item body takes precedence), then adjust per the calibration rules in [severity.md](../sec-core/severity.md).
+- Rate each finding independently as if all other issues were fixed; "masked by another issue" and "SEC-xxx already allows something worse" are not reasons to downgrade (except chained dependencies).
+
+**Pre-write severity self-check** (go through every finding):
+1. If the final level ≠ the item's default level, `severityRationale` is required; add it if missing.
+2. Check each downgrade reason against every bullet of "Not valid reasons to downgrade" and the no-downgrade conditions in severity.md; withdraw the downgrade if any matches.
+3. For P3, the rationale must state that there is no fund impact and no function becomes permanently unusable. Items merged into the P3 summary table also need a `severityRationale` (stating the item's default level and the reason for the downgrade).
+4. For downgrades or dismissals based on "existing protection/mitigation", write the protection's file:line and confirm it does not fail open on failure branches (network error, exception, timeout, returns false); without checking the failure branches it cannot justify a downgrade.
+5. If the `severityRationale` itself states a no-downgrade condition such as "affected in the default configuration" or "a zero-interaction injection source exists" yet still downgrades, withdraw the downgrade.
+6. **Every P0** (including those keeping the item's default level) must state in `severityRationale` which P0 condition of severity.md it meets (the P0 definition, the IDOR P0 clause, or which "Mandatory upgrades" bullet); if this cannot be written, downgrade to P1. Griefing, admin-only actions, non-credential IDOR requiring login, and a server replaying stored third-party secrets are not P0.
+
+Issues where it cannot be confirmed whether a protection exists (library source unavailable, dependency not installed, external service unreachable) must not only go under "Limitations" in the report: write each as a separate P2 finding, `confidence: needs-verification`, stating which library/function must be read to close it.
+When a PoC did not actually execute key external contracts (DEX, router, pTON, oracle, replaced with mocks), cap `confidence` at `likely`.
+
+## Step 5 Write results
+1. Write `findings.json` per the schema, numbering IDs from `SEC-001` in severity order; if an old findings.json exists, keep the `fixed` / `accepted-risk` records and their IDs, and continue numbering for new issues.
+2. Write the internal report per [report-internal.md](../sec-core/templates/report-internal.md).
+3. Write the client report per [report-client.md](../sec-core/templates/report-client.md) (English by default; another language when the user asks), then apply [report-client.html](../sec-core/templates/report-client.html) to generate the HTML. Internal and client reports are written in English by default; use another language only when the user asks.
+4. Make sure `security-audit/raw/` is in `.gitignore`.
+
+Constraints when writing results (so the whole output does not fail to be written):
+- Write `exploit` as a step description "precondition → trigger entry point (file:line) → result" and cite the PoC test file path; do not write complete ready-to-use attack payloads (sandbox escape chains, RCE commands, drop-in scripts); these stay only in the PoC tests.
+- Write `findings.json` first, then the reports; write each file separately, not as one huge write.
+- If a write is rejected or fails, do not stop to ask the user: automatically retry once with the condensed form above; if it still fails, skip that finding's `exploit` field (write "see PoC file" instead), finish writing the rest, and say so under "Limitations" in the report and in the final reply. In non-interactive runs (`claude -p`, CI) nobody can answer questions, so all output files must be written.
+
+## Final reply to the user
+- Counts: P0 / P1 / P2 / P3, and the delivery verdict.
+- P0/P1 list (one per line).
+- Report file paths.
+- Next step: fix one by one with `sec-fix SEC-001`, then re-run `sec-audit` to update the report.

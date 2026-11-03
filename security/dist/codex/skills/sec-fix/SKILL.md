@@ -24,6 +24,7 @@ description: "Fixes security issues by finding ID from the sec-audit report, ver
 7. Regenerate the affected parts of both reports (status column, counts, Resolution).
 
 ## Reply
+In the project language (sec-core "Output language"; default English); text written into findings.json and the reports uses the same language.
 - What was changed (file:line) and why it was fixed this way.
 - Verification results.
 - Number of remaining P0/P1.

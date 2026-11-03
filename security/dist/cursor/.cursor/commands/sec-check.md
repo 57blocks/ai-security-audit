@@ -18,6 +18,7 @@ Faster than sec-audit: looks only at the changes and their direct context, and d
 5. If gitleaks / semgrep are installed locally, optionally run them quickly on the changed files as a supplement (not required).
 
 ## Output
+Write the result in the project language (sec-core "Output language"; default English), translating the headings of the format below.
 ```
 ## sec-check result: P0 x · P1 y · P2 z · P3 w
 

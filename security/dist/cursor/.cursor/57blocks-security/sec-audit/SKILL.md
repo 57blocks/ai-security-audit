@@ -115,7 +115,8 @@ When a PoC did not actually execute key external contracts (DEX, router, pTON, o
 ## Step 5 Write results
 1. Write `findings.json` per the schema, numbering IDs from `SEC-001` in severity order; if an old findings.json exists, keep the `fixed` / `accepted-risk` records and their IDs, and continue numbering for new issues.
 2. Write the internal report per [report-internal.md](../sec-core/templates/report-internal.md).
-3. Write the client report per [report-client.md](../sec-core/templates/report-client.md) (English by default; another language when the user asks), then apply [report-client.html](../sec-core/templates/report-client.html) to generate the HTML. Internal and client reports are written in English by default; use another language only when the user asks.
+3. Write the client report per [report-client.md](../sec-core/templates/report-client.md), then apply [report-client.html](../sec-core/templates/report-client.html) to generate the HTML (set `<html lang>` to the language used).
+Both reports, the text fields of findings.json and the final reply use the project language (sec-core "Output language"; default English). When the user asks for the client report in a different language for a particular client, write only that report in the requested language.
 4. Make sure `security-audit/raw/` is in `.gitignore`.
 
 Constraints when writing results (so the whole output does not fail to be written):

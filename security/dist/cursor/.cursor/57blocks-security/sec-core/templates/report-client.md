@@ -2,7 +2,7 @@
 
 **Prepared by** 57Blocks · **For** {{project.client}} · **Date** {{scope.date}} · **Commit** `{{scope.commit}}`
 
-> Client report: formal wording, facts only; no internal discussion, fix diffs or raw scanner output. Written in English by default; use another language only when the user asks.
+> Client report: formal wording, facts only; no internal discussion, fix diffs or raw scanner output. Written in the project language (sec-core "Output language"; default English), or in another language when the user asks for it for a particular client.
 
 ## 1. Executive Summary
 Two to four sentences: what was assessed, what was found, current status.

@@ -27,8 +27,15 @@ Recall: HIT = 1, PARTIAL = 0.5. C+H = Critical + High; "All" = every graded seve
 
 **Across 18 targets:** every Critical/High in the keys was found except one partial match on ton-2 (web-2 was graded on all severities together); no strict P0/P1 false positives. A typical run costs $3–15 and takes 10–40 minutes.
 
-## AI targets added for the holdout split
-ai-3 to ai-12 (see `bench/README.md` "Holdout targets") have no results yet. The first run is the baseline for the AI pack before it is extended; holdout results are reported separately.
+## AI pack baseline (before the AI pack extension)
+ai-3 to ai-12 (see `bench/README.md` "Holdout targets"), run once with the AI pack as it was before the extension. Per-target comparisons are in `compare-baseline/`.
+
+| Group | Targets | C+H recall | All recall | Memory hits | Strict P0/P1 false positives |
+|---|---|---|---|---|---|
+| Tuning | ai-3, ai-4, ai-6, ai-8, ai-10, ai-12 | 18.5/22 (84%) | 22/28 (79%) | 2 | 0 |
+| Holdout | ai-5, ai-7, ai-9, ai-11 | 12.5/14 (89%) | 18/20 (90%) | 5 | 0 |
+
+Memory hits are findings that cite the public CVE/GHSA id (recalled from training data) or come from a scanner matching the project's own advisory; they inflate recall on old CVEs. ai-4 produced no output files (the write was blocked) and was graded from the final reply; ai-3 ran without semgrep rules (network outage).
 
 ## Open items
 - Run a fresh set of audited projects that never contributed checklist items, to measure generalization.

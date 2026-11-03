@@ -24,9 +24,9 @@
 
 ## 它做什么
 
-| 阶段 | 做什么 | 命令 |
+| 阶段 | 做什么 | 调用的 skill（在 AI 对话中） |
 |---|---|---|
-| **编码时** | 常驻安全规则；按正在写的代码（Solidity、Anchor、Django、React Native……）自动加载对应知识包；每个任务结束前 AI 自查改动，P0/P1 当场修复 | 每个项目运行一次 `sec-init`；提交或发 PR 前运行 `sec-check` |
+| **编码时** | 常驻安全规则；按正在写的代码（Solidity、Anchor、Django、React Native……）自动加载对应知识包；每个任务结束前 AI 自查改动，P0/P1 当场修复 | 每个项目调用一次 `sec-init`；提交或发 PR 前调用 `sec-check` |
 | **交付前** | 全项目审计：按领域运行扫描器，多个视角并行审查代码，对每个 P0/P1 做对抗复核（尽量写 PoC 测试），输出发现清单、内部版报告和客户版报告 | `sec-audit` |
 | **修复** | 逐条修复，重跑相关测试和 PoC，更新报告状态；接受风险只能由具名的人签署 | `sec-fix SEC-001` |
 
@@ -122,26 +122,26 @@ sh ~/57blocks-skills/security/scripts/install-cursor.sh /path/to/your/project
 
 ## 使用
 
-每个项目先运行一次 `sec-init`，把常驻规则写进 `CLAUDE.md`、`AGENTS.md` 或 `.cursor/rules/`。
+下面这些是**在 AI 编码助手的对话框里调用的 skill**，不是终端命令，不需要在命令行里运行。在 Claude Code、Cursor 或 Codex 的对话中输入即可，AI 会按步骤完成工作（读代码、运行扫描工具、写报告）。
 
-| 命令 | 何时用 | 产出 |
+| 平台 | 调用方式 | 示例 |
 |---|---|---|
-| `sec-init` | 每个项目一次；项目新增领域时再运行 | 项目的常驻安全规则 |
-| `sec-check` | 提交或发 PR 前 | 当前改动的 P0–P3 列表和修复建议（只读） |
-| `sec-audit [路径…]` | 交付前、里程碑结束时 | `security-audit/findings.json`、`report-internal.md`、`report-client.md`、`report-client.html` |
-| `sec-fix SEC-001` | 审计之后 | 修复、验证，并更新报告状态 |
-| `sec-fix SEC-002 accept "理由" by <姓名>` | 交付前无法修复的 P0/P1 | 记录风险接受，并列入客户版报告 |
-| `sec-sync-upstream` | 维护者每月一次 | 上游安全来源的更新建议 |
+| Claude Code | 带插件前缀的斜杠命令 | `/security:sec-audit` |
+| Cursor | 斜杠命令 | `/sec-audit` |
+| Codex | `$` 提及，或直接用自然语言说 | `$sec-audit`，或“运行 sec-audit” |
 
-调用方式：
+每个项目先在对话里调用一次 `sec-init`，它会把常驻规则写进 `CLAUDE.md`、`AGENTS.md` 或 `.cursor/rules/`。下表以 Claude Code 的写法为例。
 
-| 平台 | 示例 |
-|---|---|
-| Claude Code | `/security:sec-audit` |
-| Cursor | `/sec-audit` |
-| Codex | `$sec-audit`，或直接说“运行 sec-audit” |
+| Skill（在 AI 对话中调用） | 何时用 | 产出 |
+|---|---|---|
+| `/security:sec-init` | 每个项目一次；项目新增领域时再调用 | 项目的常驻安全规则 |
+| `/security:sec-check` | 提交或发 PR 前 | 当前改动的 P0–P3 列表和修复建议（只读） |
+| `/security:sec-audit [路径…]` | 交付前、里程碑结束时 | `security-audit/findings.json`、`report-internal.md`、`report-client.md`、`report-client.html` |
+| `/security:sec-fix SEC-001` | 审计之后 | 修复、验证，并更新报告状态 |
+| `/security:sec-fix SEC-002 accept "理由" by <姓名>` | 交付前无法修复的 P0/P1 | 记录风险接受，并列入客户版报告 |
+| `/security:sec-sync-upstream` | 维护者每月一次 | 上游安全来源的更新建议 |
 
-典型的交付流程：
+典型的交付流程（在 Claude Code 对话框中输入）：
 
 ```text
 /security:sec-audit            # 审计，看回复里的 P0/P1 列表
@@ -162,7 +162,7 @@ Web 问题参照 OWASP Risk Rating Methodology，合约问题参照 Immunefi Vul
 
 ## 设计原则
 
-- **轻量。** 只有 skill、规则和命令；不做 hook，不接 CI，不需要运行任何服务。
+- **轻量。** 只有 skill 和规则；不做 hook，不接 CI，不需要运行任何服务。
 - **一份源码，三个平台。** 所有内容只在 `src/` 写一次，构建成 Claude Code、Codex、Cursor 三个安装包。
 - **按需加载。** 简短的常驻规则负责路由，只有碰到对应代码时才加载领域知识包。
 - **审计必须用工具。** 扫描器提供可复现的基线。缺必需工具就停止；缺建议工具要在报告里写明，不会悄悄跳过。

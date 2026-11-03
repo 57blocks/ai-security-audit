@@ -1,0 +1,23 @@
+id: solana-2
+domain: web3-solana
+name: WOOFi Solana (Sherlock 2024-08)
+repo: https://github.com/sherlock-audit/2024-08-woofi-solana-deployment.git
+commit: 1c4c9c622e8c44ae2f8cd4219c7c2a0181f25ca0
+root: WOOFi_Solana
+scope:
+  - programs/woofi/src
+  - programs/rebate_manager/src
+nsloc: 1500   # approx; ~2050 non-blank lines incl. license header blocks
+build: anchor build   # anchor 0.29.0, solana 1.17.31 pinned in Anchor.toml [toolchain]
+remove_before_audit: []
+license: MIT
+report:
+  auditor: Sherlock (contest, judged)
+  url: https://github.com/sherlock-audit/2024-08-woofi-solana-deployment-judging
+  date: 2024-09
+notes: >
+  Two Anchor programs (woofi swap + rebate_manager), Pyth pull-oracle (pyth-solana-receiver-sdk 0.3.1),
+  solana-program =1.17.31 pinned -> use Solana CLI 1.17.x / 1.18.x and Anchor 0.29.0. Scope per contest
+  README is every file under these two src dirs except a few constants/errors/mod files. Report = README
+  of the -judging repo (H-1..M-3 with links to this commit). Repo-root README.md is the contest brief
+  (no findings) and sits outside root.

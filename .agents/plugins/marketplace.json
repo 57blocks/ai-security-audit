@@ -1,0 +1,12 @@
+{
+  "name": "57blocks",
+  "interface": { "displayName": "57Blocks Skills" },
+  "plugins": [
+    {
+      "name": "security",
+      "source": { "source": "local", "path": "./security/dist/codex" },
+      "policy": { "installation": "AVAILABLE" },
+      "category": "Engineering"
+    }
+  ]
+}

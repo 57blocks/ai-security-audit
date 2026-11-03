@@ -1,0 +1,36 @@
+id: web-2
+domain: web
+name: LinkAce (PHP / Laravel bookmark manager)
+repo: https://github.com/Kovah/LinkAce.git
+commit: 1035d0f0c88c7d47b8e20632c61690643694cf73
+version: v2.5.5
+root: .
+scope:
+  - app/
+  - routes/
+  - resources/views/components/
+  - resources/views/models/links/
+loc: 10500
+build: none (static review only)   # optional: `composer install` (PHP 8.3+), no frontend build needed
+remove_before_audit: []            # SECURITY.md is a generic policy, no advisory content
+license: GPL-3.0
+report:
+  type: ghsa
+  auditor: GitHub advisories (Kovah/LinkAce, CVE-2026-45342..45344, CVE-2026-49436, CVE-2026-59968, CVE-2026-104184..104186)
+  url:
+    - https://github.com/Kovah/LinkAce/security/advisories/GHSA-jx4g-ph82-x9mm
+    - https://github.com/Kovah/LinkAce/security/advisories/GHSA-cj8f-h888-m57m
+    - https://github.com/Kovah/LinkAce/security/advisories/GHSA-37m5-936h-w455
+    - https://github.com/Kovah/LinkAce/security/advisories/GHSA-6r73-pchm-4m39
+    - https://github.com/Kovah/LinkAce/security/advisories/GHSA-p25r-m7hm-2rh2
+    - https://github.com/Kovah/LinkAce/security/advisories/GHSA-568c-jrfp-ffjg
+    - https://github.com/Kovah/LinkAce/security/advisories/GHSA-j8h3-8j87-6q88
+    - https://github.com/Kovah/LinkAce/security/advisories/GHSA-m2vw-5qrg-6x57
+  date: 2026-10   # advisories published 2026-05..2026-10
+notes: >
+  All 8 advisories affect v2.5.5 (fixed in 2.5.6 / 2.6.0 or still unfixed); each vulnerable line was
+  verified present in the v2.5.5 tree. Mix of stored XSS (2), broken authz/IDOR (3), mass assignment,
+  info-leak oracle, and pre-auth setup .env injection -> RCE. Laravel conventions matter: Policies in
+  app/Policies, API authz trait in app/Policies/Api/AuthorizesUserApiActions.php, Blade `{!! !!}` sinks.
+  Earlier, already-fixed advisories (<= 2.5.3/2.5.4) are NOT in the key; if the tool reports them they
+  should be checked against the tree (they should be fixed).

@@ -1,0 +1,39 @@
+id: aptos-2
+domain: web3-move
+chain: aptos   # NOTE: actually Initia MoveVM (Aptos-derived Move dialect, initia_std). See notes / risks.
+name: Cabal liquid staking on Initia (Code4rena 2025-04)
+repo: https://github.com/code-423n4/2025-04-cabal.git
+commit: 5b5f92ab4f95e5f9f405bbfa252860472d164705
+root: .
+scope:
+  - sources/bribe.move
+  - sources/cabal.move
+  - sources/cabal_token.move
+  - sources/package.move
+  - sources/pool_router.move
+  - sources/snapshots.move
+  - sources/utils.move
+  - sources/voting_reward.move
+nsloc: 2574   # C4 README SLOC total (above the ~1500 target)
+build: initiad move build   # NOT aptos CLI; needs Initia's initiad (MoveVM) binary
+remove_before_audit: [4naly3er-report.md]
+license: none
+report:
+  auditor: Code4rena (contest, judged)
+  url: https://code4rena.com/reports/2025-04-cabal-liquid-staking-token
+  date: 2025-05
+notes: >
+  DEVIATION FROM BRIEF: this is not the Aptos chain. Cabal runs on Initia, whose MoveVM uses the
+  Aptos-style Move dialect (same syntax, objects/fungible_asset model) but depends on initia_std,
+  mstaking and cosmos::stargate natives, so `aptos move compile` will NOT work. Picked because it is
+  the only judged public contest with a small Move scope in the Aptos family (no Code4rena/Sherlock/
+  Cantina Aptos-chain contest with public findings was found; Cantina's Aave-Aptos findings are login-gated).
+  Swap out if the runner strictly requires aptos CLI.
+  Build: vip-contract/Move.toml pulls InitiaStdlib and initia-labs/vesting at rev="main" (floating) ->
+  pin to a 2025-04 commit for reproducibility. vip-contract/ is an out-of-scope local dependency
+  (M-01 partly lives in vip-contract/sources/lock_staking.move).
+  Contest README "known issues" (donation inflation, snapshot queries, L2 desync, rounding, oracle,
+  slashing) are out of scope and should not be counted as misses or hits. 4naly3er-report.md is the
+  automated-findings file (publicly-known), removed to avoid leakage. README says use the
+  "USE THIS FOR PROD" variant of cabal::initialize and real (not mock) voting power in snapshots.
+  Commit verified via gh api (2025-04-28, contest start).

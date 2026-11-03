@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- Rendering: convert the content of report-client.md to HTML and put it inside <main>, keeping this file's styles.
+     Use <span class="sev p0">Critical</span> etc. for severity labels. Use the browser's "Print -> Save as PDF" to get a PDF.
+     Each P0–P2 finding and each P3 with an exploit path gets a <section class="finding">; P3 hardening items without an exploit path do not get their own section,
+     they go into one <table class="hardening"> (columns: ID / Title / Location / Recommendation / Status), one row per item. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security Assessment — {{project.name}}</title>
+<style>
+  :root { --fg:#1a1d23; --muted:#5b6270; --line:#e3e6eb; --bg:#ffffff; --accent:#1f4fd1;
+          --p0:#b42318; --p1:#c4570a; --p2:#a07a00; --p3:#4b5563; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:15px/1.6 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  main { max-width:880px; margin:0 auto; padding:48px 16px 80px; }
+  h1 { font-size:28px; margin:0 0 4px; }
+  h2 { font-size:20px; margin:40px 0 12px; padding-bottom:6px; border-bottom:1px solid var(--line); }
+  h3 { font-size:16px; margin:28px 0 8px; }
+  p, li { color:var(--fg); }
+  .meta { color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; margin:12px 0; font-size:14px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  code { font:13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background:#f3f4f6; padding:1px 4px; border-radius:3px; }
+  .sev { display:inline-block; padding:1px 8px; border-radius:10px; color:#fff; font-size:12px; font-weight:600; }
+  .sev.p0 { background:var(--p0); } .sev.p1 { background:var(--p1); }
+  .sev.p2 { background:var(--p2); } .sev.p3 { background:var(--p3); }
+  .finding { border:1px solid var(--line); border-radius:8px; padding:4px 16px 12px; margin:16px 0; }
+  table.hardening td:nth-child(3) { word-break:break-all; }
+  .disclaimer { color:var(--muted); font-size:13px; border-top:1px solid var(--line); margin-top:48px; padding-top:16px; }
+  @media print { main { padding:0; } .finding { break-inside:avoid; } }
+</style>
+</head>
+<body>
+<main>
+<!-- {{BODY}} -->
+</main>
+</body>
+</html>

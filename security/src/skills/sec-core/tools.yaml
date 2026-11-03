@@ -1,0 +1,292 @@
+# Scanning tools required by sec-audit. Every tool for a domain must be available, otherwise sec-audit stops and prints the install commands.
+# when: optional; the tool applies only when the condition holds
+# level: defaults to required (stop if missing); recommended = should be installed, continue in degraded mode if missing, fallback explains how to compensate
+# check: detects whether it is installed; install: install command (macOS / Linux); run: run from the project root, output to security-audit/raw/
+
+all:
+  - name: gitleaks
+    check: gitleaks version
+    install:
+      macos: brew install gitleaks
+      linux: go install github.com/zricethezav/gitleaks/v8@latest
+    run: gitleaks detect --source . --no-banner --redact --report-format json --report-path security-audit/raw/gitleaks.json
+  - name: osv-scanner
+    check: osv-scanner --version
+    install:
+      macos: brew install osv-scanner
+      linux: go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest
+    run: osv-scanner scan source -r . --format json --output security-audit/raw/osv.json
+
+web:
+  - name: semgrep
+    check: semgrep --version
+    install:
+      macos: brew install semgrep
+      linux: pipx install semgrep
+    run: semgrep scan --config p/default --config p/secrets --json --output security-audit/raw/semgrep.json .
+
+web3-evm:
+  - name: slither
+    check: slither --version
+    install:
+      macos: pipx install slither-analyzer
+      linux: pipx install slither-analyzer
+    run: slither . --json security-audit/raw/slither.json
+    note: Requires the project to compile (forge build / npx hardhat compile).
+  - name: forge
+    check: forge --version
+    install:
+      macos: curl -L https://foundry.paradigm.xyz | bash && foundryup
+      linux: curl -L https://foundry.paradigm.xyz | bash && foundryup
+    run: forge test
+    note: Used to run PoC tests.
+
+web3-soroban:
+  - name: cargo-scout-audit
+    check: cargo scout-audit --version
+    install:
+      macos: cargo install cargo-scout-audit
+      linux: cargo install cargo-scout-audit
+    run: cargo scout-audit --output-format json --output-path security-audit/raw/scout.json
+    note: Depends on a specific nightly toolchain; on first run install it as prompted. The project must compile.
+  - name: stellar-cli
+    check: stellar --version
+    install:
+      macos: brew install stellar-cli
+      linux: cargo install --locked stellar-cli
+    run: stellar contract build && cargo test
+    note: Used to compile and run PoC tests.
+
+web3-solana:
+  - name: cargo-clippy
+    check: cargo clippy --version
+    install:
+      macos: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh && rustup component add clippy
+      linux: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh && rustup component add clippy
+    run: cargo clippy --workspace --all-targets --message-format=json -- --cap-lints warn > security-audit/raw/clippy.json
+  - name: agave-cli (cargo build-sbf)
+    check: cargo build-sbf --version
+    install:
+      macos: sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
+      linux: sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
+    run: if [ -f Anchor.toml ]; then anchor build || cargo build-sbf; else cargo build-sbf; fi
+    note: >-
+      [profile.release] in the workspace root Cargo.toml must set overflow-checks = true (SOL-31).
+      If anchor build fails, fall back to cargo build-sbf and record it in tools.note.
+      If it fails because the default platform-tools are too old (Cargo.lock v4, new edition-2021 dependencies, etc.), retry once with `cargo build-sbf --tools-version v1.41`
+      (or the version required by Cargo.lock / the project docs) and write the version used into tools.note.
+      If a Homebrew cargo on PATH shadows the rustup cargo, put ~/.cargo/bin first on PATH.
+  - name: anchor
+    check: anchor --version && { ! grep -q '^anchor_version' Anchor.toml 2>/dev/null || avm --version; }
+    install:
+      macos: cargo install --git https://github.com/solana-foundation/anchor avm --locked --force && avm install latest && avm use latest
+      linux: cargo install --git https://github.com/solana-foundation/anchor avm --locked --force && avm install latest && avm use latest
+    run: >-
+      V=$(sed -n 's/^anchor_version *= *"\(.*\)"/\1/p' Anchor.toml);
+      [ -z "$V" ] && V=$(grep -A1 'name = "anchor-lang"' Cargo.lock 2>/dev/null | sed -n 's/version = "\(.*\)"/\1/p' | head -1);
+      SW=ok; [ -n "$V" ] && { avm install "$V" >/dev/null 2>&1; avm use "$V" || SW=failed; };
+      if [ "$SW" = ok ]; then anchor test --skip-build 2>&1 | tee security-audit/raw/anchor-test.log || cargo test 2>&1 | tee security-audit/raw/cargo-test.log;
+      else echo "avm use $V failed; anchor test skipped" | tee security-audit/raw/anchor-test.log; cargo test 2>&1 | tee security-audit/raw/cargo-test.log; fi
+    when: the project contains Anchor.toml
+    note: >-
+      First switch avm to Anchor.toml [toolchain].anchor_version or the anchor-lang version in Cargo.lock, so a newer CLI does not fail to build an older project.
+      When Anchor.toml pins a version, check also requires `avm --version` to succeed; if avm is missing or `avm use` fails, record anchor test as skipped in findings.json
+      with the reason (never record ran), and record the cargo test / LiteSVM results separately. If Anchor.toml [test.validator] depends on clones or a remote url, likewise record skipped and use LiteSVM directly.
+      If the Anchor.toml wallet file does not exist, retry once with a test keypair from the repo or `solana-keygen new --no-bip39-passphrase -o security-audit/raw/test-wallet.json` plus `--provider.wallet`;
+      record skipped only if it still fails because of missing node_modules or fixtures.
+      Native/pinocchio projects use cargo test. Used to run PoCs (LiteSVM/Mollusk).
+  - name: radar
+    level: recommended
+    fallback: >-
+      Skip radar and instead manually check, item by item, the patterns it covers (SOL-01~10 account validation, SOL-23 arbitrary CPI, SOL-31 arithmetic);
+      record radar as skipped in findings.json, and state under "Limitations" in the report that the static scanner was not run, with the install command.
+    check: command -v radar && docker info >/dev/null
+    install:
+      macos: git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"
+      linux: git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"
+    run: radar -p $( [ -d programs ] && echo programs || echo . ) -o security-audit/raw/radar.json --fail-on none
+    note: >-
+      Recommended (requires Docker running); GPL-3.0, invoked only as an external tool. The image is multi-arch (linux/amd64 + linux/arm64)
+      and runs natively on Apple Silicon. Do not use `radar --update`: on arm machines it forces the amd64 image (emulated via Rosetta, slower);
+      to update use `docker compose -f ~/.radar/docker-compose.yml pull`. Optional: trident-cli (fuzzing), sec3 X-Ray open-source edition.
+
+web3-move:
+  - name: sui
+    when: "Move.toml depends on the Sui framework, or has no explicit framework dependency and sources use sui:: modules"
+    check: sui --version
+    install:
+      macos: brew install sui
+      linux: curl -sSfL https://raw.githubusercontent.com/MystenLabs/suiup/main/install.sh | sh && suiup install sui@mainnet
+    run: sui move build --lint 2>&1 | tee security-audit/raw/sui-lint.log; sui move test 2>&1 | tee security-audit/raw/sui-test.log
+    note: >-
+      Also applies when Move.toml has no explicit Sui dependency (newer CLIs pull in the framework implicitly). Run build and test separately so neither blocks the other.
+      On "unresolved named address" or a floating framework dependency rev="main", copy the project to security-audit/raw/sui-build/ and edit [addresses] or pin the framework version there,
+      without modifying the original repo; if it still fails, record failed in tools and continue with static review. For pure Move projects record osv-scanner as not-applicable.
+      Classify lint results under the MOV items of sec-web3-move. Optional: Sui Prover (brew install asymptotic-code/sui-prover/sui-prover).
+  - name: aptos
+    when: Move.toml depends on AptosFramework
+    check: aptos --version
+    install:
+      macos: brew install aptos
+      linux: curl -fsSL "https://aptos.dev/scripts/install_cli.sh" | sh
+    run: aptos move lint 2>&1 | tee security-audit/raw/aptos-lint.log && aptos move test
+    note: Optional - aptos move prove after aptos update prover-dependencies.
+  - name: initiad
+    when: Move.toml depends on initia_std (InitiaStdlib)
+    level: recommended
+    fallback: >-
+      If not installed, continue with static review: verify the semantics of cosmos messages, table::iter, staking queries etc. against the initia-labs/movevm framework source at the project's locked version;
+      record initiad as skipped in findings.json with the install steps in note, cap P0/P1 confidence at likely, and state under "Limitations" in the report that PoCs were not executed.
+    check: initiad version
+    install:
+      macos: git clone https://github.com/initia-labs/initia.git && cd initia && git checkout <version tag matching the project> && make install
+      linux: git clone https://github.com/initia-labs/initia.git && cd initia && git checkout <version tag matching the project> && make install
+    run: initiad move build 2>&1 | tee security-audit/raw/initia-build.log; initiad move test 2>&1 | tee security-audit/raw/initia-test.log
+    note: >-
+      Requires Go (the version required by go.mod in the initia repo). Run build and test separately so neither blocks the other; if dependencies cannot be resolved, pin versions in a copy under security-audit/raw/initia-build/,
+      without modifying the original repo. Classify items under [Aptos] + [General] and the "Initia differences" section of sec-web3-move. For pure Move projects record osv-scanner as not-applicable.
+
+web3-ton:
+  - name: misti
+    when: the project contains *.tact
+    check: misti --version
+    install:
+      macos: npm install -g @nowarp/misti
+      linux: npm install -g @nowarp/misti
+    run: misti . --output-format json --output-path security-audit/raw/misti.json
+    note: >-
+      Analyzes Tact only and requires Tact ≥ 1.6.7; if an older project fails to parse, copy the source to security-audit/raw/misti-src/, apply minimal line-preserving syntax patches and scan again;
+      if it still fails record failed. Record pure FunC/Tolk projects as not-applicable. Soufflé enables more detectors; it is checked and installed separately by the souffle entry below.
+      Results may be dismissed as a whole group only for gas/style detectors; security detectors (suspiciousMessageMode etc.) are judged one by one (sec-web3-ton TON-36).
+  - name: souffle
+    when: the project contains *.tact
+    level: recommended
+    fallback: >-
+      Without Soufflé misti still runs, but the Soufflé-based detectors are disabled; record souffle as skipped in findings.json,
+      and state in misti's note and under "Limitations" in the report which detectors did not run.
+    check: souffle --version
+    install:
+      macos: brew install souffle
+      linux: install per https://souffle-lang.github.io/install (distro package or build from source)
+    run: "true"
+    note: Check it separately whether or not misti is installed (misti's install only runs when misti is missing, so Soufflé would be skipped). Re-run misti after installing.
+  - name: blueprint
+    when: package.json depends on @ton/blueprint
+    check: npx blueprint help
+    install:
+      macos: npm install
+      linux: npm install
+    run: npx blueprint build --all && npx blueprint test
+    note: >-
+      Run from the project root; used to compile and run PoCs. If beta dependencies pinned via npm overrides cannot be resolved, remove the overrides and retry once (in a copy).
+      Tact projects without blueprint compile with their own scripts (e.g. npx tact --config ./tact.config.json); PoCs use jest + @ton/sandbox.
+
+mobile:
+  - name: semgrep
+    check: semgrep --version
+    install:
+      macos: brew install semgrep
+      linux: pipx install semgrep
+    run: >-
+      semgrep scan --config p/kotlin --config p/java --config p/swift --config p/mobsfscan --config p/secrets
+      $( [ -f package.json ] && echo "--config p/javascript --config p/typescript --config p/react" )
+      --json --output security-audit/raw/semgrep-mobile.json .
+    note: The registry has no dedicated Dart/Flutter/React Native rule packs; p/swift has only 2 rules, so iOS relies mainly on mobsfscan and manual review.
+  - name: mobsfscan
+    check: mobsfscan --help >/dev/null
+    install:
+      macos: pipx install mobsfscan
+      linux: pipx install mobsfscan
+    run: mobsfscan . --json -o security-audit/raw/mobsfscan.json --no-fail
+    note: LGPL-3.0, pure Python (≥3.10), pins its own semgrep version internally - always install isolated with pipx. Scans Java/Kotlin/Android XML/Info.plist/Swift/ObjC, not Dart/JS. Verified working on Apple Silicon (2026-11-02).
+  - name: android-lint
+    when: the project contains AndroidManifest.xml and a Gradle wrapper (native Android, or the android/ directory of Flutter/RN)
+    level: recommended
+    fallback: >-
+      Skip when there is no Android SDK/JDK or the project cannot build; manually check the merged manifest and the configuration related to MOB-06/24/29–33/43,
+      record android-lint as skipped in findings.json and state it under Limitations in the report.
+    check: test -x ./gradlew -o -x android/gradlew
+    install:
+      macos: brew install --cask android-commandlinetools && brew install openjdk@17
+      linux: install Android command-line tools and JDK 17, set ANDROID_HOME
+    run: (cd "$( [ -x android/gradlew ] && echo android || echo . )" && ./gradlew lint) 2>&1 | tee security-audit/raw/android-lint.log
+    note: Reports are in */build/reports/lint-results-*.{xml,sarif,html}. For Flutter/RN run flutter pub get / npm install first. Add lintChecks("com.android.security.lint:lint:1.0.4") to the app module for more security checks.
+  - name: flutter
+    when: the project contains pubspec.yaml
+    check: flutter --version
+    install:
+      macos: brew install --cask flutter
+      linux: install per https://docs.flutter.dev/get-started/install/linux
+    run: flutter pub get && flutter analyze 2>&1 | tee security-audit/raw/flutter-analyze.log
+    note: Limited security signal; review the Dart business layer manually per sec-mobile refs/flutter.md.
+  - name: mobsf
+    level: recommended
+    fallback: >-
+      When there is no build artifact to analyze (APK/AAB/IPA), also record skipped (reason: no build artifact), not not-applicable - a mobile project should have artifacts to scan.
+      Skip MobSF and cover source rules with mobsfscan + android-lint; manually check artifacts with aapt dump badging (debuggable),
+      apkanalyzer manifest print (merged manifest), codesign -d --entitlements -, and strings to search for secrets;
+      record mobsf as skipped in findings.json, and state under "Limitations" in the report that it was not run, with the install command.
+    check: docker info >/dev/null 2>&1 && docker image inspect opensecurity/mobile-security-framework-mobsf:latest >/dev/null
+    install:
+      macos: docker pull opensecurity/mobile-security-framework-mobsf:latest
+      linux: docker pull opensecurity/mobile-security-framework-mobsf:latest
+    run: >-
+      K=$(openssl rand -hex 32); docker run -d --rm --name mobsf -p 8000:8000 -e MOBSF_API_KEY=$K
+      opensecurity/mobile-security-framework-mobsf:latest && sleep 30 &&
+      H=$(curl -s -F "file=@${MOBSF_TARGET}" -H "Authorization: $K" http://127.0.0.1:8000/api/v1/upload | jq -r .hash) &&
+      curl -s -X POST -H "Authorization: $K" --data "hash=$H" http://127.0.0.1:8000/api/v1/scan >/dev/null &&
+      curl -s -X POST -H "Authorization: $K" --data "hash=$H" http://127.0.0.1:8000/api/v1/report_json > security-audit/raw/mobsf.json;
+      docker stop mobsf
+    note: >-
+      Recommended (requires Docker running and jq); GPL-3.0, invoked only as an external tool. The image is multi-arch (amd64 + arm64) and runs natively on Apple Silicon.
+      MOBSF_TARGET points to the release APK/IPA. sleep 30 can be replaced by polling /api/v1/scans.
+
+wallet-dapp:
+  - name: semgrep
+    check: semgrep --version
+    install:
+      macos: brew install semgrep
+      linux: pipx install semgrep
+    run: semgrep scan --config p/javascript --config p/typescript --config p/react --config p/secrets --json --output security-audit/raw/semgrep-wallet.json .
+
+ai-llm:
+  - name: semgrep
+    check: semgrep --version
+    install:
+      macos: brew install semgrep
+      linux: pipx install semgrep
+    run: semgrep scan --config p/ai-best-practices --config p/default --config p/secrets --json --output security-audit/raw/semgrep-ai.json .
+    note: p/ai-best-practices verified in the registry (2026-11-02, 27 rules). *-missing-moderation / *-missing-system-prompt / *-no-error-handling default to P3.
+  - name: skillspector
+    level: recommended
+    when: the repo contains SKILL.md, .claude/, .agents/skills/, .cursor/ or .mcp.json
+    fallback: >-
+      Skip SkillSpector, manually read skill scripts and MCP config per AI-19/20/50, and rely on the semgrep skill-md-* / mcp-* / claude-settings-* rules;
+      record skipped in findings.json, and state it under "Limitations" in the report with the install command.
+    check: skillspector --help
+    install:
+      macos: uv tool install git+https://github.com/NVIDIA/skillspector.git
+      linux: uv tool install git+https://github.com/NVIDIA/skillspector.git
+    run: skillspector scan . --recursive --no-llm --format json --output security-audit/raw/skillspector.json
+    note: >-
+      Apache-2.0, needs Python 3.12+. When auditing client code use only --no-llm (LLM mode sends file contents to the model provider); static mode still sends dependency names to OSV.dev.
+      Exit code 1 = risk score >50, not an execution failure. --recursive only scans direct subdirectories containing SKILL.md; when skills are scattered, run it on each directory separately.
+  - name: modelscan
+    level: recommended
+    when: the repo or artifacts contain .pt/.pth/.bin/.pkl/.joblib/.h5/.keras/.npy files
+    fallback: Manually check the loading code per AI-47 (weights_only, safetensors, trust_remote_code, provenance); record skipped in findings.json.
+    check: modelscan -v
+    install:
+      macos: pipx install modelscan
+      linux: pipx install modelscan
+    run: modelscan -p . -r json -o security-audit/raw/modelscan.json
+  - name: promptfoo
+    level: recommended
+    when: a runnable test environment and test accounts are available
+    fallback: Run the payloads from sec-ai-llm/refs/test-prompts.md as unit tests or manually; state under "Limitations" in the report that dynamic red-teaming was not executed.
+    check: npx promptfoo@latest --version
+    install:
+      macos: npm install -g promptfoo
+      linux: npm install -g promptfoo
+    run: npx promptfoo@latest redteam run --output security-audit/raw/promptfoo.json
+    note: MIT. Needs a running application and model keys for generation/grading; run only against test environments.

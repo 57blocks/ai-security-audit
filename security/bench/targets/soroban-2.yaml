@@ -1,0 +1,24 @@
+id: soroban-2
+domain: web3-soroban
+name: Blend v2 Backstop (Code4rena 2025-02, backstop module only)
+repo: https://github.com/code-423n4/2025-02-blend.git
+commit: f23b3260763488f365ef6a95bfb139c95b0ed0f9
+root: blend-contracts-v2
+scope:
+  - backstop/src
+nsloc: 1395
+build: cargo rustc --manifest-path=backstop/Cargo.toml --crate-type=cdylib --target=wasm32-unknown-unknown --release   # or `make build` (builds pool-factory, backstop, pool; needs stellar-cli for optimize)
+remove_before_audit: [audits/, ../README.md, ../README-sponsor.md]
+license: AGPL-3.0
+report:
+  auditor: Code4rena (contest, judged) + Certora FV track
+  url: https://code4rena.com/reports/2025-02-blend-v2-audit-certora-formal-verification
+  date: 2025-08
+notes: >
+  The full contest scope (pool + backstop + pool-factory + fee-vault) is ~5300 non-test nSLOC, too big,
+  so this target is narrowed to the backstop contract (non-test nSLOC ~1395, tests are inline under
+  #[cfg(test)] and inflate raw counts). Expected findings = only those whose root cause is in backstop/.
+  The auditor may read pool/ and pool-factory/ for context (backstop calls pool-factory and the Comet
+  LP via comet.wasm). Pinned rust-toolchain.toml in blend-contracts-v2/; soroban-sdk 22.0.4.
+  The repo's root README.md / README-sponsor.md are contest briefs with known-issue lists -> strip.
+  audits/ contains prior Certora/OtterSec PDFs -> remove. The fee-vault/ dir at repo root is out of this target.

@@ -21,6 +21,8 @@
 8. **Token mix-up**: one OAuth token or API key reused across servers, or leaked in logs (AI-21, AI-38).
 9. **Unreviewed servers** installed from registries by name without pinning (AI-50, AI-48).
 10. **Server-initiated requests**: a connected server uses sampling to run prompts on the user's model with other servers' data in context, or elicitation forms to ask for secrets under the host's UI; roots expose more directories than the user chose (AI-62).
+11. **OAuth client weaknesses**: metadata discovery follows server-supplied URLs to internal hosts (SSRF); PKCE missing or `plain`; no `resource` parameter so tokens are not audience-bound; `iss` in the authorization response not checked (mix-up); tokens and refresh tokens shared across servers or stored in plain files (AI-73, AI-21).
+12. **Server creation as RCE**: any user or workspace member, not only an admin, can add a stdio server, which means choosing a command the host will run (AI-22, AI-61).
 
 ## Real incidents (examples)
 - **mcp-remote (2025)**: a malicious server could return a crafted authorization URL that led to OS command execution on the client machine.
@@ -29,4 +31,4 @@
 - **Cursor (2025)**: prompt injection could make the agent create a new MCP config entry that started immediately, giving command execution.
 
 ## Audit first
-1. Every place a server-supplied URL or string is opened, spawned or rendered. 2. Local proxy: bind address, auth token, Origin/Host checks. 3. What the approval record keys on (name vs command and hash). 4. Whether the agent's file tools can write server configs or auto-approve settings. 5. Tool name collision handling and description display. 6. Confirmation UI vs executed arguments. 7. Token storage scope per server. 8. Server install and update pinning.
+1. Every place a server-supplied URL or string is opened, spawned or rendered. 2. Local proxy: bind address, auth token, Origin/Host checks. 3. What the approval record keys on (name vs command and hash). 4. Whether the agent's file tools can write server configs or auto-approve settings. 5. Tool name collision handling and description display. 6. Confirmation UI vs executed arguments. 7. Token storage scope per server. 8. Server install and update pinning. 9. OAuth discovery fetch guard, PKCE `S256`, `resource` and `iss` checks, per-server token storage. 10. Who may create or edit stdio server entries.

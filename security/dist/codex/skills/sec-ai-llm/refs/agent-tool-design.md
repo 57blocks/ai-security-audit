@@ -131,6 +131,11 @@ function authorize(cap: Capability, tool: string, resource: string) {
 - Sub-agent output = untrusted data: use it only after schema validation, never execute it directly as an instruction like "need to run X".
 - Inter-agent communication is authenticated (mTLS or message signing) and carries a request correlation ID to prevent response spoofing.
 - Cascading failures: every layer has timeouts, step limits and budgets; one failing sub-agent must not make the orchestrator retry forever.
+- Guardrail placement: in many agent SDKs input guardrails run only on the first agent and output guardrails only on the last, so handoffs and intermediate tool calls are not covered; guardrails that run in parallel with the model act as a tripwire after work may have started. Prefer blocking checks before side effects, and enforce policy again in the tool layer (section 5).
+- Handoff input filters: when one agent hands off to another, filter what is passed (drop raw tool output, untrusted content and earlier system text, keep a structured summary) instead of forwarding the full history.
+- Exact-argv approval binding: an approval or "always allow" entry stores the exact program and argument vector (and working directory and relevant environment), never a prefix or a model-written summary; anything different requires a new approval (AI-70).
+- Sandbox fail-closed: if the sandbox cannot start or a policy cannot be applied, the tool call fails; it never falls back to running on the host (AI-71).
+- Audit trail and kill switch: every action records run ID, acting agent, delegating user and approval ID; operators can stop all runs and revoke the agent's credentials in one step, and that switch is tested (AI-75).
 
 ## Source
 - cloudflare/security-audit-skill@c1c8a8c1 `skills/security-audit/AI-AND-LLM.md` (MIT)

@@ -23,6 +23,10 @@
 10. **Forged citations and overreliance**: sources the model claims are not checked against the retrieved set (AI-36, AI-30).
 11. **Provider-side object IDs**: thread, file, vector store or stored-response IDs from the model provider are accepted from the client without an owner check, under one shared API key (AI-67).
 12. **Realtime and voice**: ephemeral keys minted without auth or with client-chosen session config, and voice tool calls that skip text-chat confirmation (AI-68).
+13. **Filter injection**: user text reaches the vector store's metadata filter or query DSL, so operators like `$or`, `$ne` or raw filter strings widen the tenant filter (AI-31).
+14. **Connectors without secret scanning**: Drive, Slack, wiki or repo connectors index files full of API keys and passwords that any user can then retrieve (AI-33).
+15. **No deterministic output DLP**: the only defense against leaking secrets, PII or other tenants' data is the model's judgment, with no pattern or allowlist check on output (AI-41).
+16. **Serialized framework state**: chains, agents, memory or chat history are saved and reloaded with a framework's object deserializer, so an attacker-controlled field can instantiate arbitrary classes or read env secrets (AI-74, AI-47).
 
 ## Real incidents (examples)
 - **ChatGPT (2023)**: a caching library bug showed some users other users' chat titles and partial billing details.
@@ -34,4 +38,4 @@
 - **Air Canada chatbot (2024)**: the bot invented a refund policy and the airline was held to it.
 
 ## Audit first
-1. Where the ACL filter is applied in retrieval, and whether its tenant key comes from the session. 2. Who can write to the index and memory. 3. How output is rendered (HTML, Markdown images, link allowlist, CSP). 4. How message roles are built; what the system prompt contains. 5. Cache, memory and share-link keys and scopes. 6. URL/file loaders: SSRF guards, parser versions, size limits. 7. Index/cache loading format. 8. Per-user rate, token and spend caps; log redaction.
+1. Where the ACL filter is applied in retrieval, and whether its tenant key comes from the session. 2. Who can write to the index and memory. 3. How output is rendered (HTML, Markdown images, link allowlist, CSP). 4. How message roles are built; what the system prompt contains. 5. Cache, memory and share-link keys and scopes. 6. URL/file loaders: SSRF guards, parser versions, size limits. 7. Index/cache loading format. 8. Per-user rate, token and spend caps; log redaction. 9. Metadata filter construction from user input. 10. Connector ingestion: secret scanning and redaction. 11. Deterministic output DLP. 12. How framework state and history are serialized and loaded.

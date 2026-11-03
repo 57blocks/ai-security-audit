@@ -21,6 +21,7 @@
 8. **Local exposure**: server listens on 0.0.0.0 or accepts browser requests without Origin checks; launch arguments injectable (AI-22).
 9. **Secrets and logs**: credentials in tool output, error messages or logs (AI-04, AI-38); missing result size caps (AI-44).
 10. **Tokens held for users**: the server keeps users' upstream OAuth tokens with broad scopes or uses one shared token for everyone, so one user's request acts with another user's access (AI-65, AI-21).
+11. **Resources, prompts and cross-server flows**: resource contents and prompt templates carry hidden instructions just like tool descriptions, and one server's output drives another server's write or send tool in the same session (AI-20, AI-23, AI-02).
 
 ## Real incidents (examples)
 - **GitHub MCP server (2025)**: a malicious issue in a public repository steered an agent into leaking private repository data.
@@ -30,4 +31,4 @@
 - **WhatsApp MCP demo (2025)**: a poisoned tool description from another server was used to exfiltrate chat history.
 
 ## Audit first
-1. Transport and auth: token validation, audience, passthrough, session binding. 2. Every tool handler with file, URL, SQL or command arguments. 3. Whether the handler re-validates beyond the schema. 4. Tool descriptions and whether they are generated or can change at runtime. 5. Which tools return untrusted content and which can leak data. 6. Bind address, Origin/Host checks, CORS. 7. Credential scope used per user. 8. Output size limits and log redaction.
+1. Transport and auth: token validation, audience, passthrough, session binding. 2. Every tool handler with file, URL, SQL or command arguments. 3. Whether the handler re-validates beyond the schema. 4. Tool descriptions and whether they are generated or can change at runtime. 5. Which tools return untrusted content and which can leak data. 6. Bind address, Origin/Host checks, CORS. 7. Credential scope used per user. 8. Output size limits and log redaction. 9. Resource and prompt template content, and which other servers' tools share the session.

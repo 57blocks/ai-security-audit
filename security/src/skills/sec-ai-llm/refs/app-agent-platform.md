@@ -21,6 +21,10 @@
 8. **Malicious community nodes and templates**: unreviewed custom nodes or imported flows carry stealer code (AI-50, AI-51).
 9. **Cross-tenant flows**: flow, credential or run IDs are not bound to the caller's workspace (AI-09, AI-39).
 10. **Delegated access and remote agents**: integrations store broad, shared or long-lived user tokens (AI-65); remote agents are trusted from self-declared cards and their outputs drive local tools (AI-64); browser/computer-use nodes act inside users' logged-in sessions (AI-63).
+11. **Chat channels driving agents**: Slack, Telegram, WhatsApp, email or webhook triggers let anyone who can message the bot, or who paired a device once, start flows with the owner's tools and credentials; sender identity and pairing codes are not verified per message (AI-69).
+12. **Code-node sandbox fallback and escape**: code or function nodes run in an in-process `vm`/restricted interpreter, or fall back to host execution when the task runner or container is unavailable (AI-71, AI-18).
+13. **Gateway and stored provider keys**: a built-in LLM gateway or credential vault exposes an admin API, lets any workspace user read or reuse stored provider keys, or forwards keys to user-chosen base URLs (AI-72, AI-04).
+14. **Unattributable runs**: scheduled and triggered flows act under one service identity with no per-run owner, audit trail or way to stop all running executions (AI-75).
 
 ## Real incidents (examples)
 - **Langflow (2025)**: an unauthenticated code-validation endpoint executed Python, and the bug was exploited in the wild.
@@ -29,4 +33,4 @@
 - **ComfyUI (2024)**: a malicious custom node package stole browser credentials and other data from users who installed it.
 
 ## Audit first
-1. List every route and its auth decorator; look for routes that parse or execute code. 2. Code, function and expression nodes: sandbox type and who can create them. 3. Export, template, share and debug responses: are credentials stripped. 4. Request/loader nodes: SSRF guard and redirect handling. 5. Default auth settings, auto-login, and middleware path matching. 6. Custom node/plugin install path and pinning. 7. Tenant binding of flow, credential and run IDs. 8. Version against known advisories (AI-51).
+1. List every route and its auth decorator; look for routes that parse or execute code. 2. Code, function and expression nodes: sandbox type and who can create them. 3. Export, template, share and debug responses: are credentials stripped. 4. Request/loader nodes: SSRF guard and redirect handling. 5. Default auth settings, auto-login, and middleware path matching. 6. Custom node/plugin install path and pinning. 7. Tenant binding of flow, credential and run IDs. 8. Version against known advisories (AI-51). 9. Chat and webhook triggers: sender verification and pairing. 10. Code-node runner: isolation and behavior when it is unavailable. 11. Gateway/credential admin routes and who can read stored keys. 12. Per-run owner in logs and a global stop.

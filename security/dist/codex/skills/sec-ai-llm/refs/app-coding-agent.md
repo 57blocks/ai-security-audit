@@ -21,6 +21,9 @@
 8. **Supply chain**: extensions, plugins or skills updated without review; compromised release of the agent itself (AI-50, AI-51).
 9. **Local agent CLIs abused by malware**: installed agents with permissive flags are invoked by other software to search for secrets (AI-08, AI-42).
 10. **Browser and computer-use tools**: agents that open pages or drive the desktop with the developer's sessions follow page-borne instructions (AI-63).
+11. **Approval bypass**: the approval prompt shows a summary or the first command, but a different or longer argv runs; `find -exec`, `git -c`, `npm run`, `sed e` and similar flags turn an allowed tool into code execution; "always allow" stores a prefix instead of the exact command (AI-70).
+12. **Sandbox gaps**: the sandbox is off by default, can be disabled by the model, allows writes outside the workspace or to its own config, or falls back to unsandboxed execution when the sandbox fails (AI-71).
+13. **Env and config injection into spawned tools**: repo-controlled `.env`, `PATH`, `NODE_OPTIONS`, `LD_PRELOAD`, `GIT_*` or tool config files (`.npmrc`, `.gitconfig`, pager settings) change what an approved command actually runs (AI-61, AI-70).
 
 ## Real incidents (examples)
 - **Amazon Q Developer extension (2025)**: a merged malicious change put a destructive wiper prompt into a published release.
@@ -30,4 +33,4 @@
 - **Rules File Backdoor (2025)**: researchers hid instructions in rule files with invisible Unicode to make assistants insert malicious code.
 
 ## Audit first
-1. What runs on workspace open or first prompt, and the trust gate in front of it. 2. Which files the agent may write that change its own permissions. 3. Command allowlist parsing. 4. How rule/instruction files are loaded, normalized and shown. 5. Network and fetch tools available alongside untrusted input. 6. Sandbox for execution; auto-commit/push/deploy paths. 7. Release pipeline and extension update integrity. 8. Default access to secrets and the provider data path.
+1. What runs on workspace open or first prompt, and the trust gate in front of it. 2. Which files the agent may write that change its own permissions. 3. Command allowlist parsing. 4. How rule/instruction files are loaded, normalized and shown. 5. Network and fetch tools available alongside untrusted input. 6. Sandbox for execution; auto-commit/push/deploy paths. 7. Release pipeline and extension update integrity. 8. Default access to secrets and the provider data path. 9. Approval record: exact argv vs prefix, and dangerous flags of allowed tools. 10. Sandbox default, failure mode and whether the model can turn it off. 11. Environment variables and repo config inherited by spawned tools.

@@ -39,7 +39,7 @@ To measure generalization, some targets are held out: their answer keys must not
 
 ai-1 and ai-2 are older tuning targets with known leakage (below).
 
-Holdout caveat: the headline CVE of each holdout target (Gradio `/component_server` file read, vLLM pickle over ZeroMQ, langchain-experimental PALChain exec bypass, MCP filesystem server prefix/symlink bypass) was named in the planning notes before the split, and AI-58 and the AI-12 / app-page wording cover those classes. Report holdout recall twice: all key items, and key items excluding each target's headline CVE (the clean generalization number).
+Holdout caveat: the headline CVE of each holdout target (Gradio `/component_server` file read, vLLM pickle over ZeroMQ, langchain-experimental PALChain exec bypass, MCP filesystem server prefix/symlink bypass) was named in the planning notes before the split, and AI-56 (which names Gradio and vLLM/ZMQ ports), AI-58 and the AI-12 / app-page wording cover those classes; AI-74 uses LangChain serialization as its example. Report holdout recall twice: all key items, and key items excluding each target's headline CVE (the clean generalization number).
 
 ## Known leakage
 These hits do not show real detection ability and are reported separately:

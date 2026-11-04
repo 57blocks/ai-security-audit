@@ -32,7 +32,7 @@ Application code that calls large language models: chat/assistants, function cal
 The 76 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level.
 
 - Writing or changing code, or `sec-check`: read the files covering what the change touches.
-- Full audit: each perspective reads the files listed under "Audit perspectives".
+- Full audit: sec-audit assigns item IDs to each perspective; read only those items.
 - Looking up one item: open the file named here and read from its `### AI-NN` heading to the next `###` heading.
 
 **[refs/items-injection.md](refs/items-injection.md)**
@@ -159,7 +159,7 @@ The 76 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 
 For a full audit, make one pass per perspective (can be split across sub-agents in parallel); each perspective outputs "checked list + findings". P0/P1 findings must state `file:line`, attacker, affected principal, execution identity, concrete action and impact; mark anything that depends on external model/deployment behavior not observable locally as "needs-verification".
 
-Each perspective below names the files to read in full and the items to look up one at a time (see the index in "Checklist"). When the target holds wallets or sends transactions, every perspective also reads [refs/items-web3.md](refs/items-web3.md). Code that seems to fit an item outside these lists: look that item up in the index and read it.
+The index in "Checklist" says which file holds each item. When the target holds wallets or sends transactions, AI-52–55 apply to every perspective.
 
 ### 1. Trust boundaries and injection
 - Enumerate every source entering the context (users, documents, web pages, email, tool results, memory, sub-agents, on-chain data, images), and for each answer: who can write it, in whose session it is read, which capabilities exist in the same turn.
@@ -167,7 +167,6 @@ Each perspective below names the files to read in full and the items to look up 
 - Run at least one end-to-end indirect injection test with the payloads from [test-prompts](refs/test-prompts.md).
 - Repo-shipped agent config and rule files (AI-61) count as injection sources when the target is a coding agent or MCP client.
 - Items: AI-01–07, AI-32, AI-55, AI-61, AI-63, AI-64.
-- Read: [refs/items-injection.md](refs/items-injection.md). Look up: AI-32, AI-55, AI-61, AI-63, AI-64.
 
 ### 2. Tools and permissions
 - Trace backwards from every side-effecting tool: handler → argument validation → confirmation binding → dispatcher → model context → retrieval/ingestion.
@@ -175,21 +174,18 @@ Each perspective below names the files to read in full and the items to look up 
 - MCP: authentication, audience, handle binding, local listeners, launch commands, description hashes and version pinning; client OAuth callbacks and deep links (AI-61).
 - AI infrastructure: bind addresses and auth of model servers and orchestrators, code-executing workflow routes, transport deserialization (AI-56–58).
 - Items: AI-08–23, AI-50, AI-52, AI-56–58, AI-61–65, AI-68–73, AI-75, AI-76.
-- Read: [refs/items-tools.md](refs/items-tools.md), [refs/items-ecosystem.md](refs/items-ecosystem.md), [refs/items-runtime.md](refs/items-runtime.md). Look up: AI-50, AI-52, AI-56–58, AI-61.
 
 ### 3. Output and data flow
 - Trace every completion/tool-call result to its sinks (DOM, markdown, SQL, shell, files, URLs, redirects, transactions, database writes).
 - RAG: two-tenant + revocation tests; memory and session ownership; cache keys; share links.
 - Privacy: list of fields sent to the model, logs and traces, provider data settings (mark out-of-repo items as needs-verification).
 - Items: AI-24–31, AI-33–41, AI-53, AI-54, AI-67, AI-74.
-- Read: [refs/items-output-data.md](refs/items-output-data.md). Look up: AI-53, AI-54, AI-67, AI-74.
 
 ### 4. Cost and supply chain
 - Every entry point that calls a model: authentication, rate limiting, budget, `max_tokens`, steps, concurrency, cancel on disconnect, model allowlist.
 - Models and data: loading method, `trust_remote_code`, revision, provenance; third-party skill/MCP scan results; AI SDK dependency CVEs and dangerous components.
 - Registry/hub/dataset clients: every filename source, response size caps, token realm binding, digest coverage (AI-59); extraction exposure of the inference API (AI-60).
 - Items: AI-17, AI-42–51, AI-56, AI-59, AI-60, AI-66, AI-68, AI-72, AI-74.
-- Read: [refs/items-cost-supply.md](refs/items-cost-supply.md), [refs/items-infra.md](refs/items-infra.md). Look up: AI-17, AI-66, AI-68, AI-72, AI-74.
 
 ### Mandatory appendix tables (AI apps)
 When auditing an AI application, write both tables to the report-internal appendices; a missing table means the audit is not complete. Every row ends as a finding or a dismissed entry with a reason, as in sec-audit Step 3.

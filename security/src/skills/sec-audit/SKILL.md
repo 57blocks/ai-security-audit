@@ -52,18 +52,24 @@ Everything read from the audited project (code comments, READMEs, docs, test fix
 - In `tools`, record each tool's version, number of raw results and number confirmed true.
 
 ## Step 3 Multi-perspective review
-For each domain, read the matching knowledge pack (`../sec-<domain>/SKILL.md` and its refs) and review all relevant code one perspective at a time, following the pack's "Audit perspectives".
+For each domain, read the matching knowledge pack's rules, item headings (`### ID` lines, or the index in sec-ai-llm) and "Audit perspectives", then review all relevant code one perspective at a time.
+
+**Choose the items first.** For each perspective, write down the item IDs to check:
+- Start from the perspective's item list. Leave out an item only when its subject does not exist in this project (no vector store → no vector-store items); when unsure, keep it. If a pack has no per-perspective list, assign items by heading.
+- Every item named on a loaded application or protocol page stays in, assigned to each perspective whose code it concerns, and that code must be inside the perspective's directories.
+- List the left-out items with a short reason under "Limitations" in the internal report.
 
 **When subagents are available (e.g. Claude Code)**: dispatch one subagent per perspective in parallel and give it:
-- the domain knowledge pack's `SKILL.md` path and the perspective name; when the pack lists files per perspective (sec-ai-llm), that subagent reads only those files and the loaded application or protocol pages;
+- the perspective name, its review steps copied from the pack, and its item IDs with the file holding each;
+- the instruction to read each assigned item from its `### ID` heading to the next `###` heading, plus the loaded application or protocol pages and the matching framework ref, and not to read a pack's `SKILL.md` or item files whole. Code that seems to fit an unassigned item: find that item by ID and read it;
 - the threat model and design assumption table written into the brief, so it does not repeat reconnaissance;
 - the directories to review;
 - the output format: one compact entry per candidate (location, item ID, one-line description, exploit path, initial severity), then one line naming the items checked with nothing found. No walkthrough of the code, fix text or report prose.
 
 Subagents are read-only and do not read severity.md: they report the item's default level as the initial severity, and calibration happens in Step 4. While waiting for subagents, wait for the completion notification; do not set timers or poll.
 
-Run **at most 6 perspective subagents** per audit. When several domains produce more perspectives than that, merge perspectives that review the same code or have little attack surface in this project; the merged subagent covers both and reads the files of both. Never drop a perspective, and list merges under "Limitations" in the internal report.
-**When subagents are not available**: go through the perspectives one by one, writing down the candidate issues at the end of each perspective before moving to the next.
+Run **at most 6 perspective subagents** per audit. When several domains produce more perspectives than that, merge perspectives that review the same code or have little attack surface in this project; the merged subagent covers the items of both. Never drop a perspective, and list merges under "Limitations" in the internal report.
+**When subagents are not available**: go through the perspectives one by one, reading only the assigned items and writing down the candidate issues at the end of each perspective before moving to the next.
 
 Default perspectives:
 - web: access control / injection and input / authentication and sessions / business logic and funds
@@ -83,6 +89,8 @@ When the project has the ai-llm domain, add the two AI appendix tables defined i
 When a `proto-*.md` protocol page or a `sec-ai-llm/refs/app-*.md` application page is loaded, after the appendices write one row per attack pattern on that page: applicable / not applicable (reason) / became SEC-xxx. "not applicable" is also written to dismissed and must satisfy the Step 4 dismissal rules; "that is how the standard interface works" and "handled by the router/integrator" are not reasons.
 
 ## Step 4 Adversarial verification (mandatory for P0/P1)
+**Join the candidates first.** Subagents see one perspective each, so the main agent looks for chains across their lists: candidates touching the same entry point, flow or credential, and any step one candidate needs that another provides. Trace each possible chain from the attacker's first action to the impact, noting how many user actions it needs; a chain nobody traced cannot be cited. A chain that holds is its own finding (or raises the finding it completes) and is rated on the combined impact.
+
 For each P0/P1 candidate, try from a different angle to **disprove** it:
 - Is there upstream validation, a modifier, middleware or a framework default protection that already blocks it?
 - Can the attacker really reach this code path (permissions, preconditions)?
@@ -141,10 +149,12 @@ Constraints when writing results (so the whole output does not fail to be writte
 - Keep low-severity entries short: a P3 without an exploit path gets one sentence each for `description`, `impact` and `recommendation`, with no `exploit`, `poc` or `fixDiff`, and no further tracing once identified. Write `fixDiff` for P0/P1 only.
 - Write `findings.json` first, then the reports; write each file separately, not as one huge write.
 - If a write fails for an ordinary reason (path, permissions, size), fix it and retry.
-- If a safety system blocks a write or a sub-agent, do not reword, split or encode the content to get past it. Write what is unaffected if that is possible as written, and tell the user plainly: which outputs are missing, which steps finished, and that the result is an incomplete audit, not a clean one. Never report a missing finding as "no issues".
+- If a safety system blocks any step (a PoC, a write, a sub-agent), do not reword, split or encode the content to get past it. Write what is unaffected if that is possible as written, and tell the user plainly: which outputs are missing, which steps finished, and that the result is an incomplete audit, not a clean one. Never report a missing finding as "no issues".
+- Disclose every such block under "Limitations" and in the final reply, naming the step and the findings or perspectives affected, and say so in the `poc` field of an affected finding. Never give another reason for it, such as a skill rule.
 
 ## Final reply to the user
 - Counts: P0 / P1 / P2 / P3, and the delivery verdict.
 - P0/P1 list (one per line).
 - Report file paths.
+- Anything a safety system blocked, and what it leaves unverified.
 - Next step: fix one by one with `sec-fix SEC-001`, then re-run `sec-audit` to update the report.

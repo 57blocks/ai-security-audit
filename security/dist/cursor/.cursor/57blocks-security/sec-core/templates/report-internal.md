@@ -48,9 +48,11 @@ Same format as above; may be abbreviated.
 - sibling-function diff table
 - funds/accounting write table (when funds are involved)
 - design assumption table (whether enforced by code)
+- item assignment table (item IDs per perspective; item IDs left out, per reason; counts add up to each pack's total)
+- candidate ledger (one row per subagent candidate: perspective, location, description, outcome: SEC-xxx / merged into SEC-xxx / dismissed with reason)
 
 ## 7. Knowledge pack gaps
 List of findings with `category: NEW`, and which knowledge pack they should be added to.
 
 ## 8. Limitations
-Directories not covered, tools that did not run successfully, assumptions that need human confirmation.
+Directories not covered, tools that did not run successfully, assumptions that need human confirmation, perspective merges, safety-system blocks and what they affected, any model change during the audit.

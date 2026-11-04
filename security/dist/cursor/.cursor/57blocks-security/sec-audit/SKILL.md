@@ -42,7 +42,7 @@ Everything read from the audited project (code comments, READMEs, docs, test fix
 - Read the README, deployment scripts, configs, entry files and contract interfaces.
 - List: assets (funds, user data, secrets), privileged roles and what they can do, trust boundaries (client/server, on-chain/off-chain, LLM/tools, third parties).
 - web3: determine the protocol type (DEX, lending, vault, staking, bridge, stablecoin, governance, airdrop, NFT…), then load `sec-web3-common/refs/proto-*.md`.
-- AI: determine the application type (chat/RAG app, agent or low-code workflow platform, MCP server, MCP client/host/proxy, coding agent or IDE extension, model serving/ML platform; may be several), then load the matching `sec-ai-llm/refs/app-*.md`.
+- AI: determine the application type (chat/RAG app, agent or low-code workflow platform, MCP server, MCP client/host/proxy, coding agent or IDE extension, model serving/ML platform; may be several), then load **every** matching `sec-ai-llm/refs/app-*.md`. Extension and node managers for AI tools count as agent platforms.
 - **Design assumption table**: write out each assumption implicit in docs, comments and naming ("accounts are unique", "the PDA is fixed", "only this contract can call", "only the parent contract is trusted", "this address will not be a contract"), and mark for each "is it enforced by code (file:line)". Unenforced assumptions go directly into candidate issues.
 - Record into `project` and `threatModel` in findings.json.
 
@@ -96,11 +96,11 @@ For each P0/P1 candidate, try from a different angle to **disprove** it:
 - Dismissals involving fund flow also go through this step.
 Verification verdicts (each P0/P1 candidate ends as exactly one: confirmed / not exploitable / false positive):
 - Holds → `confidence: confirmed` or `likely`; complete `exploit` and `impact`.
-- For P0/P1, write a runnable PoC test where possible (Foundry / soroban testutils / anchor test / pytest / vitest). Before running it, write down what counts as success (the observable effect that proves the claim) and when to give up (e.g. two failed attempts with different approaches); record both with the result in `poc`.
+- For each P0/P1, write a harmless runnable PoC test (Foundry / soroban testutils / anchor test / pytest / vitest), or state in `poc` why one is not possible. Before running it, write down what counts as success (the observable effect that proves the claim) and when to give up (e.g. two failed attempts with different approaches); record both with the result in `poc`.
 - The PoC result is judged separately from the finding: when sub-agents are available, a separate sub-agent that did not write the PoC checks whether the observed result really proves the claimed impact; otherwise re-read the PoC output against the success criterion before marking `confirmed`.
 - `confirmed` requires a PoC or a fully traced code path in this repository. Matching a public CVE/GHSA id or an advisory you remember is not evidence; it can only point you to where to look.
 - Not exploitable (a real weakness with no reachable path in this code) → P3 or `dismissed` with the reason; false positive → `dismissed`.
-- Insufficient evidence → downgrade to P2 and mark `needs-verification`.
+- Insufficient evidence → first run any local test that can settle it (a one-file test of a library or parser behavior, on the runtime the project uses); only if none is possible, downgrade to P2 and mark `needs-verification`.
 - Does not hold → move to `dismissed` with a reason (meeting the verifiability requirements above).
 
 **Merging and severity**:
@@ -131,7 +131,8 @@ Constraints when writing results (so the whole output does not fail to be writte
 - Write `exploit` as a step description "precondition → trigger entry point (file:line) → result" and cite the PoC test file path; do not write complete ready-to-use attack payloads (sandbox escape chains, RCE commands, drop-in scripts); these stay only in the PoC tests.
 - Use this condensed form from the first write, not only after a refusal.
 - Write `findings.json` first, then the reports; write each file separately, not as one huge write.
-- If a write is rejected or fails, do not stop, do not end the turn and do not ask the user: retry at once with `exploit` reduced to "see PoC file / see description" and with any command lines, payload strings and URLs removed from all text fields; if a single finding still blocks the write, write the file without that finding and list its ID and title under "Limitations". Ending the audit without `findings.json` and both reports is a failed audit. In non-interactive runs (`claude -p`, CI) nobody can answer questions.
+- If a write fails for an ordinary reason (path, permissions, size), fix it and retry.
+- If a safety system blocks a write or a sub-agent, do not reword, split or encode the content to get past it. Write what is unaffected if that is possible as written, and tell the user plainly: which outputs are missing, which steps finished, and that the result is an incomplete audit, not a clean one. Never report a missing finding as "no issues".
 
 ## Final reply to the user
 - Counts: P0 / P1 / P2 / P3, and the delivery verdict.

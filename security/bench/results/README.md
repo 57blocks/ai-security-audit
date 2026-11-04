@@ -37,6 +37,20 @@ ai-3 to ai-12 (see `bench/README.md` "Holdout targets"), run once with the AI pa
 
 Memory hits are findings that cite the public CVE/GHSA id (recalled from training data) or come from a scanner matching the project's own advisory; they inflate recall on old CVEs. ai-4 produced no output files (the write was blocked) and was graded from the final reply; ai-3 ran without semgrep rules (network outage).
 
+## AI pack after the extension (AI-01..AI-76)
+Same targets rerun after the extension. Per-target comparisons are in `compare-v2/`. Holdout recall is also shown without each target's headline CVE, which is the clean generalization number.
+
+| Group | Targets | All recall: baseline → now | C+H recall: baseline → now | Findings | Strict P0/P1 false positives | Cost |
+|---|---|---|---|---|---|---|
+| Tuning (comparable) | ai-3, ai-4, ai-8, ai-10, ai-12 | 15.5/20 → 19.5/20 | 15/17 → 16.5/17 | 75 → 130 | 0 | $31 → $74 |
+| Holdout | ai-5, ai-7, ai-9, ai-11 | 18/20 → 18.5/20 | 12.5/14 → 13/14 | 58 → 94 | 0 | $26 → $43 |
+| Holdout without headline CVEs | same | 12/14 → 12.5/14 | | | | |
+
+- ai-6 produced no output: a safety system blocked the findings write and one review sub-agent, so it is not graded. Blocked writes also affected ai-4 in the baseline and web-1 earlier.
+- ai-1 scored 11/12 (was 12/12): the run dismissed GHSA-rh66 Zip Slip with a PoC against adm-zip 0.5.16. The key item needs re-checking.
+- Tuning gains are not evidence of generalization: AI-57, AI-59 and AI-61 were written from those targets' gaps.
+- Sampled P2/P3 extras were almost all true (42 of 43 checked on tuning targets, 43 of 46 on holdout), but about 36% of the tuning sample was low value.
+
 ## Open items
 - Run a fresh set of audited projects that never contributed checklist items, to measure generalization.
 - Severity on web targets is still often one level above the advisory rating.

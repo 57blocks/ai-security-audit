@@ -48,6 +48,8 @@ Same format as above; may be abbreviated.
 - sibling-function diff table
 - funds/accounting write table (when funds are involved)
 - design assumption table (whether enforced by code)
+- AI projects: agent capability matrix and model-output sink table (sec-ai-llm "Audit perspectives")
+- one row per attack pattern of each loaded application or protocol page (applicable / not applicable with reason / SEC-xxx)
 - item assignment table (item IDs per perspective; item IDs left out, per reason; counts add up to each pack's total)
 - candidate ledger (one row per subagent candidate: perspective, location, description, outcome: SEC-xxx / merged into SEC-xxx / dismissed with reason)
 

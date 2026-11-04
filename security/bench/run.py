@@ -103,12 +103,15 @@ def prepare(t):
     return root
 
 
-def run_audit(t, root):
-    RESULTS.mkdir(parents=True, exist_ok=True)
+def clear_outputs(t):
     # Clear this target's previous outputs so a run that produces nothing is not reported with old findings
     shutil.rmtree(RESULTS / t["id"], ignore_errors=True)
     for ext in ("json", "stderr", "wall"):
         (RESULTS / f"{t['id']}.{ext}").unlink(missing_ok=True)
+
+
+def run_audit(t, root):
+    RESULTS.mkdir(parents=True, exist_ok=True)
     scope = " ".join(t.get("scope") or [])
     prompt = f"/security:sec-audit {scope}".strip()
     out = RESULTS / f"{t['id']}.json"
@@ -149,6 +152,8 @@ def status(targets):
                 # Parse only the leading JSON object, tolerating hook output appended to old results
                 r, _ = json.JSONDecoder().raw_decode(out.read_text())
                 meta = f"{wall_min} · API {r.get('duration_api_ms', 0) / 60000:.1f} min · ${r.get('total_cost_usd', 0):.2f}"
+                if r.get("is_error"):
+                    meta += " · ended with an error"
                 # Measured here, not taken from the report: sub-agent blocks and model fallbacks may not reach the main agent
                 if r.get("safety_stops"):
                     meta += f" · safety stops: {r['safety_stops']}"
@@ -185,6 +190,8 @@ def main():
               "Run the benchmark in a VM, container or a user account without access to your credentials (see bench/README.md).")
     def one(t):
         print(f"\n== {t['id']} · {t['name']} @ {t['commit'][:8]}")
+        if cmd == "run":
+            clear_outputs(t)
         try:
             root = prepare(t)
         except subprocess.CalledProcessError as e:

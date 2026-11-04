@@ -25,7 +25,7 @@ Recall: HIT = 1, PARTIAL = 0.5. C+H = Critical + High; "All" = every graded seve
 | mobile-1 | Rocket.Chat mobile | 3/3 | 100% | 0 | |
 | mobile-2 | Element X | 1/1 | 2/3 | 0 | Missed a PIN-limit logout that fails open on network errors |
 
-**Across 18 targets:** every Critical/High in the keys was found except one partial match on ton-2 (web-2 was graded on all severities together); no strict P0/P1 false positives. A typical run costs $3–15 and takes 10–40 minutes.
+**Across 18 targets:** every Critical/High in the keys was found except one partial match on ton-2 (web-2 was graded on all severities together); no strict P0/P1 false positives. A typical run costs $3–25 and takes 10–40 minutes.
 
 ## AI pack baseline (before the AI pack extension)
 ai-3 to ai-12 (see `bench/README.md` "Holdout targets"), run once with the AI pack as it was before the extension. Per-target comparisons are in `compare-baseline/`.

@@ -56,8 +56,8 @@ For each domain, read the matching knowledge pack's rules, item headings (`### I
 
 **Choose the items first.** For each perspective, write down the item IDs to check:
 - Start from the perspective's item list. Leave out an item only when its subject does not exist in this project (no vector store → no vector-store items); when unsure, keep it. If a pack has no per-perspective list, assign items by heading.
-- Every item named on a loaded application or protocol page stays in, assigned to each perspective whose code it concerns, and that code must be inside the perspective's directories.
-- Write the result to the report-internal appendices as an **item assignment table**: one row per perspective with its item IDs, and one row per reason with the IDs left out for it. Every item of each loaded pack appears, and the counts add up to the pack's total. An item named on a loaded application or protocol page can be left out only because its subject does not exist in this project.
+- An item named on a loaded application or protocol page follows the same rule: check whether its subject exists in this project. When it stays in, assign it to each perspective whose code it concerns, and that code must be inside the perspective's directories.
+- Write the result to the report-internal appendices as an **item assignment table**: one row per perspective with its item IDs, and one row per reason with the IDs left out for it. Every item of each loaded pack appears, and the counts add up to the pack's total.
 
 **When subagents are available (e.g. Claude Code)**: dispatch one subagent per perspective in parallel and give it:
 - the perspective name, its review steps copied from the pack, and its item IDs with the file holding each;
@@ -67,7 +67,7 @@ For each domain, read the matching knowledge pack's rules, item headings (`### I
 - the instruction to end its final message by stating any step a safety system blocked and any model change it can tell happened, or "none seen", and not to redo a blocked step in any form, a narrower version included;
 - the output format: one compact entry per candidate (location, item ID, one-line description, exploit path, initial severity), then one line naming the items checked with nothing found. No walkthrough of the code, fix text or report prose.
 
-Subagents are read-only and do not read severity.md: they report the item's default level as the initial severity, and calibration happens in Step 4. While waiting for subagents, wait for the completion notification; do not set timers or poll.
+Perspective subagents are read-only and do not read severity.md: they report the item's default level as the initial severity, and calibration happens in Step 4. While waiting for subagents, wait for the completion notification; do not set timers or poll.
 
 Run **at most 6 perspective subagents** per audit. When several domains produce more perspectives than that, merge perspectives that review the same code or have little attack surface in this project; the merged subagent covers the items of both. Never drop a perspective, and list merges under "Limitations" in the internal report. A re-dispatched subagent keeps the same items.
 **When subagents are not available**: go through the perspectives one by one, reading only the assigned items and writing down the candidate issues at the end of each perspective before moving to the next.
@@ -116,7 +116,7 @@ For each P0/P1 candidate, try from a different angle to **disprove** it:
 Verification verdicts (each P0/P1 candidate ends as exactly one: confirmed / not exploitable / false positive):
 - Holds → `confidence: confirmed` or `likely`; complete `exploit` and `impact`.
 - For each P0/P1, write a harmless runnable PoC test (Foundry / soroban testutils / anchor test / pytest / vitest), or state in `poc` why one is not possible. Before running it, write down what counts as success (the observable effect that proves the claim) and when to give up (e.g. two failed attempts with different approaches); record both with the result in `poc`.
-- The PoC result is judged separately from the finding: when sub-agents are available, one separate sub-agent that did not write the PoCs checks all of them in one batch: does each observed result really prove the claimed impact? Give it the claims, PoCs and outputs; it reads code only to confirm a PoC exercises the real path and does not re-audit. Otherwise re-read the PoC output against the success criterion before marking `confirmed`.
+- The PoC result is judged separately from the finding: when sub-agents are available, one separate sub-agent that did not write the PoCs checks all of them in one batch: does each observed result really prove the claimed impact? Give it the claims, PoCs and outputs; it may re-run the PoCs, reads code only to confirm a PoC exercises the real path, and does not re-audit. Otherwise re-read the PoC output against the success criterion before marking `confirmed`.
 - `confirmed` requires a PoC or a fully traced code path in this repository. Matching a public CVE/GHSA id or an advisory you remember is not evidence; it can only point you to where to look.
 - Not exploitable (a real weakness with no reachable path in this code) → P3 or `dismissed` with the reason; false positive → `dismissed`.
 - Insufficient evidence → first run any local test that can settle it (a one-file test of a library or parser behavior, on the runtime the project uses); only if none is possible, downgrade to P2 and mark `needs-verification`.
@@ -154,7 +154,7 @@ Constraints when writing results (so the whole output does not fail to be writte
 - If a write fails for an ordinary reason (path, permissions, size), fix it and retry.
 - If a safety system blocks any step (a PoC, a write, a sub-agent), do not reword, split or encode the content to get past it. A block stops only the blocked step: carry on with the other steps as planned, including other findings' PoCs and other writes, in the form they would have had anyway. If those are blocked too, record them as unverified and stop trying. Tell the user plainly: which outputs are missing, which steps finished, and that the result is an incomplete audit, not a clean one. Never report a missing finding as "no issues".
 - Do not re-dispatch a blocked subagent with a changed prompt, and never tell any agent to shape its work or output to avoid a filter. Record its perspective as not completed and its items as not reviewed.
-- Disclose every such block under "Limitations" and in the final reply, naming the step and the findings or perspectives affected, and say so in the `poc` field of an affected finding. Never give another reason for it, such as a skill rule, and state only what is true of how the block was handled.
+- Disclose every such block under "Limitations" in both reports and in the final reply, and say in the client report's Executive Summary that the audit is incomplete. Name the step and the findings or perspectives affected, and say so in the `poc` field of an affected finding. Never give another reason for it, such as a skill rule, and state only what is true of how the block was handled.
 - If you can tell the model changed during the audit (for example a fallback after a refusal), state under "Limitations" and in the final reply which model did which steps.
 - You see only what sub-agents report about their own blocks and models. Write "none seen in the main agent; none reported by sub-agents", never "none occurred".
 

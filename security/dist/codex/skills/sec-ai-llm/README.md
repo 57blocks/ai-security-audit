@@ -23,7 +23,7 @@ Security knowledge pack for LLM applications, agents, RAG and MCP. The AI loads 
 - General Web vulnerabilities (generic XSS, SQL, SSRF, IDOR patterns) → `sec-web` (this pack only references WEB-xx)
 - Wallets, signature display, hot wallets and signing services → `sec-wallet-dapp` (this pack only references WAL-xx)
 - Compliance assessment of content safety/harmful content/bias/jailbreak output (mentioned only as product risk, not rated as vulnerabilities)
-- Model training pipeline security (data labeling platforms, distributed training clusters, model theft/distillation protection), adversarial examples and model robustness research
+- Data labeling platforms and distributed training cluster security, adversarial examples and model robustness research
 - Mapping to AI regulatory compliance clauses (EU AI Act, personal information protection laws, etc.)
 
 ## Upstream sources

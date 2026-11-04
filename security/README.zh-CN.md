@@ -132,9 +132,11 @@ sh ~/57blocks-skills/security/scripts/install-cursor.sh /path/to/your/project
 
 每个项目先在对话里调用一次 `sec-init`，它会把常驻规则写进 `CLAUDE.md`、`AGENTS.md` 或 `.cursor/rules/`。下表以 Claude Code 的写法为例。
 
+**语言。** 默认全部使用英文。用 `/security:sec-init language=zh` 初始化后，该项目里的交互回复、检查结果、审计报告和问题描述都改用简体中文；编号、等级标签、代码和 JSON 字段名保持不变。用 `/security:sec-init language=en` 可切回英文。
+
 | Skill（在 AI 对话中调用） | 何时用 | 产出 |
 |---|---|---|
-| `/security:sec-init` | 每个项目一次；项目新增领域时再调用 | 项目的常驻安全规则 |
+| `/security:sec-init [language=zh]` | 每个项目一次；项目新增领域或要切换语言时再调用 | 项目的常驻安全规则及输出语言（默认英文） |
 | `/security:sec-check` | 提交或发 PR 前 | 当前改动的 P0–P3 列表和修复建议（只读） |
 | `/security:sec-audit [路径…]` | 交付前、里程碑结束时 | `security-audit/findings.json`、`report-internal.md`、`report-client.md`、`report-client.html` |
 | `/security:sec-fix SEC-001` | 审计之后 | 修复、验证，并更新报告状态 |

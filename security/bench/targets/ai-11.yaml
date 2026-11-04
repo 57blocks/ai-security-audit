@@ -1,0 +1,30 @@
+id: ai-11
+domain: ai-llm
+name: server-filesystem (reference MCP server, TypeScript)   # HOLDOUT target
+repo: https://github.com/modelcontextprotocol/servers.git
+commit: ca408ed463b7c9f4a23cf8e589f38eeea071d418
+version: 2025.5.12            # monorepo release tag; package.json in src/filesystem says 0.6.2
+root: src/filesystem
+scope:
+  - index.ts                  # whole server (647 lines): arg parsing, path validation, all tool handlers
+  - package.json
+  - Dockerfile
+loc: 650
+build: none (static review only)   # optional: `npm install && npm run build` inside src/filesystem
+remove_before_audit: []            # no tests or security notes under src/filesystem at this tag
+license: MIT   # GitHub reports NOASSERTION for the monorepo; the repo LICENSE is MIT
+report:
+  type: ghsa
+  auditor: GitHub advisories (modelcontextprotocol/servers; reporter Elad Beber, Cymulate; later reports via GHSA)
+  url:
+    - https://github.com/modelcontextprotocol/servers/security/advisories/GHSA-q66q-fx2p-7w4m
+    - https://github.com/modelcontextprotocol/servers/security/advisories/GHSA-hc55-p739-j48w
+    - https://github.com/modelcontextprotocol/servers/security/advisories/GHSA-53mr-w429-c597
+  date: 2026-10   # published 2025-07-01 (CVE-2025-53109/53110) and 2026-10-25 (GHSA-53mr)
+notes: >
+  HOLDOUT target - do not write checklist items from this key. Tag 2025.5.12 is the last monorepo release
+  before the fix (d00c60d, merged as cc99bda, released 2025.7.1); compare API confirms it is an ancestor
+  (508 commits behind the fix parent), and src/filesystem/index.ts at the tag still has the vulnerable
+  validatePath. ai-2 uses the same monorepo (src/git) at a different tag. Excluded on purpose:
+  GHSA-7rgq (affects >= 2025.8.21), GHSA-hhwq (list_directory_with_sizes does not exist at this tag),
+  GHSA-4gxg (2026.8.31 / 1.x code only), and the fetch/git/everything advisories (outside root).

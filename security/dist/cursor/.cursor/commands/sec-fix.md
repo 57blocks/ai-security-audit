@@ -8,7 +8,7 @@
 - `sec-fix SEC-003 false-positive "reason"`: mark as false positive.
 
 ## Fix steps
-1. Read the finding in `security-audit/findings.json` and the knowledge pack item its `category` points to (e.g. EVM-07 → `.cursor/57blocks-security/sec-web3-evm/SKILL.md`).
+1. Read the finding in `security-audit/findings.json` and the knowledge pack item its `category` points to (e.g. EVM-07 → `.cursor/57blocks-security/sec-web3-evm/SKILL.md`; AI-xx → the file named in the `.cursor/57blocks-security/sec-ai-llm/SKILL.md` index).
 2. Read the code to confirm the issue still exists (it may have been resolved as a side effect of another fix).
 3. Make a **minimal** fix: change only the necessary code, no opportunistic refactoring; change all locations of the same root cause together.
 4. Verify:
@@ -20,6 +20,7 @@
 7. Regenerate the affected parts of both reports (status column, counts, Resolution).
 
 ## Reply
+In the project language (sec-core "Output language"; default English); text written into findings.json and the reports uses the same language.
 - What was changed (file:line) and why it was fixed this way.
 - Verification results.
 - Number of remaining P0/P1.

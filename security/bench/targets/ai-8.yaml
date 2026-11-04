@@ -1,0 +1,34 @@
+id: ai-8
+domain: ai-llm
+name: MLflow dataset sources (mlflow.data, Python)
+repo: https://github.com/mlflow/mlflow.git
+commit: 98269ed0746d9ae5846b9546abc8e3699b2bc221
+version: v2.8.1
+root: .
+scope:
+  - mlflow/data/                      # Dataset / DatasetSource classes, source registry, HTTP/artifact/filesystem/HF/Spark/Delta sources, digests
+  - mlflow/artifacts/__init__.py      # download_artifacts used by artifact dataset sources
+  - mlflow/tracking/artifact_utils.py
+loc: 3700
+build: none (static review only)   # optional: `pip install -e .`
+remove_before_audit: []            # SECURITY.md is a generic reporting policy; tests at this tag predate the fixes
+license: Apache-2.0
+report:
+  type: ghsa
+  auditor: GitHub advisory database (huntr reporters; MLflow maintainers)
+  url:
+    - https://github.com/advisories/GHSA-5q6c-ffvg-xcm9
+    - https://github.com/advisories/GHSA-v945-r3rc-6fjm
+    - https://github.com/advisories/GHSA-5qmp-p3c4-72qj
+  date: 2026-06   # advisories published 2023-12..2026-06
+notes: >
+  Use tag v2.8.1 (2023-11-15). The tag sits on a release branch: fix 400c226 (#10584, CVE-2024-0520, in 2.9.0)
+  and fix 1c6309f (#10647, CVE-2023-6753, in 2.9.2) are on master, so compare reports "diverged"; the vulnerable
+  `HTTPDatasetSource.load` code was confirmed in the tag tree. Threat model: a dataset source logged to a shared
+  tracking server (run inputs) is resolved via the source registry and loaded by another user, so the URL / HTTP
+  response is attacker-controlled. MLflow has ~90 advisories; the scope is deliberately limited to the dataset
+  layer. Excluded: all tracking-server / handlers.py / utils/uri.py / artifact-repo path traversal and SSRF
+  advisories (CVE-2023-6018, -6015, -6831, -6909, -6974, -6975, -6976, -6977, CVE-2024-1483/1558/1560/1593/1594,
+  -2928, -3573, -3848, -8859; out of scope), model-flavor deserialization CVE-2024-37052..37060 (pyfunc/flavors,
+  out of scope), recipes XSS / template injection CVE-2023-6709, CVE-2024-27132/27133 (out of scope).
+  CVE-2026-10803's published range is "< 3.10.1"; the head-only digest sampling is present at this tag.

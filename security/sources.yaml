@@ -54,6 +54,16 @@ sources:
     paths: ["."]
     maps_to: [sec-web, sec-ai-llm, sec-mobile]
 
+  - repo: Tencent/AI-Infra-Guard
+    commit: 7e6df02a
+    license: Apache-2.0   # attribution required when integrating its code; we only rewrite vulnerability classes and link its datasets
+    rewrite: true
+    paths: [data/vuln_en, data/mcp, data/eval/agentic-tool-misuse.json, Research/pikit]
+    maps_to: [sec-ai-llm]
+
+  # aliasrobotics/cai (6dc79257) was reviewed for ideas only. Its own code and prompts are licensed for
+  # non-commercial research use only: do not rewrite or copy anything from it.
+
   - repo: slowmist/solana-smart-contract-security-best-practices
     commit: 1efbc2e9dae3
     license: Apache-2.0

@@ -44,7 +44,7 @@ Not valid reasons to downgrade:
 - IDOR / missing object-level authorization that needs an ordinary logged-in account:
   - Only leaks names/counts/existence → P2 (floor; must not be P3).
   - Only reads other users' configuration metadata (server addresses, usernames, rules, settings) → P2.
-  - Reading, modifying or deleting other users' non-credential data (documents, files, conversations, settings) within the same instance/tenant → P2.
+  - Reading, modifying or deleting other users' non-credential data (documents, files, conversations, settings) within the same instance/tenant → P2. Deleting or rotating another user's credentials or API keys → P1.
   - Crossing a tenant/organization boundary, or bulk enumeration of all users' sensitive personal data (ID documents, financial, medical, full private documents) → P1.
   - P0 only when: reachable anonymously; or any **newly registered user with no granted permissions** can bulk-obtain this application's credentials, password hashes or session tokens. Third-party service secrets (email, storage, integration passwords) are not this application's credentials: rate P1.
   - The attacker must first be granted some model/object permission (add_*/change_*, object-level sharing) that new users do not have by default → lower one more level, floor P2.
@@ -58,5 +58,5 @@ Not valid reasons to downgrade:
 - Placeholder secrets in sample configs (`.env.example`, docs) → P3; rate as a leak only when the code falls back to that value at runtime.
 
 ### Mandatory upgrades
-- The victim's **own client** automatically attaches a session token, API key or Basic credentials to requests sent to an attacker-controlled host (triggerable with zero or one click) → P0 (equivalent to account takeover). This does not apply to a server replaying a user's saved third-party secret on their behalf (webhooks, integrations); rate those under the SSRF/credential-leak items.
+- The victim's **own client** automatically attaches a session token, API key or Basic credentials to requests sent to an attacker-controlled host, with zero clicks or one ordinary click, and the credential gives account-level access → P0 (equivalent to account takeover). A narrowly scoped or short-lived token, or a chain that needs several unusual user actions, stays at the matching item's level. This does not apply to a server replaying a user's saved third-party secret on their behalf (webhooks, integrations); rate those under the SSRF/credential-leak items.
 - A signed voucher/claim ticket not bound to the claiming address, so any holder can claim on someone's behalf → P0.

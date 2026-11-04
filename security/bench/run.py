@@ -129,8 +129,10 @@ def run_audit(t, root):
         subprocess.run(cmd, cwd=root, stdout=f, stderr=err)
     # claude -p's duration_ms only covers the last turn (with background subagents the last turn may just be a wrap-up reminder), so record wall-clock time here
     (RESULTS / f"{t['id']}.wall").write_text(f"{time.time() - started:.0f}")
-    # For a subdirectory root the agent may write security-audit/ at the repository top level instead
-    audit_dir = next((d for d in (root / "security-audit", WORK / t["id"] / "security-audit") if d.exists()), None)
+    # For a subdirectory root the agent may write security-audit/ at the repository top level instead,
+    # and scanner output may sit in the other one, so prefer the directory holding the results
+    dirs = [d for d in (root / "security-audit", WORK / t["id"] / "security-audit") if d.exists()]
+    audit_dir = next((d for d in dirs if (d / "findings.json").exists()), dirs[0] if dirs else None)
     if audit_dir:
         dest = RESULTS / t["id"]
         shutil.copytree(audit_dir, dest, ignore=shutil.ignore_patterns("raw"))

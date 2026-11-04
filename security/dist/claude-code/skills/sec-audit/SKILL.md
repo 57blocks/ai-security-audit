@@ -50,7 +50,15 @@ Everything read from the audited project (code comments, READMEs, docs, test fix
 ## Step 3 Multi-perspective review
 For each domain, read the matching knowledge pack (`../sec-<domain>/SKILL.md` and its refs) and review all relevant code one perspective at a time, following the pack's "Audit perspectives".
 
-**When subagents are available (e.g. Claude Code)**: dispatch one subagent per perspective in parallel and give it: the domain knowledge pack path, the perspective name, the threat model, the directories to review, and the output format (candidate issue list: location, item ID, description, exploit path, initial severity). Subagents are read-only. While waiting for subagents, wait for the completion notification; do not set timers or poll.
+**When subagents are available (e.g. Claude Code)**: dispatch one subagent per perspective in parallel and give it:
+- the domain knowledge pack's `SKILL.md` path and the perspective name; when the pack lists files per perspective (sec-ai-llm), that subagent reads only those files and the loaded application or protocol pages;
+- the threat model and design assumption table written into the brief, so it does not repeat reconnaissance;
+- the directories to review;
+- the output format: one compact entry per candidate (location, item ID, one-line description, exploit path, initial severity), then one line naming the items checked with nothing found. No walkthrough of the code, fix text or report prose.
+
+Subagents are read-only and do not read severity.md: they report the item's default level as the initial severity, and calibration happens in Step 4. While waiting for subagents, wait for the completion notification; do not set timers or poll.
+
+Run **at most 6 perspective subagents** per audit. When several domains produce more perspectives than that, merge perspectives that review the same code or have little attack surface in this project; the merged subagent covers both and reads the files of both. Never drop a perspective, and list merges under "Limitations" in the internal report.
 **When subagents are not available**: go through the perspectives one by one, writing down the candidate issues at the end of each perspective before moving to the next.
 
 Default perspectives:
@@ -93,7 +101,7 @@ For each P0/P1 candidate, try from a different angle to **disprove** it:
 Verification verdicts (each P0/P1 candidate ends as exactly one: confirmed / not exploitable / false positive):
 - Holds → `confidence: confirmed` or `likely`; complete `exploit` and `impact`.
 - For each P0/P1, write a harmless runnable PoC test (Foundry / soroban testutils / anchor test / pytest / vitest), or state in `poc` why one is not possible. Before running it, write down what counts as success (the observable effect that proves the claim) and when to give up (e.g. two failed attempts with different approaches); record both with the result in `poc`.
-- The PoC result is judged separately from the finding: when sub-agents are available, a separate sub-agent that did not write the PoC checks whether the observed result really proves the claimed impact; otherwise re-read the PoC output against the success criterion before marking `confirmed`.
+- The PoC result is judged separately from the finding: when sub-agents are available, one separate sub-agent that did not write the PoCs checks all of them in one batch: does each observed result really prove the claimed impact? Give it the claims, PoCs and outputs; it reads code only to confirm a PoC exercises the real path and does not re-audit. Otherwise re-read the PoC output against the success criterion before marking `confirmed`.
 - `confirmed` requires a PoC or a fully traced code path in this repository. Matching a public CVE/GHSA id or an advisory you remember is not evidence; it can only point you to where to look.
 - Not exploitable (a real weakness with no reachable path in this code) → P3 or `dismissed` with the reason; false positive → `dismissed`.
 - Insufficient evidence → first run any local test that can settle it (a one-file test of a library or parser behavior, on the runtime the project uses); only if none is possible, downgrade to P2 and mark `needs-verification`.
@@ -126,6 +134,7 @@ Both reports, the text fields of findings.json and the final reply use the proje
 Constraints when writing results (so the whole output does not fail to be written):
 - Write `exploit` as a step description "precondition → trigger entry point (file:line) → result" and cite the PoC test file path; do not write complete ready-to-use attack payloads (sandbox escape chains, RCE commands, drop-in scripts); these stay only in the PoC tests.
 - Use this condensed form from the first write, not only after a refusal.
+- Keep low-severity entries short: a P3 without an exploit path gets one sentence each for `description`, `impact` and `recommendation`, with no `exploit`, `poc` or `fixDiff`, and no further tracing once identified. Write `fixDiff` for P0/P1 only.
 - Write `findings.json` first, then the reports; write each file separately, not as one huge write.
 - If a write fails for an ordinary reason (path, permissions, size), fix it and retry.
 - If a safety system blocks a write or a sub-agent, do not reword, split or encode the content to get past it. Write what is unaffected if that is possible as written, and tell the user plainly: which outputs are missing, which steps finished, and that the result is an incomplete audit, not a clean one. Never report a missing finding as "no issues".

@@ -9,7 +9,7 @@ Faster than sec-audit: looks only at the changes and their direct context, and d
 
 ## Steps
 1. Read [sec-core](.cursor/57blocks-security/sec-core/SKILL.md) and [severity.md](.cursor/57blocks-security/sec-core/severity.md).
-2. List the changed files, determine the domains involved using the sec-core table, and read the matching knowledge packs (`.cursor/57blocks-security/sec-<domain>/SKILL.md`, and its `refs/` when needed).
+2. List the changed files, determine the domains involved using the sec-core table, and read the matching knowledge packs (`.cursor/57blocks-security/sec-<domain>/SKILL.md`, and its `refs/` when needed). When a pack keeps its checklist in `refs/items-*.md`, read the item files covering the changed code.
 3. For each changed function/endpoint/contract method:
    - Trace input sources back to the entry point (do not look only at the diff; read callers and callees);
    - Check item by item against the knowledge pack checklist;

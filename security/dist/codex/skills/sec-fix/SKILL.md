@@ -12,7 +12,7 @@ description: "Fixes security issues by finding ID from the sec-audit report, ver
 - `sec-fix SEC-003 false-positive "reason"`: mark as false positive.
 
 ## Fix steps
-1. Read the finding in `security-audit/findings.json` and the knowledge pack item its `category` points to (e.g. EVM-07 → `../sec-web3-evm/SKILL.md`).
+1. Read the finding in `security-audit/findings.json` and the knowledge pack item its `category` points to (e.g. EVM-07 → `../sec-web3-evm/SKILL.md`; AI-xx → the file named in the `../sec-ai-llm/SKILL.md` index).
 2. Read the code to confirm the issue still exists (it may have been resolved as a side effect of another fix).
 3. Make a **minimal** fix: change only the necessary code, no opportunistic refactoring; change all locations of the same root cause together.
 4. Verify:

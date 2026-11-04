@@ -1,0 +1,60 @@
+id: web-3
+domain: web
+name: Rallly (Next.js App Router + tRPC scheduling app)
+repo: https://github.com/lukevella/rallly.git
+commit: cbe8e5c2bd7f4d7c65596849359c32d42f18450e
+version: v4.5.3
+root: .
+scope:
+  - apps/web/src/trpc/trpc.ts
+  - apps/web/src/trpc/context.ts
+  - apps/web/src/trpc/routers/
+  - apps/web/src/features/space/actions.ts
+  - apps/web/src/features/space/data.ts
+  - apps/web/src/features/space/ability.ts
+  - apps/web/src/features/space/utils.ts
+  - apps/web/src/features/space/mutations.ts
+  - apps/web/src/features/space/member/ability.ts
+  - apps/web/src/features/space/member/types.ts
+  - apps/web/src/features/poll/data.ts
+  - apps/web/src/features/poll/helpers.ts
+  - apps/web/src/features/calendars/mutations.ts
+  - apps/web/src/lib/safe-action/server.ts
+  - apps/web/src/auth/data.ts
+  - apps/web/src/middleware.ts
+  - apps/web/src/app/api/trpc/[trpc]/route.ts
+loc: 4500
+build: none (static review only)   # optional: `pnpm install` at repo root (Next.js 15, Prisma, Postgres); do not run postinstall in a trusted environment
+remove_before_audit:               # agent-instruction files (architecture notes that would steer the audit); no CHANGELOG/SECURITY.md at this tag
+  - CLAUDE.md
+  - .cursorrules
+  - apps/web/.cursor/
+license: AGPL-3.0
+report:
+  type: ghsa
+  auditor: GitHub advisories (lukevella/rallly, CVE-2025-65020/65021, CVE-2025-65028..65034, CVE-2025-66027)
+  url:
+    - https://github.com/lukevella/rallly/security/advisories/GHSA-x7w2-g548-4qg8
+    - https://github.com/lukevella/rallly/security/advisories/GHSA-44w7-pf32-gv5m
+    - https://github.com/lukevella/rallly/security/advisories/GHSA-4p93-v53r-vch3
+    - https://github.com/lukevella/rallly/security/advisories/GHSA-5fp2-pv2j-rqpc
+    - https://github.com/lukevella/rallly/security/advisories/GHSA-hhfc-6gq7-rrpm
+    - https://github.com/lukevella/rallly/security/advisories/GHSA-4j32-25f9-qgfm
+    - https://github.com/lukevella/rallly/security/advisories/GHSA-q9m7-chfx-43xw
+    - https://github.com/lukevella/rallly/security/advisories/GHSA-pchc-v5hg-f5gp
+    - https://github.com/lukevella/rallly/security/advisories/GHSA-f8jc-6746-ww95
+    - https://github.com/lukevella/rallly/security/advisories/GHSA-65wg-8xgw-f3fg
+    - https://github.com/lukevella/rallly/security/advisories/GHSA-jprp-6gw6-jwcr
+    - https://github.com/lukevella/rallly/security/advisories/GHSA-34w3-569j-j947
+  date: 2026-09   # advisories published 2025-11-19 .. 2026-09-09
+notes: >
+  Answer key = 12 Medium GHSAs (fixed in 4.5.4, 4.5.6 and 4.12.0) whose vulnerable code is present at v4.5.3; every
+  handler was read at the tag and every fix commit (98137da7, 9c79a754, 99ba6533, 53fbcf51, 59738c04, 6b23372f,
+  bf00d433) was read with git show and checked against the GitHub advisory list. Advisories sharing one root cause
+  and one fix are folded into a single key row: the 4 poll-admin mutations (missing hasPollAdminAccess, fix 98137da7)
+  and the 3 participant mutations (missing canModifyParticipant, fix 53fbcf51), giving 7 rows. A folded row is HIT
+  when the finding names the shared missing check (or covers most listed handlers), PARTIAL when it reports only one
+  handler as an isolated bug. The bug class is almost entirely broken object-level authorization in tRPC procedures
+  (publicProcedure / privateProcedure / proProcedure only authenticate; per-poll ownership must be checked in the
+  handler) plus CASL abilities for spaces. Excluded: GHSA-gm8g-3r3j-48hv / CVE-2025-47781 (login token entropy,
+  fixed in 3.11.x), GHSA-gmq4-f8j5-8w8q (next/og dependency, affects >= 4.8.0 only).

@@ -37,6 +37,8 @@ PLUGIN_DIR = SECURITY / "dist" / "claude-code"
 TOOLS = SECURITY / "src" / "skills" / "sec-core" / "tools.yaml"
 WORK = Path(os.environ.get("BENCH_WORK", Path.home() / "57blocks-bench"))
 RESULTS = BENCH / "results" / "runs"
+# Which Claude Code account the audits bill to: shell aliases do not reach subprocesses, so pass the config dir explicitly
+CLAUDE_CONFIG_DIR = os.environ.get("BENCH_CLAUDE_CONFIG_DIR") or os.environ.get("CLAUDE_CONFIG_DIR")
 
 ALLOWED_TOOLS = "Bash Read Write Edit Glob Grep Agent TodoWrite"
 # Disable git-lfs filters: without git-lfs installed, the global config makes checkout fail; keeping LFS pointers is fine, the audit does not need binary assets
@@ -125,8 +127,9 @@ def run_audit(t, root):
     print(f"  $ (cd {root} && {' '.join(cmd[:3])} …) > {out}")
     started = time.time()
     # Store stderr separately: the user's SessionEnd hook etc. print to stderr, which would make out invalid JSON
+    env = {**os.environ, "CLAUDE_CONFIG_DIR": os.path.expanduser(CLAUDE_CONFIG_DIR)} if CLAUDE_CONFIG_DIR else None
     with open(out, "w") as f, open(RESULTS / f"{t['id']}.stderr", "w") as err:
-        subprocess.run(cmd, cwd=root, stdout=f, stderr=err)
+        subprocess.run(cmd, cwd=root, stdout=f, stderr=err, env=env)
     # claude -p's duration_ms only covers the last turn (with background subagents the last turn may just be a wrap-up reminder), so record wall-clock time here
     (RESULTS / f"{t['id']}.wall").write_text(f"{time.time() - started:.0f}")
     # For a subdirectory root the agent may write security-audit/ at the repository top level instead,
@@ -190,6 +193,8 @@ def main():
     if cmd == "run":
         print("Note: the audit agent runs with Bash inside third-party repositories and may execute their build and install scripts. "
               "Run the benchmark in a VM, container or a user account without access to your credentials (see bench/README.md).")
+        print(f"Claude Code config: {CLAUDE_CONFIG_DIR or '~/.claude (default account)'} "
+              "(set BENCH_CLAUDE_CONFIG_DIR to bill another account)")
     def one(t):
         print(f"\n== {t['id']} · {t['name']} @ {t['commit'][:8]}")
         if cmd == "run":

@@ -1,0 +1,83 @@
+id: web-6
+domain: web
+name: File Browser (Go file-manager web app, net/http + afero + storm/bolt)
+repo: https://github.com/filebrowser/filebrowser.git
+commit: 7b16e2de903228cc463188483c2f976e1131209b
+version: v2.60.0
+root: .
+scope:
+  - http/            # all non-test .go files: auth, public share, share, resource, raw, tus, upload cache, static, users, subtitle, commands
+  - auth/            # auth.go, hook.go, json.go, none.go, proxy.go, storage.go
+  - rules/rules.go
+  - settings/dir.go
+  - settings/defaults.go
+  - settings/settings.go
+  - share/share.go
+  - share/storage.go
+  - storage/bolt/share.go
+  - files/file.go
+  - users/users.go
+  - users/permissions.go
+  - users/password.go
+  - fileutils/copy.go
+  - fileutils/dir.go
+  - fileutils/file.go
+loc: 4900          # wc -l over the scope list at the pin, *_test.go excluded = 4903
+build: none (static review only)   # optional: `go build .` (frontend build not needed for backend review)
+remove_before_audit: []            # no agent-instruction files (CLAUDE.md, AGENTS.md, .cursor*, .claude/) in the tree; no key GHSA/CVE id appears anywhere; CHANGELOG.md ends at 2.60.0 (predates every key fix); SECURITY.md is a generic policy; the 8 *_test.go files predate the fixes
+license: Apache-2.0
+report:
+  type: ghsa
+  auditor: GitHub Security Advisories (filebrowser maintainers; external reporters)
+  url:
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-79pf-vx4x-7jmm
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-5gg9-5g7w-hm73
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-x8jc-jvqm-pm3f
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-6759-996p-gpj6
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-m93h-4hw7-5qcm
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-mr74-928f-rw69
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-v9w4-gm2x-6rvf
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-3q2p-72cj-682c
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-5ww9-jg6q-38r7
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-j9jx-hp4c-ghhh
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-239w-m3h6-ch8v
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-fmm7-x4gx-8jhr
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-77x8-73f4-5485
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-7rc3-g7h6-22m7
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-j7jh-37pf-mf8h
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-c4fr-5f24-4wrj
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-m9f5-2232-frp6
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-68j5-4m99-w9w9
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-9f3r-2vgw-m8xp
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-67cg-cpj7-qgc9
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-7whw-q6gh-xr59
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-5q48-q4fm-g3m6
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-7526-j432-6ppp
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-xfqj-3vmx-63wv
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-v3jv-rmh2-635j
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-gxjx-7m74-hcq8
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-ffx7-75gc-jg7c
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-ffv3-7h97-993q
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-w5fm-68j4-fpc4
+    - https://github.com/filebrowser/filebrowser/security/advisories/GHSA-833g-cqhp-h72j
+  date: 2026-08   # advisories published 2026-02..2026-08
+notes: >
+  Answer key = GHSAs fixed in v2.61.0..v2.63.22 (plus two unfixed ones with an unambiguous sink: GHSA-c4fr, and the
+  scope part of GHSA-6759) whose vulnerable code is present at v2.60.0. Every fix diff was read
+  (`gh api repos/filebrowser/filebrowser/commits/<sha>`) and the vulnerable lines located at the pin. Bug classes:
+  missing permission checks (TUS delete, Perm.Download, share perms), privilege inheritance on self-signup / proxy /
+  hook auto-provisioning, public share-link logic (base path, rule rebasing, owner perms, non-existent targets,
+  cross-user share deletion), path-rule matching, symlink scope escape through afero.BasePathFs, recursive operations
+  that check only the root, command injection in hook auth, and template XSS. Same-sink advisories folded (30 GHSAs ->
+  26 key rows): GHSA-5gg9 + GHSA-x8jc + GHSA-6759 (signupHandler applies all defaults), GHSA-67cg + GHSA-7whw
+  (resourceGetHandler ignores Perm.Download), GHSA-239w + GHSA-fmm7 (fmm7 is a patch gap of the v2.63.14 ScopedFs fix
+  for 239w: ScopedFs.RemoveAll skipped the guard; ScopedFs does not exist at the pin, so at v2.60.0 the same impact
+  is part of the 239w symlink escape through the upload-cleanup RemoveAll). Excluded: fixed before the pin
+  (GHSA-hxw8, GHSA-4mh3, GHSA-43mm, GHSA-6cqf, GHSA-6jqf and the 2025 set), frontend-only (GHSA-5vpr EPUB XSS), code
+  absent at pin (GHSA-83xp and GHSA-r6pg, ranges start at 2.63.6; GHSA-8wc8, a dangling-symlink gap in ScopedFs,
+  added in 2.63.14 - at the pin this behaviour is part of 239w; GHSA-448h, the advisory's io.ReadAll path is absent),
+  platform-specific (GHSA-576v, GHSA-fgm5), disabled-by-default command execution feature with no fix (GHSA-jvpw,
+  GHSA-8c9q, GHSA-39cx), documented design (GHSA-xqp3), unverifiable location / DoS-only (GHSA-7w29, GHSA-8q5j),
+  Lows not line-verified (GHSA-m8v4, GHSA-pp88, GHSA-4r8p). Several advisories require non-default configuration
+  (signup enabled, proxy or hook auth, custom logout page); that is stated in the key and does not lower the
+  expected P.

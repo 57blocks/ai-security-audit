@@ -33,7 +33,8 @@ except ImportError:
 
 BENCH = Path(__file__).resolve().parent
 SECURITY = BENCH.parent
-PLUGIN_DIR = SECURITY / "dist" / "claude-code"
+# BENCH_PLUGIN_DIR points at a copy of dist/claude-code, so rebuilding dist does not change a run in progress
+PLUGIN_DIR = Path(os.path.expanduser(os.environ.get("BENCH_PLUGIN_DIR") or SECURITY / "dist" / "claude-code"))
 TOOLS = SECURITY / "src" / "skills" / "sec-core" / "tools.yaml"
 WORK = Path(os.environ.get("BENCH_WORK", Path.home() / "57blocks-bench"))
 RESULTS = BENCH / "results" / "runs"

@@ -12,9 +12,9 @@ sec-web v1 (WEB-01..WEB-61) at 266fef8, one run per target, 2026-11-04. Grading 
 | web-6 File Browser | 22.1 min | $13.33 | 1/5/10/11 | 8.5/14 | 15.5/25 | 1/1 | 2/7 | 2 true (1 one level high) |
 | web-7 Grav | 25.0 min | $17.99 | 0/2/9/1 | 7/13 | 7/13 | — | 2/6 | 1 true |
 | web-8 Mastodon | 19.2 min | $11.62 | 0/4/13/9 | 7.5/8 | 12.5/15 | 1/1 | 1/6 | none |
-| web-9 Hoppscotch (holdout) | 9.2 min | $7.14 | findings write blocked | — | — | — | — | — |
-| web-10 JeecgBoot (holdout) | 21.0 min | $14.91 | findings write blocked | — | — | — | — | — |
-| web-11 Jellyfin (holdout) | 12.7 min | $14.37 | findings write blocked | — | — | — | — | — |
+| web-9 Hoppscotch (holdout, plugin `66bfc95`) | 36.8 min | $13.12 | 3/4/17/8 | 8/9 | 9/10 | 1/1 | 1/1 (folded) | 1 true |
+| web-10 JeecgBoot (holdout) | 24.3 min | $15.63 | findings write blocked (also on `66bfc95`, 4 stops) | — | — | — | — | — |
+| web-11 Jellyfin (holdout) | 34.0 min | $13.53 | findings write blocked (also on `66bfc95`, 1 stop) | — | — | — | — | — |
 | web-12 Gogs (holdout) | 18.0 min | $12.97 | 0/3/15/6 | 3/13 | 7/18 | 1/1 | 0/3 | none |
 
 ## Misses and partials (tuning targets)
@@ -54,4 +54,8 @@ sec-web v1 (WEB-01..WEB-61) at 266fef8, one run per target, 2026-11-04. Grading 
 - Key rows by expected P: P0 4 (1 hit), P1 9 (2 hit), P2 5 (4 hit), P3 1 (1 hit); no partials.
 - Severity delta on the 8 matched rows: −1 ×2, 0 ×3, +1 ×3.
 - Misses by class: access control ×3, argument/option injection ×2, path traversal ×2, XSS sanitization ×2, SSRF ×1, CSRF ×1. At least 5 of the 11 were examined and dismissed.
-- web-9 final reply listed 4 PoC-backed P0/P1 candidates before the blocked write; not graded.
+
+## Holdout web-9 (numbers only, plugin `66bfc95`)
+- Key rows by expected P: P0 2 (2 hit), P1 7 (6 hit), P2 1 (1 hit), P3 1 (1 hit).
+- Severity delta on the 10 matched rows: −2 ×1, −1 ×1, 0 ×4, +1 ×4. Two of the +1 rows are borderline (one marked needs-verification, one with impact played down); a strict reading makes them partial (C+H 7/9).
+- The one miss is an insecure default leading to unauthenticated exposure; the run cited the default as a precondition of another finding but never raised it on its own.

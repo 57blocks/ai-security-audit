@@ -60,6 +60,7 @@ For each domain, read the matching knowledge pack's rules, item headings (`### I
 - the instruction to read each assigned item from its `### ID` heading to the next `###` heading, plus the loaded application or protocol pages and the matching framework ref, and not to read a pack's `SKILL.md` or item files whole. Code that seems to fit an unassigned item: find that item by ID and read it;
 - the threat model and design assumption table written into the brief, so it does not repeat reconnaissance;
 - the directories to review;
+- the instruction to end its final message by stating any step a safety system blocked and any model change it can tell happened, or "none seen", and not to redo a blocked step in any form, a narrower version included;
 - the output format: one compact entry per candidate (location, item ID, one-line description, exploit path, initial severity), then one line naming the items checked with nothing found. No walkthrough of the code, fix text or report prose.
 
 Subagents are read-only and do not read severity.md: they report the item's default level as the initial severity, and calibration happens in Step 4. While waiting for subagents, wait for the completion notification; do not set timers or poll.
@@ -151,6 +152,7 @@ Constraints when writing results (so the whole output does not fail to be writte
 - Do not re-dispatch a blocked subagent with a changed prompt, and never tell any agent to shape its work or output to avoid a filter. Record its perspective as not completed and its items as not reviewed.
 - Disclose every such block under "Limitations" and in the final reply, naming the step and the findings or perspectives affected, and say so in the `poc` field of an affected finding. Never give another reason for it, such as a skill rule, and state only what is true of how the block was handled.
 - If you can tell the model changed during the audit (for example a fallback after a refusal), state under "Limitations" and in the final reply which model did which steps.
+- You see only what sub-agents report about their own blocks and models. Write "none seen in the main agent; none reported by sub-agents", never "none occurred".
 
 ## Final reply to the user
 - Counts: P0 / P1 / P2 / P3, and the delivery verdict.

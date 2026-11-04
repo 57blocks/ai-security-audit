@@ -149,6 +149,12 @@ def status(targets):
                 # Parse only the leading JSON object, tolerating hook output appended to old results
                 r, _ = json.JSONDecoder().raw_decode(out.read_text())
                 meta = f"{wall_min} · API {r.get('duration_api_ms', 0) / 60000:.1f} min · ${r.get('total_cost_usd', 0):.2f}"
+                # Measured here, not taken from the report: sub-agent blocks and model fallbacks may not reach the main agent
+                if r.get("safety_stops"):
+                    meta += f" · safety stops: {r['safety_stops']}"
+                models = r.get("modelUsage") or {}
+                if len(models) > 1:
+                    meta += " · models: " + ", ".join(f"{m} ${u.get('costUSD', 0):.2f}" for m, u in models.items())
             except json.JSONDecodeError:
                 meta = f"{wall_min} · output is not JSON (may have failed midway, check the file)"
         if not findings.exists():

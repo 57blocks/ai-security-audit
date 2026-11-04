@@ -51,6 +51,29 @@ Same targets rerun after the extension. Per-target comparisons are in `compare-v
 - Tuning gains are not evidence of generalization: AI-57, AI-59 and AI-61 were written from those targets' gaps.
 - Sampled P2/P3 extras were almost all true (42 of 43 checked on tuning targets, 43 of 46 on holdout), but about 36% of the tuning sample was low value.
 
+## AI pack cost work
+Runs after the extension cost about twice the baseline, and nearly all of the increase was in sub-agents. Commits: `fd56c05` split the item text into `refs/items-*.md` and capped sub-agents at 6; `266fef8` assigns items by ID; `37a311d` added the candidate ledger and item assignment table; `e9427da` limits a safety block to the step it stopped. Per-target comparisons are in `compare-v3/` (`fd56c05`; ai-7 is `266fef8`), `compare-v4/` (`266fef8`) and `compare-v5/` (`37a311d`; web-1 and evm-2 are `e9427da`).
+
+| Target | Group | All recall: extension → cost work | Cost | Plugin commit | PoCs |
+|---|---|---|---|---|---|
+| ai-3 | Tuning | 11/11 → 11/11 | $12.19 → $10.48 | `266fef8` | None (blocked) |
+| ai-10 | Tuning | 1/1 → 1/1 | $16.70 → $10.08 | `266fef8` | All P0/P1, with judge |
+| ai-12 | Tuning | 3/3 → 3/3 | $21.67 → $11.89 | `37a311d` | None (blocked); 2 of 6 perspectives blocked |
+| ai-7 | Holdout | 4/4 → 3/4 | $9.48 → $9.05 | `266fef8` | 8 of 9 P0/P1 had a PoC or reason; half the cost was on a fallback model |
+| ai-9 | Holdout | 3/3 → 3/3 | $10.33 → $7.58 | `37a311d` | None |
+| web-1 | Regression | 8/8 → 8/8 | $18.57 now | `e9427da` | All P0/P1, with judge |
+| evm-2 | Regression | 8/9 → 9/9 | $11.80 now | `e9427da` | All P0/P1, with judge |
+
+- No strict P0/P1 false positives in any of these runs.
+- Part of the saving is less verification, not less reading: ai-3, ai-9 and ai-12 ran no PoC. ai-10 is the cleanest comparison.
+- Earlier bills for web-1 and evm-2 were not kept. Estimates from transcripts put evm-2 at about $5–9 before and about $15 now on the same assumed prices, so the saving does not carry over to every domain.
+- ai-5 was blocked at the findings write on `fd56c05` and not graded. ai-3, ai-10 and ai-12 were rerun after a network failure.
+- Only 2 holdout targets were run, once each; other domains (Solana, Move, TON, mobile) were not rerun.
+- web-1's report wrongly said nothing was blocked: 4 stops and a model fallback happened in sub-agents. Sub-agents must now report these, and `run.py status` shows them.
+- Sampled P2/P3 were true but often low value (11 of 20 on web-1, 13 of 20 on evm-2).
+
 ## Open items
 - Run a fresh set of audited projects that never contributed checklist items, to measure generalization.
 - Severity on web targets is still often one level above the advisory rating.
+- Sharpen the line between P2 and P3: high- and low-value findings share P2 (47 on web-1).
+- Re-check the evm-2 and other contract costs after the audit rule changes.

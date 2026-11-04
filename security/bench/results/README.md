@@ -19,7 +19,7 @@ Recall: HIT = 1, PARTIAL = 0.5. C+H = Critical + High; "All" = every graded seve
 | ton-1 | MeMeStore | 5/5 | 93% | 0 | Partly leakage (TON-43 and related notes). One P0 over-rated |
 | ton-2 | TON multisig v2 | 2.5/3 | 90% | 0 | Leakage (multisig protocol page) |
 | web-1 | paperless-ngx | 1/1 | 100% (8/8) | 0 | One P0 justified by a PoC; severity otherwise mostly one level high |
-| web-2 | LinkAce | not graded separately | 94% (7.5/8) | 0 | |
+| web-2 | LinkAce | 5/5 | 100% (8/8) | 0 | Rerun for the sec-web baseline (see below). Leakage (WEB-60, WEB-61) |
 | ai-1 | AnythingLLM | 3/3 | 100% (12/12) | 0 | Severity exact on 8/12, none under-rated |
 | ai-2 | mcp-server-git | — (no Critical/High in the key) | 100% (4/4) | 0 | Leakage (osv-scanner matched the project's own advisories) |
 | mobile-1 | Rocket.Chat mobile | 3/3 | 100% | 0 | |
@@ -72,8 +72,25 @@ Runs after the extension cost about twice the baseline, and nearly all of the in
 - web-1's report wrongly said nothing was blocked: 4 stops and a model fallback happened in sub-agents. Sub-agents must now report these, and `run.py status` shows them.
 - Sampled P2/P3 were true but often low value (11 of 20 on web-1, 13 of 20 on evm-2).
 
+## Web pack baseline (sec-web v1, WEB-01..WEB-61)
+web-1 to web-12 (see `bench/README.md` "Holdout targets"), run once with plugin commit `266fef8` (before `37a311d` and `e9427da`) as the starting point for sec-web v2. Per-target grades are in `compare-web-baseline/`.
+
+| Group | Targets | C+H recall | C+H+M recall | Strict P0/P1 false positives | Cost |
+|---|---|---|---|---|---|
+| Leaky tuning | web-1, web-2 | 6/6 | 14/14 | 0 | $24 |
+| Tuning | web-3 .. web-8 | 27.5/41 (67%) | 51.5/74 (70%) | 0 | $81 |
+| Holdout (graded) | web-12 | 3/13 (23%) | 7/18 (39%) | 0 | $13 |
+| Holdout (no output) | web-9, web-10, web-11 | — | — | — | $36 |
+
+- **Holdout runs blocked at the findings write.** web-9, web-10 and web-11 finished the review and PoC checks, then a safety system stopped the write of `findings.json` and the reports; none is graded. 3 of 4 holdout runs lost this way makes the write step the first thing to fix.
+- **Wrong dismissals, not only missing checks.** At least 5 of 11 web-12 misses, the jq `env` filter on web-5, the head-processor XSS on web-4 and the archive zip-slip on web-6 were examined and dismissed as protected or operator-controlled.
+- **Gaps by class** (tuning): symlink scope escape and default-permission inheritance on signup / proxy / hook users (web-6); parser and normalization bugs: YAML merge keys, glob metacharacters, sidecar file names, formatter fallbacks (web-7); command injection in an auth hook (web-6); open redirect via encoded path (web-8).
+- **Severity is not uniformly high.** Key rows were rated too high on web-1..web-3 and too low on web-6..web-8 (mean +0.5 to +1 levels, critical rows folded into P2 findings). None of the 15 non-key P0/P1 findings checked was false, but 8 were one level too high.
+- Earlier attempts of web-4..web-9 stopped on the account session limit and were rerun; costs above are the graded runs only.
+
 ## Open items
 - Run a fresh set of audited projects that never contributed checklist items, to measure generalization.
-- Severity on web targets is still often one level above the advisory rating.
+- Severity on web targets drifts in both directions (see the web baseline): calibrate with CVSS 4.0 vectors.
 - Sharpen the line between P2 and P3: high- and low-value findings share P2 (47 on web-1).
 - Re-check the evm-2 and other contract costs after the audit rule changes.
+- Findings writes blocked by a safety system: ai-4, ai-5, ai-6, web-9, web-10, web-11. Recheck web-9..11 after `e9427da`.

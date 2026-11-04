@@ -40,6 +40,24 @@ sources:
     paths: ["."]
     maps_to: [sec-web, sec-check]
 
+  - repo: 0xSteph/pentest-ai-agents
+    commit: e5d7aa02c4c0
+    license: MIT
+    rewrite: true
+    paths: [agents, skills]
+    maps_to: [sec-web, sec-audit, sec-fix]
+    # only web testing classes, the safe-PoC table and fix-verification ideas; C2, phishing, evasion and persistence content is never used
+    # SkillSpector scan: pending (not run in the 2026-11-05 session; record the result in docs/ before the next sync)
+
+  - repo: Hi-FullHouse/CyberSecurity-Skills
+    commit: 67d35c0cc8ac
+    license: MIT
+    rewrite: true
+    paths: ["12-代码审计-CodeAudit", "34-API安全-APISecurity"]
+    maps_to: [sec-web]
+    # AI-generated with factual errors: used only as sink/keyword seeds, every fact verified independently
+    # SkillSpector scan: pending
+
   - repo: affaan-m/ECC
     commit: b38be6a7f635
     license: MIT
@@ -130,6 +148,14 @@ sources:
     note: security_best_practices (2026-07-28 version); attribution required
 
   # ---- link only ----
+  - repo: ax1sX/SecurityList
+    commit: 5a99da1aa916
+    license: none
+    rewrite: false
+    paths: ["."]
+    maps_to: [sec-web]
+    # no license: only CVE ids and pattern names are cited, linked under Further reading; no text is copied or translated
+
   - repo: trailofbits/skills
     commit: 2be6433b39e0
     license: CC-BY-SA-4.0

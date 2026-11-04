@@ -73,7 +73,7 @@ Run **at most 6 perspective subagents** per audit. When several domains produce 
 **When subagents are not available**: go through the perspectives one by one, reading only the assigned items and writing down the candidate issues at the end of each perspective before moving to the next.
 
 Default perspectives:
-- web: access control / injection and input / authentication and sessions / business logic and funds
+- web: per sec-web "Audit perspectives" (access control and data isolation / injection, parsing and input / authentication and sessions / business logic, funds and resources / browser and client / protocol, deployment and supply chain)
 - contracts (each chain): permissions / fund flow / oracles and prices / state and upgrades (plus perspectives added by that chain's knowledge pack)
 - ai-llm, mobile, wallet-dapp: per each knowledge pack
 

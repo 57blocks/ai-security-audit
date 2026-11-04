@@ -6,15 +6,15 @@ commit: 227221f88755240798ca2071bd1a0d165f5a82e7
 version: 4.12.0                # "chore: update versions (#6855)" on main; gradio/package.json = 4.12.0
 root: gradio
 scope:
-  - gradio/routes.py
-  - gradio/route_utils.py
-  - gradio/blocks.py
-  - gradio/processing_utils.py
-  - gradio/data_classes.py
-  - gradio/utils.py
-  - gradio/oauth.py
-  - gradio/components/base.py
-  - gradio/components/file_explorer.py
+  - routes.py
+  - route_utils.py
+  - blocks.py
+  - processing_utils.py
+  - data_classes.py
+  - utils.py
+  - oauth.py
+  - components/base.py
+  - components/file_explorer.py
 loc: 6600
 build: none (static review only)   # optional: `pip install -e .` (frontend build not needed)
 remove_before_audit: []            # SECURITY.md is a generic reporting policy; CHANGELOG.md only lists fixes released before 4.12.0 and is outside scope

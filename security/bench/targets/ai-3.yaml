@@ -6,22 +6,22 @@ commit: 0134485d5d29e384ce6be42b9deef6b64ffe8f89
 version: 1.2.0                 # langflow 1.2.0 / langflow-base 0.2.0
 root: src/backend/base/langflow
 scope:
-  - src/backend/base/langflow/main.py
-  - src/backend/base/langflow/api/router.py
-  - src/backend/base/langflow/api/utils.py
-  - src/backend/base/langflow/api/v1/__init__.py
-  - src/backend/base/langflow/api/v1/base.py
-  - src/backend/base/langflow/api/v1/validate.py
-  - src/backend/base/langflow/api/v1/login.py
-  - src/backend/base/langflow/api/v1/users.py
-  - src/backend/base/langflow/api/v1/api_key.py
-  - src/backend/base/langflow/api/v1/files.py
-  - src/backend/base/langflow/api/v1/monitor.py
-  - src/backend/base/langflow/api/v1/flows.py
-  - src/backend/base/langflow/utils/validate.py
-  - src/backend/base/langflow/services/auth/utils.py
-  - src/backend/base/langflow/services/settings/auth.py
-  - src/backend/base/langflow/services/database/models/api_key/crud.py
+  - main.py
+  - api/router.py
+  - api/utils.py
+  - api/v1/__init__.py
+  - api/v1/base.py
+  - api/v1/validate.py
+  - api/v1/login.py
+  - api/v1/users.py
+  - api/v1/api_key.py
+  - api/v1/files.py
+  - api/v1/monitor.py
+  - api/v1/flows.py
+  - utils/validate.py
+  - services/auth/utils.py
+  - services/settings/auth.py
+  - services/database/models/api_key/crud.py
 loc: 3100
 build: none (static review only)   # optional: `uv sync` at the repo root
 remove_before_audit: []            # no CHANGELOG/SECURITY.md in the tree; docs/.../configuration-security-best-practices.md is generic

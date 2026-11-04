@@ -280,10 +280,11 @@ ai-llm:
     install:
       macos: pipx install aig-mcp-scan
       linux: pipx install aig-mcp-scan
-    run: aig-mcp-scan --repo . -o security-audit/raw/aig-mcp.sarif.json
+    run: (cd "$(mktemp -d)" && aig-mcp-scan --repo "$OLDPWD" -o "$OLDPWD/security-audit/raw/aig-mcp.sarif.json")
     note: >-
-      Tencent AI-Infra-Guard MCP scanner (Apache-2.0). It is LLM-based and sends source code to the model provider set by LLM_API_KEY / its config:
-      run it only when the user agrees for this project or a local model endpoint is configured; otherwise record skipped with that reason.
+      Tencent AI-Infra-Guard MCP scanner (Apache-2.0). It is LLM-based and sends source code to the model provider. Run it only when the user agrees for this project,
+      or when every endpoint is confirmed local: set DEFAULT_BASE_URL and confirm THINKING_BASE_URL, CODING_BASE_URL and FAST_BASE_URL do not point elsewhere (LLM_BASE_URL has no effect unless --base_url is cleared). Otherwise record skipped with that reason.
+      Always run it from an empty directory as above: it loads .env from its working directory, so a .env in the audited repo could send your API key and the source to another host.
       Its findings are candidates to triage like any scanner. The live-endpoint scanners of the same project (AI infra scan, agent-scan) need a running target and are not part of sec-audit; use them on staging only.
   - name: modelscan
     level: recommended

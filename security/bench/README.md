@@ -16,7 +16,7 @@ From the repository root:
 ```bash
 python3 security/bench/run.py check              # which tools each target needs, and which are missing
 python3 security/bench/run.py run evm-2 ai-1     # prepare and audit selected targets (all when no id is given)
-python3 security/bench/run.py status             # cost, time and P0–P3 counts of the last run
+python3 security/bench/run.py status             # cost, time, safety stops, models and P0–P3 counts of the last run
 ```
 
 > **Run it isolated.** The audit agent runs unattended with Bash inside freshly cloned third-party repositories, and building or testing PoCs may execute their install and build scripts (`npm install`, `build.rs`, `uv sync`). Run the benchmark in a VM, a container, or a separate user account that cannot read your SSH keys, cloud credentials or other projects.
@@ -29,6 +29,17 @@ python3 security/bench/run.py status             # cost, time and P0–P3 counts
 - Severity delta = plugin P − expected P (positive = under-rated).
 - A P0/P1 finding that is not in the key is verified in code: TRUE (a real issue the key did not list) or FALSE (false positive).
 - Regression rule: a change must not lower recall in any domain.
+
+## Holdout targets
+To measure generalization, some targets are held out: their answer keys must not be read when writing or changing checklist items, and their scores are reported separately.
+
+| Domain | Tuning targets (may inform items) | Holdout targets (never inform items) |
+|---|---|---|
+| AI | ai-3 Langflow, ai-4 ComfyUI-Manager, ai-6 Ollama, ai-8 MLflow, ai-10 mcp-remote, ai-12 MCP Inspector | ai-5 Gradio, ai-7 vLLM, ai-9 langchain-experimental, ai-11 MCP filesystem server |
+
+ai-1 and ai-2 are older tuning targets with known leakage (below).
+
+Holdout caveat: the headline CVE of each holdout target (Gradio `/component_server` file read, vLLM pickle over ZeroMQ, langchain-experimental PALChain exec bypass, MCP filesystem server prefix/symlink bypass) was named in the planning notes before the split, and AI-56 (which names Gradio and vLLM/ZMQ ports), AI-58 and the AI-12 / app-page wording cover those classes; AI-74 uses LangChain serialization as its example. Report holdout recall twice: all key items, and key items excluding each target's headline CVE (the clean generalization number).
 
 ## Known leakage
 These hits do not show real detection ability and are reported separately:

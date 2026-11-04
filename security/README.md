@@ -132,9 +132,11 @@ These are **skills you invoke inside the AI agent's chat**, not terminal command
 
 Start by invoking `sec-init` once in each project; it writes the always-on rules to `CLAUDE.md`, `AGENTS.md` or `.cursor/rules/`. The table uses the Claude Code form.
 
+**Language.** Everything is in English by default. Initialize with `/security:sec-init language=zh` to get replies, check results, audit reports and finding text in Simplified Chinese for that project; IDs, severity labels, code and JSON keys stay as they are. Run `/security:sec-init language=en` to switch back.
+
 | Skill (in the agent chat) | When | Output |
 |---|---|---|
-| `/security:sec-init` | Once per project; again when the project adds a domain | Always-on security rules for the project |
+| `/security:sec-init [language=zh]` | Once per project; again when the project adds a domain or changes language | Always-on security rules for the project, and its output language (default English) |
 | `/security:sec-check` | Before a commit or PR | P0–P3 list for the current diff, with fixes (read-only) |
 | `/security:sec-audit [paths…]` | Before delivery or at a milestone | `security-audit/findings.json`, `report-internal.md`, `report-client.md`, `report-client.html` |
 | `/security:sec-fix SEC-001` | After an audit | Fix, verification, and updated report status |

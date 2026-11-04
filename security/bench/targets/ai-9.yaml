@@ -1,0 +1,38 @@
+id: ai-9
+domain: ai-llm
+name: langchain-experimental code-executing chains and agents (Python)   # HOLDOUT target
+repo: https://github.com/langchain-ai/langchain.git
+commit: b5d341656397de2a2935e5ddb637db5c52bac7f0
+version: langchain-experimental 0.0.51   # release commit "experimental[patch]: Release 0.0.51 (#17484)"; no git tag exists for it
+root: libs/experimental
+scope:
+  - langchain_experimental/pal_chain/                       # PALChain + PALValidation
+  - langchain_experimental/llm_symbolic_math/
+  - langchain_experimental/agents/agent_toolkits/pandas/
+  - langchain_experimental/agents/agent_toolkits/spark/
+  - langchain_experimental/agents/agent_toolkits/xorbits/
+  - langchain_experimental/agents/agent_toolkits/python/
+  - langchain_experimental/tools/python/tool.py             # PythonREPLTool / PythonAstREPLTool
+  - langchain_experimental/utilities/python.py              # PythonREPL
+loc: 1600
+build: none (static review only)   # optional: `poetry install` inside libs/experimental
+remove_before_audit: []            # tests/unit_tests/test_pal.py only covers the pre-fix blocklist; repo SECURITY.md is generic
+license: MIT
+report:
+  type: ghsa
+  auditor: GitHub advisory database (langchain-experimental)
+  url:
+    - https://github.com/advisories/GHSA-v8vj-cv27-hjv8
+    - https://github.com/advisories/GHSA-wmvm-9vqv-5qpp
+    - https://github.com/advisories/GHSA-p2qj-r53j-h3xj
+  date: 2024-09   # advisories published 2024-02..2024-09
+notes: >
+  HOLDOUT target - do not write checklist items from this key. langchain-experimental lived in
+  langchain-ai/langchain under libs/experimental until it moved to langchain-ai/langchain-experimental; the
+  0.0.51 release commit (2024-02-13) is an ancestor of fix de9a6cd (#17091, 24 commits ahead, released as 0.0.52) and no
+  per-package tag exists for it. Excluded: CVE-2023-44467 (earlier PAL bypass, fixed by this commit's
+  blocklist); CVE-2024-21513 (VectorSQLDatabaseChain eval, fixed in 0.0.21, out of scope);
+  CVE-2023-36258 / CVE-2023-39659 / CVE-2023-36095 / CVE-2023-39631 (filed against the pre-split `langchain`
+  package and fixed there). GHSA-p2qj's published range (">= 0.1.17, <= 0.3.0") does not match the
+  package's version history; its text says the chain was introduced in fcccde4 (2023-10-05) and the
+  vulnerable call is present at this commit, so it is kept.

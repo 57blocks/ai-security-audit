@@ -2,7 +2,7 @@
 
 **Prepared by** 57Blocks · **For** {{project.client}} · **Date** {{scope.date}} · **Commit** `{{scope.commit}}`
 
-> Client report: formal wording, facts only; no internal discussion, fix diffs or raw scanner output. Written in English by default; use another language only when the user asks.
+> Client report: formal wording, facts only; no internal discussion, fix diffs or raw scanner output. Written in the project language (sec-core "Output language"; default English), or in another language when the user asks for it for a particular client.
 
 ## 1. Executive Summary
 Two to four sentences: what was assessed, what was found, current status.
@@ -19,6 +19,9 @@ Two to four sentences: what was assessed, what was found, current status.
 - Commit:
 - Out of scope:
 - Methodology: automated analysis ({{tools}}) + AI-assisted multi-perspective manual review + adversarial verification of every Critical/High finding.
+
+### Limitations
+What this assessment did not cover or could not verify: tools that did not run, code that could not be built, and any step or review area blocked by a safety system, with the findings or areas affected. If anything was blocked, also say in the Executive Summary that the assessment is incomplete. Write "None" only when all of this was checked and nothing applies.
 
 ## 3. System Overview & Trust Model
 Assets, privileged roles and their permissions, external dependencies (oracles, bridges, third-party APIs, LLM providers).

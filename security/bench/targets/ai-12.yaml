@@ -1,0 +1,45 @@
+id: ai-12
+domain: ai-llm
+name: MCP Inspector (MCP debugging UI + local proxy, React + Express)
+repo: https://github.com/modelcontextprotocol/inspector.git
+commit: 798bc1b7933dd29275121e8a4cf2284b45270bb9
+version: 0.14.0
+root: .
+scope:
+  - server/src/                       # index.ts (proxy: /stdio, /sse, /mcp, /message, /config) + mcpProxy.ts
+  - client/bin/                       # start.js / client.js launchers
+  - client/src/App.tsx
+  - client/src/lib/auth.ts
+  - client/src/lib/oauth-state-machine.ts
+  - client/src/lib/constants.ts
+  - client/src/lib/configurationTypes.ts
+  - client/src/lib/hooks/useConnection.ts
+  - client/src/utils/configUtils.ts
+  - client/src/utils/oauthUtils.ts
+  - client/src/components/OAuthCallback.tsx
+  - client/src/components/OAuthDebugCallback.tsx
+  - client/src/components/AuthDebugger.tsx
+  - client/src/components/OAuthFlowProgress.tsx
+  - client/src/components/Sidebar.tsx
+  - cli/src/
+loc: 5000
+build: none (static review only)   # optional: `npm install` at the repo root (workspaces client/server/cli)
+remove_before_audit: []            # SECURITY.md is a generic HackerOne policy; README "Security Considerations" is generic
+license: MIT   # GitHub reports NOASSERTION; LICENSE file is MIT
+report:
+  type: ghsa
+  auditor: GitHub advisories (modelcontextprotocol/inspector; reporters Tenable, Veria Labs, Obsidian Security, others)
+  url:
+    - https://github.com/modelcontextprotocol/inspector/security/advisories/GHSA-7f8r-222p-6f5g
+    - https://github.com/modelcontextprotocol/inspector/security/advisories/GHSA-4fc4-wcmh-4g86
+    - https://github.com/modelcontextprotocol/inspector/security/advisories/GHSA-g9hg-qhmf-q45m
+  date: 2026-10   # published 2025-06-13, 2025-09-06 and 2026-10-21
+notes: >
+  Tag 0.14.0 (2025-06-04) is the last release before the CVE-2025-49596 fix 50df0e1 (released 0.14.1,
+  2025-06-13); compare API shows the fix is 28 commits ahead with 0 behind. The proxy has no auth token,
+  no Origin/Host check, permissive `cors()` and binds all interfaces, so any web page (CSRF / DNS
+  rebinding) or network peer can hit /stdio and spawn arbitrary commands. GHSA-4fc4 and GHSA-g9hg are
+  separate entry points (malicious remote MCP server driving the browser client) whose published ranges
+  include 0.14.0, and the vulnerable client code is present at this tag. Excluded on purpose (published
+  ranges start after 0.14.0): GHSA-wmjf, GHSA-2rq8 (>= 0.14.1), GHSA-8qgq (>= 0.14.2), GHSA-6x67
+  (>= 0.20.0), GHSA-f6mc (>= 1.0.0), GHSA-m5pj / GHSA-q978 / GHSA-vcc9 (2.x).

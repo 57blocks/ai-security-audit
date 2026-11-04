@@ -15,7 +15,8 @@
           "type": "array",
           "items": { "enum": ["web", "web3-evm", "web3-soroban", "web3-solana", "web3-move", "web3-ton", "ai-llm", "mobile", "wallet-dapp"] }
         },
-        "protocolTypes": { "type": "array", "items": { "type": "string" } }
+        "protocolTypes": { "type": "array", "items": { "type": "string" } },
+        "language": { "enum": ["en", "zh"], "description": "Language of the text fields and reports, from the sec-init marker; default en" }
       }
     },
     "scope": {

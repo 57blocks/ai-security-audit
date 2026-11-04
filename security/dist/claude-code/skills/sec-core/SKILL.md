@@ -38,6 +38,12 @@ When writing or reviewing the code below, read the matching skill before startin
 
 Packs not yet available: apply the "Never" list above and general security principles, and state in your reply that the domain lacks dedicated rules.
 
+## Output language
+The project language is recorded by `sec-init` in the `<!-- 57blocks-security:language=xx -->` marker of the `57blocks-security` block in `CLAUDE.md`, `AGENTS.md` or `.cursor/rules/57blocks-security.mdc`. No marker means `en` (English); `zh` means Simplified Chinese. A language the user explicitly asks for in the current conversation overrides it for that conversation.
+- Written in the project language: replies to the user, the self-check summary, sec-check results, both audit reports, and the text fields of `findings.json` (`title`, `description`, `exploit`, `impact`, `recommendation`, `severityRationale`, `verification`, dismissal reasons).
+- Always kept as-is: checklist item IDs (WEB-02, SOL-20), finding IDs (SEC-001), severity labels P0–P3, JSON keys and enum values, code, file paths, commands, tool names and their raw output, and the `Security self-check:` prefix (the status after it is in the project language).
+- Report templates are written in English; translate their headings and fixed text into the project language when filling them in.
+
 ## Pre-delivery self-check (required before ending every task)
 1. Look at this change (`git diff` or the files you modified) and list the sensitive points: entry points/authorization, external input, funds/balances, secrets, external calls, LLM output, storage.
 2. Check each sensitive point item by item against the matching knowledge pack's checklist.

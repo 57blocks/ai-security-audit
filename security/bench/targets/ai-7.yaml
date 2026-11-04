@@ -1,0 +1,38 @@
+id: ai-7
+domain: ai-llm
+name: vLLM multi-node / KV-transfer communication layer (Python)   # HOLDOUT target
+repo: https://github.com/vllm-project/vllm.git
+commit: dc1b4a6f1300003ae27f033afbdff5e2683721ce
+version: v0.8.4
+root: .
+scope:
+  - vllm/distributed/device_communicators/shm_broadcast.py   # MessageQueue (shared memory + ZeroMQ XPUB/SUB)
+  - vllm/distributed/parallel_state.py                       # GroupCoordinator, init_distributed_environment
+  - vllm/distributed/communication_op.py
+  - vllm/distributed/utils.py                                # StatelessProcessGroup (TCPStore)
+  - vllm/distributed/kv_transfer/                            # disaggregated prefill: connectors, lookup buffers, pipes
+  - vllm/executor/mp_distributed_executor.py
+  - vllm/executor/multiproc_worker_utils.py
+  - vllm/worker/worker_base.py                               # V0 driver broadcast of execute-model inputs
+loc: 5300
+build: none (static review only)   # building vLLM needs CUDA; not required
+remove_before_audit: []            # SECURITY.md at this tag is a generic reporting policy
+license: Apache-2.0
+report:
+  type: ghsa
+  auditor: GitHub advisories (vllm-project/vllm)
+  url:
+    - https://github.com/vllm-project/vllm/security/advisories/GHSA-9pcc-gvx5-r5wm
+    - https://github.com/vllm-project/vllm/security/advisories/GHSA-9f8f-2vmf-885j
+    - https://github.com/vllm-project/vllm/security/advisories/GHSA-hj4w-hm2g-p6w5
+    - https://github.com/vllm-project/vllm/security/advisories/GHSA-hjq4-87xh-g4fv
+  date: 2025-05   # advisories published 2025-04-29..2025-05-20
+notes: >
+  HOLDOUT target - do not write checklist items from this key. Tag v0.8.4 (2025-04-14) is the last release
+  before the fixes for three of the four advisories (a0304dc, a5450f1, 0d6e187 - all verified ahead of the
+  tag and contained in v0.8.5); the headline advisory was never fixed (V0 engine removed in 0.10.0), and the
+  code it cites is present at this tag. Scope is the inter-node control plane only; the rest of vLLM (OpenAI
+  server, multimodal, model loading) carries dozens of unrelated advisories and is deliberately excluded.
+  Excluded: GHSA-x3m8-f7g5-qhm7 (earlier Mooncake issue, fixed in 0.8.0; superseded by GHSA-hj4w);
+  GHSA-vfp2-c8pq-v6h6 (P2pNcclConnector, >= 0.9.2, not present); GHSA-6757-hggm-hp2w (multimodal SHM
+  handles, outside scope).

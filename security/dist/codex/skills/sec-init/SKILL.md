@@ -1,11 +1,17 @@
 ---
 name: "sec-init"
-description: "Enables the 57blocks security baseline in the current project: detects the project type and writes a short always-on security rule into CLAUDE.md / AGENTS.md / .cursor/rules, so every coding session automatically includes the security self-check. Use when the user says \"enable the security plugin\", \"sec-init\" or \"initialize security rules\"."
+description: "Enables the 57blocks security baseline in the current project: detects the project type and writes a short always-on security rule into CLAUDE.md / AGENTS.md / .cursor/rules, so every coding session automatically includes the security self-check. Optional `language=<code>` (default `en`; `zh` for Simplified Chinese) sets the language of all replies and reports. Use when the user says \"enable the security plugin\", \"sec-init\", \"sec-init language=zh\" or \"initialize security rules\"."
 ---
 
 # sec-init: enable the security baseline in a project
 
 Run once per project after installing the plugin. Once committed, it takes effect for the whole project team.
+
+## Input
+- `sec-init`: initialize with the default language, English.
+- `sec-init language=zh`: replies, self-check summaries, sec-check results, sec-audit / sec-fix reports and finding text are all written in Simplified Chinese. `zh-CN` is accepted as an alias. `language=en` switches back to English.
+
+Language precedence: the `language=` argument of this run > the language already recorded in an existing `57blocks-security` block (re-running without the argument keeps it) > `en`. Any other value: tell the user that `en` and `zh` are supported and stop without writing files.
 
 ## Steps
 1. **Detect domains**: look for the following markers in the project (root and module directories such as `app/`, `android/`, `ios/`, `packages/*`) to derive the domain list (may be several):
@@ -22,15 +28,17 @@ Run once per project after installing the plugin. Once committed, it takes effec
    - Claude Code → `CLAUDE.md` at the project root
    - Codex and other tools that read AGENTS.md → `AGENTS.md` at the project root
    - Cursor → `.cursor/rules/57blocks-security.mdc` (frontmatter `alwaysApply: true`)
-   Write all three files so it works whichever tool team members use. The content is the template below, with `{{domains}}` replaced by the detection result.
+   Write all three files so it works whichever tool team members use. The content is the template below, with `{{domains}}` replaced by the detection result, `{{language}}` by the language code (`en` or `zh`) and `{{language_name}}` by `English` or `Simplified Chinese`. The block itself always stays in English so every tool and teammate can read it.
 3. Make sure `.gitignore` contains `.env`, `.env.*` (keep `.env.example`), `*.pem`, `*.key`, `security-audit/raw/`; add any that are missing.
-4. Tell the user: the detected domains, which files were changed, and recommend committing these changes.
+4. Tell the user, in the chosen language: the detected domains, the language, which files were changed, and recommend committing these changes.
 
 ## Always-on rule template
 ```markdown
 <!-- 57blocks-security:start -->
+<!-- 57blocks-security:language={{language}} -->
 ## Security baseline (57blocks security plugin)
 Project domains: {{domains}}.
+Language: {{language_name}}. Reply to the user and write every security output (self-check summary, sec-check results, sec-audit and sec-fix reports, finding text) in this language.
 - Before writing or changing code, load the `sec-core` skill and load the matching domain knowledge packs per its table.
 - Before ending each task, do the security self-check (sec-core "Pre-delivery self-check"); P0/P1 must be fixed on the spot; output `Security self-check: ...` on the last line.
 - Never: hardcode secrets; concatenate SQL/commands/paths; trust identity, amounts or prices sent by the client; add entry points without permission checks; disable security checks to silence errors; execute LLM output directly without validation.

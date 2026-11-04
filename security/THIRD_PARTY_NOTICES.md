@@ -20,7 +20,8 @@ The knowledge packs in this plugin contain rewritten content from the following 
 | [nowarp/misti](https://github.com/nowarp/misti) | Apache-2.0 | nowarp |
 | [modelcontextprotocol/modelcontextprotocol](https://github.com/modelcontextprotocol/modelcontextprotocol) (docs) | CC-BY-4.0 | MCP contributors |
 | [NVIDIA/SkillSpector](https://github.com/NVIDIA/SkillSpector) | Apache-2.0 | NVIDIA Corporation |
+| [Tencent/AI-Infra-Guard](https://github.com/Tencent/AI-Infra-Guard) | Apache-2.0 (attribution required) | Tencent Zhuque Lab |
 
 Apache-2.0 projects: this repo rewrote their content (not verbatim copies); rewritten parts are noted in the "Source" field of the corresponding items.
 
-The following projects are only linked as further reading and are not rewritten into this repo: trailofbits/skills (CC-BY-SA-4.0), slowmist's Sui / Aptos / TON / Knowledge-Base repos (no license declared), softstack/Smart-Contract-Security-Audits (no license declared), coral-xyz/sealevel-attacks (no license declared), crytic/building-secure-contracts (AGPL-3.0), sui-foundation/sui-move-intro-course (CC-BY-SA-4.0), MetaMask/eth-phishing-detect, auditware/radar (GPL-3.0, invoked only as an external tool).
+The following projects are only linked as further reading and are not rewritten into this repo: trailofbits/skills (CC-BY-SA-4.0), slowmist's Sui / Aptos / TON / Knowledge-Base repos (no license declared), softstack/Smart-Contract-Security-Audits (no license declared), coral-xyz/sealevel-attacks (no license declared), crytic/building-secure-contracts (AGPL-3.0), sui-foundation/sui-move-intro-course (CC-BY-SA-4.0), MetaMask/eth-phishing-detect, auditware/radar (GPL-3.0, invoked only as an external tool). aliasrobotics/cai was reviewed for general ideas only; none of its code, prompts or payloads are used (its license allows non-commercial research use only).

@@ -47,7 +47,7 @@ sources:
     paths: [agents, skills]
     maps_to: [sec-web, sec-audit, sec-fix]
     # only web testing classes, the safe-PoC table and fix-verification ideas; C2, phishing, evasion and persistence content is never used
-    # SkillSpector scan: pending (not run in the 2026-11-05 session; record the result in docs/ before the next sync)
+    # SkillSpector 2026-11-05: CRITICAL (offensive documentation, no code aimed at the installer); read-only use, see docs/skillspector-scans.md
 
   - repo: Hi-FullHouse/CyberSecurity-Skills
     commit: 67d35c0cc8ac
@@ -56,7 +56,7 @@ sources:
     paths: ["12-代码审计-CodeAudit", "34-API安全-APISecurity"]
     maps_to: [sec-web]
     # AI-generated with factual errors: used only as sink/keyword seeds, every fact verified independently
-    # SkillSpector scan: pending
+    # SkillSpector 2026-11-05: CRITICAL (offensive documentation, no code aimed at the installer); read-only use, see docs/skillspector-scans.md
 
   - repo: affaan-m/ECC
     commit: b38be6a7f635

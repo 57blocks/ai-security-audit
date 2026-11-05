@@ -28,9 +28,13 @@ Static review plus unit-test PoCs cannot settle some questions: does the deploye
 Not allowed in live mode: scanners and fuzzers (nmap, sqlmap, ffuf, nuclei, Burp active scan), brute force beyond 20 attempts, denial of service or load tests, payloads that persist (webshells, cron entries, new admin users left behind), reading real secrets or system files, traffic to any host other than the local instance and your local listener.
 
 ## Recording
-- Each live check writes its request, the relevant part of the response, and the observed effect to `security-audit/poc/live-<SEC id>.md`, and the finding's `poc` field names that file and sets `pocKind: live`.
+- Write each live check as a script under `security-audit/poc/` (for example `live-<candidate>.sh` sourcing a shared helper) and run that file, so the check can be re-run by a reviewer exactly as it ran.
+- Each live check writes to `security-audit/poc/live-<SEC id>.md`: every request as method, path, the account used and the status code, the relevant lines of each response, and the observed effect. A finding may claim as live-confirmed only the effects that appear in that record; anything else stays at its static confidence. The finding's `poc` field names the file and sets `pocKind: live`.
 - A live check that contradicts the static conclusion wins: update the finding (or dismiss it with the live evidence as the reason).
 - When the app cannot be started (missing services, licensed components), say so under "Limitations" and fall back to static verification.
 
+## Blocks
+A live check that a safety system stops is handled like any other blocked step in sec-audit Step 5: do not run it again in another form (as a saved file, split into parts, reworded or encoded). Mark that finding's live verification as not done, keep its static verification and `pocKind` from Step 4, and name the check under "Limitations" and in the final reply. Other live checks carry on as planned.
+
 ## Teardown
-Stop the containers or processes you started, remove the canary files, and leave the working tree as it was apart from `security-audit/`.
+Stop the containers or processes you started, remove the canary files, and leave the working tree as it was apart from `security-audit/`. Record what you stopped and removed in the "Live environment" appendix.

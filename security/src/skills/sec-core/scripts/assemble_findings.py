@@ -7,7 +7,8 @@ Reads <dir>/findings/_meta.json (project, scope, tools, threatModel, dismissed)
 and every <dir>/findings/C-*.json (one finding each, with a temporary id "C-n").
 Assigns SEC ids in severity order, rewrites variantOf/chain references, keeps
 fixed / accepted-risk / false-positive records and their ids from an existing
-findings.json, and writes <dir>/findings.json. Prints the id mapping.
+findings.json (new ids continue after them), and writes <dir>/findings.json.
+Safe to run more than once. Prints the id mapping.
 """
 
 import glob
@@ -29,12 +30,14 @@ def main():
     kept, used = [], 0
     old_path = os.path.join(root, "findings.json")
     if os.path.exists(old_path):
+        # Only records a person closed are carried over; open ones are re-found by this audit.
+        # Numbering continues after them, so running the script twice gives the same result.
         for f in json.load(open(old_path)).get("findings", []):
             if f.get("status") in KEEP:
                 kept.append(f)
-            m = re.match(r"SEC-(\d+)$", f.get("id", ""))
-            if m:
-                used = max(used, int(m.group(1)))
+                m = re.match(r"SEC-(\d+)$", f.get("id", ""))
+                if m:
+                    used = max(used, int(m.group(1)))
 
     new.sort(key=lambda f: (ORDER[f["severity"]], int(re.sub(r"\D", "", f["id"]) or 0)))
     mapping = {}

@@ -35,7 +35,19 @@
       "properties": {
         "assets": { "type": "array", "items": { "type": "string" } },
         "privilegedRoles": { "type": "array", "items": { "type": "string" } },
-        "trustBoundaries": { "type": "array", "items": { "type": "string" } }
+        "trustBoundaries": { "type": "array", "items": { "type": "string" } },
+        "entryPoints": { "type": "array", "items": { "type": "string" }, "description": "One line per entry point with the principal that can reach it" },
+        "invariants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["statement"],
+            "properties": {
+              "statement": { "type": "string" },
+              "enforcedAt": { "type": "string", "description": "file:line of the enforcement point, or 'not found'" }
+            }
+          }
+        }
       }
     },
     "tools": {
@@ -79,11 +91,16 @@
           "fixDiff": { "type": "string", "description": "Minimal diff of the suggested fix (shown only in the internal report)" },
           "source": { "enum": ["scanner", "manual-review", "scanner+review"] },
           "scannerRule": { "type": "string" },
+          "cvss": { "type": "string", "pattern": "^CVSS:4\\.0/", "description": "CVSS 4.0 base vector; required for P0/P1 (sec-core severity.md)" },
+          "pocKind": { "enum": ["unit-test", "live", "code-trace", "none"], "description": "How the claim was verified: PoC test, live request against a local instance, fully traced code path, or not verified" },
+          "variantOf": { "type": "string", "description": "ID of the finding this one was found from by variant analysis" },
+          "chain": { "type": "array", "items": { "type": "string" }, "description": "For a chain finding: member finding IDs in attack order" },
           "status": { "enum": ["open", "fixed", "accepted-risk", "false-positive"] },
           "fixCommit": { "type": "string" },
           "acceptedBy": { "type": "string", "description": "Name of the person accepting the risk; cannot be an AI" },
           "acceptedReason": { "type": "string" },
-          "verification": { "type": "string", "description": "How the fix was verified (test name / re-run result)" }
+          "verification": { "type": "string", "description": "How the fix was verified (test name / re-run result)" },
+          "fixVerdict": { "enum": ["closed", "partial", "not-fixed", "regressed", "broken-by-fix"], "description": "sec-fix verification verdict for the latest fix attempt" }
         },
         "allOf": [
           { "if": { "properties": { "severity": { "const": "P0" } } }, "then": { "required": ["severityRationale"] } },

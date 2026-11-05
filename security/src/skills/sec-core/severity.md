@@ -15,6 +15,31 @@ Level = impact × exploitability. Client reports also show the industry label.
 - **web** follows the OWASP Risk Rating Methodology; **contracts** follow the Immunefi Vulnerability Severity Classification v2.3 (Critical = direct theft or permanent freezing of funds / protocol insolvency).
 - **Blocking requirement**: P0 and P1 must be fixed before delivery, or a human (not an AI) signs off accepting the risk with a written reason.
 
+## CVSS 4.0 vector (P0/P1 required, P2 optional)
+Every P0 and P1 carries a CVSS 4.0 base vector in `cvss`, e.g. `CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N`. The vector does not replace the rules below; it makes the facts behind a level explicit so they can be checked. Do not compute a numeric score by hand (CVSS 4.0 scoring needs the official lookup tables); write the vector only.
+
+How to read the metrics here: **PR:N** anonymous; **PR:L** an ordinary account (say whether self-signup gives it on a default install); **PR:H** admin, operator or delegated admin. **UI:N** no victim action; **UI:P** one ordinary action (opening a page or link); **UI:A** several or unusual actions. **AT:P** a race, a specific non-default configuration, or other conditions outside the attacker's control. **VC/VI/VA** impact on this application and its data; **SC/SI/SA** impact beyond it (other tenants' systems, the host, connected services).
+
+Ceilings (the level may not exceed these without a `severityRationale` naming the rule in this file that allows it, such as a mandatory upgrade):
+| Vector condition | At most |
+|---|---|
+| PR:H | P2 (P1 when SC or SI is H: a delegated or tenant admin reaching other tenants, the host or a higher role) |
+| UI:A | P1 |
+| AT:P | P1 (funds rules for web3 still apply) |
+| AV:L or AV:P (web) | P2 (AI local-tool rules in the web/AI section take precedence) |
+| No H in VC, VI, SC, SI (confidentiality and integrity impact Low or None) | P2 |
+| Only VA or SA is H | P1 (long-term DoS of the whole service); P2 for one user or a recoverable outage |
+| P0 without AV:N, AT:N, PR:N or self-signup PR:L, UI:N or UI:P, and an H in VC/VI/SC/SI | not P0: P1 at most |
+
+Floors (to stop high-impact issues being folded into a P2):
+| Vector condition | At least |
+|---|---|
+| AV:N/AT:N/PR:N/UI:N and VC:H or VI:H on other users' data, credentials or code execution | P1, and P0 when the P0 definition above matches |
+| AV:N/AT:N, PR:L from self-signup, VC:H or VI:H across a tenant boundary or on this application's credentials | P1 |
+| SI:H or SC:H reaching code execution on the server | P1 |
+
+When the level and the vector disagree, fix whichever is wrong and say so in `severityRationale`; a finding whose vector meets a floor but is rated below it needs a rationale citing a downgrade rule from this file.
+
 ## Calibration rules (correct systematic over- or under-rating)
 **Starting point**: the default level of the matched checklist item; a variant level written in the item body ("P1 when …", "rate as P1") takes precedence over the default. Write a `severityRationale` when deviating.
 

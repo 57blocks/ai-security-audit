@@ -1,0 +1,29 @@
+# Coverage critic and wildcard hunt
+
+Used by sec-audit Step 3b, after the perspective sub-agents return and before verification. Both run as fresh sub-agents that did not take part in the perspectives, in parallel, read-only. They do not count toward the cap of 6 perspective sub-agents. Without sub-agents, the main agent does both passes itself, in this order, after finishing all perspectives.
+
+## Coverage critic
+Goal: find what the perspectives did not look at, and challenge what they dismissed. Most missed issues in benchmarks were code a reviewer read and then dismissed with a weak reason.
+
+**Give it**: the threat model (entry points, principals, sinks, invariants with enforcement points), the item assignment table, every perspective's candidate list, its "checked, nothing found" line and its `uncovered` list, all dismissals so far with their reasons, and the scope.
+
+**It returns** three lists, one compact line each:
+1. **Uncovered**: entry points, transports, API versions, importers, jobs or consumers no perspective mentioned; invariants no perspective reported on; lifecycle states (deleted, suspended, restored, migrated) nobody tried; sad paths skipped on a security check.
+2. **Weak dismissals**: each dismissal whose reason does not meet the Step 4 dismissal rules. Typical weak reasons: "admin or operator controlled" without naming the role and how it is obtained on a default install; "the framework protects it" without the version and source line; "by design" without a document at the same granularity; "not reachable" without the routing or permission line; a protection cited without checking its failure branch; "only on non-default config" when the default was not read.
+3. **Suspicious silence**: items marked "checked, nothing found" where the code the critic can see plainly matches the item's "What to look for".
+
+The main agent re-opens each weak dismissal (it goes back through Step 4 as a candidate) and sends the uncovered list as one extra hunting round: either a sub-agent with the relevant items, or the main agent itself. The critic's lists and what became of each line go into the internal report appendix ("Coverage critic").
+
+## Wildcard hunt
+Goal: find issues no checklist item names. It gets the threat model and scope but **no item list**, and is told to ignore code the perspectives already reported on.
+
+Look at:
+- the strangest code: hand-rolled parsers, crypto, path or URL handling, custom serializers, reflection and dynamic dispatch, `eval`-like helpers, regexes on security decisions;
+- half-finished features: TODO/FIXME/HACK, `temp`, `legacy`, `old`, `v1`, `debug`, `test` in names on production paths, feature flags, commented-out checks;
+- API routes, GraphQL fields and RPC methods the shipped client never calls;
+- combinations of features: two harmless features that together break an invariant (import + share, preview + cache, invite + SSO);
+- git history when available: reverted or partially applied security fixes, recently added endpoints, commits whose message mentions security, permission or auth (`git log -p -S` on the guard names);
+- environment assumptions: behaviour when an env var is missing, on another OS (Windows paths), behind a different proxy, with a different database collation;
+- what the tests do not cover: security checks with no test, tests that assert the insecure behaviour.
+
+It returns candidates in the perspective format, with `category: NEW` when no item fits, plus one line per area it looked at with nothing found.

@@ -1,0 +1,33 @@
+# Threat model, invariants and sad paths
+
+Used by sec-audit Step 1. The output goes into `threatModel` in findings.json and into every perspective brief, so sub-agents hunt against the same model instead of rebuilding it.
+
+## 1. Inventory
+Write four short lists:
+- **Assets**: funds, user data by sensitivity, credentials and secrets, compute or paid quotas, the integrity of things other people trust (signed documents, audit logs, releases).
+- **Principals**: anonymous visitor, each user role, each tenant/organization role, delegated admin, operator/admin, service accounts, third parties that call in (IdP, payment provider, webhooks, federated servers, message producers), and the AI agent if there is one. Say how each is created on a default install (self-signup, invite, SSO just-in-time, proxy header, seeded).
+- **Entry points**: routes, server actions, GraphQL operations, gRPC methods, WebSocket messages, queue consumers, scheduled jobs, webhooks, CLI commands, file importers, contract functions. One line each with the principal that can reach it.
+- **Sinks**: where data turns into action: SQL and query languages, shell, templates, HTML, file paths, outbound requests, deserializers, reflection, payments, emails, config writes, privilege changes.
+
+## 2. Invariants
+An invariant is a sentence that must stay true for every input and every order of operations. Write 5–20 for this project, specific enough to test:
+- "A user reads only documents of tenants they are a member of, through every path (API, search, export, share link, feed)."
+- "Only the owner or an admin changes `owner` and sharing fields."
+- "A disabled account cannot act through any credential issued before it was disabled."
+- "The amount charged equals the server-side price × quantity at the time of payment."
+- "Files are read and written only under `DATA_ROOT`, after resolving links."
+- "Each reset token works once, for one account, within 30 minutes."
+
+For each invariant, write where the code enforces it (`file:line`) or "not found". An invariant without an enforcement point is a candidate issue now. Every perspective receives the list and reports, per invariant it touched, a path that breaks it or "held on the paths I checked".
+
+## 3. Sad paths
+Every trace through a check or a state change is tried against these inputs and conditions before it is called safe:
+- empty, null, missing, zero, negative, maximum, overflow, NaN, very long, wrong type (array or object where a string was expected)
+- duplicate, repeated, replayed, reordered, concurrent (20 at once)
+- different encoding, case, Unicode form, trailing dot or slash, path separators, `..`, symlinks
+- stale, expired, revoked, suspended, deleted and restored, partially migrated, legacy rows with null owner or tenant
+- dependency down, timeout, exception, partial failure and rollback, default configuration, missing environment variable
+- the other door: another API version, another transport, another role, another tenant, the admin panel, the importer, the background job
+
+## 4. Lifecycle walk
+Pick one protected object (a document, an order, an account) and follow it: create → share → cache, index, feed, export, backup → import or restore → change owner or permissions → suspend, delete → restore. At each step ask whether the owner, tenant and visibility conditions are still applied, and whether a copy survives the change. Write the walk into the internal report appendix.

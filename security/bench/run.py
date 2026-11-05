@@ -116,7 +116,8 @@ def clear_outputs(t):
 def run_audit(t, root):
     RESULTS.mkdir(parents=True, exist_ok=True)
     scope = " ".join(t.get("scope") or [])
-    prompt = f"/security:sec-audit {scope}".strip()
+    # BENCH_AUDIT_ARGS adds flags such as --live to the audit command
+    prompt = f"/security:sec-audit {os.environ.get('BENCH_AUDIT_ARGS', '')} {scope}".strip()
     out = RESULTS / f"{t['id']}.json"
     cmd = [
         "claude", "-p", prompt,
@@ -169,7 +170,14 @@ def status(targets):
             except json.JSONDecodeError:
                 meta = f"{wall_min} · output is not JSON (may have failed midway, check the file)"
         if not findings.exists():
-            print(f"{t['id']:12} {meta} · no findings.json (stopped early; see the .json result and .stderr)")
+            # Findings are written one file each before findings.json is assembled, so a run that stopped late still has them
+            parts = sorted((RESULTS / t["id"] / "findings").glob("C-*.json"))
+            if parts:
+                sev = [json.loads(f.read_text()).get("severity") for f in parts]
+                counts = " ".join(f"{p}:{sev.count(p)}" for p in ("P0", "P1", "P2", "P3"))
+                print(f"{t['id']:12} {meta} · findings.json not assembled; {len(parts)} finding files: {counts}")
+            else:
+                print(f"{t['id']:12} {meta} · no findings.json (stopped early; see the .json result and .stderr)")
             continue
         try:
             f = json.loads(findings.read_text())["findings"]

@@ -90,9 +90,32 @@ web-1 to web-12 (see `bench/README.md` "Holdout targets"), run once with plugin 
 - **Severity is not uniformly high.** Key rows were rated too high on web-1..web-3 and too low on web-6..web-8 (mean +0.5 to +1 levels, critical rows folded into P2 findings). None of the 15 non-key P0/P1 findings checked was false, but 8 were one level too high.
 - Earlier attempts of web-4..web-9 stopped on the account session limit and were rerun; costs above are the graded runs only.
 
+## Web pack v2 (WEB-01..WEB-129 and the sec-audit methods)
+Six targets rerun with sec-web v2 and the new audit methods (invariants, coverage critic, wildcard hunt, variant analysis, chain synthesis, CVSS 4.0 vectors, per-finding writes). web-1 and web-6 ran on `5d18e89` (web-6 with `--live`), the holdouts on `6bac43f`; the difference between the two is live-mode wording and the assembly fix. web-2, web-3, web-4, web-5, web-7 and web-8 were not rerun to save quota (web-5 and web-7 are still to do). Per-target grades are in `compare-web-v2/`.
+
+| Target | Group | C+H: baseline → v2 | C+H+M: baseline → v2 | Non-key P0/P1 (true / false) | Cost: baseline → v2 |
+|---|---|---|---|---|---|
+| web-1 | Leaky tuning | 1/1 → 1/1 | 6/6 → 6/6 | 0 / 0 | $11.30 → $22.90 |
+| web-6 | Tuning, `--live` | 8.5/14 → 10.5/14 | 15.5/25 → 19/25 | 1 / 0 | $13.33 → $23.99 |
+| web-9 | Holdout | 8/9 → 9/9 | 9/10 → 10/10 | 2 / 1 | $13.12 → $20.60 |
+| web-10 | Holdout | no output → 7/7 | no output → 8/8 | 15 / 0 | — → $33.59 |
+| web-11 | Holdout | no output → 5/6 | no output → 9/11 | 5 / 0 | — → $28.47 |
+| web-12 | Holdout | 3/13 → 9.5/13 | 7/18 → 12.5/18 | 2 / 0 | $12.97 → $27.67 |
+| **Holdouts** | | **30.5/35 (87%)** | **39.5/47 (84%)** | 24 / 1 | ~$110 |
+
+- **Holdout generalization**: on the two holdouts graded both times (web-9, web-12), C+H went from 11/22 to 18.5/22. The holdout keys were never read while writing items or methods; grading was done by a separate agent that reported numbers only.
+- **All four holdouts now produce output.** web-10 and web-11 were blocked at the findings write on both earlier versions; with one file per finding, web-10 completed and web-11 was gradable from its finding files even though the run hit the account limit before assembly.
+- **False positives stay low**: 1 false non-key P0/P1 out of 25 on holdouts (intended first-user-becomes-admin behaviour); 4 more were real but one level too high.
+- **Variants and chains**: web-11 produced 3 variant findings (all true, 2 of them key items); web-9 and web-10 each produced one true chain built from two key items.
+- **Severity is now mostly too low**: web-6 rated every P0 key row P2 (same-instance cross-user file access fell under the P2 IDOR rule), and on holdouts 4 expected-P1 rows were rated P3 with the right root cause and an understated impact. Changes after these runs: a core-asset exception to the same-instance IDOR rule (P1), and a self-check that makes any finding two levels below its item default state its worst impact and CVSS vector.
+- **Remaining misses on holdouts**: web-12 missed 6 rows (4 examined and dismissed, 2 never looked at); web-11 missed 3 (2 left as "needs verification" in the ledger and never filed). Changes after these runs: "needs verification" is no longer a ledger outcome, low impact is not a dismissal reason, and the coverage critic lists unfinished candidates.
+- **Cost** roughly doubled per target ($21–34). Fallback to another model happened mid-run on web-6, web-11 and web-12 after safety stops; reports disclose it.
+- **Live mode** (web-6): the app was started on `127.0.0.1`, two-account cross-user read/write was reproduced, no scanners were used and the processes were stopped. One blocked live check was re-run as a saved file, which the rules forbid, and one finding claimed live effects its record did not show; live-mode rules were tightened after the run (`6bac43f`).
+
 ## Open items
 - Run a fresh set of audited projects that never contributed checklist items, to measure generalization.
-- Severity on web targets drifts in both directions (see the web baseline): calibrate with CVSS 4.0 vectors.
+- Severity on web targets: v2 under-rates (see "Web pack v2"); rerun after the core-asset and two-levels-below rules to check they do not over-correct.
+- Run web-5 and web-7 on v2 (largest tuning gaps in the baseline; tests the parsing items).
 - Sharpen the line between P2 and P3: high- and low-value findings share P2 (47 on web-1).
 - Re-check the evm-2 and other contract costs after the audit rule changes.
 - Findings writes blocked by a safety system: ai-4, ai-5, ai-6, web-9, web-10, web-11. Recheck web-9..11 after `e9427da`.

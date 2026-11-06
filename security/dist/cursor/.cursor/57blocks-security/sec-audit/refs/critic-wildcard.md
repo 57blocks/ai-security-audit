@@ -7,10 +7,11 @@ Goal: find what the perspectives did not look at, and challenge what they dismis
 
 **Give it**: the threat model (entry points, principals, sinks, invariants with enforcement points), the item assignment table, every perspective's candidate list, its "checked, nothing found" line and its `uncovered` list, all dismissals so far with their reasons, and the scope.
 
-**It returns** three lists, one compact line each:
+**It returns** four lists, one compact line each:
 1. **Uncovered**: entry points, transports, API versions, importers, jobs or consumers no perspective mentioned; invariants no perspective reported on; lifecycle states (deleted, suspended, restored, migrated) nobody tried; sad paths skipped on a security check.
 2. **Weak dismissals**: each dismissal whose reason does not meet the Step 4 dismissal rules. Typical weak reasons: "admin or operator controlled" without naming the role and how it is obtained on a default install; "the framework protects it" without the version and source line; "by design" without a document at the same granularity; "not reachable" without the routing or permission line; a protection cited without checking its failure branch; "only on non-default config" when the default was not read.
 3. **Suspicious silence**: items marked "checked, nothing found" where the code the critic can see plainly matches the item's "What to look for".
+4. **Unfinished candidates**: ledger rows still marked "needs verification", "maybe" or left without an outcome, and candidates dismissed only as "low impact" or "below the reporting floor".
 
 The main agent re-opens each weak dismissal (it goes back through Step 4 as a candidate) and sends the uncovered list as one extra hunting round: either a sub-agent with the relevant items, or the main agent itself. The critic's lists and what became of each line go into the internal report appendix ("Coverage critic").
 

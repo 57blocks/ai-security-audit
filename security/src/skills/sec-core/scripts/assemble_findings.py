@@ -21,7 +21,9 @@ Carry-over from the previous audit:
   - Old open records not found again are dropped: this audit re-checked them.
 New SEC ids continue after the highest id ever issued (findings.json keeps it as
 lastIssuedId), so old references never point at an unrelated new finding. Two
-findings may not claim the same previousId. Prints the id mapping.
+findings may not claim the same previousId. Prints the id mapping, and a warning
+listing any id that changed since the previous assembly of this audit
+(<dir>/findings/_mapping.json); run it once all levels are final.
 """
 
 import glob
@@ -121,8 +123,19 @@ def main():
     with open(out_path, "w") as out:
         json.dump(meta, out, indent=2, ensure_ascii=False)
         out.write("\n")
+    # Ids follow severity order, so adding a finding or changing a level after an earlier
+    # assembly in the same audit can renumber; report every change so cited ids get updated
+    map_path = os.path.join(parts, "_mapping.json")
+    last = load(map_path) if os.path.exists(map_path) else {}
+    with open(map_path, "w") as mf:
+        json.dump(mapping, mf, indent=2)
     for k, v in mapping.items():
         print(f"{k} -> {v}")
+    changed = [f"{k}: {last[k]} -> {v}" for k, v in mapping.items() if k in last and last[k] != v]
+    if changed:
+        print("WARNING: ids changed since the last assembly; update every report, reply or file name that cites them:")
+        for c in changed:
+            print(f"  {c}")
     for c, i, st in dropped:
         print(f"{c} dropped: same root cause as {i}, which is {st}")
     print(f"{len(new)} from this audit, {len(kept)} kept from the previous one, written to {out_path}")

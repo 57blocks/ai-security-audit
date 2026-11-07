@@ -25,4 +25,4 @@ Seed accounts through the app's signup or seed commands: A1 and A2 in tenant A, 
 - **SSRF**: start `python3 -m http.server 0 --bind 127.0.0.1` in a temp directory, point the feature at `http://127.0.0.1:<port>/sec-<id>` and look for the request in its log.
 - **Cache**: send the request with the suspect header plus a cache-buster query, then the same URL without the header from a clean session; compare.
 
-Record each check in `security-audit/poc/live-<SEC id>.md`: request (with session names, not raw tokens), response status and the relevant part of the body, and the conclusion.
+Record each check in `security-audit/poc/live-<C id>.md`: request (with session names, not raw tokens), response status and the relevant part of the body, and the conclusion.

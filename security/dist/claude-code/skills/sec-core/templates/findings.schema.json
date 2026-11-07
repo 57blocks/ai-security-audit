@@ -95,6 +95,7 @@
           "pocKind": { "enum": ["unit-test", "live", "code-trace", "none"], "description": "How the claim was verified: PoC test, live request against a local instance, fully traced code path, or not verified" },
           "variantOf": { "type": "string", "description": "ID of the finding this one was found from by variant analysis" },
           "chain": { "type": "array", "items": { "type": "string" }, "description": "For a chain finding: member finding IDs in attack order" },
+          "previousId": { "type": "string", "description": "In per-finding files only: SEC id of the same root cause in the previous audit; removed at assembly" },
           "status": { "enum": ["open", "fixed", "accepted-risk", "false-positive"] },
           "fixCommit": { "type": "string" },
           "acceptedBy": { "type": "string", "description": "Name of the person accepting the risk; cannot be an AI" },
@@ -106,7 +107,7 @@
           { "if": { "properties": { "severity": { "const": "P0" } } }, "then": { "required": ["severityRationale"] } },
           {
             "if": { "properties": { "severity": { "enum": ["P0", "P1"] } } },
-            "then": { "required": ["exploit"] }
+            "then": { "required": ["exploit", "cvss"] }
           },
           {
             "if": { "properties": { "status": { "const": "accepted-risk" } } },

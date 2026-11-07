@@ -34,7 +34,7 @@ except ImportError:
 BENCH = Path(__file__).resolve().parent
 SECURITY = BENCH.parent
 # BENCH_PLUGIN_DIR points at a copy of dist/claude-code, so rebuilding dist does not change a run in progress
-PLUGIN_DIR = Path(os.path.expanduser(os.environ.get("BENCH_PLUGIN_DIR") or SECURITY / "dist" / "claude-code"))
+PLUGIN_DIR = Path(os.path.expanduser(os.environ.get("BENCH_PLUGIN_DIR") or SECURITY / "dist" / "claude-code")).resolve()
 TOOLS = SECURITY / "src" / "skills" / "sec-core" / "tools.yaml"
 WORK = Path(os.environ.get("BENCH_WORK", Path.home() / "57blocks-bench"))
 RESULTS = BENCH / "results" / "runs"
@@ -173,8 +173,13 @@ def status(targets):
             # Findings are written one file each before findings.json is assembled, so a run that stopped late still has them
             parts = sorted((RESULTS / t["id"] / "findings").glob("C-*.json"))
             if parts:
-                sev = [json.loads(f.read_text()).get("severity") for f in parts]
-                counts = " ".join(f"{p}:{sev.count(p)}" for p in ("P0", "P1", "P2", "P3"))
+                sev = []
+                for f in parts:
+                    try:
+                        sev.append(json.loads(f.read_text()).get("severity"))
+                    except json.JSONDecodeError:
+                        sev.append("unreadable")
+                counts = " ".join(f"{p}:{sev.count(p)}" for p in ("P0", "P1", "P2", "P3", "unreadable") if p != "unreadable" or p in sev)
                 print(f"{t['id']:12} {meta} · findings.json not assembled; {len(parts)} finding files: {counts}")
             else:
                 print(f"{t['id']:12} {meta} · no findings.json (stopped early; see the .json result and .stderr)")

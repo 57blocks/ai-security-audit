@@ -29,7 +29,7 @@ Not allowed in live mode: scanners and fuzzers (nmap, sqlmap, ffuf, nuclei, Burp
 
 ## Recording
 - Write each live check as a script under `security-audit/poc/` (for example `live-<candidate>.sh` sourcing a shared helper) and run that file, so the check can be re-run by a reviewer exactly as it ran.
-- Each live check writes to `security-audit/poc/live-<SEC id>.md`: every request as method, path, the account used and the status code, the relevant lines of each response, and the observed effect. A finding may claim as live-confirmed only the effects that appear in that record; anything else stays at its static confidence. The finding's `poc` field names the file and sets `pocKind: live`.
+- Each live check writes to `security-audit/poc/live-<C id>.md` (the candidate's temporary id; SEC ids are assigned only at assembly): every request as method, path, the account used and the status code, the relevant lines of each response, and the observed effect. A finding may claim as live-confirmed only the effects that appear in that record; anything else stays at its static confidence. The finding's `poc` field names the file and sets `pocKind: live`.
 - A live check that contradicts the static conclusion wins: update the finding (or dismiss it with the live evidence as the reason).
 - When the app cannot be started (missing services, licensed components), say so under "Limitations" and fall back to static verification.
 

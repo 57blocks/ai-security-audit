@@ -11,7 +11,7 @@
 | Verdict | P0 {{n.P0}} · P1 {{n.P1}} · P2 {{n.P2}} · P3 {{n.P3}} — {{delivery verdict: deliverable / deliverable after fixing P0/P1}} |
 
 ## 1. Must fix (P0 / P1)
-Sort by severity, then by exploitability. For each:
+Sort by severity, then by exploitability. Start with a list of the P0/P1 whose confidence is `needs-verification`: ID, what was traced, and the one fact a person must check (a library's behaviour, a deployment setting). They count toward the verdict until verified. For each:
 
 ### {{id}} [{{severity}}] {{title}}
 - **Location**: `{{location}}`

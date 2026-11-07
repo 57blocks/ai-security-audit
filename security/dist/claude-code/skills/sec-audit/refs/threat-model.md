@@ -3,9 +3,10 @@
 Used by sec-audit Step 1. The output goes into `threatModel` in findings.json and into every perspective brief, so sub-agents hunt against the same model instead of rebuilding it.
 
 ## 1. Inventory
-Write four short lists:
+Write these short lists:
 - **Assets**: funds, user data by sensitivity, credentials and secrets, compute or paid quotas, the integrity of things other people trust (signed documents, audit logs, releases).
 - **Principals**: anonymous visitor, each user role, each tenant/organization role, delegated admin, operator/admin, service accounts, third parties that call in (IdP, payment provider, webhooks, federated servers, message producers), and the AI agent if there is one. Say how each is created on a default install (self-signup, invite, SSO just-in-time, proxy header, seeded).
+- **Default access mode**: on a default install, is login required at all? Is there a password-less, single-user or setup mode, and is it on by default? Who counts as "admin" or "operator" in that mode (often: anyone who can reach the port)? Write it as one line with the config key and its default (`file:line`). Every "only an admin/operator can set this" judgement in the audit is read against this line.
 - **Entry points**: routes, server actions, GraphQL operations, gRPC methods, WebSocket messages, queue consumers, scheduled jobs, webhooks, CLI commands, file importers, contract functions. One line each with the principal that can reach it.
 - **Sinks**: where data turns into action: SQL and query languages, shell, templates, HTML, file paths, outbound requests, deserializers, reflection, payments, emails, config writes, privilege changes.
 

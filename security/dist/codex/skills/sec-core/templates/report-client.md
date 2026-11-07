@@ -5,7 +5,7 @@
 > Client report: formal wording, facts only; no internal discussion, fix diffs or raw scanner output. Written in the project language (sec-core "Output language"; default English), or in another language when the user asks for it for a particular client.
 
 ## 1. Executive Summary
-Two to four sentences: what was assessed, what was found, current status.
+Two to four sentences: what was assessed, what was found, current status. If any Critical/High finding is still `needs-verification`, say how many and that they are traced in code but not yet proven by a test.
 
 | Severity | Found | Fixed | Acknowledged | Open |
 |---|---|---|---|---|

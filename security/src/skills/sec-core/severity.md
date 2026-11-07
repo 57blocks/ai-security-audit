@@ -11,7 +11,7 @@ Level = impact × exploitability. Client reports also show the industry label.
 
 ## Rating rules
 - **Exploitability**: triggerable by anonymous users → high; by ordinary registered users → medium; requires admin privileges or chaining several vulnerabilities → low. Lower one level when exploitability is low (P0 → P1), but **private-key/fund issues are at least P1**.
-- **Evidence**: P0/P1 must give `location (file:line)` + `exploit path` + `impact`; if these cannot be produced, downgrade to P2 and mark it "needs-verification".
+- **Evidence**: P0/P1 must give `location (file:line)` + `exploit path` + `impact`. When all three are written from a code path traced in this repository but not yet proven by a PoC or live check (for example a library's behaviour could not be run), keep the calibrated level and set `confidence: needs-verification`; such P0/P1 block delivery like confirmed ones until a person verifies them. Only when the exploit path itself cannot be written, downgrade to P2 `needs-verification`.
 - **web** follows the OWASP Risk Rating Methodology; **contracts** follow the Immunefi Vulnerability Severity Classification v2.3 (Critical = direct theft or permanent freezing of funds / protocol insolvency).
 - **Blocking requirement**: P0 and P1 must be fixed before delivery, or a human (not an AI) signs off accepting the risk with a written reason.
 

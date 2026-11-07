@@ -119,8 +119,7 @@ Six targets rerun with sec-web v2 and the new audit methods (invariants, coverag
 ## Open items
 - Run a fresh set of audited projects that never contributed checklist items, to measure generalization.
 - Severity on web targets: v2 under-rates (see "Web pack v2"); rerun after the core-asset and two-levels-below rules to check they do not over-correct.
-- Under-rating: Step 4 caps P0/P1 without a PoC or full trace at P2 `needs-verification`; decide whether such findings keep the item level with the confidence flag instead.
-- Dismissals of "admin/operator-configured by design" still pass when the app has no login by default (web-5 SSRF); the critic should have re-opened it.
+- Changed after the web-5/web-7 runs, **not yet measured**: traced but unproven P0/P1 keep their level as `needs-verification` (listed separately and blocking delivery until checked) instead of the P2 cap; the threat model records the default access mode and "admin-configured" dismissals are read against it; dismissals must rule out every impact the item names (traversal as well as code execution; effects of group/role/state actions on members); error and 404 responses count as output sinks; threat-model "to verify" items enter the ledger; chains described in report text must be filed. Rerun web-5 and web-7 to check, and watch for more false P0/P1.
 - Measure run-to-run variance (two runs of the same target) before reading single-row differences on tuning targets.
 - Sharpen the line between P2 and P3: high- and low-value findings share P2 (47 on web-1).
 - Re-check the evm-2 and other contract costs after the audit rule changes.

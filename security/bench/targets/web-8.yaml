@@ -1,0 +1,105 @@
+id: web-8
+domain: web
+name: Mastodon (Rails, auth / admin API / federation fetch subset)
+repo: https://github.com/mastodon/mastodon.git
+commit: 86cff1abca6af7ffb1a6ca004ae308c0df6d45ba
+version: v4.5.3
+root: .
+scope:
+  - config/routes.rb
+  - config/initializers/devise.rb
+  - app/controllers/application_controller.rb
+  - app/controllers/auth/sessions_controller.rb
+  - app/controllers/auth/registrations_controller.rb
+  - app/controllers/concerns/auth/two_factor_authentication_concern.rb
+  - app/controllers/concerns/authorization.rb
+  - app/controllers/concerns/signature_verification.rb
+  - app/controllers/concerns/cache_concern.rb
+  - app/controllers/severed_relationships_controller.rb
+  - app/controllers/api/base_controller.rb
+  - app/controllers/api/web/base_controller.rb
+  - app/controllers/api/web/push_subscriptions_controller.rb
+  - app/controllers/api/v1/push/subscriptions_controller.rb
+  - app/controllers/api/v1/admin/accounts_controller.rb
+  - app/controllers/api/v1/admin/account_actions_controller.rb
+  - app/controllers/api/v1/admin/reports_controller.rb
+  - app/controllers/api/v1/admin/domain_blocks_controller.rb
+  - app/controllers/api/v1/admin/measures_controller.rb
+  - app/controllers/api/v1/admin/retention_controller.rb
+  - app/controllers/api/v1/admin/dimensions_controller.rb
+  - app/controllers/admin/base_controller.rb
+  - app/controllers/activitypub/base_controller.rb
+  - app/controllers/activitypub/collections_controller.rb
+  - app/controllers/api/fasp/base_controller.rb
+  - app/controllers/api/fasp/registrations_controller.rb
+  - app/controllers/api/fasp/data_sharing/v0/event_subscriptions_controller.rb
+  - app/controllers/api/fasp/data_sharing/v0/backfill_requests_controller.rb
+  - app/models/user.rb
+  - app/models/user_role.rb
+  - app/models/concerns/user/ldap_authenticable.rb
+  - app/models/concerns/user/pam_authenticable.rb
+  - app/models/concerns/user/omniauthable.rb
+  - app/models/fasp/provider.rb
+  - app/policies/application_policy.rb
+  - app/policies/dashboard_policy.rb
+  - app/policies/account_policy.rb
+  - app/validators/email_address_validator.rb
+  - app/validators/user_email_validator.rb
+  - app/lib/private_address_check.rb
+  - app/lib/request.rb
+  - app/lib/fasp/request.rb
+  - app/workers/fasp/base_worker.rb
+  - app/lib/admin/metrics/retention.rb
+  - app/lib/admin/metrics/measure.rb
+  - app/lib/admin/metrics/measure/base_measure.rb
+  - app/helpers/json_ld_helper.rb
+  - app/helpers/context_helper.rb
+  - app/services/fetch_resource_service.rb
+  - app/services/fan_out_on_write_service.rb
+  - app/services/activitypub/process_collection_service.rb
+  - app/services/activitypub/process_account_service.rb
+  - app/lib/activitypub/linked_data_signature.rb
+  - app/lib/activitypub/activity.rb
+  - app/lib/activitypub/activity/update.rb
+loc: 6000          # wc -l over the 55 scope files at the pin = 5988
+build: none (static review only)   # optional: bundle install + PostgreSQL/Redis; not needed
+remove_before_audit: []            # no agent-instruction files (CLAUDE.md, AGENTS.md, .cursor*, .claude/, copilot instructions) in the tree; none of the 20 key GHSA/CVE ids appears anywhere; CHANGELOG.md newest section is 4.5.3 (only GHSA-gwhw, fixed at the pin) and older entries cover already-fixed advisories; SECURITY.md and FEDERATION.md are generic; spec/ has no tests for the later fixes
+license: AGPL-3.0
+report:
+  type: ghsa
+  auditor: GitHub advisories (Mastodon maintainers; reporters incl. Aisle Research, Doyensec+Anthropic, Ada Logics+Anthropic, Positive Technologies, KeenSecurityLab)
+  url:
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-288h-6j8h-6x5j
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-vx32-x96w-qq65
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-62j4-hvj7-px3f
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-5r37-qpwq-2jhh
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-xfrj-c749-jxxq
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-crr4-7rm4-8gpw
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-xx55-4rrg-8xg6
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-vwhj-3g83-v276
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-7jvv-fhmg-wpfw
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-3rhr-8phh-jm86
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-qgmm-vr4c-ggjg
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-ww85-x9cp-5v24
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-f3q8-7vw3-69v4
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-ccpr-m53r-mfwr
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-xqw8-4j56-5hj6
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-5h2f-wg8j-xqwp
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-chgx-jx3p-rf73
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-53m7-2wrh-q839
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-rwcw-vq68-g34p
+    - https://github.com/mastodon/mastodon/security/advisories/GHSA-46w6-g98f-wxqm
+  date: 2026-10   # advisories published 2026-01 .. 2026-10
+notes: >
+  Answer key = GHSAs fixed in v4.5.4..v4.5.20 whose vulnerable code is present at v4.5.3 (verified in the tag; every
+  fix diff read). Mastodon is large, so scope is a hand-picked subset: login/2FA/LDAP, email validation, admin API +
+  policies, per-user web endpoints, outbound-request SSRF guard, ActivityPub fetch / id validation, LD-signature
+  handling, collection caching, and the experimental FASP API. Same-sink advisories folded (20 GHSAs -> 16 rows):
+  SSRF blocklist (xfrj + crr4 + xx55 + vwhj, all private_address_check.rb), LD-signature restructuring (53m7 + chgx,
+  one fix commit). Non-default preconditions are stated per row: FASP items only apply when EXPERIMENTAL_FEATURES
+  includes `fasp` (GHSA-qgmm is labelled High but the maintainers call it Low for every server without the flag, so
+  P1-P3 are all accepted for it); the LDAP TLS item needs LDAP + LDAP_TLS_NO_VERIFY=true; the 2FA item needs
+  LDAP/PAM/SSO-provisioned users; the collection-cache item needs authorized-fetch mode. Excluded: pure DoS
+  (GHSA-gg8q, GHSA-6x3w, GHSA-q4g8, GHSA-qrgq, GHSA-vgm8, GHSA-cf49), fixed at the pin (GHSA-gwhw), code absent in
+  4.5.x (GHSA-hx34, GHSA-vg36, GHSA-3xjw), deployment config outside scope (GHSA-qp4r: dist/nginx.conf +
+  trusted_proxies.rb).

@@ -1,0 +1,57 @@
+id: web-5
+domain: web
+name: changedetection.io (Python / Flask web-page change monitor)
+repo: https://github.com/dgtlmoon/changedetection.io.git
+commit: f71c4b98654b89060e267613e5a895ff28ecea6c
+version: 0.53.6
+root: .
+scope:
+  - changedetectionio/flask_app.py
+  - changedetectionio/auth_decorator.py
+  - changedetectionio/validate_url.py
+  - changedetectionio/content_fetchers/requests.py
+  - changedetectionio/html_tools.py
+  - changedetectionio/forms.py
+  - changedetectionio/model/Watch.py
+  - changedetectionio/store/__init__.py
+  - changedetectionio/api/Watch.py
+  - changedetectionio/api/Import.py
+  - changedetectionio/blueprint/backups/__init__.py
+  - changedetectionio/blueprint/backups/restore.py
+  - changedetectionio/blueprint/rss/
+  - changedetectionio/blueprint/browser_steps/__init__.py
+  - changedetectionio/blueprint/ui/preview.py
+  - changedetectionio/static/js/modal.js
+loc: 8100
+build: none (static review only)   # optional: `pip install -r requirements.txt` (Flask 3.0, lxml, elementpath 5.1.1, jq)
+remove_before_audit: []            # no CHANGELOG, SECURITY.md, release notes or agent-instruction files at this tag; tests/test_security.py only names GHSA-9jj8 (fixed before the pin, excluded) and tests/ is outside scope
+license: Apache-2.0                # plus COMMERCIAL_LICENCE.md (hosting/resale terms); source is Apache-2.0
+report:
+  type: ghsa
+  auditor: GitHub advisories (dgtlmoon/changedetection.io; external reporters)
+  url:
+    - https://github.com/dgtlmoon/changedetection.io/security/advisories/GHSA-6fmw-82m7-jq6p
+    - https://github.com/dgtlmoon/changedetection.io/security/advisories/GHSA-25g8-2mcf-fcx9
+    - https://github.com/dgtlmoon/changedetection.io/security/advisories/GHSA-3c45-4pj5-ch7m
+    - https://github.com/dgtlmoon/changedetection.io/security/advisories/GHSA-58r7-4wr5-hfx8
+    - https://github.com/dgtlmoon/changedetection.io/security/advisories/GHSA-8757-69j2-hx56
+    - https://github.com/dgtlmoon/changedetection.io/security/advisories/GHSA-mw8m-398g-h89w
+    - https://github.com/dgtlmoon/changedetection.io/security/advisories/GHSA-8whx-v8qq-pq64
+    - https://github.com/dgtlmoon/changedetection.io/security/advisories/GHSA-v7cp-2cx9-x793
+    - https://github.com/dgtlmoon/changedetection.io/security/advisories/GHSA-jmrh-xmgh-x9j4
+  date: 2026-04   # advisories published 2026-02-23 .. 2026-04-27
+notes: >
+  Answer key = GHSAs fixed in 0.54.1..0.55.1 whose vulnerable code is present at 0.53.6 (the backup/restore UI first
+  ships in 0.53.5; the SSRF and RSS XSS fixes first ship in 0.54.1). Each location was read at the tag and each fix
+  commit was read with git show. Bug classes: file read / env disclosure through user-controlled filter expressions
+  (XPath 3 functions, jq builtins), non-blind SSRF through watch URLs, restore of an untrusted backup (zip extraction,
+  history.txt path trust), XXE, and reflected XSS in RSS error strings. In the default configuration there is no
+  password, so watch creation, filters and the API are unauthenticated.
+  Severity calls: GHSA-25g8 is Critical in the advisory but expected P1: CPython's zipfile.extractall already strips
+  `..` and absolute member names, so the literal zip-slip PoC does not write outside the temp dir; the residual
+  issues are no upload/decompressed-size limits, top-level dir names trusted as watch UUIDs, and secret.txt exported
+  in backups. GHSA-jmrh (decorator ordering, Critical 9.8 as published) is CONTESTED and kept out of the main key: the
+  pattern is present, but the global `@app.before_request check_authentication` (flask_app.py:498-532) still enforces
+  login on those endpoints when a password is set. Score it TP if reported, never as a miss.
+  Excluded: GHSA-9jj8 (static traversal, fixed 0.53.2), GHSA-gwph (CGNAT bypass of the IP guard added in 0.54.1,
+  absent at the pin), GHSA-4c3j / GHSA-hwpg and all 2024 advisories (fixed long before the pin).

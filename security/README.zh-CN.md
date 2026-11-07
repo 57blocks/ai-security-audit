@@ -34,7 +34,7 @@
 
 | 领域 | 覆盖范围 | 知识包 |
 |---|---|---|
-| **Web** | 后端、前端、API；框架：Django / FastAPI、Express / NestJS、Next.js / React、Spring、Laravel、Go | [sec-web](src/skills/sec-web/README.md) |
+| **Web** | 后端、前端、API；框架：Django / FastAPI / Flask、Express / NestJS / Fastify、Next.js / React、Spring、Java 存量框架（Struts2、Shiro、Fastjson）、ASP.NET Core、Rails、Laravel、Symfony / ThinkPHP / Yii / WordPress、Go | [sec-web](src/skills/sec-web/README.md) |
 | **Web3 · 通用** | 跨链共性问题（权限、升级、预言机、精度、重入、签名重放、MEV）及协议页：DEX/AMM、借贷、金库/收益、质押、跨链桥、稳定币、治理、多签、空投/Launchpad、NFT | [sec-web3-common](src/skills/sec-web3-common/README.md) |
 | **Web3 · EVM** | Ethereum 及 EVM 兼容链，Solidity | [sec-web3-evm](src/skills/sec-web3-evm/README.md) |
 | **Web3 · Solana** | Anchor、原生程序、Pinocchio | [sec-web3-solana](src/skills/sec-web3-solana/README.md) |

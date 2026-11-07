@@ -11,7 +11,7 @@
 | Verdict | P0 {{n.P0}} · P1 {{n.P1}} · P2 {{n.P2}} · P3 {{n.P3}} — {{delivery verdict: deliverable / deliverable after fixing P0/P1}} |
 
 ## 1. Must fix (P0 / P1)
-Sort by severity, then by exploitability. For each:
+Sort by severity, then by exploitability. Start with a list of the P0/P1 whose confidence is `needs-verification`: ID, what was traced, and the one fact a person must check (a library's behaviour, a deployment setting). They count toward the verdict until verified. For each:
 
 ### {{id}} [{{severity}}] {{title}}
 - **Location**: `{{location}}`
@@ -42,6 +42,8 @@ Same format as above; may be abbreviated.
 - Assets:
 - Privileged roles:
 - Trust boundaries:
+- Entry points (count, and where the full list is):
+- Invariants: one line each with its enforcement point (`file:line` / not found) and the result (held / broken by SEC-xxx)
 
 ## 6. Audit appendices
 - authorization matrix (entry point × action)
@@ -52,6 +54,12 @@ Same format as above; may be abbreviated.
 - one row per attack pattern of each loaded application or protocol page (applicable / not applicable with reason / SEC-xxx)
 - item assignment table (item IDs per perspective; item IDs left out, per reason; counts add up to each pack's total)
 - candidate ledger (one row per subagent candidate: perspective, location, description, outcome: SEC-xxx / merged into SEC-xxx / dismissed with reason)
+- lifecycle walk of one protected object (sec-audit refs/threat-model.md §4)
+- coverage critic: uncovered entry points/invariants/states, weak dismissals, suspicious silence; what became of each line
+- wildcard hunt: areas looked at and candidates returned
+- variant search: patterns and scope searched per P0/P1, and each hit's outcome
+- chain synthesis: pairs considered and why each did or did not chain
+- live environment (live mode only): start command, versions, seeded accounts, checks run
 
 ## 7. Knowledge pack gaps
 List of findings with `category: NEW`, and which knowledge pack they should be added to.

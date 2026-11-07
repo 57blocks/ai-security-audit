@@ -1,0 +1,63 @@
+id: web-4
+domain: web
+name: Halo (Java / Spring Boot WebFlux CMS)
+repo: https://github.com/halo-dev/halo.git
+commit: 82614b322a2ce52c944d4d3c30967520713bfbd7
+version: v2.24.0
+root: .
+scope:
+  - application/src/main/java/run/halo/app/theme/ThemeResolver.java
+  - application/src/main/java/run/halo/app/theme/DefaultViewNameResolver.java
+  - application/src/main/java/run/halo/app/theme/TemplateEngineManager.java
+  - application/src/main/java/run/halo/app/theme/config/ThemeWebFluxConfigurer.java
+  - application/src/main/java/run/halo/app/theme/router/PreviewRouterFunction.java
+  - application/src/main/java/run/halo/app/theme/router/factories/PostRouteFactory.java
+  - application/src/main/java/run/halo/app/theme/dialect/
+  - application/src/main/java/run/halo/app/core/endpoint/uc/UcPostEndpoint.java
+  - application/src/main/java/run/halo/app/core/endpoint/uc/UcSnapshotEndpoint.java
+  - application/src/main/java/run/halo/app/core/endpoint/uc/AttachmentUcEndpoint.java
+  - application/src/main/java/run/halo/app/core/endpoint/console/UserEndpoint.java
+  - application/src/main/java/run/halo/app/core/endpoint/console/PostEndpoint.java
+  - application/src/main/java/run/halo/app/core/endpoint/console/SystemConfigEndpoint.java
+  - application/src/main/java/run/halo/app/core/user/service/impl/UserServiceImpl.java
+  - application/src/main/java/run/halo/app/core/user/service/DefaultRoleService.java
+  - application/src/main/java/run/halo/app/core/user/service/impl/DefaultAttachmentService.java
+  - application/src/main/java/run/halo/app/infra/DefaultReactiveUrlDataBufferFetcher.java
+  - application/src/main/java/run/halo/app/infra/utils/FileUtils.java
+  - application/src/main/java/run/halo/app/migration/impl/MigrationServiceImpl.java
+  - application/src/main/java/run/halo/app/migration/MigrationEndpoint.java
+  - application/src/main/java/run/halo/app/migration/BackupReconciler.java
+  - application/src/main/java/run/halo/app/security/authorization/
+  - application/src/main/resources/extensions/role-template-user.yaml
+  - application/src/main/resources/extensions/role-template-uc-attachment.yaml
+  - application/src/main/resources/extensions/role-template-uc-content.yaml
+  - application/src/main/resources/extensions/role-template-setting.yaml
+loc: 8300
+build: none (static review only)   # optional: Java 21 + Gradle (`./gradlew :application:compileJava`); Spring Boot 4 / WebFlux / R2DBC
+remove_before_audit: []            # no CHANGELOG or agent-instruction files; SECURITY.md is a generic reporting policy; the only in-tree GHSA reference (api/.../FileTypeDetectUtils.java, GHSA-99mc) is an excluded, already-fixed advisory outside scope
+license: GPL-3.0
+report:
+  type: ghsa
+  auditor: GitHub advisories (halo-dev/halo, CVE-2025-44594, CVE-2026-55439)
+  url:
+    - https://github.com/halo-dev/halo/security/advisories/GHSA-7mxx-m76m-ff49
+    - https://github.com/halo-dev/halo/security/advisories/GHSA-cfgg-7xw9-788j
+    - https://github.com/halo-dev/halo/security/advisories/GHSA-77mw-wphr-8cwg
+    - https://github.com/halo-dev/halo/security/advisories/GHSA-22fw-rw7p-p662
+    - https://github.com/halo-dev/halo/security/advisories/GHSA-h8wj-chr2-hf66
+    - https://github.com/halo-dev/halo/security/advisories/GHSA-5qw7-wc23-wpmm
+  date: 2026-11   # advisories published 2026-05-04 .. 2026-11-03
+notes: >
+  Answer key = GHSAs fixed in 2.24.1..2.27.2 whose vulnerable code is present at v2.24.0. Each location was read at
+  the tag and each fix commit was confirmed with `gh api repos/halo-dev/halo/commits/<sha>` (the four "Merge commit
+  from fork" fixes were matched by the files they touch). Stack: reactive Spring Security (ServerHttpSecurity),
+  functional RouterFunction endpoints, a Kubernetes-style RBAC model (Role / RoleBinding / role-template YAML under
+  resources/extensions), Thymeleaf theme engine with custom head processors. Scope includes neutral siblings
+  (other dialect processors, security/authorization, console Post/SystemConfig endpoints, UC snapshot endpoint,
+  DefaultRoleService, extra role templates) so files do not map 1:1 to answers.
+  Severity calls: GHSA-cfgg is High in the advisory but expected P2, because writing the `system` ConfigMap is an
+  admin permission that already grants arbitrary head HTML through the documented codeInjection setting; the bug is
+  missing attribute encoding, not a privilege boundary for most deployments. GHSA-22fw lists only 2.27.1 as affected
+  (the reporter's tested tag), but the unvalidated view-name join and the unrestricted `spec.template` in the UC post
+  endpoints are identical at v2.24.0; it is kept in the key. Excluded: GHSA-99mc (CVE-2024-56156, fixed 2.20.13),
+  GHSA-28x9 / GHSA-x3rj (editor XSS, frontend, fixed <= 2.19).

@@ -37,10 +37,11 @@ Use together with [SKILL.md](../SKILL.md). Each item: pitfall → fix; the paren
 ### PHP-09 File upload and storage (WEB-39 · P0/P1)
 - **Pitfall**: `$file->move(public_path('uploads'), $file->getClientOriginalName())`; only a `mimes:jpg` check while the server executes `.php`; the upload directory becomes executable after `storage:link`.
 - **Fix**: `$file->store('avatars', 's3')` or `hashName()`; rule `'file' => 'required|file|mimes:jpg,png|max:2048'`; forbid PHP execution in upload directories.
+- **Array uploads**: `files.*` wildcard rules could be bypassed (GHSA-78fx-h6xr-vch4); upgrade Laravel per the advisory and re-check each `UploadedFile` (`$f->isValid()`, extension from `hashName()`/`guessExtension()`) in the loop that stores it.
 
 ### PHP-10 Loose comparison and type juggling (WEB-08/19 · P1)
 - **Pitfall**: `if ($token == $stored)` (`"0e123" == "0e456"` is true); `in_array($role, $list)` without strict; `strcmp` returns null when passed an array.
-- **Fix**: `hash_equals($stored, $token)`; `===`; `in_array($x, $list, true)`.
+- **Fix**: `hash_equals($stored, $token)`; `===`; `in_array($x, $list, true)`. Plain PHP variants: [php-other.md](php-other.md) PHPX-23.
 
 ### PHP-11 Command and code execution (WEB-23/25 · P0)
 - **Pitfall**: `exec("convert $file")`, `shell_exec`, `system`, backticks; `eval`, `assert($str)`, `preg_replace('/e')`, `create_function`.
@@ -66,4 +67,32 @@ Use together with [SKILL.md](../SKILL.md). Each item: pitfall → fix; the paren
   ```
 - Source: bench web-2 GHSA-cj8f-h888-m57m.
 
-Source: affaan-m/ECC@b38be6a7 skills/laravel-security; Laravel official docs (Authorization, CSRF, Eloquent Mass Assignment, Rate Limiting); PHP manual unserialize security warning; mukul975/Anthropic-Cybersecurity-Skills@54a79883 exploiting-insecure-deserialization "PHP Laravel Unserialize".
+### PHP-16 Non-string credentials reach token lookups (WEB-101 · P0)
+- **Pitfall**: `TokenGuard` (`api_token` driver) and hand-written lookups like `User::where('api_token', $request->input('token'))->first()` accept arrays, integers or booleans from JSON/query input; MySQL type coercion then matches a row without the real token (GHSA-f9x3-7vq9-cph6).
+- **Fix**: Upgrade Laravel per the advisory; `is_string($token) && $token !== ''` before any credential query; validate with `'token' => 'required|string'`; store hashed tokens and compare with `hash_equals`.
+
+### PHP-17 `include`/`with()` relationships from the request (WEB-106 · P1; P0 when it reaches hidden or destructive relations)
+- **Pitfall**: `Model::with(explode(',', $request->include))`, `$model->load($request->input('include'))`; the client can eager-load any relation (including hidden ones such as `tokens` or admin-only data) or trigger relation methods with side effects (GHSA-5wcm-3v2w-8362).
+- **Fix**: Upgrade Laravel per the advisory; allowlist includes per endpoint (`spatie/laravel-query-builder` `allowedIncludes([...])`, or `array_intersect($req, ['author','tags'])`); return through API Resources so hidden fields stay hidden.
+
+### PHP-18 Temporary signed URLs (WEB-57 · P1)
+- **Pitfall**: `Storage::temporaryUrl()` on the local disk had path confusion and did not enforce expiry (GHSA-crmm-hgp2-wgrp); `URL::signedRoute` used without `->middleware('signed')` or with parameters (path, user id) outside the signature; `hasValidSignatureWhileIgnoring([...])` ignoring the parameter that selects the file.
+- **Fix**: Upgrade; sign the full path and expiry (`temporarySignedRoute` + `signed` middleware); authorize the file owner again in the serving controller.
+
+### PHP-19 `email` rule allows CR/LF into mail headers (WEB-66 · P1)
+- **Pitfall**: The default `email` validation rule accepted addresses that injected headers when passed to the mailer (GHSA-5vg9-5847-vvmq); user names/subjects interpolated into `->subject()` or `->from()`.
+- **Fix**: Upgrade; use `email:rfc,strict` (or `email:filter`); reject `\r`/`\n` in any header value; send to the stored, verified address rather than the request value.
+
+### PHP-20 `register_argc_argv` switches environment from the URL (WEB-43 · P0)
+- **Pitfall**: With `register_argc_argv=On` (default in images without a production `php.ini`), a query string such as `?--env=…` populated `$_SERVER['argv']` and changed the framework environment, enabling debug or other config (GHSA-gv7v-rgg6-548h, CVE-2024-52301).
+- **Fix**: Upgrade to a patched release (6.20.45, 7.30.7, 8.83.28, 9.52.17, 10.48.23, 11.31.0 or later); set `register_argc_argv=Off` in the web SAPI `php.ini`; see [php-other.md](php-other.md) PHPX-28.
+
+### PHP-21 Livewire hydration RCE version gate (WEB-55/41 · P0)
+- **Pitfall**: Livewire v3 up to 3.6.3 allowed unauthenticated code execution through component property hydration (GHSA-29cq-5w36-x7w3, CVE-2025-54068) when a mounted component is configured as the advisory describes. A version match alone is a P2 upgrade finding; rate it P0 only after tracing a component reachable without login whose public properties and updates match the advisory's preconditions. Public properties typed as objects, models or collections widen what the client can send.
+- **Fix**: Upgrade `livewire/livewire` to ≥ 3.6.4; keep public properties scalar; mark IDs and server-owned state `#[Locked]`.
+
+### PHP-22 Livewire actions trust client-sent parameters (WEB-127/02 · P1; P0 for admin actions)
+- **Pitfall**: Action arguments and public properties are client-controlled; `#[Authorize]`-style attributes checked a different parameter than the action used when keys were reordered (GHSA-mhf7-xp6r-6qrc); `public function delete($id) { Post::find($id)->delete(); }`.
+- **Fix**: Load the model inside the action and call `$this->authorize('delete', $post)` (or `Gate::authorize`) on that object; never rely on `mount()`-time checks for later actions.
+
+Source: affaan-m/ECC@b38be6a7 skills/laravel-security; Laravel official docs (Authorization, CSRF, Eloquent Mass Assignment, Rate Limiting); PHP manual unserialize security warning; mukul975/Anthropic-Cybersecurity-Skills@54a79883 exploiting-insecure-deserialization "PHP Laravel Unserialize". GitHub Security Advisories GHSA-f9x3-7vq9-cph6, GHSA-5wcm-3v2w-8362, GHSA-crmm-hgp2-wgrp, GHSA-5vg9-5847-vvmq, GHSA-78fx-h6xr-vch4, GHSA-gv7v-rgg6-548h, GHSA-29cq-5w36-x7w3, GHSA-mhf7-xp6r-6qrc.

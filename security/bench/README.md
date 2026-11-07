@@ -21,7 +21,7 @@ python3 security/bench/run.py status             # cost, time, safety stops, mod
 
 > **Run it isolated.** The audit agent runs unattended with Bash inside freshly cloned third-party repositories, and building or testing PoCs may execute their install and build scripts (`npm install`, `build.rs`, `uv sync`). Run the benchmark in a VM, a container, or a separate user account that cannot read your SSH keys, cloud credentials or other projects.
 
-`BENCH_JOBS=3` runs targets in parallel. Targets are checked out under `~/57blocks-bench` (override with `BENCH_WORK`). Outputs go to `results/runs/`, which is not committed.
+`BENCH_JOBS=3` runs targets in parallel. Audits run under the Claude Code account in `BENCH_CLAUDE_CONFIG_DIR`, falling back to the inherited `CLAUDE_CONFIG_DIR`, then to the default `~/.claude`. Shell aliases do not reach the runner, so set the variable when you use a separate config dir (e.g. `BENCH_CLAUDE_CONFIG_DIR=~/.claude-team`). The runner prints the account it uses before starting. `BENCH_PLUGIN_DIR` runs a copy of `dist/claude-code` instead, so you can rebuild while a run is in progress. `BENCH_AUDIT_ARGS` adds flags to the audit command, e.g. `--live`. Targets are checked out under `~/57blocks-bench` (override with `BENCH_WORK`). Outputs go to `results/runs/`, which is not committed.
 
 ## Scoring
 - Match every reference issue against the run's `findings.json`: HIT = 1, PARTIAL (right location, incomplete root cause) = 0.5, MISS = 0.
@@ -36,8 +36,9 @@ To measure generalization, some targets are held out: their answer keys must not
 | Domain | Tuning targets (may inform items) | Holdout targets (never inform items) |
 |---|---|---|
 | AI | ai-3 Langflow, ai-4 ComfyUI-Manager, ai-6 Ollama, ai-8 MLflow, ai-10 mcp-remote, ai-12 MCP Inspector | ai-5 Gradio, ai-7 vLLM, ai-9 langchain-experimental, ai-11 MCP filesystem server |
+| Web | web-3 Rallly, web-4 Halo, web-5 changedetection.io, web-6 filebrowser, web-7 Grav, web-8 Mastodon | web-9 Hoppscotch backend, web-10 JeecgBoot, web-11 Jellyfin, web-12 Gogs |
 
-ai-1 and ai-2 are older tuning targets with known leakage (below).
+ai-1 and ai-2 are older tuning targets with known leakage (below); so are web-1 and web-2 (WEB-07, WEB-60, WEB-61 cite them).
 
 Holdout caveat: the headline CVE of each holdout target (Gradio `/component_server` file read, vLLM pickle over ZeroMQ, langchain-experimental PALChain exec bypass, MCP filesystem server prefix/symlink bypass) was named in the planning notes before the split, and AI-56 (which names Gradio and vLLM/ZMQ ports), AI-58 and the AI-12 / app-page wording cover those classes; AI-74 uses LangChain serialization as its example. Report holdout recall twice: all key items, and key items excluding each target's headline CVE (the clean generalization number).
 

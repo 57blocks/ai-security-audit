@@ -2,37 +2,45 @@
 
 Security knowledge pack for web backends, frontends and APIs. The AI loads it when writing or reviewing web code, to avoid high-frequency P0/P1 issues while coding and to check against a single checklist and four perspectives during audits.
 
-**Coverage**
-- Access control: trusting client-supplied identity fields, IDOR/BOLA, multi-tenant isolation, mass assignment, function-level authorization, bulk/export/GraphQL bypasses, excessive data exposure (WEB-01–07); who may modify ownership/sharing/ACL fields and "visible means writable" (WEB-60)
-- Authentication and sessions: JWT signature/algorithm/key/claims, session fixation, cookie and token storage, OAuth/OIDC, password reset, brute force and enumeration, open redirect, forgeable request headers, API keys (WEB-08–19)
-- Injection: SQL (including ORM raw APIs and dynamic identifiers), NoSQL, command, SSTI, dynamic code execution, LDAP/XPath, XXE, prototype pollution (WEB-20–28)
-- XSS and frontend: raw HTML sinks, `javascript:` URLs, CSP/security headers, postMessage, secrets leaked in frontend bundles (WEB-29–33)
-- CSRF / CORS / WebSocket (WEB-34–36)
-- SSRF, path traversal, file upload, Zip Slip, insecure deserialization (WEB-37–41)
-- Secrets and configuration: hardcoded secrets, debug and admin endpoints, default credentials and backdoors (WEB-42–44); config-file write injection and unauthenticated install wizards (WEB-61)
-- Cryptography: password hashing, randomness, encryption misuse and disabled TLS verification (WEB-45–47)
-- Business logic and funds: amount tampering, race conditions, payment callbacks, replay and idempotency, state machines, precision (WEB-48–53)
-- Rate limiting and resources (WEB-54), dependencies and supply chain (WEB-55), logging and PII (WEB-56), cloud/IaC basics (WEB-57–59)
-- Framework specifics: under `refs/` for Node/Express/NestJS, Next.js/React, Python (Django/FastAPI/Flask), Java/Spring (including Quarkus), Go, PHP/Laravel
+**Coverage** (129 items in `refs/items-*.md`; SKILL.md holds the index, the self-check flow and six audit perspectives)
+- Access control and data isolation: client-supplied identity, IDOR/BOLA, tenant isolation, mass assignment, function-level and declarative authorization, bulk/export/GraphQL paths, data exposure, ownership/ACL fields (WEB-01–07, 60, 127); key collisions, derived copies (indexes, feeds, caches, share links), soft delete and lifecycle, query oracles, import/restore, request data in shared state, attribution fields (WEB-86–92)
+- Authentication and sessions: JWT, sessions, cookies, OAuth/OIDC client, password reset, brute force, open redirect, forgeable headers, API keys (WEB-08–19); SAML, MFA downgrade, re-authentication, WebAuthn, token scope and type, mTLS, self-built authorization servers, remember-me, stale authorization, auto-provisioned accounts, mutable attributes (WEB-75–85)
+- Injection: SQL and query languages, NoSQL, commands and arguments, SSTI (sandboxes are not a boundary), dynamic code, LDAP/XPath, XXE/XSLT, prototype pollution (WEB-20–28)
+- Parsing and normalization: Unicode and truncation collisions, URL and route/path matching differentials, type confusion, filesystem name semantics, user query languages (jq, XPath 3), incomplete validators, ORM operator injection, format strings, schema-only constraints (WEB-99–106, 114, 129)
+- Legacy sinks: JNDI, framework secret keys, data binding into the object graph, JDBC URL injection, reflective invocation, file inclusion, variable overwrite (WEB-107–113)
+- Browser and client: XSS sinks and output contexts, `javascript:` URLs, CSP and headers, postMessage, frontend secrets, CSRF, CORS, WebSocket (WEB-29–36); DOM clobbering and client-side templates, service worker and storage residue, XS-Leaks, clickjacking, opener, content types/JSONP/XSSI (WEB-115–120)
+- HTTP protocol and API transports: request smuggling, cache poisoning and deception, CRLF and SMTP injection, parameter pollution and CSPT, cookie scope, dangling DNS, GraphQL abuse, cross-transport checks, version drift, message queues, signed-envelope identity (WEB-62–74)
+- SSRF, path traversal, uploads, archives, deserialization, media processing (WEB-37–41, 128)
+- Secrets, configuration and cryptography (WEB-42–47, 61); transport, CI/CD workflows, log forging and audit trail, CSV injection, third-party API consumption, temp files (WEB-121–126)
+- Business logic and resources: amounts, races and multi-step writes, payment callbacks, replay, state machines, precision (WEB-48–53); rate limits (WEB-54); fail-open, promotion abuse, pre-auth work, ReDoS, work after cancel, process crashes (WEB-93–98)
+- Dependencies, logging, cloud/IaC basics (WEB-55–59)
+- Framework pages under `refs/`: Node/Express/NestJS/Fastify, Next.js/React (incl. React Router), Django/FastAPI/Flask, Java/Spring (incl. Quarkus), Java legacy (Struts2, Shiro, Fastjson, Log4j, XStream, Tomcat/Jetty, RuoYi-style scaffolds), .NET/ASP.NET Core, Ruby on Rails, Go (incl. Echo/Fiber), PHP/Laravel (incl. Livewire), PHP others (ThinkPHP, Yii, Symfony, WordPress plugins)
+- Coverage against OWASP ASVS 5.0, CWE Top 25, PortSwigger Academy and Top 10 techniques, recent framework advisories and other rule collections: [docs/sec-web-coverage.md](../../../docs/sec-web-coverage.md)
 
 **Not covered**
 - LLM / Agent / RAG security → `sec-ai-llm`
 - Wallets, signing, DApp frontends → `sec-wallet-dapp`; smart contracts → `sec-web3-*`
-- Native mobile → `sec-mobile`
-- Deep cloud security (Kubernetes admission policies, org-level IAM, network architecture), HTTP request smuggling and cache poisoning, SAML details, WebAuthn/Passkey implementation details: only the basics are mentioned; when needed, see the corresponding pages of cloudflare/security-audit-skill
+- Native mobile → `sec-mobile`; Electron and desktop apps
+- Deep cloud security (Kubernetes admission policies, org-level IAM, network architecture); web-server and proxy product CVEs themselves (Apache, nginx, Tomcat internals) beyond the app's own configuration
+- WebRTC (ASVS V17)
 - Compliance (GDPR, PCI DSS, MLPS) clause mapping
 
 ## Upstream sources
 
 | Source | commit | License | Parts used |
 |---|---|---|---|
-| [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) | `c1c8a8c1` | MIT | In `skills/security-audit/`: SKILL.md (audit phases and anti-patterns), ATTACK-CLASSES.md (access control, business logic, Obvious things), WEB-PROTOCOL-AND-AUTH.md (JWT/OAuth/CSRF/reset/Host header), CLIENT-SIDE.md (DOM XSS, postMessage, CORS, WebSocket), DATA-ISOLATION-AND-LIFECYCLE.md (tenant isolation), CLOUD-AND-DEPLOYMENT.md (IAM, signed URLs, secrets) |
+| [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) | `c1c8a8c1` | MIT | In `skills/security-audit/`: SKILL.md (audit phases and anti-patterns), ATTACK-CLASSES.md, WEB-PROTOCOL-AND-AUTH.md, CLIENT-SIDE.md, DATA-ISOLATION-AND-LIFECYCLE.md, CLOUD-AND-DEPLOYMENT.md, PROTOCOLS-RPC-AND-MESSAGING.md, RESOURCE-EXHAUSTION-AND-AVAILABILITY.md, SUPPLY-CHAIN-AND-RELEASE.md (attack classes rewritten as items; cited per item) |
 | [anthropics/claude-code-security-review](https://github.com/anthropics/claude-code-security-review) | `0c6a49f1` | MIT | `.claude/commands/security-review.md`, `claudecode/prompts.py`: vulnerability categories, phased analysis method, false-positive filtering (hard exclusions / precedents), rewritten as this pack's "noise reduction" subsection |
 | [affaan-m/ECC](https://github.com/affaan-m/ECC) | `b38be6a7` | MIT | `skills/security-review/SKILL.md` and `cloud-infrastructure-security.md`, `skills/django-security`, `skills/laravel-security`, `skills/springboot-security`, `skills/quarkus-security` |
 | [mukul975/Anthropic-Cybersecurity-Skills](https://github.com/mukul975/Anthropic-Cybersecurity-Skills) | `54a79883` | Apache-2.0 | Under `skills/`: exploiting-idor-vulnerabilities, exploiting-jwt-algorithm-confusion-attack, performing-jwt-none-algorithm-attack, exploiting-mass-assignment-in-rest-apis, exploiting-oauth-misconfiguration, exploiting-race-condition-vulnerabilities, performing-blind-ssrf-exploitation, exploiting-insecure-deserialization, exploiting-nosql-injection-vulnerabilities, exploiting-template-injection-vulnerabilities, exploiting-excessive-data-exposure-in-api, exploiting-websocket-vulnerabilities, performing-csrf-attack-simulation, performing-directory-traversal-testing, performing-second-order-sql-injection (only the "how to confirm" approach) |
+| [0xSteph/pentest-ai-agents](https://github.com/0xSteph/pentest-ai-agents) | `e5d7aa02` | MIT | Web testing agents and checklists: business-logic hunting, API Top 10 coverage, safe-PoC rules; C2, phishing, evasion and persistence content is not used |
+| [Hi-FullHouse/CyberSecurity-Skills](https://github.com/Hi-FullHouse/CyberSecurity-Skills) | `67d35c0c` | MIT | `12-代码审计-CodeAudit`, `34-API安全-APISecurity`: sink and keyword seeds only; AI-generated with factual errors, so every fact was verified independently |
+| [ax1sX/SecurityList](https://github.com/ax1sX/SecurityList) | `5a99da1a` | none | **Not rewritten**: only CVE ids and pattern names for legacy Java/PHP frameworks are cited |
+| PortSwigger Web Security Academy, Top 10 web hacking techniques 2023–2025 | — | reference only | Topic and technique names |
+| GitHub Advisory Database | — | CC-BY-4.0 | Framework advisory ids (2024-11 to 2026-11) cited in items and framework pages |
 | OWASP Top 10 2025 | — | CC-BY-SA-4.0 (referenced by name/number only) | A01–A10 categories |
 | OWASP API Security Top 10 2023 | — | CC-BY-SA-4.0 (reference only) | API1–API10 |
-| OWASP ASVS 5.0 | — | CC-BY-SA-4.0 (reference only) | Chapter numbers V1–V16 |
+| OWASP ASVS 5.0 | — | CC-BY-SA-4.0 (reference only) | Chapter and requirement numbers |
 | CWE / CWE Top 25 | — | MITRE terms of use (IDs referenced only) | CWE IDs for each item |
 | [trailofbits/skills](https://github.com/trailofbits/skills) | — | CC-BY-SA-4.0 | **Not rewritten into this pack**; only linked in Further reading |
 

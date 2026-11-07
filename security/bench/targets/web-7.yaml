@@ -1,0 +1,76 @@
+id: web-7
+domain: web
+name: Grav CMS core (flat-file PHP CMS, Symfony/Twig, Flex objects)
+repo: https://github.com/getgrav/grav.git
+commit: b3e5ff3efd24c6e839549e817d30e6da143cea42
+version: 2.2.17
+root: .
+scope:
+  - system/src/Grav/Common/Page/Media.php
+  - system/src/Grav/Common/Page/Medium/AbstractMedia.php
+  - system/src/Grav/Common/Page/Medium/Medium.php
+  - system/src/Grav/Common/Page/Medium/ImageMedium.php
+  - system/src/Grav/Common/Page/Medium/ImageFile.php
+  - system/src/Grav/Common/Page/Medium/Link.php
+  - system/src/Grav/Common/Page/Markdown/Excerpts.php
+  - system/src/Grav/Common/Media/Traits/ImageMediaTrait.php
+  - system/src/Grav/Common/Media/Traits/MediaObjectTrait.php
+  - system/src/Grav/Common/Media/Traits/MediaUploadTrait.php
+  - system/src/Grav/Common/Flex/Types/Users/UserObject.php
+  - system/src/Grav/Common/Flex/Types/Users/UserCollection.php
+  - system/src/Grav/Common/Flex/Types/UserGroups/UserGroupObject.php
+  - system/src/Grav/Common/Flex/Types/UserGroups/UserGroupCollection.php
+  - system/src/Grav/Common/User/DataUser/User.php
+  - system/src/Grav/Common/User/DataUser/UserCollection.php
+  - system/src/Grav/Common/User/Traits/UserTrait.php
+  - system/src/Grav/Framework/Flex/FlexFormFlash.php
+  - system/src/Grav/Framework/Object/Collection/ObjectExpressionVisitor.php
+  - system/src/Grav/Common/Data/BlueprintSchema.php
+  - system/src/Grav/Framework/File/Formatter/YamlFormatter.php
+  - system/src/Grav/Common/Twig/Sandbox/SandboxDefaults.php
+  - system/src/Grav/Common/Twig/Sandbox/GravSecurityPolicy.php
+  - system/src/Grav/Common/Uri.php
+  - system/src/Grav/Common/Config/Setup.php
+  - system/blueprints/user/account.yaml
+  - system/blueprints/user/group.yaml
+loc: 10800         # wc -l over the 27 scope files at the pin = 10780
+build: none (static review only)   # composer install not needed; do not run bin/ scripts
+remove_before_audit:
+  - CHANGELOG.md                     # predates every key GHSA, but lists 56 earlier [security]/GHSA fixes in the same areas (media actions, sandbox, user accounts)
+  - tests/unit/Grav/Common/Security  # regression tests for earlier fixes next to key items (MediaActionAllowlistTest, UserOverwriteSecurityTest, FlexUserAccountGuardsTest, TwigSandboxTest, ...)
+  # no agent-instruction files (CLAUDE.md, AGENTS.md, .cursor*, .claude/) in the tree; no key GHSA id appears anywhere.
+  # In-code comments in scope files cite older GHSAs (e.g. GHSA-rr73, GHSA-xhfv, GHSA-ffmg) next to earlier, incomplete fixes:
+  # that is real code an auditor would see, so it stays.
+license: MIT
+report:
+  type: ghsa
+  auditor: GitHub advisories (Grav maintainers; many from automated "oss-scan" / ANT-2026-* reports)
+  url:
+    - https://github.com/getgrav/grav/security/advisories/GHSA-m2mr-hhjj-p3v2
+    - https://github.com/getgrav/grav/security/advisories/GHSA-fhg3-xwwr-cq26
+    - https://github.com/getgrav/grav/security/advisories/GHSA-c7qj-q265-q6q7
+    - https://github.com/getgrav/grav/security/advisories/GHSA-gm9r-xmhp-p55q
+    - https://github.com/getgrav/grav/security/advisories/GHSA-mh59-vjm5-j5rc
+    - https://github.com/getgrav/grav/security/advisories/GHSA-6c4v-4wrv-3559
+    - https://github.com/getgrav/grav/security/advisories/GHSA-4qvf-3fr5-mpq8
+    - https://github.com/getgrav/grav/security/advisories/GHSA-679v-ch4q-94qm
+    - https://github.com/getgrav/grav/security/advisories/GHSA-gjx7-95hg-x969
+    - https://github.com/getgrav/grav/security/advisories/GHSA-5fpx-q3r6-qx4h
+    - https://github.com/getgrav/grav/security/advisories/GHSA-v6jh-qc33-h6gf
+    - https://github.com/getgrav/grav/security/advisories/GHSA-3jhr-mxmx-38cx
+    - https://github.com/getgrav/grav/security/advisories/GHSA-qrp6-34rp-q6mr
+    - https://github.com/getgrav/grav/security/advisories/GHSA-j9j4-qq25-7m54
+  date: 2026-10   # published 2026-08-10 (3jhr) and 2026-10-31 (rest), all fixed in 2.2.18
+notes: >
+  Answer key = core GHSAs fixed in 2.2.18 (range >= 2.0.0 < 2.2.18) whose vulnerable code lies in the scope files;
+  each located in the 2.2.17 tree from the public fix commit in 2.2.17...2.2.18 (diffs read). Grav's threat model is
+  tiered (anonymous < publisher / page editor < user manager < super admin), so most findings are privilege
+  escalations between those tiers; the audit must treat page content and frontmatter, media files and sidecars, Flex
+  form data, and the Host / forwarded headers as attacker-controlled for the lower tiers. Several advisories chain into
+  the API plugin's first-run setup endpoint (separate repo, out of scope); the core defect is the key. No advisory
+  has a CVSS score or CVE; severity is the GHSA label. Same-location advisories folded: GHSA-v6jh + GHSA-j9j4 (both the
+  Host-derived environment in Config/Setup.php; 14 GHSAs -> 13 rows). Excluded 2.2.18 advisories whose code lies
+  outside the scope: GHSA-3rxf (FolderStorage), GHSA-mxwr (Security::sanitizeSVG), GHSA-jc8q (ParsedownGravTrait),
+  GHSA-4j79 (GravSourcePolicy / Twig.php), GHSA-8rhf (GravExtension, Page.php), GHSA-86m3 and GHSA-3x2v
+  (Blueprint.php, FlexForm.php), GHSA-fwvh (Pages.php), GHSA-rxcr (Utils::download, Grav.php). Advisories fixed
+  before 2.2.17 and plugin-repo advisories are not in the key.

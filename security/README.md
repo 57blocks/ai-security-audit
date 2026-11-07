@@ -34,7 +34,7 @@ AI writes most of our code now, and the security quality of that code varies. Th
 
 | Domain | Coverage | Knowledge pack |
 |---|---|---|
-| **Web** | Backend, frontend, APIs. Frameworks: Django / FastAPI, Express / NestJS, Next.js / React, Spring, Laravel, Go | [sec-web](src/skills/sec-web/README.md) |
+| **Web** | Backend, frontend, APIs. Frameworks: Django / FastAPI / Flask, Express / NestJS / Fastify, Next.js / React, Spring, legacy Java (Struts2, Shiro, Fastjson), ASP.NET Core, Rails, Laravel, Symfony / ThinkPHP / Yii / WordPress, Go | [sec-web](src/skills/sec-web/README.md) |
 | **Web3 — common** | Cross-chain issues (access control, upgrades, oracles, precision, reentrancy, signature replay, MEV) and protocol pages: DEX/AMM, lending, vault/yield, staking, bridge, stablecoin, governance, multisig, airdrop/launchpad, NFT | [sec-web3-common](src/skills/sec-web3-common/README.md) |
 | **Web3 — EVM** | Ethereum and EVM chains, Solidity | [sec-web3-evm](src/skills/sec-web3-evm/README.md) |
 | **Web3 — Solana** | Anchor, native and Pinocchio programs | [sec-web3-solana](src/skills/sec-web3-solana/README.md) |

@@ -585,7 +585,7 @@ Chain-agnostic issues in the **design, coding, and audit** phases of any on-chai
 ---
 
 ## Audit perspectives
-When auditing, go through each of the following five perspectives (the same line of code exposes different issues from different perspectives). Every finding must give `file:line` + exploit path + concrete numbers; otherwise downgrade it to P2 "needs-verification" per severity.md.
+When auditing, go through each of the following five perspectives (the same line of code exposes different issues from different perspectives). Every finding must give `file:line` + exploit path + concrete numbers. Without a PoC, follow the severity.md evidence rule: a fully traced path keeps its level as `needs-verification`; a finding whose exploit path cannot be written drops to P2.
 
 **1. Permissions perspective (who can do it)**
 - Draw the permission graph: all roles, modifiers, inline checks, who grants whom (W3-01~06).

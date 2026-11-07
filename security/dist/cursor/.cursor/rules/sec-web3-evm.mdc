@@ -485,7 +485,7 @@ Coding and auditing of contracts written in Solidity (and Vyper) and deployed on
 ---
 
 ## PoC guide
-P0/P1 findings must include a runnable Foundry PoC (severity.md requires an "exploit path"); findings without a PoC are downgraded to P2 as "needs-verification". For full templates see [refs/poc-foundry.md](.cursor/57blocks-security/sec-web3-evm/refs/poc-foundry.md).
+P0/P1 findings must include a runnable Foundry PoC (severity.md requires an "exploit path"); without one, follow the severity.md evidence rule: a fully traced exploit path keeps its level as `needs-verification`, and only a finding whose exploit path cannot be written drops to P2. For full templates see [refs/poc-foundry.md](.cursor/57blocks-security/sec-web3-evm/refs/poc-foundry.md).
 
 Minimal skeleton:
 ```solidity

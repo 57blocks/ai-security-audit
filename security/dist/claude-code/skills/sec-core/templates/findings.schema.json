@@ -65,6 +65,7 @@
         }
       }
     },
+    "lastIssuedId": { "type": "integer", "description": "Highest SEC number ever issued for this project, kept by assemble_findings.py so ids are never reused" },
     "findings": {
       "type": "array",
       "items": {

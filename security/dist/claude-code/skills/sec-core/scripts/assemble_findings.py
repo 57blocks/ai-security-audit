@@ -19,8 +19,9 @@ Carry-over from the previous audit:
   - Old fixed / accepted-risk / false-positive records not found again are kept as
     they were.
   - Old open records not found again are dropped: this audit re-checked them.
-New SEC ids continue after the highest id in the previous audit, so old references
-never point at an unrelated new finding. Prints the id mapping.
+New SEC ids continue after the highest id ever issued (findings.json keeps it as
+lastIssuedId), so old references never point at an unrelated new finding. Two
+findings may not claim the same previousId. Prints the id mapping.
 """
 
 import glob
@@ -52,9 +53,15 @@ def main():
     parts = os.path.join(root, "findings")
     out_path = os.path.join(root, "findings.json")
     prev_path = os.path.join(parts, "_previous.json")
-    if not os.path.exists(prev_path) and os.path.exists(out_path):
-        shutil.copyfile(out_path, prev_path)
-    previous = load(prev_path).get("findings", []) if os.path.exists(prev_path) else []
+    if not os.path.exists(prev_path):
+        # Snapshot the previous audit once (an empty one on a first audit), so reassembly is repeatable
+        if os.path.exists(out_path):
+            shutil.copyfile(out_path, prev_path)
+        else:
+            with open(prev_path, "w") as f:
+                json.dump({"findings": []}, f)
+    prev_doc = load(prev_path)
+    previous = prev_doc.get("findings", [])
     old_by_id = {f.get("id"): f for f in previous}
 
     meta = load(os.path.join(parts, "_meta.json"))
@@ -70,16 +77,20 @@ def main():
         seen.add(f["id"])
         new.append(f)
 
-    used = max((int(m.group(1)) for f in previous
-                if (m := re.fullmatch(r"SEC-(\d+)", str(f.get("id", ""))))), default=0)
+    # Never reuse an id: continue after the highest id ever issued, including dropped findings
+    used = max([prev_doc.get("lastIssuedId", 0)] +
+               [int(m.group(1)) for f in previous if (m := re.fullmatch(r"SEC-(\d+)", str(f.get("id", ""))))])
     mapping, matched, dropped = {}, set(), []
     for f in new:
         old = old_by_id.get(f.get("previousId"))
         if not old:
             continue
+        if old["id"] in matched:
+            fail(f"{f['id']}: previousId {old['id']} is already used by another finding; merge them or fix previousId")
         matched.add(old["id"])
         if old.get("status") in ("accepted-risk", "false-positive"):
             dropped.append((f["id"], old["id"], old["status"]))
+            mapping[f["id"]] = old["id"]  # references to the dropped duplicate point at the kept record
             continue
         mapping[f["id"]] = old["id"]
         for k in CARRY:
@@ -88,7 +99,8 @@ def main():
         if old.get("status") == "fixed":
             f["status"] = "open"
             f["verification"] = f"Regression: {old['id']} was marked fixed and was found again. " + f.get("verification", "")
-    new = [f for f in new if f["id"] not in {d[0] for d in dropped}]
+    dropped_ids = {d[0] for d in dropped}
+    new = [f for f in new if f["id"] not in dropped_ids]
 
     for f in sorted(new, key=lambda f: (ORDER[f["severity"]], int(f["id"][2:]))):
         if f["id"] not in mapping:
@@ -104,6 +116,7 @@ def main():
 
     kept = [f for f in previous if f.get("status") in CLOSED and f.get("id") not in matched]
     kept += [old_by_id[i] for _, i, _ in dropped]
+    meta["lastIssuedId"] = used
     meta["findings"] = sorted(kept + new, key=lambda f: (ORDER.get(f.get("severity"), 9), f.get("id", "")))
     with open(out_path, "w") as out:
         json.dump(meta, out, indent=2, ensure_ascii=False)

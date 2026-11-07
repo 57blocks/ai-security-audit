@@ -88,7 +88,7 @@ Use together with [SKILL.md](../SKILL.md). Each item: pitfall → fix; the paren
 - **Fix**: Upgrade to a patched release (6.20.45, 7.30.7, 8.83.28, 9.52.17, 10.48.23, 11.31.0 or later); set `register_argc_argv=Off` in the web SAPI `php.ini`; see [php-other.md](php-other.md) PHPX-28.
 
 ### PHP-21 Livewire hydration RCE version gate (WEB-55/41 · P0)
-- **Pitfall**: Livewire v3 up to 3.6.3 allowed unauthenticated code execution through component property hydration (GHSA-29cq-5w36-x7w3, CVE-2025-54068); any app mounting a public component is exposed, and public properties typed as objects, models or collections widen what the client can send.
+- **Pitfall**: Livewire v3 up to 3.6.3 allowed unauthenticated code execution through component property hydration (GHSA-29cq-5w36-x7w3, CVE-2025-54068) when a mounted component is configured as the advisory describes. A version match alone is a P2 upgrade finding; rate it P0 only after tracing a component reachable without login whose public properties and updates match the advisory's preconditions. Public properties typed as objects, models or collections widen what the client can send.
 - **Fix**: Upgrade `livewire/livewire` to ≥ 3.6.4; keep public properties scalar; mark IDs and server-owned state `#[Locked]`.
 
 ### PHP-22 Livewire actions trust client-sent parameters (WEB-127/02 · P1; P0 for admin actions)

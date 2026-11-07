@@ -91,7 +91,7 @@ web-1 to web-12 (see `bench/README.md` "Holdout targets"), run once with plugin 
 - Earlier attempts of web-4..web-9 stopped on the account session limit and were rerun; costs above are the graded runs only.
 
 ## Web pack v2 (WEB-01..WEB-129 and the sec-audit methods)
-Six targets rerun with sec-web v2 and the new audit methods (invariants, coverage critic, wildcard hunt, variant analysis, chain synthesis, CVSS 4.0 vectors, per-finding writes). web-1 and web-6 ran on `5d18e89` (web-6 with `--live`), the holdouts on `6bac43f`; the difference between the two is live-mode wording and the assembly fix. web-2, web-3, web-4, web-5, web-7 and web-8 were not rerun to save quota (web-5 and web-7 are still to do). Per-target grades are in `compare-web-v2/`.
+Six targets rerun with sec-web v2 and the new audit methods (invariants, coverage critic, wildcard hunt, variant analysis, chain synthesis, CVSS 4.0 vectors, per-finding writes). web-1 and web-6 ran on `5d18e89` (web-6 with `--live`), the holdouts on `6bac43f`; the difference between the two is live-mode wording and the assembly fix. web-5 and web-7 ran later on `7d74c35`, which adds the core-asset severity rule and the ledger fixes. web-2, web-3, web-4 and web-8 were not rerun to save quota. Per-target grades are in `compare-web-v2/`.
 
 | Target | Group | C+H: baseline → v2 | C+H+M: baseline → v2 | Non-key P0/P1 (true / false) | Cost: baseline → v2 |
 |---|---|---|---|---|---|
@@ -101,6 +101,8 @@ Six targets rerun with sec-web v2 and the new audit methods (invariants, coverag
 | web-10 | Holdout | no output → 7/7 | no output → 8/8 | 15 / 0 | — → $33.59 |
 | web-11 | Holdout | no output → 5/6 | no output → 9/11 | 5 / 0 | — → $28.47 |
 | web-12 | Holdout | 3/13 → 9.5/13 | 7/18 → 12.5/18 | 2 / 0 | $12.97 → $27.67 |
+| web-5 | Tuning (`7d74c35`) | 3.5/5 → 4/5 | 6.5/8 → 4/8 | 2 / 0 (+1 bonus) | $10.83 → $21.37 |
+| web-7 | Tuning (`7d74c35`) | 7/13 → 7/13 | 7/13 → 7/13 | 1 / 0 | $17.99 → $30.99 |
 | **Holdouts** | | **30.5/35 (87%)** | **39.5/47 (84%)** | 24 / 1 | ~$110 |
 
 - **Holdout generalization**: on the two holdouts graded both times (web-9, web-12), C+H went from 11/22 to 18.5/22. The holdout keys were never read while writing items or methods; grading was done by a separate agent that reported numbers only.
@@ -109,13 +111,17 @@ Six targets rerun with sec-web v2 and the new audit methods (invariants, coverag
 - **Variants and chains**: web-11 produced 3 variant findings (all true, 2 of them key items); web-9 and web-10 each produced one true chain built from two key items.
 - **Severity is now mostly too low**: web-6 rated every P0 key row P2 (same-instance cross-user file access fell under the P2 IDOR rule), and on holdouts 4 expected-P1 rows were rated P3 with the right root cause and an understated impact. Changes after these runs: a core-asset exception to the same-instance IDOR rule (P1), and a self-check that makes any finding two levels below its item default state its worst impact and CVSS vector.
 - **Remaining misses on holdouts**: web-12 missed 6 rows (4 examined and dismissed, 2 never looked at); web-11 missed 3 (2 left as "needs verification" in the ledger and never filed). Changes after these runs: "needs verification" is no longer a ledger outcome, low impact is not a dismissal reason, and the coverage critic lists unfinished candidates.
+- **Tuning targets did not improve overall, and single runs vary a lot.** web-5 found the jq `env` miss but lost both RSS XSS rows (never looked at this time) and the XXE row (dismissed on the lxml version); its SSRF row was dismissed as "admin-configured by design" although the app has no login by default. web-7 found the media sidecar and YAML merge-key rows written into WEB-103/WEB-101, and lost three rows the baseline had found (two dismissed with reasons that missed the actual mechanism, one planned in the threat model but never filed). With one run per target, a difference of two or three rows is within run-to-run variation.
+- **The new severity rules did not remove under-rating** (`7d74c35`): on web-5 and web-7 one hit is over-rated and eight are under-rated. Most under-rated hits were filed as P2 `needs-verification`, because Step 4 caps unconfirmed P0/P1 at P2.
 - **Cost** roughly doubled per target ($21–34). Fallback to another model happened mid-run on web-6, web-11 and web-12 after safety stops; reports disclose it.
 - **Live mode** (web-6): the app was started on `127.0.0.1`, two-account cross-user read/write was reproduced, no scanners were used and the processes were stopped. One blocked live check was re-run as a saved file, which the rules forbid, and one finding claimed live effects its record did not show; live-mode rules were tightened after the run (`6bac43f`).
 
 ## Open items
 - Run a fresh set of audited projects that never contributed checklist items, to measure generalization.
 - Severity on web targets: v2 under-rates (see "Web pack v2"); rerun after the core-asset and two-levels-below rules to check they do not over-correct.
-- Run web-5 and web-7 on v2 (largest tuning gaps in the baseline; tests the parsing items).
+- Under-rating: Step 4 caps P0/P1 without a PoC or full trace at P2 `needs-verification`; decide whether such findings keep the item level with the confidence flag instead.
+- Dismissals of "admin/operator-configured by design" still pass when the app has no login by default (web-5 SSRF); the critic should have re-opened it.
+- Measure run-to-run variance (two runs of the same target) before reading single-row differences on tuning targets.
 - Sharpen the line between P2 and P3: high- and low-value findings share P2 (47 on web-1).
 - Re-check the evm-2 and other contract costs after the audit rule changes.
 - Findings writes blocked by a safety system: ai-4, ai-5, ai-6, web-9, web-10, web-11. Recheck web-9..11 after `e9427da`.

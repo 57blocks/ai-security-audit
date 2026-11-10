@@ -107,7 +107,7 @@ Items the threat model marked "to verify" and invariants with no enforcement poi
 
 **Join the candidates first.** Subagents see one perspective each, so the main agent looks for chains across their lists: candidates touching the same entry point, flow or credential, and any step one candidate needs that another provides. Trace each possible chain from the attacker's first action to the impact, noting how many user actions it needs; a chain nobody traced cannot be cited. A chain that holds is its own finding (or raises the finding it completes) and is rated on the combined impact.
 
-**Four gates** (every P0/P1 candidate, in order; record the verdict of each in the ledger row):
+**Four gates** (every P0/P1 candidate, in order; record the verdicts in a `gates` column of its ledger row, e.g. `E✓ R✓ T✓ I✓` or `R✗ (line)`; `?` for one you could not settle):
 1. **Execution**: trace the path from the attacker's first call to the harm, line by line. A guard blocks only if you quote it and show it rejects this input.
 2. **Reachability**: can the attacker reach that path with the permissions and state it can obtain? Structurally impossible → dismiss with the line that makes it so.
 3. **Trigger**: who must act? If only a trusted role can trigger it, apply the trust-model and amplifier rules in severity.md before lowering it.

@@ -19,7 +19,7 @@ user-invocable: true
 2. Read the code to confirm the issue still exists (it may have been resolved as a side effect of another fix).
 3. Make a **minimal** fix: change only the necessary code, no opportunistic refactoring; change all locations of the same root cause together.
 4. Verify against the **fix contract**. A fix is done only when all four hold:
-   1. **The original exploit fails**: re-run the finding's PoC (or live check); it must now fail for the right reason (the new check rejects it), not because of an unrelated error. Keep the PoC as a regression test.
+   1. **The original exploit fails**: re-run the finding's PoC (or live check); it must now fail for the right reason (the new check rejects it), not because of an unrelated error. Keep the PoC as a regression test. Contracts: keep the PoC as `test_fixed_*` (the attack reverts or is unprofitable) and attach the fix as a diff in `fixDiff`; a fix whose PoC still passes is not done.
    2. **The class fails, not just the sample**: try at least two variants of the input the fix should stop (another encoding, another field, another HTTP method, another ID shape, the sad paths in `../sec-audit/refs/threat-model.md` §3). Without a PoC, write a targeted test that covers them.
    3. **Sibling entry points are fixed too**: every location in `location`, every finding with `variantOf` pointing here, and the parallel paths to the same resource (bulk, export, other API version, other transport, admin panel, job). List each and how it is covered.
    4. **Behaviour is preserved**: the relevant existing tests pass, and the legitimate use the vulnerable code served still works (one test or a manual check you describe).

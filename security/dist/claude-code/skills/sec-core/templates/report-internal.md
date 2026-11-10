@@ -59,7 +59,10 @@ Same format as above; may be abbreviated.
 - wildcard hunt: areas looked at and candidates returned
 - variant search: patterns and scope searched per P0/P1, and each hit's outcome
 - chain synthesis: pairs considered and why each did or did not chain
-- live environment (live mode only): start command, versions, seeded accounts, checks run
+- live environment (live mode only): start command, versions, seeded accounts, checks run (contracts: chain id, fork block, what was read and run)
+- contracts: guard matrix (state variable × writer × guard, lifted rules, gaps)
+- contracts: invariants and fuzzing (each property, SHOULD-HOLD / EXPLORATORY, handler, runs and depth, result, tool versions; Halmos checks with bounds)
+- centralization: each owner-only power, who holds it, the stated trust model it was rated against, and its level
 
 ## 7. Knowledge pack gaps
 List of findings with `category: NEW`, and which knowledge pack they should be added to.

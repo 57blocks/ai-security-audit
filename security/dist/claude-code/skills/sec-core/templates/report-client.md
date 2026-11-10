@@ -52,6 +52,12 @@ One row per P3 hardening item without an exploit path, without Description/Impac
 |---|---|---|---|---|
 | {{id}} | {{title}} | `{{location}}` | {{one-sentence recommendation}} | {{Fixed / Acknowledged / Open}} |
 
+### Centralization Risks
+One row per privileged power that the trust model leaves to a role (rated P3 by the centralization rule): role, power, what a compromised or malicious holder could do, and the mitigation (timelock, multisig, cap). Write "None" when there is none.
+
+### Invariant Tests (contracts)
+The properties checked by invariant fuzzing that held, with runs and depth, so they can be kept in CI. Say that fuzzing found no counterexample; it does not prove the property.
+
 ## 5. Severity Classification
 Definitions of Critical / High / Medium / Low (taken from severity.md).
 

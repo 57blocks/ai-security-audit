@@ -7,6 +7,8 @@ Static review plus unit-test PoCs cannot settle some questions: does the deploye
 - Only against an instance you start yourself on this machine, bound to `127.0.0.1`/`localhost` (docker compose with ports published on `127.0.0.1`, or the project's dev server). Never against a staging, production or third-party URL, even if the user supplies one: say that live mode is local only.
 - Starting the app runs the project's install and build scripts. The bench and the plugin README already require running audits in an isolated environment; say so before starting.
 
+Contracts: live mode means a local fork, never a transaction to a real network; follow sec-web3-evm [method-fork.md](../../sec-web3-evm/refs/method-fork.md) instead of the setup and checks below. The recording, blocks and teardown rules below still apply.
+
 ## Setup
 1. Find the documented way to run the app (README, `docker-compose.yml`, `Makefile`, `package.json` scripts, `manage.py runserver`). Prefer a compose file with its own database. Use the project's example env file; generate local secrets; never use real credentials found in the repo.
 2. Seed two tenants with two ordinary users each (A1, A2 in tenant A; B1 in tenant B), plus one admin if the app needs one to bootstrap. Use the app's own signup or seed command, not direct database writes, so the normal defaults apply.

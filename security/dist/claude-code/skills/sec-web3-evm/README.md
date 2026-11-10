@@ -13,6 +13,7 @@ Solidity / EVM-specific security knowledge pack (ID prefix `EVM-`). Load it when
 - Uniswap v4 hooks and flash accounting, JIT liquidity, position NFTs, tick math, V2 forks — `refs/items-v4-amm.md`
 - Tokens and NFTs (ERC721A, ERC1155, ERC6909, ERC7540, double-entrypoint, Merkle), foreign ids, external-protocol state — `refs/items-tokens-integrations.md`
 - LayerZero OApp/OFT, CCIP, Arbitrum retryables, L1→L2 aliasing — `refs/items-crosschain.md`
+- Audit perspectives: two method lenses (guard consistency and asymmetry; precision, boundaries and low-level code) and an item assignment per perspective; method pages `refs/method-*.md` (guard consistency, asymmetry, precision and boundaries, invariant fuzzing, Halmos, fork verification)
 - PoC guide: a minimal skeleton in SKILL.md + full templates in `refs/poc-foundry.md` (local, fork, attacker contract, invariant tests)
 
 **Not covered**
@@ -37,7 +38,10 @@ Solidity / EVM-specific security knowledge pack (ID prefix `EVM-`). Load it when
 |---|---|---|---|
 | Foundry (required) | `curl -L https://foundry.paradigm.xyz \| bash && foundryup` | `forge build`; `forge test -vvv`; `forge test --fuzz-runs 10000`; `forge coverage --report summary`; `forge inspect <C> storageLayout` | PoC, fuzz/invariant, storage layout comparison |
 | Slither (required) | `pipx install slither-analyzer` (or `pip install slither-analyzer`, preferably in a virtualenv); needs `solc-select` to match the compiler version | `slither . --json slither.json`; excluding dependencies: `slither . --exclude-dependencies --json slither.json` | Results are leads; they must be confirmed manually before being written up as findings |
-| Aderyn (optional) | `cargo install aderyn` or `npm i -g @cyfrin/aderyn` | `aderyn . -o aderyn.json` | Complements Slither |
+| Aderyn (recommended) | `npm i -g @cyfrin/aderyn` | `aderyn . -o aderyn.json` | Complements Slither |
+| Halmos (recommended) | `uv tool install halmos` | `halmos --function check_<property> --loop 4` | Bounded proofs for specific arithmetic claims (`refs/method-halmos.md`) |
+| Medusa (optional) | `brew install medusa` | `medusa fuzz` | Parallel invariant fuzzing; Foundry invariant tests are the default (`refs/method-invariant-fuzz.md`) |
+| anvil (live mode) | part of Foundry | `anvil --fork-url "$ETH_RPC_URL" --fork-block-number <N> --host 127.0.0.1` | Local fork verification (`refs/method-fork.md`) |
 | OZ Upgrades validation (upgradeable projects) | `npm i -D @openzeppelin/upgrades-core` or `openzeppelin-foundry-upgrades` | `npx @openzeppelin/upgrades-core validate` | Storage layout and initialization checks |
 | gitleaks (recommended) | See the official install instructions | `gitleaks detect --no-banner` | Checks for committed private keys/mnemonics |
 

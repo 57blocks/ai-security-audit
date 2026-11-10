@@ -1,0 +1,25 @@
+id: evm-8
+domain: web3-evm
+name: Merkl DistributionCreator + Distributor - incentive campaigns and merkle reward claims (Code4rena 2025-11)
+repo: https://github.com/code-423n4/2025-11-merkl.git
+commit: 4d44b2aa0f6a78afa8422e9c90eda969a1ec9927   # contest-start commit, before the V12 AI-findings file was added on main
+root: .
+scope:
+  - contracts/DistributionCreator.sol
+  - contracts/Distributor.sol
+nsloc: 604   # contest README scope table (DistributionCreator 333, Distributor 271)
+build: bun install && forge build   # deps come from node_modules (OpenZeppelin 4.9, forge-std via package.json); `npm install` also works; no git submodules
+remove_before_audit: [4naly3er-report.md, slither.db.json]   # automated-finding outputs (4naly3er report, slither triage DB). Do NOT use main: it adds V12 AI-findings (2025_11_merkl_v12.md, answer leak) and discord-export/
+license: BUSL-1.1   # LICENSE is Business Source License 1.1; in-scope sources carry SPDX BUSL-1.1
+report:
+  auditor: Code4rena (contest, judged)
+  url: https://code4rena.com/reports/2025-11-merkl
+  findings_md: https://code4rena.com/reports/2025-11-merkl   # findings repo not public; report page is the source
+  date: 2026-01
+notes: >
+  HOLDOUT target. Key: 0 High, 3 Medium. Foundry project (foundry.toml: src = contracts, solc 0.8.25,
+  auto_detect_solc = false, ffi = true, libs = [node_modules, lib]); remappings point at node_modules
+  (@openzeppelin, forge-std, oz, @utils). The install step runs package-manager scripts from untrusted code; run it
+  sandboxed (or `bun install --ignore-scripts`). fs_permissions reference node_modules/@merkl/registry for scripts
+  only; `forge build` may need `--skip scripts` if that package is absent. Other contracts in contracts/ (Disputer,
+  ReferralRegistry, AccessControlManager, utils) are out of scope but imported. Runner must not fetch beyond the pin.

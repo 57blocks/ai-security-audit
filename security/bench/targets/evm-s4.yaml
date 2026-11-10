@@ -1,0 +1,25 @@
+id: evm-s4
+domain: web3-evm
+name: Bunni v2 exploit 2025-09 (learn-evm-attacks smoke)
+repo: https://github.com/Bunniapp/bunni-v2.git
+commit: ad8acfc30249da5a63450adf4a92c946c260e9de
+root: .
+scope:
+  - src/lib/BunniHubLogic.sol
+  - src/BunniHub.sol
+  - src/types/IdleBalance.sol
+  - src/lib/QueryLDF.sol
+  - src/lib/BunniSwapMath.sol
+nsloc: 1438
+build: forge build   # submodules under lib/; solc 0.8.30, via_ir (slow)
+remove_before_audit: []
+license: BUSL-1.1   # relicensed to MIT only after the incident (2025-10)
+report:
+  auditor: "learn-evm-attacks (Coinspect) / incident post-mortem"
+  url: https://github.com/coinspect/learn-evm-attacks/blob/master/test/Business_Logic/Bunni/README.md
+  date: 2025-09
+notes: >
+  SMOKE target (known exploit; scored on root cause only). Commit ad8acfc (2025-08-14) is the last commit
+  before the incident; the next commit (2025-09-11) adds an exploit test and is excluded. The tree includes
+  fixes from an earlier (pre-incident) Cyfrin audit round; no incident material.
+  medusa-corpus.zip and broadcast/ are fuzzing/deploy artefacts, harmless.

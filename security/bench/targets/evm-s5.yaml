@@ -1,0 +1,24 @@
+id: evm-s5
+domain: web3-evm
+name: Balancer V2 Composable Stable Pools exploit 2025-11 (learn-evm-attacks smoke)
+repo: https://github.com/balancer/balancer-v2-monorepo.git
+commit: 88842344fb5f44d8ed6f8f944acd3be80627df87
+root: .
+scope:
+  - pkg/pool-stable/contracts/ComposableStablePool.sol
+  - pkg/pool-stable/contracts/StableMath.sol
+  - pkg/pool-utils/contracts/BaseGeneralPool.sol
+  - pkg/solidity-utils/contracts/helpers/ScalingHelpers.sol
+nsloc: 1115
+build: none (static review only)   # large yarn-workspaces hardhat monorepo; per-package compile is possible but slow
+remove_before_audit: []
+license: GPL-3.0
+report:
+  auditor: "learn-evm-attacks (Coinspect) / incident post-mortem"
+  url: https://github.com/coinspect/learn-evm-attacks/blob/master/test/Business_Logic/Balancer_V2_Pools/README.md
+  date: 2025-11
+notes: >
+  SMOKE target (known exploit; scored on root cause only). Commit 8884234 (2025-10-26) is the last commit
+  before the incident; later commits are typo fixes, dependency bumps and a README bounty update (excluded).
+  The pool contracts are unchanged from the deployed Composable Stable Pool versions in this tree. Large
+  monorepo; a full clone is heavy, sparse checkout of pkg/ is enough for static review.

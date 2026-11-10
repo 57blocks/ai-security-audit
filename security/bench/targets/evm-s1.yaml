@@ -1,0 +1,24 @@
+id: evm-s1
+domain: web3-evm
+name: Cork Protocol exploit 2025-05 (learn-evm-attacks smoke)
+repo: https://github.com/Cork-Technology/Depeg-swap.git
+commit: 04068807d3c350955a1e84532b68805b68ca96fb
+root: .
+scope:
+  - lib/Cork-Hook/src/CorkHook.sol
+  - contracts/core/flash-swaps/FlashSwapRouter.sol
+  - contracts/libraries/DsSwapperMathLib.sol
+nsloc: 1446
+build: forge build   # needs submodules (runner inits them); solc 0.8.26, via_ir, evm cancun
+remove_before_audit: []
+license: BUSL-1.1
+report:
+  auditor: "learn-evm-attacks (Coinspect) / incident post-mortem"
+  url: https://github.com/coinspect/learn-evm-attacks/blob/master/test/Business_Logic/Cork_Finance/README.md
+  date: 2025-05
+notes: >
+  SMOKE target (known exploit; scored on root cause only). Last Depeg-swap commit before the incident
+  (2025-05-06; repo archived later, no commits after). CorkHook lives in the Cork-Hook git submodule,
+  pinned by this commit to Cork-Technology/Cork-Hook@50e78ace2cce30dc8434aa858d6601fe5c337489 (2025-04-23),
+  so the scope path lib/Cork-Hook/... is only present after submodule init. Uniswap v4 dependencies are
+  nested submodules of Cork-Hook. No post-mortem or exploit test in the tree.

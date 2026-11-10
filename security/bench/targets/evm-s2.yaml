@@ -1,0 +1,22 @@
+id: evm-s2
+domain: web3-evm
+name: SIR.trading exploit 2025-03 (learn-evm-attacks smoke)
+repo: https://github.com/SIR-trading/Core.git
+commit: bb9d0e0839881d77be6c9ca7eee03b65d9ae11d1
+root: .
+scope:
+  - src/Vault.sol
+  - src/libraries/VaultExternal.sol
+  - src/libraries/SirStructs.sol
+nsloc: 640
+build: forge build   # submodules under lib/; solc 0.8.28, evm cancun
+remove_before_audit: []
+license: MIT   # per-file SPDX headers; no top-level LICENSE file
+report:
+  auditor: "learn-evm-attacks (Coinspect) / incident post-mortem"
+  url: https://github.com/coinspect/learn-evm-attacks/blob/master/test/Business_Logic/SIRTrading/README.md
+  date: 2025-03
+notes: >
+  SMOKE target (known exploit; scored on root cause only). Commit bb9d0e0 (2025-03-10) is the last commit
+  before the incident; the fix landed on 2025-04-02, so it is excluded. scoping.md is an old audit-scope
+  brief (no findings) and results/ holds gas/fee analysis only; both kept.

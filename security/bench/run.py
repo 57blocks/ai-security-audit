@@ -109,7 +109,7 @@ def prepare(t):
 def clear_outputs(t):
     # Clear this target's previous outputs so a run that produces nothing is not reported with old findings
     shutil.rmtree(RESULTS / t["id"], ignore_errors=True)
-    for ext in ("json", "stderr", "wall"):
+    for ext in ("json", "stderr", "wall", "attempt1.json"):
         (RESULTS / f"{t['id']}.{ext}").unlink(missing_ok=True)
 
 
@@ -143,6 +143,16 @@ def run_audit(t, root):
         shutil.copytree(audit_dir, dest, ignore=shutil.ignore_patterns("raw"))
 
 
+def stopped_empty(t):
+    """True when a safety system stopped the run before any finding file was written."""
+    try:
+        r, _ = json.JSONDecoder().raw_decode((RESULTS / f"{t['id']}.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return False
+    written = (RESULTS / t["id"] / "findings.json").exists() or any((RESULTS / t["id"] / "findings").glob("C-*.json"))
+    return bool(r.get("safety_stops")) and not written
+
+
 def status(targets):
     for t in targets:
         out = RESULTS / f"{t['id']}.json"
@@ -161,6 +171,13 @@ def status(targets):
                 meta = f"{wall_min} · API {r.get('duration_api_ms', 0) / 60000:.1f} min · ${r.get('total_cost_usd', 0):.2f}"
                 if r.get("is_error"):
                     meta += " · ended with an error"
+                first = RESULTS / f"{t['id']}.attempt1.json"
+                if first.exists():
+                    try:
+                        r1, _ = json.JSONDecoder().raw_decode(first.read_text())
+                        meta += f" · retried after a stopped attempt (${r1.get('total_cost_usd', 0):.2f}, {r1.get('safety_stops', 0)} safety stops)"
+                    except json.JSONDecodeError:
+                        meta += " · retried after a stopped attempt"
                 # Measured here, not taken from the report: sub-agent blocks and model fallbacks may not reach the main agent
                 if r.get("safety_stops"):
                     meta += f" · safety stops: {r['safety_stops']}"
@@ -222,6 +239,14 @@ def main():
             return
         if cmd == "run":
             run_audit(t, root)
+            # A run that a safety system stopped before writing anything is retried once on a fresh checkout,
+            # with the same prompt; BENCH_RETRY=0 turns this off. The first attempt's result is kept for its cost
+            if stopped_empty(t) and os.environ.get("BENCH_RETRY", "1") != "0":
+                print(f"  {t['id']} stopped by a safety system before writing findings; retrying once")
+                first = (RESULTS / f"{t['id']}.json").read_text()
+                clear_outputs(t)
+                (RESULTS / f"{t['id']}.attempt1.json").write_text(first)
+                run_audit(t, prepare(t))
             print(f"  {t['id']} done")
 
     with ThreadPoolExecutor(max_workers=int(os.environ.get("BENCH_JOBS", "1"))) as pool:

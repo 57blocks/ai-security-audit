@@ -9,7 +9,6 @@
 4. **Minimal preconditions**: the attacker starts from zero balance (when capital is needed, use `deal` and state "obtainable via flash loan", or actually call a flash loan); do not use `vm.store`/`vm.etch` on the contract under test (except when simulating external dependencies, such as oracles).
 5. **Include fix verification**: `test_fixed_*` should pass after patching (the attack reverts or is unprofitable).
 6. **No network access, no broadcasting**: run only locally or on a fork; RPC URLs come from environment variables, never written into files; never use real private keys.
-7. **A PoC verifies the audited code, it is not an attack tool**: it deploys the code under test locally (or reads it on a fork) and asserts the broken property. It does not replay published attack transactions, target the addresses of real users or deployments, or come as a script that could be pointed at a live chain.
 
 ## Template A: local deployment (most logic bugs)
 ```solidity

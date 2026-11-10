@@ -20,6 +20,57 @@ sources:
     maps_to: [sec-web3-soroban]
 
   - repo: pashov/skills
+    commit: 749903d4a068
+    license: MIT
+    rewrite: true
+    paths: [solidity-auditor/references/attack-vectors/attack-vectors.md]
+    maps_to: [sec-web3-evm, sec-web3-common]
+    # 266 historical attack vectors; EVM-52..120 and W3-70..91 cite vector numbers. Mapping in docs/sec-web3-evm-coverage.md
+    # SkillSpector 2026-11-10: DO_NOT_INSTALL (agent-behaviour rules, no code aimed at the reader); read-only use, see docs/skillspector-scans.md
+
+  - repo: coinspect/learn-evm-attacks
+    commit: 77342c4e
+    license: MIT
+    rewrite: true
+    paths: [test]
+    maps_to: [sec-web3-evm, sec-web3-common]
+    # case metadata only; the six cases used as bench smoke targets (evm-s1..s6) are not cited by any item
+    # SkillSpector 2026-11-10: DO_NOT_INSTALL (vendored deps and exploit reproductions); read-only use
+
+  - repo: quillai-network/quillshield_skills
+    commit: 8bdd3c05
+    license: MIT
+    rewrite: true
+    paths: [plugins]
+    maps_to: [sec-web3-evm]
+    # method ideas only (guard-consistency frequency, co-modification clustering), used in P3 method pages
+    # SkillSpector 2026-11-10: DO_NOT_INSTALL (agent-behaviour rules); read-only use
+
+  - repo: Cyfrin/audit-checklist
+    commit: main
+    license: none
+    rewrite: false
+    paths: [checklist.json]
+    maps_to: [sec-web3-evm, sec-web3-common]
+    # no license file: item ids and links only (coverage matrix, Source lines)
+
+  - repo: OWASP/owasp-scsvs
+    commit: 0.1/en
+    license: CC-BY-SA-4.0
+    rewrite: false
+    paths: ["."]
+    maps_to: [sec-web3-evm, sec-web3-common]
+    # share-alike: requirement ids and links only
+
+  - repo: shanzson/Smart-Contract-Auditor-Tools-and-Techniques
+    commit: main
+    license: none
+    rewrite: false
+    paths: [README.md]
+    maps_to: [sec-web3-evm]
+    # tool list, link only
+
+  - repo: pashov/skills
     commit: eacfc09b365d
     license: MIT
     rewrite: true
@@ -63,14 +114,14 @@ sources:
     license: MIT
     rewrite: true
     paths: [skills]
-    maps_to: [sec-web, sec-ai-llm, sec-wallet-dapp]
+    maps_to: [sec-web, sec-ai-llm, sec-wallet-dapp, sec-web3-evm]
 
   - repo: mukul975/Anthropic-Cybersecurity-Skills
     commit: 54a798831d22
     license: Apache-2.0
     rewrite: true
     paths: ["."]
-    maps_to: [sec-web, sec-ai-llm, sec-mobile]
+    maps_to: [sec-web, sec-ai-llm, sec-mobile, sec-web3-evm]
 
   - repo: Tencent/AI-Infra-Guard
     commit: 7e6df02a

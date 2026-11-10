@@ -23,7 +23,7 @@ How to read the metrics here: **PR:N** anonymous; **PR:L** an ordinary account (
 Ceilings (the level may not exceed these without a `severityRationale` naming the rule in this file that allows it, such as a mandatory upgrade):
 | Vector condition | At most |
 |---|---|
-| PR:H | P2 (P1 when SC or SI is H: a delegated or tenant admin reaching other tenants, the host or a higher role) |
+| PR:H | P2 (P1 when SC or SI is H: a delegated or tenant admin reaching other tenants, the host or a higher role; for a web3 role that the stated trust model limits, use PR:L, see the funds rules) |
 | UI:A | P1 |
 | AT:P | P1 (funds rules for web3 still apply) |
 | AV:L or AV:P (web) | P2 (AI local-tool rules in the web/AI section take precedence) |
@@ -60,7 +60,10 @@ Not valid reasons to downgrade:
 - Downgrade caps:
   - Liveness issues with no attacker that an admin can recover (backfill loop too long, misconfiguration causing a pause) → P2.
   - Griefing where the attacker gains nothing (only makes others pay more gas, delays, requires repeated payment to sustain) → at most P1; not P0 when it causes no fund loss or permanent freeze.
-  - Things only the owner/admin can do (centralized privileges, upgrade key custody, can set arbitrary fee rates; an owner setter that hurts a beneficiary/fee recipient the owner itself designated) → P3, unless there is a path showing the privilege can be obtained by a non-admin or has been abused; listing "the admin can do bad things" as P1/P2 is noise.
+  - Things only the owner/admin can do (centralized privileges, upgrade key custody, can set arbitrary fee rates; an owner setter that hurts a beneficiary/fee recipient the owner itself designated) → P3, listed in the centralization appendix of both reports, unless one of these holds; listing "the admin can do bad things" as P1/P2 is noise.
+    - **An unprivileged amplifier**: the admin action is routine, but an unprivileged party turns it into a loss (front-running or racing the change, a setter that applies retroactively to accrued value, an asymmetric formula the change exposes, or a path by which a non-admin obtains the privilege). Rate the amplified path as an ordinary finding.
+    - **The stated trust model limits the role**: the README, audit or contest scope, docs or NatSpec say the role must not be able to take user funds, or mark it limited-trust or untrusted (vault curator, strategist, keeper, market creator, a role anyone can obtain). Then the role is an attacker for this finding: rate it at the level of the loss it causes, and treat its PR as L when applying the CVSS ceilings. Quote the trust statement and its file in `severityRationale` (bench evm-4).
+    - Record the trust model you used (who is trusted for what, and where it is written) in the threat model, before rating any admin finding.
 - An accounting floor ("at least P2") is only a floor, not a target to push down to; "the deviation is bounded" is not a reason to go below the floor.
 - When P0 is justified by "profitable", `severityRationale` states the net profit of a single call; if the net profit is on the order of one call's gas or depends on the gas price, treat it as griefing (at most P1).
 - P3 is only for issues with no fund or functional impact. Anything that makes a function **permanently unusable** (always reverts, state can never be changed again) is not P3: at least P2.

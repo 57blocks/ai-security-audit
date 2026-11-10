@@ -6,6 +6,9 @@
 |---|---|---|---|---|---|
 | 0xSteph/pentest-ai-agents | `e5d7aa02` | 2026-11-05 | skillspector 2.12.0 (`62c2fe86`), `scan --recursive --no-llm` | CRITICAL / DO_NOT_INSTALL, 227 issues (7 critical, 76 high); 97.9% of files inspected | Use as reading material only |
 | Hi-FullHouse/CyberSecurity-Skills | `67d35c0c` | 2026-11-05 | same | CRITICAL / DO_NOT_INSTALL, 918 issues (29 critical, 382 high); 92.5% of files inspected | Use as reading material only |
+| pashov/skills | `749903d4` | 2026-11-10 | skillspector 2.12.0, `scan --recursive --no-llm` | DO_NOT_INSTALL: solidity-auditor score 86 (3 high, 8 medium), x-ray score 100 (6 high, 9 medium); no critical | Use as reading material only |
+| quillai-network/quillshield_skills | `8bdd3c05` | 2026-11-10 | same | DO_NOT_INSTALL, score 100: 24 high, 26 medium; no critical | Use as reading material only (method ideas) |
+| coinspect/learn-evm-attacks | `77342c4e` | 2026-11-10 | same | DO_NOT_INSTALL, score 100: 894 high (891 supply chain), 3045 medium | Use as reading material only |
 
 `--no-llm` was used so repository content was not sent to an external model.
 
@@ -18,3 +21,7 @@
 - Read only; never install, run or vendor either repository.
 - Rewrite in our own words; harmless confirmation steps only. C2, phishing, evasion, persistence and webshell content is not used (see the plan in `docs/sec-web-v2-plan.md` §2).
 - CyberSecurity-Skills has known factual errors; every fact taken from it is verified independently.
+
+## Reading of the 2026-11-10 scans (EVM sources)
+- **pashov/skills and quillshield_skills** are agent skills for auditing contracts. The high hits are agent-behaviour rules (tool misuse, "rogue agent", memory, prompt-injection and anti-refusal patterns) matched on instructions that tell an auditing agent to run shell commands, keep a findings ledger and keep going after a refusal-like doubt, plus x-ray's git-history scripts flagged as analysis evasion. None is code aimed at the reader. We use only the attack-vector catalog (pashov) and method ideas (quillshield), rewritten; no instruction text is copied.
+- **learn-evm-attacks** is a Foundry repository of exploit reproductions. The 891 supply-chain hits are its vendored dependencies, RPC caches and scripts; the rest match exploit code, which is the repository's subject. We read only case metadata (frontmatter tags and write-ups) and never run its tests.

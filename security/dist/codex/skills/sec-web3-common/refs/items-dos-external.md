@@ -1,0 +1,122 @@
+# sec-web3-common items: denial of service, external trust, events and token compatibility
+
+Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaults apply to every item here.
+
+### H. Denial of service
+
+### W3-38 Unbounded loop over a user-growable collection · default P1
+- **What to look for**: `for (i < users.length)` / iterating all positions, all reward tokens, all proposals; anyone can add elements to the collection.
+- **How to confirm**: after adding many dust entries, do critical functions (liquidation, settlement, withdrawal) exceed the block/compute budget?
+- **False positives**: the collection can only be modified by an admin and has a hard cap.
+- **Fix**: cap with `require(list.length < MAX)`; paginate; switch to a pull model where each user settles individually.
+- **Source**: SWC-128; stellar/stellar-dev-skill@313832e9 security.md (Resource exhaustion)
+
+### W3-39 Push payments: one failing recipient blocks everyone · default P1
+- **What to look for**: transfers to multiple addresses in a loop (native coin or blacklistable tokens), where any single revert fails the whole call; auction refunds to the previous bidder.
+- **How to confirm**: use a reverting contract/blacklisted address as a recipient.
+- **False positives**: all recipients are trusted protocol addresses.
+- **Fix**: pull over push: record `owed[user] += amt`, and the user calls `withdraw()` themselves.
+- **Source**: SWC-113
+
+### W3-40 Dust/small-amount griefing blocks others' operations · default P2
+- **What to look for**: liquidation requires "full liquidation" while the attacker leaves unliquidatable dust; closing a pool requires `totalSupply == 0` while the attacker leaves 1 wei; adding dust to someone else's position resets its lock period.
+- **How to confirm**: operate on others' or shared state with the minimum unit and check whether the normal flow is blocked.
+- **False positives**: the cost of the dust operation exceeds the damage.
+- **Fix**: minimum position/minimum amount; functions that act on others' positions are restricted to the owner or authorized parties; state checks do not depend on "exactly 0".
+- **Source**: pashov/skills@eacfc09b solidity-auditor/economic-security-agent (cheapest griefing vector)
+
+### W3-41 External dependency failure freezes critical paths · default P1
+- **What to look for**: withdrawal/repayment/liquidation depends on successful calls to oracles, external protocols, or blacklistable tokens; a price failure in one market blocks liquidation in all markets.
+  - Out of scope ≠ not read: for out-of-scope dependencies called by in-scope paths (staking modules, DEXs, bridges, vaults, token contracts), read their assert/abort conditions, limits, caps, pause switches, and "once per block/per account" restrictions; they are revert sources for the in-scope paths. Typical: the protocol uses one shared proxy account (StakePool, vault object) to call downstream on behalf of all users, and the downstream allows only one call per caller per block (reentrancy lock keyed by block height) → the second user's deposit in the same block reverts; the downstream has a per-transaction/daily cap and the protocol batches several users' amounts into one submission → exceeding the cap fails the whole batch.
+- **How to confirm**: mock the external dependency to revert and check whether users can still retrieve their principal; for each out-of-scope function called, list its failure conditions and determine which in-scope inputs/timings trigger them.
+- **False positives**: there is an emergency withdrawal path that does not depend on that external component.
+- **Fix**: isolate with `try/catch`; minimize dependencies on the withdrawal path; handle failures per market independently.
+- **Source**: pashov/skills@eacfc09b solidity-auditor/economic-security-agent (break dependencies); bench aptos-2 M-01
+
+### W3-42 Strict equality assertions on balances/state · default P2
+- **What to look for**: `require(balance == expected)`, `require(totalSupply == 0)` used for state transitions.
+- **How to confirm**: does the flow get stuck after donating 1 wei to the contract?
+- **False positives**: the comparison is on an internal variable, not an externally modifiable balance.
+- **Fix**: use `>=` and internal accounting variables; SWC-132 pattern.
+- **Source**: SWC-132
+
+### I. External calls and trust boundaries
+
+### W3-43 Trusting user-supplied token/pool/router/market addresses · default P0
+- **What to look for**: `token`, `pool`, `vault`, `pair` in function parameters are called without allowlist or factory validation, and their return values (prices, balances, amounts) are trusted.
+- **How to confirm**: deploy a fake contract that returns arbitrary values/reenters via callback and check whether real assets can be extracted.
+- **False positives**: the address is used only for the user's own operations, isolated from protocol funds.
+- **Fix**: `require(factory.getPair(t0, t1) == pair)` or an allowlist mapping; on Solana validate account owner/PDA.
+- **Source**: pashov/skills@eacfc09b solidity-auditor/boundary-agent (function that takes a token/contract address); stellar/stellar-dev-skill@313832e9 security.md (Arbitrary contract calls)
+
+### W3-44 External return values used without validation · default P1
+- **What to look for**: an external protocol's `getRate()`, `convertToAssets()`, or a bridge's `amountReceived` multiplied directly into valuations; query functions return different results from the actual execution functions (`previewX` vs `x`).
+- **How to confirm**: compare query and execution results under extreme states.
+- **False positives**: the external protocol is a trusted, non-upgradeable fixed implementation.
+- **Fix**: validate magnitude and range; rely on actual execution results (balance delta), not predictions.
+- **Source**: pashov/skills@eacfc09b solidity-auditor/execution-trace-agent (untrusted return values)
+
+### W3-45 Callback does not validate the caller / initiator · default P0
+- **What to look for**: flash loan callbacks (`executeOperation`, `onFlashLoan`, `uniswapV3SwapCallback`, `*Callback`) transfer funds or change state whenever called, without checking that `msg.sender` is the expected pool and `initiator == address(this)`.
+- **How to confirm**: the attacker calls the callback directly, or points a self-initiated flash loan at the victim contract.
+- **False positives**: the callback uses no funds held by the victim contract.
+- **Fix**: see EVM-51; the core is `require(msg.sender == expectedPool && initiator == address(this))`.
+- **On EVM**: the Solidity/EVM specifics are in EVM-51 (sec-web3-evm); report one finding per root cause and cite both ids.
+- **Source**: pashov/skills@eacfc09b solidity-auditor/trust-gap-agent; Aave/Uniswap integration docs
+
+### L. Events and monitorability
+
+### W3-51 Critical state changes with no events or inaccurate events · default P2
+- **What to look for**: no events for permission changes, parameter changes, upgrades, pauses, or large fund movements; event parameters inconsistent with actual values (e.g. emitting the requested amount instead of the received amount).
+- **How to confirm**: check `emit` against the list of setters and funds functions.
+- **False positives**: none.
+- **Fix**: `emit FeeUpdated(oldFee, newFee);`, recording old and new values; funds events use the amount actually received.
+- **Source**: Immunefi v2.3 (missing monitoring is usually Low/Medium); severity.md P2 examples
+
+### N. Token integration compatibility
+
+### W3-56 Fee-on-transfer tokens accounted at the requested amount · default P1
+- **What to look for**: accounting by `amount` after `transferFrom(user, this, amount)`; less actually arrives.
+- **How to confirm**: deposit with a mock token charging a 1% fee, then withdraw in full; the difference comes from other users.
+- **False positives**: the allowlist explicitly excludes such tokens (documented).
+- **Fix**:
+  ```solidity
+  uint256 before = token.balanceOf(address(this));
+  token.safeTransferFrom(msg.sender, address(this), amount);
+  uint256 received = token.balanceOf(address(this)) - before;
+  ```
+- **Source**: ECC@b38be6a7 skills/defi-amm-security; pashov/skills@eacfc09b solidity-auditor/boundary-agent (non-standard token)
+
+### W3-57 Rebasing / balance-changing tokens cached · default P1
+- **What to look for**: balances of stETH, AMPL, aToken-like tokens change over time; caching balances in the contract leads to insolvency after a negative rebase, and positive rebase gains get stuck or are captured by the first withdrawer.
+- **How to confirm**: simulate a rebase and compare internal accounting with the real balance.
+- **False positives**: only the wrapped non-rebasing version (wstETH) is accepted.
+- **Fix**: integrate only the wrapped version; or account in shares rather than amounts.
+- **Source**: pashov/skills@eacfc09b x-ray/references/threats.md (Rebasing token integration bugs)
+
+### W3-58 Tokens that return no bool / return false · default P1
+- **What to look for**: direct `require(token.transfer(...))` (USDT returns nothing → revert) or ignoring the return value (tokens that return false instead of reverting → silent failure while accounting has already changed).
+- **How to confirm**: test with mock tokens that return nothing and that return false.
+- **False positives**: SafeERC20 is already used.
+- **Fix**: `using SafeERC20 for IERC20; token.safeTransfer(to, amt);` (see EVM-18).
+- **On EVM**: the Solidity/EVM specifics are in EVM-18 (sec-web3-evm); report one finding per root cause and cite both ids.
+- **Source**: pashov/skills@eacfc09b solidity-auditor/boundary-agent (false-returning ERC20); SWC-104
+
+### W3-59 Other token quirks: approve-to-zero first, zero-value transfer reverts, blacklists, pausable, upgradeable · default P2
+- **What to look for**: changing a USDT-like token's allowance directly from non-zero (reverts); tokens that revert on 0-value transfers; USDC/USDT blacklists making transfers to an address fail permanently; the token itself is pausable/upgradeable.
+- **Also check**: flash-mintable tokens can raise `totalSupply` or a balance temporarily inside one transaction; never base governance, rewards or prices on a balance or supply read in the same transaction.
+- **How to confirm**: run every flow with the corresponding mocks (especially liquidation and withdrawal paths).
+- **False positives**: the protocol supports only an allowlist of tokens whose behavior has been reviewed.
+- **Fix**: `forceApprove`; transfer only `if (amt > 0)`; use the pull model for payments to blacklistable recipients; document the supported token behaviors.
+- **Source**: pashov/skills@eacfc09b solidity-auditor/boundary-agent (non-standard token), economic-security-agent (token misbehavior)
+
+### W3-60 Inconsistent branches for the native-coin placeholder address · default P1
+- **What to look for**: the `if (token == ETH_SENTINEL)` branch does not check `msg.value == amount`; the placeholder address goes into `IERC20(token).transfer`; the ERC20 branch charges fees while the native branch does not; non-payable paths also accept ETH.
+- **How to confirm**: call deposit with the placeholder address + `msg.value = 0` and check whether it is recorded successfully (see the Qubit Finance 2022 incident).
+- **False positives**: none.
+- **Fix**:
+  ```solidity
+  if (token == NATIVE) require(msg.value == amount, "value");
+  else { require(msg.value == 0, "no eth"); IERC20(token).safeTransferFrom(msg.sender, address(this), amount); }
+  ```
+- **Source**: pashov/skills@eacfc09b solidity-auditor/boundary-agent (payable branches / sentinel), senior-auditor-sop (Socratic example)

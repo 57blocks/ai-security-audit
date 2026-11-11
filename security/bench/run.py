@@ -109,7 +109,7 @@ def prepare(t):
 def clear_outputs(t):
     # Clear this target's previous outputs so a run that produces nothing is not reported with old findings
     shutil.rmtree(RESULTS / t["id"], ignore_errors=True)
-    for ext in ("json", "stderr", "wall", "attempt1.json"):
+    for ext in ("json", "stderr", "wall", "attempt1.json", "attempt1.stderr", "attempt1.wall"):
         (RESULTS / f"{t['id']}.{ext}").unlink(missing_ok=True)
 
 
@@ -120,9 +120,9 @@ def run_audit(t, root):
     args = os.environ.get('BENCH_AUDIT_ARGS', '')
     # A target's brief (client questionnaire: trust assumptions, known issues) is copied next to the checkout and passed as --brief
     if t.get("brief"):
-        brief = WORK / t["id"] / "AUDIT_BRIEF.md"
-        shutil.copyfile(BENCH / t["brief"], brief)
-        args = f"--brief {brief} {args}"
+        # inside the target root, the agent's working directory, so a headless run can read it
+        shutil.copyfile(BENCH / t["brief"], root / "AUDIT_BRIEF.md")
+        args = f"--brief AUDIT_BRIEF.md {args}"
     prompt = f"/security:sec-audit {args} {scope}".strip()
     out = RESULTS / f"{t['id']}.json"
     cmd = [
@@ -249,10 +249,19 @@ def main():
             # with the same prompt; BENCH_RETRY=0 turns this off. The first attempt's result is kept for its cost
             if stopped_empty(t) and os.environ.get("BENCH_RETRY", "1") != "0":
                 print(f"  {t['id']} stopped by a safety system before writing findings; retrying once")
-                first = (RESULTS / f"{t['id']}.json").read_text()
-                clear_outputs(t)
-                (RESULTS / f"{t['id']}.attempt1.json").write_text(first)
-                run_audit(t, prepare(t))
+                # keep the first attempt's result, stderr and wall clock for status and investigation
+                for ext in ("json", "stderr", "wall"):
+                    src = RESULTS / f"{t['id']}.{ext}"
+                    if src.exists():
+                        src.replace(RESULTS / f"{t['id']}.attempt1.{ext}")
+                shutil.rmtree(RESULTS / t["id"], ignore_errors=True)
+                try:
+                    root = prepare(t)
+                except subprocess.CalledProcessError as e:
+                    shutil.rmtree(WORK / t["id"], ignore_errors=True)
+                    print(f"  {t['id']} retry prepare failed, keeping the stopped attempt only: {e}")
+                    return
+                run_audit(t, root)
             print(f"  {t['id']} done")
 
     with ThreadPoolExecutor(max_workers=int(os.environ.get("BENCH_JOBS", "1"))) as pool:

@@ -194,6 +194,8 @@ A full EVM audit runs the five perspectives of sec-web3-common with the EVM item
 | 6. Guard consistency and asymmetry (lens; includes sec-web3-common perspective 5) | EVM-52, EVM-55, EVM-56, EVM-117, plus W3-02, W3-24, W3-66, W3-86 | [method-guard-consistency.md](refs/method-guard-consistency.md), [method-asymmetry.md](refs/method-asymmetry.md) |
 | 7. Precision, boundaries and low-level code (lens) | EVM-28, EVM-29, EVM-30, EVM-82, EVM-83, EVM-84, EVM-85, EVM-86, EVM-87, EVM-88, EVM-91, EVM-112, plus W3-17~21, W3-69, W3-92 | [method-precision-boundary.md](refs/method-precision-boundary.md) |
 
+The W3 items named for a lens are reviewed by that lens only: leave them out of the sec-web3-common perspective lists for this audit, so no item is assigned twice.
+
 Lens 6 output: the guard matrix (state variable × writer × guard, with lifted rules and gaps) and the sibling-function diff table. Lens 7 output: the rounding table, unit list and boundary counterexamples. Both outputs go into the funds/accounting write table appendix. Seams between lenses (precision × invariant, access × economics, cross-contract × periphery) are given to the Step 3b wildcard hunt.
 
 After the perspectives return and before Step 4, run [method-invariant-fuzz.md](refs/method-invariant-fuzz.md) on the value-moving contracts (at most 30 minutes) and use [method-halmos.md](refs/method-halmos.md) only to settle specific P0/P1 arithmetic claims. In live mode, contracts are verified on a local fork per [method-fork.md](refs/method-fork.md).
@@ -203,9 +205,8 @@ After the perspectives return and before Step 4, run [method-invariant-fuzz.md](
 - `MINIMUM_LIQUIDITY` burns and dead shares; consistent protocol-favouring rounding.
 - `SafeERC20` / `forceApprove` call sites; `nonReentrant` functions, except for cross-contract and read-only reentrancy.
 - Two-step ownership transfer; renounce paths that are documented.
-- Owner-only actions with no amplifier and no trust-model limit (severity.md funds rules): P3, listed in the centralization appendix.
 - Gas, NatSpec, naming, missing events with no monitoring impact, floating pragma in a library.
-Fee-on-transfer, rebasing, blocklisting and low/high-decimal tokens are realistic unless the scope excludes them in writing.
+Fee-on-transfer, rebasing, blocklisting and low/high-decimal tokens are realistic unless the scope excludes them in writing. Owner-only actions are not noise: return each one as a candidate, one per power; Step 4 rates it under the centralization rule in severity.md (often P3, in the centralization appendix).
 
 ## PoC guide
 P0/P1 findings must include a runnable Foundry PoC that passes (`forge test` output recorded in `poc`); a P0/P1 is `confirmed` only with a passing PoC or fork test. Without one, follow the severity.md evidence rule: a fully traced exploit path keeps its level as `needs-verification`, and only a finding whose exploit path cannot be written drops to P2. For full templates see [refs/poc-foundry.md](refs/poc-foundry.md).
@@ -216,7 +217,7 @@ Minimal skeleton:
 import {Test, console2} from "forge-std/Test.sol";
 contract PoC_EVM07 is Test {
     IERC20 token; // asset under test
-    function setUp() public { /* deploy the contract under test, or vm.createSelectFork(vm.envString("RPC_URL"), BLOCK) */ }
+    function setUp() public { /* deploy the contract under test, or vm.createSelectFork(vm.envString("ETH_RPC_URL"), BLOCK) */ }
     function test_exploit() public {
         address attacker = makeAddr("attacker");
         uint256 before = token.balanceOf(attacker);

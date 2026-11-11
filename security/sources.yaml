@@ -47,28 +47,31 @@ sources:
     # SkillSpector 2026-11-10: DO_NOT_INSTALL (agent-behaviour rules); read-only use
 
   - repo: Cyfrin/audit-checklist
-    commit: main
+    commit: 008855fe1798
     license: none
     rewrite: false
     paths: [checklist.json]
     maps_to: [sec-web3-evm, sec-web3-common]
     # no license file: item ids and links only (coverage matrix, Source lines)
+    # SkillSpector 2026-11-11: see docs/skillspector-scans.md
 
   - repo: OWASP/owasp-scsvs
-    commit: 0.1/en
+    commit: 3f5229fe9856   # version 0.1/en
     license: CC-BY-SA-4.0
     rewrite: false
     paths: ["."]
     maps_to: [sec-web3-evm, sec-web3-common]
     # share-alike: requirement ids and links only
+    # SkillSpector 2026-11-11: see docs/skillspector-scans.md
 
   - repo: shanzson/Smart-Contract-Auditor-Tools-and-Techniques
-    commit: main
+    commit: eb45eaf9a9bd
     license: none
     rewrite: false
     paths: [README.md]
     maps_to: [sec-web3-evm]
     # tool list, link only
+    # SkillSpector 2026-11-11: see docs/skillspector-scans.md
 
   - repo: pashov/skills
     commit: eacfc09b365d

@@ -2,7 +2,7 @@
 
 Solidity / EVM-specific security knowledge pack (ID prefix `EVM-`). Load it when writing or auditing contracts in `.sol`, `foundry.toml`, or `hardhat.config.*` projects; it must be used together with `sec-web3-common` (chain-agnostic W3-xx and protocol type pages).
 
-**Coverage** (116 items, EVM-01 ~ EVM-116; the index in SKILL.md lists them by file)
+**Coverage** (120 items, EVM-01 ~ EVM-120; the index in SKILL.md lists them by file)
 - Reentrancy, external calls, native coin, gas, transient storage (EIP-1153) — `refs/items-reentrancy-calls.md`
 - Proxies, initialization, deployment, compilers, CREATE2 squatting, CPIMP, clones, Diamond — `refs/items-proxy-deploy.md`
 - Identity, permissions and signatures — `refs/items-identity-signatures.md`
@@ -24,7 +24,7 @@ Solidity / EVM-specific security knowledge pack (ID prefix `EVM-`). Load it when
 ## Upstream sources
 | Source | commit | License | Parts used |
 |---|---|---|---|
-| pashov/skills | `749903d4` | MIT | solidity-auditor/references/attack-vectors (266 vectors, mapped in docs/sec-web3-evm-coverage.md); new items EVM-52~116 cite vector numbers. Rewritten |
+| pashov/skills | `749903d4` | MIT | solidity-auditor/references/attack-vectors (266 vectors, mapped in docs/sec-web3-evm-coverage.md); new items EVM-52~120 cite vector numbers or their own sources. Rewritten |
 | pashov/skills | `eacfc09b` | MIT | solidity-auditor: hacking-agents (access-control, boundary, economic-security, execution-trace, math-precision, periphery, trust-gap), senior-auditor-sop; x-ray: references/threats.md. All rewritten |
 | affaan-m/ECC | `b38be6a7` | MIT | skills/defi-amm-security (CEI, TWAP, slippage, audit tool commands), skills/evm-token-decimals. Rewritten |
 | mukul975/Anthropic-Cybersecurity-Skills | `54a79883` | Apache-2.0 | skills/auditing-foundry-smart-contract-security (toolchain, fuzz/invariant, keystore deployment). Rewritten |

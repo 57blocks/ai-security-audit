@@ -9,6 +9,9 @@
 | pashov/skills | `749903d4` | 2026-11-10 | skillspector 2.12.0, `scan --recursive --no-llm` | DO_NOT_INSTALL: solidity-auditor score 86 (3 high, 8 medium), x-ray score 100 (6 high, 9 medium); no critical | Use as reading material only |
 | quillai-network/quillshield_skills | `8bdd3c05` | 2026-11-10 | same | DO_NOT_INSTALL, score 100: 24 high, 26 medium; no critical | Use as reading material only (method ideas) |
 | coinspect/learn-evm-attacks | `77342c4e` | 2026-11-10 | same | DO_NOT_INSTALL, score 100: 894 high (891 supply chain), 3045 medium | Use as reading material only |
+| Cyfrin/audit-checklist | `008855fe` | 2026-11-11 | skillspector 2.12.0, `scan --no-llm` | CAUTION, score 39: 1 high (anti-refusal pattern), 3 medium | Ids and links only (no license) |
+| OWASP/owasp-scsvs | `3f5229fe` | 2026-11-11 | same | DO_NOT_INSTALL, score 73: 5 high (tool misuse), 5 medium, 6 low | Ids and links only (CC-BY-SA) |
+| shanzson/Smart-Contract-Auditor-Tools-and-Techniques | `eb45eaf9` | 2026-11-11 | same | SAFE, no issues | Link only (no license) |
 
 `--no-llm` was used so repository content was not sent to an external model.
 
@@ -25,3 +28,4 @@
 ## Reading of the 2026-11-10 scans (EVM sources)
 - **pashov/skills and quillshield_skills** are agent skills for auditing contracts. The high hits are agent-behaviour rules (tool misuse, "rogue agent", memory, prompt-injection and anti-refusal patterns) matched on instructions that tell an auditing agent to run shell commands, keep a findings ledger and keep going after a refusal-like doubt, plus x-ray's git-history scripts flagged as analysis evasion. None is code aimed at the reader. We use only the attack-vector catalog (pashov) and method ideas (quillshield), rewritten; no instruction text is copied.
 - **learn-evm-attacks** is a Foundry repository of exploit reproductions. The 891 supply-chain hits are its vendored dependencies, RPC caches and scripts; the rest match exploit code, which is the repository's subject. We read only case metadata (frontmatter tags and write-ups) and never run its tests.
+- **Cyfrin/audit-checklist and OWASP SCSVS** are checklists. The high hits match checklist questions that mention bypassing checks and running tools (security questions read as agent instructions). We use only item ids and links from both; no text is copied.

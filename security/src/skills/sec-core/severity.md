@@ -77,7 +77,7 @@ Not valid reasons to downgrade:
 - **A blocked or unfinished PoC is not a reason to lower a level.** When the exploit path is traced in code and the PoC step was blocked by a safety system or ran out of attempts, keep the calibrated level with `confidence: needs-verification`.
 - An accounting floor ("at least P2") is only a floor, not a target to push down to; "the deviation is bounded" is not a reason to go below the floor.
 - When P0 is justified by "profitable", `severityRationale` states the net profit of a single call; if the net profit is on the order of one call's gas or depends on the gas price, treat it as griefing (at most P1).
-- P3 is only for issues with no fund or functional impact. Anything that makes a function **permanently unusable** (always reverts, state can never be changed again) is not P3: at least P2.
+- P3 is only for issues with no fund or functional impact, except owner-only powers rated by the centralization rule above (they stay P3 by that rule and are listed in the centralization appendix). Anything that makes a function **permanently unusable** (always reverts, state can never be changed again) is not P3: at least P2.
 
 ### web / AI (commonly over-rated in benchmarks)
 - IDOR / missing object-level authorization that needs an ordinary logged-in account:

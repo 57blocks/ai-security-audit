@@ -136,7 +136,7 @@ Per-target grades in [compare-evm-v2/README.md](compare-evm-v2/README.md).
 | Holdout (evm-5..8) | 0.5/1 (0.5/1) | 12/15 (12/15) | $11.28–22.61 |
 | Smoke (5 of 6 run) | — | 5/6 (5/6) | $7.05–25.58 |
 
-Recall unchanged; holdout strict false positives 1 → 0; every smoke run now writes findings despite safety stops; cost 1.22× on average.
+Recall unchanged; holdout strict false positives 1 → 0; every smoke run now writes findings despite safety stops; cost 1.22× on average. After 1687798 (owner powers split, `--brief`, flash-loan rule) evm-4 rose to C+H 4.5/5 and C+H+M 10.5/12 with its contest brief.
 
 ## Open items
 - Run a fresh set of audited projects that never contributed checklist items, to measure generalization.

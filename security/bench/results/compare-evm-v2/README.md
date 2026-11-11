@@ -41,3 +41,14 @@ Six sub-agents (perspectives 1–4 and lenses 6–7); the guard matrix found the
 - **evm-4 H-2, M-3 still missed; M-4 missed this time** (hit in the baseline): run-to-run variance is of the same size as the change.
 - **Under-rating on smoke targets persists** (+1/+2 on real exploits), mostly at `needs-verification` or `likely` where the PoC step was blocked.
 - With one High across four holdouts, the holdout set cannot show a C+H change; a larger set or a second run per target is needed to separate method effects from variance.
+
+## Follow-up fixes (1687798) and recheck
+
+P4 showed three owner-only bugs merged into one P3 centralization finding, the trust statement missing because it lives in the contest brief, and smoke exploits under-rated. 1687798 splits owner powers into one finding each, adds `--brief` (evm-4 now gets its contest questionnaire, so its condition differs from the baseline), treats flash-loanable attacks as unconditional, makes "the contract holds no funds in normal use" a verified downgrade, and keeps the level when a PoC is blocked. Recheck on two targets:
+
+| Target | Cost (× baseline) | C+H | C+H+M | Notes |
+|---|---|---|---|---|
+| evm-4 stNXM (with brief) | $22.80 (1.33×) | 4.5/5 (baseline 3/5, P4 4/5) | 10.5/12 (9/12, 9/12) | H-3/H-4/H-5 now separate P1 findings citing the brief; H-2 partial (vault-owned NFT check inside the fake-pool finding); M-3 still missed; H-1 now P0 (contest: High); 5 of 7 Mediums still rated P1 |
+| evm-s6 Lyra wrapper | $6.31 | — | 1/1 | still P2 against a P0 exploit: the rationale lists the paths that could leave funds and concludes none in normal use; only the deployed balance (fork mode) would show otherwise |
+
+Remaining calibration gap: Mediums with bounded or conditional loss are rated P1 on the tuning targets (evm-3 2 of 3, evm-4 5 of 7).

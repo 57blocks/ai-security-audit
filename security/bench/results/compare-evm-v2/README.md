@@ -52,3 +52,7 @@ P4 showed three owner-only bugs merged into one P3 centralization finding, the t
 | evm-s6 Lyra wrapper | $6.31 | — | 1/1 | still P2 against a P0 exploit: the rationale lists the paths that could leave funds and concludes none in normal use; only the deployed balance (fork mode) would show otherwise |
 
 Remaining calibration gap: Mediums with bounded or conditional loss are rated P1 on the tuning targets (evm-3 2 of 3, evm-4 5 of 7).
+
+## Medium calibration (not rerun)
+
+severity.md now separates High from Medium for fund-accounting bugs: misallocated yield, rewards or fees only; a self-correcting misstatement exploitable inside a window; a short documented deployment or migration window; or a bounded, non-compounding loss per occurrence are P2. P1 stays for other users' principal taken or frozen, unbounded compounding, or a window the attacker can reopen. P0 from flash-loanable capital now also needs an uncapped loss per attack. sec-audit's pre-write self-check applies both. Not yet measured: by hand against the tuning keys it would move evm-3 M-1/M-2 and evm-4 M-2/M-4/M-5 to P2 and evm-4 H-1 to P1, and leave evm-4 M-1 (double-counted NAV paid out on withdrawal) at P1.

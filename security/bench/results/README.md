@@ -127,6 +127,17 @@ One run per target on a1dc46d, 2026-11-10; per-target grades in [compare-evm-bas
 
 Main gap: under-rating (owner abuse rated as centralization despite the stated trust model; exploit-grade smoke bugs at P1/P2). Safety stops: 1 of 6 contest runs, 4 of 5 smoke runs.
 
+## EVM pack v2 (EVM-01..120, W3-01..94 and the P3 methods)
+Per-target grades in [compare-evm-v2/README.md](compare-evm-v2/README.md).
+
+| Set | C+H | C+H+M | Cost per run |
+|---|---|---|---|
+| Tuning (evm-3, evm-4) | 7/8 (6/8) | 15/18 (15/18) | $16.14–18.14 |
+| Holdout (evm-5..8) | 0.5/1 (0.5/1) | 12/15 (12/15) | $11.28–22.61 |
+| Smoke (5 of 6 run) | — | 5/6 (5/6) | $7.05–25.58 |
+
+Recall unchanged; holdout strict false positives 1 → 0; every smoke run now writes findings despite safety stops; cost 1.22× on average.
+
 ## Open items
 - Run a fresh set of audited projects that never contributed checklist items, to measure generalization.
 - Severity on web targets: v2 under-rates (see "Web pack v2"); rerun after the core-asset and two-levels-below rules to check they do not over-correct.

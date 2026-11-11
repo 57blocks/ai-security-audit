@@ -127,6 +127,11 @@
   - 赛事靶子单次成本 ≤ $22.5。
 - common 的改动用 build 加人工 diff 确认表述链无关，因为 Solana/Move 等包没有 bench。
 
+**P4 结果**（见 `bench/results/compare-evm-v2/README.md`）
+- holdout C+H+M 12/15，与 baseline 持平：主目标**未达到**。
+- holdout 严格误报 1 → 0；冷烟 5/6 持平，且被拦截时也都写出了 findings；成本平均 1.22 倍。
+- evm-4 的 owner 类问题仍是 P3：写明“owner 不能动资金”的比赛 README 不在被审代码树里。
+
 ## 6. 风险
 
 - **冒烟层被污染**：冒烟案例对应的漏洞类别（v4 hook、1153 等）会从其他来源写成条目，所以冒烟分数部分反映的是条目覆盖面，不全是检测能力。

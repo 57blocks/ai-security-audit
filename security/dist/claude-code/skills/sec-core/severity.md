@@ -5,7 +5,7 @@ Level = impact × exploitability. Client reports also show the industry label.
 | Level | Industry label | Definition | Typical examples |
 |---|---|---|---|
 | **P0** | Critical | Direct, irreversible loss with no special conditions | Funds stolen or permanently frozen; arbitrary mint / arbitrary transfer out; unauthorized read/write of other users' data (IDOR exploitable in bulk); authentication bypass; RCE / SQL injection that can read the database; leaked private keys, seed phrases or production secrets; contract can be upgraded or re-initialized by anyone |
-| **P1** | High | Serious loss but requires certain conditions, or limited scope | Fund loss requiring specific market conditions (price manipulation, flash loans); privilege escalation to admin; stored XSS that can hijack sessions; SSRF reaching internal metadata; protocol can be DoS'd long-term; LLM prompt injection can trigger side-effecting tool calls |
+| **P1** | High | Serious loss but requires certain conditions, or limited scope | Fund loss requiring market conditions the attacker cannot create in one transaction (multi-block price manipulation, a market state it does not control); privilege escalation to admin; stored XSS that can hijack sessions; SSRF reaching internal metadata; protocol can be DoS'd long-term; LLM prompt injection can trigger side-effecting tool calls |
 | **P2** | Medium | Requires multi-step chaining or privileges to exploit, or missing defense in depth | Missing rate limiting; CSRF on low-value actions; information disclosure (stack traces, internal IDs); missing contract events preventing monitoring; missing certificate pinning |
 | **P3** | Low / Info | Best practice, code quality, not directly exploitable | Dependency a minor version behind; gas optimization; non-standard logging |
 
@@ -23,7 +23,7 @@ How to read the metrics here: **PR:N** anonymous; **PR:L** an ordinary account (
 Ceilings (the level may not exceed these without a `severityRationale` naming the rule in this file that allows it, such as a mandatory upgrade):
 | Vector condition | At most |
 |---|---|
-| PR:H | P2 (P1 when SC or SI is H: a delegated or tenant admin reaching other tenants, the host or a higher role) |
+| PR:H | P2 (P1 when SC or SI is H: a delegated or tenant admin reaching other tenants, the host or a higher role; for a web3 role that the stated trust model limits, use PR:L, see the funds rules) |
 | UI:A | P1 |
 | AT:P | P1 (funds rules for web3 still apply) |
 | AV:L or AV:P (web) | P2 (AI local-tool rules in the web/AI section take precedence) |
@@ -60,10 +60,24 @@ Not valid reasons to downgrade:
 - Downgrade caps:
   - Liveness issues with no attacker that an admin can recover (backfill loop too long, misconfiguration causing a pause) → P2.
   - Griefing where the attacker gains nothing (only makes others pay more gas, delays, requires repeated payment to sustain) → at most P1; not P0 when it causes no fund loss or permanent freeze.
-  - Things only the owner/admin can do (centralized privileges, upgrade key custody, can set arbitrary fee rates; an owner setter that hurts a beneficiary/fee recipient the owner itself designated) → P3, unless there is a path showing the privilege can be obtained by a non-admin or has been abused; listing "the admin can do bad things" as P1/P2 is noise.
+  - Things only the owner/admin can do (centralized privileges, upgrade key custody, can set arbitrary fee rates; an owner setter that hurts a beneficiary/fee recipient the owner itself designated) → P3, listed in the centralization appendix of both reports, unless one of these holds; listing "the admin can do bad things" as P1/P2 is noise.
+    - **An unprivileged amplifier**: the admin action is routine, but an unprivileged party turns it into a loss (front-running or racing the change, a setter that applies retroactively to accrued value, an asymmetric formula the change exposes, or a path by which a non-admin obtains the privilege). Rate the amplified path as an ordinary finding.
+    - **The stated trust model limits the role**: the README, audit or contest scope, docs or NatSpec say the role must not be able to take user funds, or mark it limited-trust or untrusted (vault curator, strategist, keeper, market creator, a role anyone can obtain). Then the role is an attacker for this finding: rate it at the level of the loss it causes, and treat its PR as L when applying the CVSS ceilings. Quote the trust statement and its file in `severityRationale` (bench evm-4).
+    - Record the trust model you used (who is trusted for what, and where it is written) in the threat model, before rating any admin finding.
+    - **One finding per power**: each owner power that can harm users is its own finding with its own location, even at P3 ("accepts any pool address", "accepts any tokenId", "can drop a staked position from NAV" are three findings, not one "centralization" finding). Before rating it, check it like any other code: an owner-supplied id or address that is not tied to the protocol's own state (EVM-115) or a missing bound is a bug in the function, and the centralization rule decides only its level.
+    - When the trust model is "not stated", owner powers that move or freeze user funds directly (not only change parameters) stay P3 but are listed first in the centralization appendix as assumptions the client must confirm.
+- **Flash-loanable capital is not a condition**: when the attack is profitable with capital borrowed and repaid in the same transaction (flash loan, flash swap, flash mint) and needs no victim action, rate it as unconditional theft (P0), not as "requires specific market conditions". Multi-block manipulation, a race the attacker may lose, or a pool state the attacker cannot create keep it at P1. P0 also needs the loss per attack to be unbounded or a large share of user principal; when it is capped by pool depth, a fee, a per-transaction limit or one user's position, rate P1.
+- **"The contract holds no funds in normal use"** is a downgrade claim to verify like a dismissal: list every path that leaves tokens or ETH in the contract or gives it the power to move user funds (refunds, failed bridge or swap returns, dust, fee accrual, standing user approvals to it, direct transfers users make by design), and in live mode read the deployed balance and allowances. If any path exists, rate by the worst reachable balance, not the typical one.
+- **High (P1) vs Medium (P2) for fund-accounting bugs** (benchmarks rate these one level high most often). Rate P2, not P1, when the realistic worst case is one of:
+  - only yield, rewards, fees or emissions are misallocated (paid to the wrong party, for an idle period, or at a retroactive rate), and no user's principal can be taken or frozen;
+  - a value is misstated temporarily and corrects itself through a normal call anyone can make (a reset, a sync, the next accrual), and the gap is exploitable only inside that window;
+  - a one-time window at deployment, initialization or migration, when the steps are documented and the window is short;
+  - the loss is a small, bounded fraction per occurrence (rounding, a capped fee, a dust share) that does not compound.
+  Keep P1 when other users' principal can be taken or frozen under realistic conditions, when the misallocation compounds without limit, or when the window can be reopened at will by the attacker. State which bullet applies in `severityRationale`. This narrows the "accounting errors at least P2" floor; it does not lower anything below P2.
+- **A blocked or unfinished PoC is not a reason to lower a level.** When the exploit path is traced in code and the PoC step was blocked by a safety system or ran out of attempts, keep the calibrated level with `confidence: needs-verification`.
 - An accounting floor ("at least P2") is only a floor, not a target to push down to; "the deviation is bounded" is not a reason to go below the floor.
 - When P0 is justified by "profitable", `severityRationale` states the net profit of a single call; if the net profit is on the order of one call's gas or depends on the gas price, treat it as griefing (at most P1).
-- P3 is only for issues with no fund or functional impact. Anything that makes a function **permanently unusable** (always reverts, state can never be changed again) is not P3: at least P2.
+- P3 is only for issues with no fund or functional impact, except owner-only powers rated by the centralization rule above (they stay P3 by that rule and are listed in the centralization appendix). Anything that makes a function **permanently unusable** (always reverts, state can never be changed again) is not P3: at least P2.
 
 ### web / AI (commonly over-rated in benchmarks)
 - IDOR / missing object-level authorization that needs an ordinary logged-in account:

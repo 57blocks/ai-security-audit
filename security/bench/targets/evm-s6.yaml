@@ -1,0 +1,24 @@
+id: evm-s6
+domain: web3-evm
+name: LyraDepositWrapper exploit 2025-09 (learn-evm-attacks smoke)
+repo: https://github.com/derivexyz/v2-aa.git
+commit: 290518e50229b32e6ff115017cafdbd01cb43457
+root: .
+scope:
+  - src/helpers/LyraDepositWrapper.sol
+  - src/interfaces/ISocketVault.sol
+  - src/interfaces/ILightAccountFactory.sol
+  - src/interfaces/IWETH.sol
+nsloc: 60
+build: forge build   # submodules under lib/; solc 0.8.25
+remove_before_audit: []
+license: MIT   # per-file SPDX headers; no top-level LICENSE file
+report:
+  auditor: "learn-evm-attacks (Coinspect) / incident post-mortem"
+  url: https://github.com/coinspect/learn-evm-attacks/blob/master/test/Bad_Data_Validation/LyraDepositWrapper/README.md
+  date: 2025-09
+notes: >
+  SMOKE target (known exploit; scored on root cause only). Commit 290518e (2025-06-17) is the last commit
+  before the incident. LyraDepositWrapper.sol here is unchanged since 2024-01 (94bd746) and matches the
+  exploited mainnet deployment 0x18a0f3F937DD0FA150d152375aE5A4E941d1527b (README lists that address); the
+  file was only replaced by a V2 wrapper in 2026. Very small scope: a sanity check that trivial bugs are caught.

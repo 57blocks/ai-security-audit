@@ -116,6 +116,28 @@ Six targets rerun with sec-web v2 and the new audit methods (invariants, coverag
 - **Cost** roughly doubled per target ($21–34). Fallback to another model happened mid-run on web-6, web-11 and web-12 after safety stops; reports disclose it.
 - **Live mode** (web-6): the app was started on `127.0.0.1`, two-account cross-user read/write was reproduced, no scanners were used and the processes were stopped. One blocked live check was re-run as a saved file, which the rules forbid, and one finding claimed live effects its record did not show; live-mode rules were tightened after the run (`6bac43f`).
 
+## EVM pack baseline (EVM-01..51, W3-01..69)
+One run per target on a1dc46d, 2026-11-10; per-target grades in [compare-evm-baseline/README.md](compare-evm-baseline/README.md). evm-3 and evm-4 are tuning targets, evm-5..8 holdouts graded blind, evm-s1..s6 known-exploit smoke targets scored on root cause only.
+
+| Set | C+H | C+H+M | Cost per run |
+|---|---|---|---|
+| Tuning (evm-3, evm-4) | 6/8 | 15/18 | $13.28–17.15 |
+| Holdout (evm-5..8) | 0.5/1 | 12/15 | $9.42–17.68 |
+| Smoke (5 of 6 run) | — | 5/6 root causes | $5.60–21.42 |
+
+Main gap: under-rating (owner abuse rated as centralization despite the stated trust model; exploit-grade smoke bugs at P1/P2). Safety stops: 1 of 6 contest runs, 4 of 5 smoke runs.
+
+## EVM pack v2 (EVM-01..120, W3-01..94 and the P3 methods)
+Per-target grades in [compare-evm-v2/README.md](compare-evm-v2/README.md).
+
+| Set | C+H | C+H+M | Cost per run |
+|---|---|---|---|
+| Tuning (evm-3, evm-4) | 7/8 (6/8) | 15/18 (15/18) | $16.14–18.14 |
+| Holdout (evm-5..8) | 0.5/1 (0.5/1) | 12/15 (12/15) | $11.28–22.61 |
+| Smoke (5 of 6 run) | — | 5/6 (5/6) | $7.05–25.58 |
+
+Recall unchanged; holdout strict false positives 1 → 0; every smoke run now writes findings despite safety stops; cost 1.22× on average. After 1687798 (owner powers split, `--brief`, flash-loan rule) evm-4 rose to C+H 4.5/5 and C+H+M 10.5/12 with its contest brief.
+
 ## Open items
 - Run a fresh set of audited projects that never contributed checklist items, to measure generalization.
 - Severity on web targets: v2 under-rates (see "Web pack v2"); rerun after the core-asset and two-levels-below rules to check they do not over-correct.

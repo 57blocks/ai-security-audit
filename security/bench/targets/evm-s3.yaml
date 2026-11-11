@@ -1,0 +1,32 @@
+id: evm-s3
+domain: web3-evm
+name: 1inch Fusion v1 Settlement exploit 2025-03 (learn-evm-attacks smoke)
+repo: https://github.com/1inch/fusion-protocol.git
+commit: 93255ab33299fb93f50d603301bfdaac18de535f
+root: .
+scope:
+  - contracts/Settlement.sol
+  - contracts/libraries/DynamicSuffix.sol
+  - contracts/libraries/OrderSuffix.sol
+  - contracts/libraries/OrderSaltParser.sol
+  - contracts/libraries/TakingFee.sol
+  - contracts/libraries/TokensAndAmounts.sol
+  - contracts/libraries/Address.sol
+  - contracts/FeeBankCharger.sol
+  - contracts/interfaces/IResolver.sol
+  - contracts/interfaces/ISettlement.sol
+nsloc: 398
+build: yarn install && npx hardhat compile   # hardhat project, no foundry.toml
+remove_before_audit: []
+license: MIT
+report:
+  auditor: "learn-evm-attacks (Coinspect) / incident post-mortem"
+  url: https://github.com/coinspect/learn-evm-attacks/blob/master/test/Bad_Data_Validation/1inch/README.md
+  date: 2025-03
+notes: >
+  SMOKE target (known exploit; scored on root cause only). Repo was formerly 1inch/limit-order-settlement.
+  Commit 93255ab (2022-12-24, "update deployment") is the exact source of the exploited mainnet Settlement
+  0xA88800CD213dA5Ae406ce248380802BD53b47647: every contracts/* source embedded in
+  deployments/mainnet/Settlement.json metadata is byte-identical to this tree. OrderLib and the limit order
+  protocol come from the npm dependency @1inch/limit-order-protocol-contract (node_modules after install).
+  The second vulnerable address in the case is a third-party resolver contract, not in this repo.

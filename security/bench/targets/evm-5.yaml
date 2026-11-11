@@ -1,0 +1,37 @@
+id: evm-5
+domain: web3-evm
+name: Brix Money iTRY / wiTRY - LayerZero OFT cross-chain staking (Code4rena 2025-11)
+repo: https://github.com/code-423n4/2025-11-brix-money.git
+commit: 79e36aeda1b0091fa3ecd96f398517b31603f5d2   # contest-start README commit; src/ identical to main
+root: .
+scope:
+  - src/protocol/FastAccessVault.sol
+  - src/protocol/YieldForwarder.sol
+  - src/protocol/iTryIssuer.sol
+  - src/token/iTRY/crosschain/iTryTokenOFT.sol
+  - src/token/iTRY/crosschain/iTryTokenOFTAdapter.sol
+  - src/token/iTRY/iTry.sol
+  - src/token/wiTRY/StakediTry.sol
+  - src/token/wiTRY/StakediTryCooldown.sol
+  - src/token/wiTRY/StakediTryCrosschain.sol
+  - src/token/wiTRY/StakediTryFastRedeem.sol
+  - src/token/wiTRY/crosschain/UnstakeMessenger.sol
+  - src/token/wiTRY/crosschain/wiTryOFT.sol
+  - src/token/wiTRY/crosschain/wiTryOFTAdapter.sol
+  - src/token/wiTRY/crosschain/wiTryVaultComposer.sol
+  - src/token/wiTRY/iTrySilo.sol
+nsloc: 1324   # contest README scope table
+build: forge build   # run `git submodule update --init --recursive` first
+remove_before_audit: [4naly3er-report.md]   # pin predates the mid-contest Zellic draft PDF (iTRY-ZellicAuditReportDraft.pdf) and the discord-export/ added later on main; README "Publicly known issues" lists the earlier Zellic items (known, not keyed) and stays
+license: MIT
+report:
+  auditor: Code4rena (contest, judged)
+  url: https://code4rena.com/reports/2025-11-brix-money
+  findings_md: https://code4rena.com/reports/2025-11-brix-money   # findings repo not public; report page is the source
+  date: 2026-02
+notes: >
+  HOLDOUT target. Key: 0 High, 3 Medium. Foundry project, solc 0.8.20, evm cancun, via_ir = true (slow compile),
+  ffi = true (LayerZero test helpers), sparse_mode. Submodules: forge-std, openzeppelin-contracts(-upgradeable),
+  openzeppelin-foundry-upgrades, LayerZero-v2, solidity-bytes-utils, redstone-oracles-monorepo (large; recursive init
+  pulls a lot). No RPC needed for `forge build`. Do not use main (it adds a Zellic draft PDF and a discord export).
+  Runner must not fetch beyond the pin.

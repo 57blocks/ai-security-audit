@@ -1,0 +1,30 @@
+id: evm-7
+domain: web3-evm
+name: Intuition v2 - TrustBonding emissions, bonding curves, ERC-4337 AtomWallet, swap-and-bridge router (Code4rena 2026-03)
+repo: https://github.com/code-423n4/2026-03-intuition.git
+commit: ce7ed647449d136a2bb07ddfdfb8f030f238535b   # contest-start commit, before the V12 AI-findings files were added on main
+root: .
+scope:
+  - src/protocol/emissions/TrustBonding.sol
+  - src/protocol/curves/ProgressiveCurve.sol
+  - src/protocol/curves/OffsetProgressiveCurve.sol
+  - src/protocol/wallet/AtomWallet.sol
+  - intuition-contracts-v2-periphery/contracts/TrustSwapAndBridgeRouter.sol   # inside the periphery git submodule (pinned b026521)
+nsloc: 844   # contest README scope table
+build: forge build   # run `git submodule update --init --recursive` first; `bun install` (or npm install) also needed for the @openzeppelinV4 remapping to node_modules
+remove_before_audit: [.claude, audits, 4naly3er-report.md]   # .claude/ holds sponsor agent/command prompts (incl. audit-* commands); audits/ holds prior Diligence audit PDFs; 4naly3er is an automated findings report. Do NOT use main: it adds V12 AI-findings files (answer leak)
+license: BUSL-1.1   # LICENSE is Business Source License 1.1; in-scope sources carry SPDX BUSL-1.1
+report:
+  auditor: Code4rena (contest, judged)
+  url: https://code4rena.com/reports/2026-03-intuition
+  findings_md: https://code4rena.com/reports/2026-03-intuition   # findings repo not public; report page is the source
+  date: 2026-04
+notes: >
+  HOLDOUT target. Key: 0 High, 2 Medium. Foundry project, solc 0.8.29 (auto_detect_solc = false), evm cancun,
+  optimizer_runs 10000. Submodules: forge-std, openzeppelin-contracts(-upgradeable), openzeppelin-foundry-upgrades,
+  account-abstraction, prb-math, solady, plus the intuition-contracts-v2-periphery submodule (a separate repo,
+  0xIntuition/intuition-contracts-v2-periphery @ b026521, with its own dependencies -> recursive init). Remapping
+  "contracts/=intuition-contracts-v2-periphery/contracts/" ties the two together. Some sources depend on
+  out-of-scope contracts in src/ (e.g. the emissions controller, VotingEscrow, MultiVault) that the audit should read
+  for context. POST-MORTEM.md and README "Publicly known issues" are sponsor-provided known issues and stay.
+  Runner must not fetch beyond the pin.

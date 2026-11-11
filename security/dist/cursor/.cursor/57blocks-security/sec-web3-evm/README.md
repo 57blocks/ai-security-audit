@@ -2,30 +2,29 @@
 
 Solidity / EVM-specific security knowledge pack (ID prefix `EVM-`). Load it when writing or auditing contracts in `.sol`, `foundry.toml`, or `hardhat.config.*` projects; it must be used together with `sec-web3-common` (chain-agnostic W3-xx and protocol type pages).
 
-**Coverage** (51 items, EVM-01 ~ EVM-51)
-- Reentrancy: classic, cross-function, read-only, ERC777/721/1155 hooks, the 2300 gas myth (EVM-01~05)
-- delegatecall and proxies: controllable delegatecall, unprotected initialization, storage collisions, UUPS/Transparent pitfalls, initializer chains (EVM-06~12)
-- Identity: `tx.origin`, ERC-2771 + Multicall, overrides dropping guards (EVM-13~15)
-- External calls: low-level call return values, codeless addresses, non-standard ERC20, approve, phantom permit (EVM-16~20)
-- Signatures: `ecrecover` zero address, malleability, EIP-712 encoding, `encodePacked` collisions, ERC-1271 (EVM-21~25)
-- Block properties and randomness, L2 time semantics (EVM-26~27)
-- Arithmetic: unsafe casts, `unchecked`, <0.8 (EVM-28~30)
-- Native coin: `msg.value` reused in loops, forced ETH, inconsistent payable (EVM-31~33)
-- gas griefing / returnbomb / try-catch blind spots (EVM-34~35)
-- Storage: delete/arrays, private is not private, EOA checks and EIP-7702, storage/memory (EVM-36~39)
-- Oracles: Chainlink validation, min/max circuit breakers, L2 sequencer, revert DoS, Uniswap slot0, TWAP implementation (EVM-40~45)
-- ERC4626 inflation and spec deviations (EVM-46~47)
-- Metamorphic contracts, multi-chain deployment differences, compiler bugs, flash loan callback validation (EVM-48~51)
+**Coverage** (120 items, EVM-01 ~ EVM-120; the index in SKILL.md lists them by file)
+- Reentrancy, external calls, native coin, gas, transient storage (EIP-1153) — `refs/items-reentrancy-calls.md`
+- Proxies, initialization, deployment, compilers, CREATE2 squatting, CPIMP, clones, Diamond — `refs/items-proxy-deploy.md`
+- Identity, permissions and signatures — `refs/items-identity-signatures.md`
+- EIP-7702 delegated EOAs, ERC-4337/7579 accounts and paymasters, ERC-6492/1271, Permit2 — `refs/items-accounts.md`
+- Block properties, arithmetic, storage — `refs/items-math-storage.md`
+- Inline assembly / Yul, calldata parsing, Vyper — `refs/items-assembly-vyper.md`
+- Oracles, ERC4626, flash-loan callbacks — `refs/items-oracles-vaults.md`
+- Uniswap v4 hooks and flash accounting, JIT liquidity, position NFTs, tick math, V2 forks — `refs/items-v4-amm.md`
+- Tokens and NFTs (ERC721A, ERC1155, ERC6909, ERC7540, double-entrypoint, Merkle), foreign ids, external-protocol state — `refs/items-tokens-integrations.md`
+- LayerZero OApp/OFT, CCIP, Arbitrum retryables, L1→L2 aliasing — `refs/items-crosschain.md`
+- Audit perspectives: two method lenses (guard consistency and asymmetry; precision, boundaries and low-level code) and an item assignment per perspective; method pages `refs/method-*.md` (guard consistency, asymmetry, precision and boundaries, invariant fuzzing, Halmos, fork verification)
 - PoC guide: a minimal skeleton in SKILL.md + full templates in `refs/poc-foundry.md` (local, fork, attacker contract, invariant tests)
 
 **Not covered**
 - Chain-agnostic economic/protocol design issues → `sec-web3-common`.
-- Vyper language details (only known compiler bugs are covered); in-depth audits of hand-written Huff/Yul contracts.
+- In-depth audits of hand-written Huff contracts.
 - Frontend/wallet signing UX, RPC node security.
 
 ## Upstream sources
 | Source | commit | License | Parts used |
 |---|---|---|---|
+| pashov/skills | `749903d4` | MIT | solidity-auditor/references/attack-vectors (266 vectors, mapped in docs/sec-web3-evm-coverage.md); new items EVM-52~120 cite vector numbers or their own sources. Rewritten |
 | pashov/skills | `eacfc09b` | MIT | solidity-auditor: hacking-agents (access-control, boundary, economic-security, execution-trace, math-precision, periphery, trust-gap), senior-auditor-sop; x-ray: references/threats.md. All rewritten |
 | affaan-m/ECC | `b38be6a7` | MIT | skills/defi-amm-security (CEI, TWAP, slippage, audit tool commands), skills/evm-token-decimals. Rewritten |
 | mukul975/Anthropic-Cybersecurity-Skills | `54a79883` | Apache-2.0 | skills/auditing-foundry-smart-contract-security (toolchain, fuzz/invariant, keystore deployment). Rewritten |
@@ -39,7 +38,10 @@ Solidity / EVM-specific security knowledge pack (ID prefix `EVM-`). Load it when
 |---|---|---|---|
 | Foundry (required) | `curl -L https://foundry.paradigm.xyz \| bash && foundryup` | `forge build`; `forge test -vvv`; `forge test --fuzz-runs 10000`; `forge coverage --report summary`; `forge inspect <C> storageLayout` | PoC, fuzz/invariant, storage layout comparison |
 | Slither (required) | `pipx install slither-analyzer` (or `pip install slither-analyzer`, preferably in a virtualenv); needs `solc-select` to match the compiler version | `slither . --json slither.json`; excluding dependencies: `slither . --exclude-dependencies --json slither.json` | Results are leads; they must be confirmed manually before being written up as findings |
-| Aderyn (optional) | `cargo install aderyn` or `npm i -g @cyfrin/aderyn` | `aderyn . -o aderyn.json` | Complements Slither |
+| Aderyn (recommended) | `npm i -g @cyfrin/aderyn` | `aderyn . -o aderyn.json` | Complements Slither |
+| Halmos (recommended) | `uv tool install halmos` | `halmos --function check_<property> --loop 4` | Bounded proofs for specific arithmetic claims (`refs/method-halmos.md`) |
+| Medusa (optional) | `brew install medusa` | `medusa fuzz` | Parallel invariant fuzzing; Foundry invariant tests are the default (`refs/method-invariant-fuzz.md`) |
+| anvil (live mode) | part of Foundry | `anvil --fork-url "$ETH_RPC_URL" --fork-block-number <N> --host 127.0.0.1` | Local fork verification (`refs/method-fork.md`) |
 | OZ Upgrades validation (upgradeable projects) | `npm i -D @openzeppelin/upgrades-core` or `openzeppelin-foundry-upgrades` | `npx @openzeppelin/upgrades-core validate` | Storage layout and initialization checks |
 | gitleaks (recommended) | See the official install instructions | `gitleaks detect --no-banner` | Checks for committed private keys/mnemonics |
 

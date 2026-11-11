@@ -1,0 +1,29 @@
+id: evm-3
+domain: web3-evm
+name: Super DCA Gauge - Uniswap v4 hook + staking/listing (Sherlock 2025-09)
+repo: https://github.com/Super-DCA-Tech/super-dca-gauge.git
+commit: 3a15b6c145c72c97ca00f56bb07fe727e2f49330   # tag audit-freeze-20250922, the commit Sherlock scoped
+root: .
+scope:
+  - src/SuperDCAGauge.sol
+  - src/SuperDCAListing.sol
+  - src/SuperDCAStaking.sol
+  - src/SuperDCAToken.sol
+  - src/interfaces/ISuperDCAStaking.sol
+nsloc: 493   # Sherlock scope table for the super-dca-gauge repo (contest total 639 incl. the out-of-target cashback repo)
+build: forge build   # run `git submodule update --init --recursive` first
+remove_before_audit: []   # docs/security/ is the sponsor's audit-onboarding brief (architecture, roles, generic areas of concern); it names no finding. No CLAUDE.md/AGENTS.md, no audit PDFs at this commit
+license: Apache-2.0
+report:
+  auditor: Sherlock (contest, judged)
+  url: https://audits.sherlock.xyz/contests/1171?filter=results
+  judging: https://mainnet-contest.sherlock.xyz/contests/1171   # JSON, field `report` = final judged report (judging repo sherlock-audit/2025-09-super-dca-judging is no longer public)
+  date: 2025-11
+notes: >
+  Sherlock contest "Super DCA Liquidity Network" (2025-09-29..10-03) covered two repos: super-dca-gauge (this target)
+  and super-dca-cashback (not included). Only judged-valid H/M located in the gauge repo are keyed (3 High, 3 Medium);
+  the cashback findings (H-1, M-4) are excluded. Foundry project, solc 0.8.26 (pragma ^0.8.22); submodules forge-std,
+  openzeppelin-contracts(-upgradeable), openzeppelin-foundry-upgrades, uniswap v4-core, v4-periphery (all pinned
+  gitlinks). foundry.toml sets ffi = true (used by openzeppelin-foundry-upgrades in scripts/tests) and rpc_endpoints via
+  env vars; `forge build` needs neither. test/integration contains fork tests that need RPC URLs. Later upstream commits
+  contain the fixes; the runner must not fetch beyond the pin.

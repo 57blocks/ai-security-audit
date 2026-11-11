@@ -7,7 +7,7 @@
 2. **Steps map one-to-one to the report**: mark each step of the report's "exploit path" in the test with a `// Step N:` comment.
 3. **Assert the impact, not the process**: finally assert attacker profit / victim loss / invariant broken / funds locked, and `console2.log` the concrete numbers.
 4. **Minimal preconditions**: the attacker starts from zero balance (when capital is needed, use `deal` and state "obtainable via flash loan", or actually call a flash loan); do not use `vm.store`/`vm.etch` on the contract under test (except when simulating external dependencies, such as oracles).
-5. **Include fix verification**: `test_fixed_*` should pass after patching (the attack reverts or is unprofitable).
+5. **Include fix verification**: the exploit test asserts the attack succeeds, so it passes before the fix and fails after it; a `test_fixed_*` test asserts the attack reverts or is unprofitable, so it fails before the fix and passes after it. Keep `test_fixed_*` as the regression test.
 6. **No network access, no broadcasting**: run only locally or on a fork; RPC URLs come from environment variables, never written into files; never use real private keys.
 
 ## Template A: local deployment (most logic bugs)

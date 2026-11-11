@@ -1,0 +1,29 @@
+id: evm-4
+domain: web3-evm
+name: stNXM by EaseDeFi - Nexus Mutual staking LST, Uniswap v3 LP + Morpho oracle (Sherlock 2025-11)
+repo: https://github.com/EaseDeFi/stNXM-Contracts.git
+commit: b1431014cfadc4e5b65a9b93dfb52092313fef31   # the commit Sherlock scoped
+root: .
+scope:
+  - contracts/core/stNXM.sol
+  - contracts/core/stNxmOracle.sol
+  - contracts/core/stNxmSwap.sol
+  - contracts/general/Ownable.sol
+nsloc: 487   # Sherlock scope table (stNXM 398, stNxmOracle 29, stNxmSwap 25, Ownable 35)
+build: forge build   # run `git submodule update --init --recursive` first (OZ-upgradeable carries a nested openzeppelin-contracts submodule used by remappings)
+remove_before_audit: []   # README.md is an architecture doc (no findings); no audit reports, CLAUDE.md or AGENTS.md at this commit
+brief: briefs/evm-4.md   # contest questionnaire (trust assumptions, known issues); given to the audit as --brief
+license: none   # no LICENSE file; SPDX headers: stNXM.sol "(c) Ease DAO", others UNLICENSED / Apache-2.0
+report:
+  auditor: Sherlock (contest, judged)
+  url: https://audits.sherlock.xyz/contests/1203?filter=results
+  judging: https://mainnet-contest.sherlock.xyz/contests/1203   # JSON, field `report` = final judged report (judging repo sherlock-audit/2025-11-stnxm-by-easedefi-judging is no longer public)
+  date: 2025-12
+notes: >
+  Mixed Foundry + Hardhat repo; use Foundry. foundry.toml: src = contracts, test = test/foundry, solc 0.8.26, via_ir = true
+  (slow compile), libs = [node_modules, lib] but remappings resolve everything from lib/ (forge-std is vendored;
+  openzeppelin-contracts-upgradeable, v3-core and v3-periphery (branch 0.8) are submodules), so `npm install` is not
+  needed for `forge build`. The protocol integrates live Nexus Mutual staking pools, Uniswap v3 and Morpho Blue; the
+  foundry test is a mainnet fork test and needs an RPC URL, static review does not. Four of the five Highs are
+  owner-can-steal findings, valid because the contest README said the (non-proxy) owner must not be able to steal from
+  the vault. Later upstream commits contain the fixes; the runner must not fetch beyond the pin.

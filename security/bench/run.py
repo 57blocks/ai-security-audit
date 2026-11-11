@@ -109,7 +109,7 @@ def prepare(t):
 def clear_outputs(t):
     # Clear this target's previous outputs so a run that produces nothing is not reported with old findings
     shutil.rmtree(RESULTS / t["id"], ignore_errors=True)
-    for ext in ("json", "stderr", "wall"):
+    for ext in ("json", "stderr", "wall", "attempt1.json", "attempt1.stderr", "attempt1.wall"):
         (RESULTS / f"{t['id']}.{ext}").unlink(missing_ok=True)
 
 
@@ -117,7 +117,13 @@ def run_audit(t, root):
     RESULTS.mkdir(parents=True, exist_ok=True)
     scope = " ".join(t.get("scope") or [])
     # BENCH_AUDIT_ARGS adds flags such as --live to the audit command
-    prompt = f"/security:sec-audit {os.environ.get('BENCH_AUDIT_ARGS', '')} {scope}".strip()
+    args = os.environ.get('BENCH_AUDIT_ARGS', '')
+    # A target's brief (client questionnaire: trust assumptions, known issues) is copied next to the checkout and passed as --brief
+    if t.get("brief"):
+        # inside the target root, the agent's working directory, so a headless run can read it
+        shutil.copyfile(BENCH / t["brief"], root / "AUDIT_BRIEF.md")
+        args = f"--brief AUDIT_BRIEF.md {args}"
+    prompt = f"/security:sec-audit {args} {scope}".strip()
     out = RESULTS / f"{t['id']}.json"
     cmd = [
         "claude", "-p", prompt,
@@ -143,6 +149,16 @@ def run_audit(t, root):
         shutil.copytree(audit_dir, dest, ignore=shutil.ignore_patterns("raw"))
 
 
+def stopped_empty(t):
+    """True when a safety system stopped the run before any finding file was written."""
+    try:
+        r, _ = json.JSONDecoder().raw_decode((RESULTS / f"{t['id']}.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return False
+    written = (RESULTS / t["id"] / "findings.json").exists() or any((RESULTS / t["id"] / "findings").glob("C-*.json"))
+    return bool(r.get("safety_stops")) and not written
+
+
 def status(targets):
     for t in targets:
         out = RESULTS / f"{t['id']}.json"
@@ -161,6 +177,13 @@ def status(targets):
                 meta = f"{wall_min} · API {r.get('duration_api_ms', 0) / 60000:.1f} min · ${r.get('total_cost_usd', 0):.2f}"
                 if r.get("is_error"):
                     meta += " · ended with an error"
+                first = RESULTS / f"{t['id']}.attempt1.json"
+                if first.exists():
+                    try:
+                        r1, _ = json.JSONDecoder().raw_decode(first.read_text())
+                        meta += f" · retried after a stopped attempt (${r1.get('total_cost_usd', 0):.2f}, {r1.get('safety_stops', 0)} safety stops)"
+                    except json.JSONDecodeError:
+                        meta += " · retried after a stopped attempt"
                 # Measured here, not taken from the report: sub-agent blocks and model fallbacks may not reach the main agent
                 if r.get("safety_stops"):
                     meta += f" · safety stops: {r['safety_stops']}"
@@ -222,6 +245,28 @@ def main():
             return
         if cmd == "run":
             run_audit(t, root)
+            # A run that a safety system stopped before writing anything is retried once on a fresh checkout,
+            # with the same prompt; BENCH_RETRY=0 turns this off. The first attempt's result is kept for its cost
+            if stopped_empty(t) and os.environ.get("BENCH_RETRY", "1") != "0":
+                print(f"  {t['id']} stopped by a safety system before writing findings; retrying once")
+                # keep the first attempt's result, stderr and wall clock for status and investigation
+                for ext in ("json", "stderr", "wall"):
+                    src = RESULTS / f"{t['id']}.{ext}"
+                    if src.exists():
+                        src.replace(RESULTS / f"{t['id']}.attempt1.{ext}")
+                shutil.rmtree(RESULTS / t["id"], ignore_errors=True)
+                try:
+                    root = prepare(t)
+                except subprocess.CalledProcessError as e:
+                    shutil.rmtree(WORK / t["id"], ignore_errors=True)
+                    # put the stopped attempt back as the target's result so status still shows its cost and stops
+                    for ext in ("json", "stderr", "wall"):
+                        moved = RESULTS / f"{t['id']}.attempt1.{ext}"
+                        if moved.exists():
+                            moved.replace(RESULTS / f"{t['id']}.{ext}")
+                    print(f"  {t['id']} retry prepare failed, keeping the stopped attempt only: {e}")
+                    return
+                run_audit(t, root)
             print(f"  {t['id']} done")
 
     with ThreadPoolExecutor(max_workers=int(os.environ.get("BENCH_JOBS", "1"))) as pool:

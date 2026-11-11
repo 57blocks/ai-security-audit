@@ -117,7 +117,13 @@ def run_audit(t, root):
     RESULTS.mkdir(parents=True, exist_ok=True)
     scope = " ".join(t.get("scope") or [])
     # BENCH_AUDIT_ARGS adds flags such as --live to the audit command
-    prompt = f"/security:sec-audit {os.environ.get('BENCH_AUDIT_ARGS', '')} {scope}".strip()
+    args = os.environ.get('BENCH_AUDIT_ARGS', '')
+    # A target's brief (client questionnaire: trust assumptions, known issues) is copied next to the checkout and passed as --brief
+    if t.get("brief"):
+        brief = WORK / t["id"] / "AUDIT_BRIEF.md"
+        shutil.copyfile(BENCH / t["brief"], brief)
+        args = f"--brief {brief} {args}"
+    prompt = f"/security:sec-audit {args} {scope}".strip()
     out = RESULTS / f"{t['id']}.json"
     cmd = [
         "claude", "-p", prompt,

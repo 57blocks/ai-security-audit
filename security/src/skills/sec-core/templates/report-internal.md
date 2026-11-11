@@ -62,7 +62,7 @@ Same format as above; may be abbreviated.
 - live environment (live mode only): start command, versions, seeded accounts, checks run (contracts: chain id, fork block, what was read and run)
 - contracts: guard matrix (state variable × writer × guard, lifted rules, gaps)
 - contracts: invariants and fuzzing (each property, SHOULD-HOLD / EXPLORATORY, handler, runs and depth, result, tool versions; Halmos checks with bounds)
-- centralization: each owner-only power, who holds it, the stated trust model it was rated against, and its level
+- centralization: one row per owner-only power (one finding each), who holds it, the stated trust model it was rated against (quote and file, or "not stated: client to confirm"), and its level
 
 ## 7. Knowledge pack gaps
 List of findings with `category: NEW`, and which knowledge pack they should be added to.

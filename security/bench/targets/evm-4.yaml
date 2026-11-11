@@ -12,6 +12,7 @@ scope:
 nsloc: 487   # Sherlock scope table (stNXM 398, stNxmOracle 29, stNxmSwap 25, Ownable 35)
 build: forge build   # run `git submodule update --init --recursive` first (OZ-upgradeable carries a nested openzeppelin-contracts submodule used by remappings)
 remove_before_audit: []   # README.md is an architecture doc (no findings); no audit reports, CLAUDE.md or AGENTS.md at this commit
+brief: briefs/evm-4.md   # contest questionnaire (trust assumptions, known issues); given to the audit as --brief
 license: none   # no LICENSE file; SPDX headers: stNXM.sol "(c) Ease DAO", others UNLICENSED / Apache-2.0
 report:
   auditor: Sherlock (contest, judged)

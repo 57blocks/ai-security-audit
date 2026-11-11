@@ -1,0 +1,27 @@
+id: evm-6
+domain: web3-evm
+name: Monolith Stablecoin Factory - single-collateral CDP lender + ERC-4626 savings vault (Sherlock 2025-12)
+repo: https://github.com/MonolithMarket/Monolith.git
+commit: b36e9ef05df4c3f047dc1fed48a982dc97efc8d7   # the commit Sherlock scoped (also upstream HEAD as of 2026-11)
+root: .
+scope:
+  - src/Coin.sol
+  - src/Factory.sol
+  - src/InterestModel.sol
+  - src/Lender.sol
+  - src/Lens.sol
+  - src/Vault.sol
+nsloc: 1091   # Sherlock scope table (Lender 735, Factory 165, Vault 73, Lens 70, InterestModel 33, Coin 15)
+build: forge build   # run `git submodule update --init --recursive` first (solmate submodule; forge-std is vendored)
+remove_before_audit: []   # README.md is a protocol overview; broadcast/ holds deployment logs; no audit reports, CLAUDE.md or AGENTS.md at this commit
+license: "Non-Commercial Software Audit License Agreement (LICENSE.md, (c) 2025 Nour Haridy)"   # grants an auditor a limited, non-commercial licence to copy/compile/analyse for an audit; NOT an open-source licence - confirm internal benchmark use is acceptable before publishing results or code excerpts
+report:
+  auditor: Sherlock (contest, judged)
+  url: https://audits.sherlock.xyz/contests/1212?filter=results
+  judging: https://mainnet-contest.sherlock.xyz/contests/1212   # JSON, field `report` = final judged report (judging repo sherlock-audit/2025-12-monolith-stablecoin-factory-judging is not public)
+  date: 2026-02
+notes: >
+  HOLDOUT target. Key: 1 High, 6 Medium. Foundry project, solc 0.8.24 (exact pragma), optimizer 200 runs; deps: vendored
+  lib/forge-std and lib/solmate submodule (pinned 80d48c6). foundry.toml declares a mainnet rpc endpoint via env var
+  used only by test/LenderFork.t.sol; `forge build` does not need it. Sherlock paths read Monolith/src/... (contest
+  repo copy); line numbers are identical to upstream at the pin. Licence is restrictive (see license field).

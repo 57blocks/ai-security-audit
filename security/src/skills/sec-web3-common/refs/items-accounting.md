@@ -1,0 +1,211 @@
+# sec-web3-common items: accounting invariants, metering and configuration
+
+Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaults apply to every item here.
+
+### E. Accounting invariants
+
+### W3-22 First-depositor share inflation (empty pool/empty vault) · default P1
+- **What to look for**: the `totalSupply == 0` branch; shares = `assets * supply / totalAssets` where `totalAssets` can be inflated by a direct transfer; empty pools in newly listed lending markets. Direct transfers are not the only way to inflate value per share: the protocol's own donate, auction/interest inflows, bad-debt backfills, and zero-output swaps all count. Look not only at `supply == 0` but also at a tiny `supply > 0` (the attacker redeems down to 1 share, then donates). The first-deposit `MIN_LIQUIDITY` must actually be minted to an unredeemable address: deducting it from the first LP's shares without counting it in supply is the same as not locking it. If reward injection functions (`notify/inject/add_reward`) can be called when `totalSupply == 0`, the next depositor takes all rewards 1:1.
+- **Also check**: Time-based emissions that start at deployment while `totalSupply == 0` are captured entirely by the first depositor; start accrual on first deposit or redirect pre-deposit emissions (pashov #247).
+- **How to confirm**: the attacker deposits 1 wei → transfers a large amount directly → the victim deposits and gets 0 shares → the attacker redeems everything; repeat for each inflation path with `supply ∈ {0, 1}`; after injecting rewards into an empty pool, deposit 1 unit and see how much can be claimed.
+  - When quantifying the victim's loss, use the value per share **after** the attack: with a tiny supply, one share equals the attacker's entire donated balance, so "rounding loses at most one share / 1 wei" is not small here and is not grounds for downgrading to P3.
+  - If an empty pool or tiny supply can be reached naturally through a trusted role's **routine** operations (supply drops to 0 after the admin withdraws/rebalances, periodic reward distribution, operator yield reports), it is a normal reachable state, not a "requires privilege" reason to downgrade; it only counts as a privileged precondition if the role has to act maliciously or make a mistake. When the inflation path needs a protocol role's authorization (e.g. donate callable only by the pool) but normal users can trigger it indirectly via auction fills or interest inflows, also treat it as attacker-reachable.
+- **False positives**: virtual shares/offsets are already used, or at deployment the protocol made an unredeemable initial deposit (dead shares) counted in supply. The injector being a trusted role itself is not a false-positive reason (reward injection into an empty pool is at least P2).
+- **Fix**: virtual shares + virtual assets (OZ ERC4626 `_decimalsOffset()`); mint the first-deposit `MIN_LIQUIDITY` to `address(0xdead)` and count it in `totalSupply`; `require(shares > 0)`; when `totalSupply == 0` reject reward injection or move rewards into a pending pool.
+- **On EVM**: the Solidity/EVM specifics are in EVM-46 (sec-web3-evm); report one finding per root cause and cite both ids.
+- **Source**: pashov/skills@eacfc09b x-ray/references/threats.md (Yield Aggregator); OpenZeppelin ERC4626 inflation docs; bench soroban-2 M-18; bench aptos-1 (extra finding: MIN_LIQUIDITY not locked); bench sui-1 M-02
+
+### W3-23 Accounting derived from `balanceOf(this)` · default P1
+- **What to look for**: share price, reserves, or reward distribution read the contract balance directly; it can be changed by donations (direct transfers, force-sent native coin).
+- **How to confirm**: transfer tokens directly to the contract, then call deposit/withdraw/claim and check whether the ratio changes and can be profited from.
+- **False positives**: the donation only benefits all existing holders proportionally and cannot be captured first by an attacker.
+- **Fix**: maintain an internal `totalAssets` variable updated only in deposit/withdraw/harvest; handle surplus balance through a controlled `skim`.
+- **Source**: ECC@b38be6a7 skills/defi-amm-security (Donation or inflation attacks)
+
+### W3-24 Coupled state not updated together (missing reward/debt checkpoint) · default P1
+- **What to look for**: rewards not settled before changes in shares/stake (transfer, mint, burn, liquidate); A updated but an early return skips B; no `updateReward` before `setRewardRate`.
+  - The checkpoint is wrapped in a condition (`if (fee > 0) checkpoint()`), skipped when the parameter is 0 or the feature is off, and later, when the parameter is restored, the whole period is back-calculated.
+  - Multi-level accumulation (global → pool → user): list every entry point that changes the denominator at each level (draw/donate/slash/auction inflow/admin adjustment); each must settle that level first.
+  - Settle pending before remove/disable/reweight (removing a pool, disabling an asset, changing weights).
+  - When the protocol takes a cut of rewards: the inbound side (report/harvest) and the outbound side (claim/redeem) must use the same basis (gross or net) and the same fee-rate snapshot; changing the fee rate must not change the deduction on already accrued amounts; when the rewards actually received exceed the reported value, `total − collected` must not underflow.
+- **Also check**: `notifyRewardAmount` must carry over the undistributed remainder of the active period (`rate = (amount + remaining) / duration`) instead of overwriting it (pashov #155).
+- **How to confirm**: deposit → transfer to a new address → both addresses can claim the same period's rewards; after setting the fee rate to 0 and restoring it, or after draw/donate, compare claimable with the theoretical value; run report → change fee rate → full redeem in that order and check whether `total − collected` underflows or over/under-deducts.
+- **False positives**: rewards are computed from snapshots and transfers do not affect historical snapshots.
+- **Fix**: every balance-changing entry point (including `_update`/transfer hooks) first calls `_updateReward(from); _updateReward(to);`; checkpoints run unconditionally; settle before fee-rate changes and record a fee-rate snapshot for each accrual period.
+- **Source**: pashov/skills@eacfc09b solidity-auditor/execution-trace-agent (partial state updates); bench evm-1 M-02; bench soroban-2 M-05; bench sui-2 NPO-5
+
+### W3-25 Double claims / receipts usable more than once · default P0
+- **What to look for**: the "used" flag for Merkle claims, withdrawal receipts, cross-chain messages, orders, or coupons is missing, uses the wrong key (e.g. by amount instead of index), or is written after the external call.
+- **How to confirm**: call twice with the same proof/signature/receipt.
+- **False positives**: the receipt itself is a one-time resource (e.g. an NFT that is burned).
+- **Fix**: mark first, then transfer: `require(!claimed[id]); claimed[id] = true; token.safeTransfer(...)`; the key includes every uniqueness dimension.
+- **Source**: pashov/skills@eacfc09b solidity-auditor/execution-trace-agent; SWC-107 (CEI)
+
+### W3-26 Self-transfer / from == to doubles the balance · default P0
+- **What to look for**: custom balance logic caches `balFrom` and `balTo` first and then writes each back; when `from == to` the second write overwrites the first.
+- **How to confirm**: does the balance increase after `transfer(self, amount)`?
+- **False positives**: uses the standard library (OZ ERC20 `_update`) with no custom caching.
+- **Fix**: subtract then add, reading from storage each time; or `if (from == to) return;`.
+- **Source**: pashov/skills@eacfc09b solidity-auditor/execution-trace-agent (stale reads)
+
+### W3-27 Caller-controlled fee/reward/parameter with no upper bound · default P2
+- **What to look for**: external functions accept `fee`, `bonus`, `slippageBps`, `referralRate` parameters; admin setters have no cap (fee can be set to 100%). Expiry/deadline only checks `>= now` with no upper bound: orders, proposals, and locks can be set to practically never expire, and funds or permissions locked in the meantime cannot be recovered.
+- **How to confirm**: pass the maximum value and check whether it drains funds or bricks a path; is `expiration = u64::MAX` accepted?
+- **False positives**: the parameter affects only the caller and cannot harm others.
+- **Fix**: `require(fee <= MAX_FEE_BPS)`; `require(expiration <= now + MAX_LIFETIME)`; admin setters also get an upper bound + event + timelock.
+- **Source**: pashov/skills@eacfc09b solidity-auditor/boundary-agent (caller-supplied fee has no upper bound); bench ton-2 TOB-8
+
+### O. Metering, configuration and boundary consistency
+
+### W3-61 Cap/capacity checks miss amounts pending mint or settlement · default P2
+- **What to look for**: `maxDeposit`, supply caps, and narrow-type capacity (e.g. TWAB storing balances as `uint96`) compare only the current `totalSupply`/balance, without accounting for amounts that "will land sooner or later", such as accrued but unminted fee shares, pending rewards, or queued withdrawals; once the cap is filled, these amounts revert when they land, or bypass the cap.
+- **How to confirm**: deposit exactly up to the cap → call `claimFee`/`harvest`/`mintFees` or claim rewards, and check whether it reverts (bricking the fee/reward path) or the total exceeds the cap.
+- **False positives**: pending amounts are already reserved in the cap computation, or the landing path explicitly handles exceeding the cap (truncates and records).
+- **Fix**: cap checks use `totalSupply + pendingMint` (including accrued fee shares and pending rewards); size narrow types for "the maximum amount eventually reachable" or `SafeCast` at the point of entry.
+- **Source**: bench evm-2 M-05, M-07
+
+### W3-62 Charged quantity differs from delivered quantity · default P2
+- **What to look for**: charging by the requested count/periods/amount while actual delivery is truncated (caps, insufficient availability), skips empty values (`None`/records not found), or is hard-coded to 1; on partial fills, the fee is computed on `amount_in` and the actual fill is recomputed afterwards without adjusting the fee.
+- **How to confirm**: call once with a request larger than what can be delivered (or including nonexistent records) and compare the fee charged with actual delivered quantity × unit price; for partial fills compare the fee with filled amount × fee rate; construct a history where some period/asset in the middle has no data, request N items, and compare the number charged with the number returned.
+- **False positives**: the protocol documentation explicitly charges by requested quantity and refunds the overcharge. The cited documentation must match the issue's granularity: a README saying only "charged per call / caller must have a balance" only exempts "charging for a whole call with no results"; when charging per item/period, items skipped in the loop (`None`, not found) still count as overcharges and cannot be dismissed with "charged per call".
+- **Fix**: determine the actual delivered quantity first, then charge by it; for partial fills compute the fee after recomputing the fill and refund the overcharge.
+- **Source**: bench soroban-1 M-01, M-03, M-04; bench solana-1 M-01
+
+### W3-63 Price/shares/pool size computed from gross amount before fees, inconsistent with the net amount recorded · default P1
+- **What to look for**: on buy/deposit the fee is deducted first, but updates to price, shares, reserves, curve progress, or graduation threshold use the gross amount before fees (e.g. `msg.value`, `amount_in`), inflating the price, over-issuing shares, or recording pool reserves above the actual balance.
+- **How to confirm**: find the "net after fee" variable in the function and check which one each later price/share/reserve computation uses; after one buy compare recorded reserves with the actual balance.
+- **False positives**: fees stay in the pool and are counted in reserves by design (confirm the documentation says so).
+- **Severity**: keep P1 when the wrong price determines the initial DEX pool ratio, the graduation threshold, or other users' shares; "affects only this trader" and "deviation is bounded (≤ fee rate)" are not reasons to downgrade.
+- **Fix**: use the net amount after fees for all accounting and pricing; account for fees separately.
+- **Source**: bench ton-1 BCJ-2
+
+### W3-64 Config setter misses fields / validated parameters not persisted · default P2 (P1 when it affects fund allocation, migration, or settlement amounts)
+- **What to look for**: `set_params`/`update_settings` receives a config struct and misses a field when copying field by field; or validates a parameter but never writes it to storage; or writes to a temporary copy instead of a storage reference. The parameter stays at its initial value forever while admins believe it changed.
+- **How to confirm**: compare the input struct's fields with the storage struct's fields one by one and confirm every field is written; read storage back after calling the setter. Intent is defined by the input struct, validation function, and defaults: a README / SPEC description that happens to match the stuck value is not a reason to downgrade; when the field drives fund allocation, migration, or settlement amounts and the actual amounts do not match the configuration intent, report it as P1 and mark it "spec defect" in the description (documentation and code both deviate from the configuration intent); do not downgrade because "the current value happens to work".
+- **False positives**: the field is intentionally immutable and neither the documentation nor the input struct contains it.
+- **Fix**: assign the whole struct or copy every field; in tests assert "write → read back all fields" for setters.
+- **Source**: bench solana-1 H-02 (including the severity miscalibration)
+
+### W3-65 Piecewise fee/price curves discontinuous at boundaries · default P2
+- **What to look for**: fee rate or price curves piecewise by time/slot/supply where the formula coefficients of adjacent segments are not aligned, jumping abruptly at the boundary (e.g. 8.76% at the end of one segment, 1% at the start of the next); this can be arbitraged by transactions timed at the boundary or make users overpay.
+- **How to confirm**: for each segment boundary t, compute the values at `t−1`, `t`, `t+1` and check whether they are continuous and monotonic as designed.
+- **False positives**: the jump is intended by design and documented.
+- **Fix**: derive coefficients back from boundary values to ensure `f_prev(t) == f_next(t)`; write a unit test for each boundary.
+- **Source**: bench solana-1 M-03
+
+### W3-66 Adding to a collection without duplicate checks / tautological assertions · default P3
+- **What to look for**: adding elements to allowlists, signers, asset lists, etc. without dedup, causing double counting (votes, weights, iteration counts); assertions written as tautologies, e.g. `assert(a != X || set.contains(a))` is true for most inputs and does not actually validate anything.
+- **How to confirm**: add the same element twice and check the count/length; substitute each branch of the assertion and look for inputs that should fail but pass.
+- **False positives**: the collection type deduplicates by itself (Set/Map keys), and counts are based on the collection size.
+- **Fix**: `require(!set.contains(a))` before adding; rewrite the assertion as a condition that directly expresses the intent and add tests.
+- **Source**: bench sui-1 L-02
+
+### W3-67 Pro-rata allocation loop gives the whole remainder to the last item · default P2
+- **What to look for**: when a total is allocated pro rata across multiple pools/recipients/validators/tiers, the first n−1 items are computed as `total * w_i / W` and the last takes `total − Σ previous` (`if i == last { remain } else { ratio * amount }`). The last item's capacity, balance, or cap is not checked: when the remainder exceeds what it can absorb, the deduction underflows and aborts (DoS of the whole allocation/redemption/rebalance), or more than it holds is taken from that item (misappropriating other users' funds); the last item is determined by list order, so when the caller or admin can change order/weights, rounding errors and shortfalls can be concentrated on a chosen target.
+- **Also check**: The opposite direction also matters: when every item is computed independently with floor division, `Σ shares < total` and the dust stays locked; give the remainder to a designated sink with a capacity check (pashov #124).
+- **How to confirm**: make the last item the smallest pool (or one with zero balance, or whose weight was just removed); make the total larger than the sum of the rounded pro-rata shares; for the "withdraw from each item" direction (redemption, undelegation) check whether `item.amount − share` can go negative; compare each item's share after changing the list order.
+- **False positives**: the last item's remainder is capped by `min(remain, item.capacity)` and the difference is handled further (error or distributed to other items); the remainder is provably always < number of items (pure rounding dust) and the last item can always absorb it.
+- **Fix**: cap each item at its own capacity and carry the shortfall forward or reallocate by balance; the remainder only distributes rounding dust, with a capacity check on the last item:
+  ```solidity
+  uint256 share = (i == n - 1) ? remain : total * w[i] / W;
+  share = share > cap[i] ? cap[i] : share;   // cap
+  remain -= share;                            // afterwards require(remain == 0) or handle separately
+  ```
+- **Source**: bench aptos-2 M-04; sec-web3-move MOV-51 (same class as Sui StakedSui allocation)
+
+### W3-68 Pool / market uniqueness not enforced · default P2
+- **What to look for**: the entry point for creating pools/markets/vaults is permissionless and there is no canonical registry keyed by parameters (asset pair, fee tier, curve type, etc.), or the pool address and LP type are chosen by the creator: multiple pools can exist for the same parameters and liquidity is fragmented; when routers, oracles, or aggregators pick "the first/the last registered/the caller-supplied `pool_addr`" pool, they can be steered to an empty or thin pool created by the attacker (compounding with first-depositor inflation W3-22 and spot price W3-11); rewards and fee routing counted per pool or indexed by asset pair can also be siphoned off by duplicate pools.
+- **How to confirm**: call create/register twice with the same parameters and check whether both succeed; check how the router/oracle selects pools and whether it accepts a caller-supplied pool address without verifying it is the canonical pool for those parameters; on a duplicate pool perform a first-deposit inflation + a swap or quote through the router.
+- **False positives**: the pool address is deterministically derived from the parameters (CREATE2 salt / PDA / object ID containing all parameters) and duplicate creation fails; multiple coexisting pools are intended by design and every pool selector requires an allowlist or explicit validation.
+- **Fix**: maintain a registry keyed by normalized parameters (sorted asset pair + fee tier, etc.) and `require(registry[key] == 0)` on creation; routers/oracles take pools only from the registry and do not accept caller-supplied pool addresses. Upgrade to P1 when it is exploitable together with first-depositor inflation.
+- **Source**: bench aptos-1 HAL-01, SEC-008; sec-web3-common refs/proto-dex-amm.md (pool uniqueness)
+
+### W3-69 Inconsistent scaling / precision constants on the two sides of an invariant check · default P0
+- **What to look for**: the invariant check after swap/deposit/withdraw (`k_after >= k_before`, `x*y`, stable curve `x^3y+y^3x`, weighted product) applies different normalization to the two sides: one side is scaled by fee precision (`× FEE_DENOM`), decimals, or a scaling factor, while the other side is not scaled or is scaled a different number of times (e.g. the curve is degree 4 but is multiplied only by `1e8`, matching degree 2, instead of `1e16`); before uses raw reserves while after uses fee-adjusted reserves; one side is integer-truncated before scaling. As a result the check is almost always true or always false: when always true, a tiny input can swap out almost all reserves; when always false, the pool is unusable.
+- **How to confirm**: write out the "dimensions" of both sides: how many times each reserve term is multiplied by the scaling constant; both sides must match; write a PoC with an input of 1 minimum unit requesting almost all reserves as output and check whether the check passes; repeat with small reserves/new pools/high-decimal tokens (where truncation is most visible).
+- **False positives**: both sides go through the same normalization function, and that function applies the same number of scalings to every term (check term by term, not just the function name).
+- **Fix**: before and after go through the same normalization path, with the degree of the scaling factor matching the degree of the invariant; do not truncate before comparing; write a regression test for "input 1 unit, output all reserves":
+  ```solidity
+  // degree-2 x*y: multiply both sides by FEE_DENOM**2
+  require(xAdj * yAdj >= x0 * y0 * FEE_DENOM**2, "K");
+  ```
+- **Source**: bench aptos-1 SEC-001; the K check in Uniswap V2 `swap` (`balance*1000 − amountIn*3`, both sides multiplied by 1000**2)
+
+### P. Exits, queues and multi-step flows
+
+### W3-70 Exit at the pre-loss rate: request-time rate lock or withdrawal before loss realization · default P1
+- **What to look for**: withdrawal requests that fix the exchange rate at request time (LST/vault queues) so users can request just before a known/visible loss (slashing report, bad-debt socialization, depeg, oracle update) and be paid at the old rate; instant withdrawals possible while a loss-causing tx is pending; losses realized in a separate step from the share-price update.
+- **How to confirm**: request/withdraw → realize loss → claim; compare paid amount with post-loss value per share and remaining users' loss.
+- **False positives**: claims paid at `min(requestRate, claimRate)`; loss realization atomic with the price update; withdrawal delay longer than loss reporting delay.
+- **Fix**: settle at `min(rateAtRequest, rateAtClaim)`; apply pending losses before processing exits; cooldown.
+- **Source**: pashov/skills@749903d attack-vectors #7, #117 (MIT)
+
+### W3-71 Withdrawal queue integrity: totals not reduced and head-of-line blocking · default P1
+- **What to look for**: partial fills that do not reduce `totalQueuedShares`/`totalPendingAssets` proportionally (share price and capacity skewed); queue processing that `break`s/reverts on a cancelled/zero/unfillable entry, blocking everyone behind it; cancelled requests left in the array; entries whose recipient reverts.
+- **How to confirm**: partial-fill a request and compare tracked totals with Σ outstanding; cancel or zero an entry at the head and process the queue.
+- **False positives**: per-request tracking with totals derived; queue skips zero/cancelled entries; recipient failures escrowed.
+- **Fix**: update totals with the same delta as the request; skip-and-continue; pull-based claims.
+- **Source**: pashov/skills@749903d attack-vectors #8, #104 (MIT)
+
+### W3-72 Redemption at a projected (not realized) rate · default P1
+- **What to look for**: fixed-term or yield-bearing products redeeming early exits at the expected end-of-term rate, target APY, or accrued-but-unrealized yield; early redeemers drain realized assets, late redeemers find a shortfall.
+- **How to confirm**: early-redeem a large share before yield is realized and check remaining assets vs remaining claims.
+- **False positives**: early redemption uses realized `totalAssets/totalSupply` or charges a penalty covering the gap.
+- **Fix**: price early exits at realized value; accrue projected yield only when received.
+- **Source**: pashov/skills@749903d attack-vectors #51 (MIT)
+
+### W3-83 Per-leg token/route fields not cross-validated (incl. empty swap path) · default P0
+- **What to look for**: multi-step flows (deposit → swap → bridge → withdraw) where each leg takes its own user-specified token/amount without checking it equals the previous leg's output; empty swap data returning the input amount without `require(tokenIn == tokenOut)`; output token measured from the contract's total balance instead of the delta.
+- **How to confirm**: deposit token A but name token B as swap output/withdraw token with empty swap data; check whether the contract pays out its B balance.
+- **False positives**: each leg's input derived from the previous leg's actual output (balance delta); contract holds no idle balances.
+- **Fix**: carry token and amount through the pipeline from on-chain results; `if (data.length == 0) require(tokenIn == tokenOut)`.
+- **Source**: pashov/skills@749903d attack-vectors #105, #120 (MIT)
+
+### W3-84 Record written without checking the key is free · default P1
+- **What to look for**: `orders[id] = ...`, `requests[user] = ...`, `refunds[key] = ...` overwriting an existing unclaimed record (id chosen by caller, per-user single slot, hash without nonce), so a victim's pending claim is erased or redirected.
+- **How to confirm**: create a record for victim, then call the writer with the same key from attacker/victim and check the old value.
+- **False positives**: keys include a monotonic nonce; `require(records[key].amount == 0)`.
+- **Fix**: existence check or append-only ids.
+- **Source**: pashov/skills@749903d attack-vectors #119 (MIT)
+
+### W3-85 Duplicate entries in caller-supplied arrays · default P0 (P2 when duplicates only waste gas)
+- **What to look for**: `claim(ids[])`, `withdraw(positions[])`, `vote(gauges[], weights[])`, `liquidate(accounts[])`, signature arrays for multisig thresholds — no uniqueness check, and per-item state is checked before but updated after the loop (or not keyed per item), so the same id counts several times.
+- **How to confirm**: pass `[id, id]` and compare payouts/votes/signature count with `[id]`.
+- **False positives**: strictly increasing ids required; per-item state zeroed inside the loop before the next iteration reads it.
+- **Fix**: `require(ids[i] > ids[i-1])` or a seen-mapping; update per-item state inside the loop.
+- **Source**: pashov/skills@749903d attack-vectors #204 (MIT)
+
+### W3-86 Invariant or cap enforced on one entry path only · default P1
+- **What to look for**: supply caps, max position size, collateral ratio, per-user limits or pause checks enforced in `deposit()` but not in `mint()`, `depositFor`, reward compounding, interest accrual, settlement, liquidation, migration, or emergency paths.
+- **How to confirm**: for each invariant list every function that changes the guarded quantity (per variable, as in W3-02) and confirm each checks it; exceed the cap via the unchecked path.
+- **False positives**: invariant checked in a shared internal function or a post-condition modifier on all writers.
+- **Fix**: centralize in `_checkInvariants()` called by every writer; invariant fuzz tests across all entry points.
+- **Source**: pashov/skills@749903d attack-vectors #251 (MIT); W3-02, W3-61
+
+### W3-87 Locks and per-account limits bypassed by modification or receipt transfer · default P2 (P1 when it unlocks reward or governance weight)
+- **What to look for**: minimum lock/cooldown enforced on create/remove but not on increase/decrease (keep a tiny old position, top up right before a reward/fee event, decrease after); per-address withdrawal/rate limits bypassed by transferring shares to fresh addresses; lock timestamps not reset when receipts move.
+- **How to confirm**: create a dust position, wait out the lock, increase massively, capture the event, decrease; split shares across addresses and withdraw beyond the limit.
+- **False positives**: `lastModified` updated on every increase; limits tracked per position/underlying; receipts non-transferable or transfers reset locks.
+- **Fix**: lock applies to newly added amount (weighted lock time); limits keyed by position, transfers inherit or reset limits.
+- **Source**: pashov/skills@749903d attack-vectors #73, #227 (MIT)
+
+### W3-89 Aggregator vault accepts deposits it cannot deploy · default P2
+- **What to look for**: aggregator/meta-vault `maxDeposit` not reflecting combined sub-vault capacity; excess sits idle earning nothing and dilutes all depositors; allocation order fixed regardless of caps.
+- **How to confirm**: fill sub-vault caps then deposit and compare APY/share price evolution.
+- **False positives**: `maxDeposit = Σ sub-vault remaining capacity`; idle buffer bounded by design.
+- **Fix**: cap deposits at deployable capacity; route excess to a fallback strategy.
+- **Source**: pashov/skills@749903d attack-vectors #80 (MIT); EVM-47
+
+### W3-90 Rewards emitted by the underlying protocol never claimed or forwarded · default P2
+- **What to look for**: vaults/strategies depositing into Aave/Morpho/Convex/Pendle/staking modules that emit extra reward tokens but have no `claim` path, or claim to the vault without distribution or sweep, so rewards accrue to nobody.
+- **How to confirm**: list the reward tokens of each integrated protocol and trace where they go.
+- **False positives**: harvest claims and distributes or compounds; explicit treasury sweep for non-core tokens (excluding user assets, W3-46).
+- **Fix**: add `claimRewards()` with distribution; track reward tokens dynamically.
+- **Source**: pashov/skills@749903d attack-vectors #183 (MIT)
+
+### W3-92 Boundary errors: `<` vs `<=`, first and last iteration, skipped updates · default P2 (P1 when the boundary lets a check pass that should fail on funds or permissions)
+- **What to look for**: threshold, deadline, cap and health comparisons whose equality case disagrees with the spec or with a sibling function (`deposit` uses `<=` cap, `mint` uses `<`); loops whose first or last element is handled differently (`i = 1` start, `length - 1` end, an early `break`/`continue` that skips the state update for that element); inverted or mis-combined conditions (`&&` where `||` was meant, De Morgan mistakes); index arguments not bounds-checked or stale after a swap-and-pop removal.
+- **How to confirm**: for each comparison on a protected quantity, test exactly at the boundary (cap, deadline second, health = 1) and one unit on either side; test loops with 0, 1 and many elements and with the target element first and last.
+- **False positives**: the spec defines the equality case and every sibling function uses the same operator; tests cover the boundary.
+- **Fix**: define the boundary once (a shared internal check) and test it; never `continue` past a state update.
+- **Source**: Cyfrin audit-checklist SOL-Basics-Math-10, SOL-Heuristics-7, SOL-Heuristics-8, SOL-Basics-AL-1/5/8/13 (link only); OWASP SCSVS S7.2 (link only)

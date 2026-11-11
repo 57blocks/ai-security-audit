@@ -40,6 +40,41 @@ web3-evm:
       linux: curl -L https://foundry.paradigm.xyz | bash && foundryup
     run: forge test
     note: Used to run PoC tests.
+  - name: aderyn
+    check: aderyn --version
+    install:
+      macos: npm i -g @cyfrin/aderyn
+      linux: npm i -g @cyfrin/aderyn
+    run: aderyn . -o security-audit/raw/aderyn.json
+    level: recommended
+    fallback: Slither results only; say under "Limitations" that Aderyn did not run.
+  - name: halmos
+    check: halmos --version
+    install:
+      macos: uv tool install halmos
+      linux: uv tool install halmos
+    run: none in Step 2; run per finding by sec-web3-evm method-halmos.md (halmos --function check_<property> --loop 4)
+    level: recommended
+    when: a P0/P1 candidate or its dismissal rests on an arithmetic or equivalence claim (sec-web3-evm method-halmos.md)
+    fallback: settle the claim with a bounded Foundry fuzz test and mark it in the finding's poc.
+  - name: medusa
+    check: medusa --version
+    install:
+      macos: brew install medusa
+      linux: go install github.com/crytic/medusa@latest
+    run: none in Step 2; run by sec-web3-evm method-invariant-fuzz.md (medusa fuzz) after the perspectives
+    level: recommended
+    when: invariant fuzzing (sec-web3-evm method-invariant-fuzz.md)
+    fallback: run the same invariant suite with forge test --mt invariant_.
+  - name: anvil
+    check: anvil --version
+    install:
+      macos: curl -L https://foundry.paradigm.xyz | bash && foundryup
+      linux: curl -L https://foundry.paradigm.xyz | bash && foundryup
+    run: none in Step 2; started by sec-web3-evm method-fork.md as anvil --fork-url "$ETH_RPC_URL" --fork-block-number <N> --host 127.0.0.1
+    level: recommended
+    when: live mode with an RPC URL in the environment (sec-web3-evm method-fork.md)
+    fallback: verify with local deployments and mocks; cap confidence at likely for findings that depend on deployed state.
 
 web3-soroban:
   - name: cargo-scout-audit

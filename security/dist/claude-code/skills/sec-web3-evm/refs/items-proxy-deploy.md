@@ -86,7 +86,7 @@ Part of [sec-web3-evm](../SKILL.md). Its "Read first" section and hard defaults 
 ### EVM-50 Compiler versions and known compiler bugs · default P3 (P0 when hitting a known high-severity compiler bug)
 - **What to look for**: floating pragma (`^0.8.0`); use of versions with known bugs (the broken reentrancy lock in Vyper 0.2.15/0.2.16/0.3.0 that caused the 2023 Curve incident; the known-bugs list for each Solidity version); new `via-ir` features.
 - **Also check**: For Vyper also check the advisory list beyond the reentrancy lock bug (e.g. `concat`/`extract32` memory issues, argument evaluation order) at https://github.com/vyperlang/vyper/security/advisories.
-- **Also check**: also check the OpenZeppelin security advisories for the version in use (ECDSA < 4.7.3, MerkleProof multiproof < 4.9.2, TransparentUpgradeableProxy < 4.8.3, Initializable < 4.4.1, ERC1155 < 4.3.3, GovernorVotesQuorumFraction < 4.7.2, ERC721Consecutive < 4.8.2) at https://github.com/OpenZeppelin/openzeppelin-contracts/security/advisories.
+- **Also check**: also check the OpenZeppelin security advisories for the version in use (ECDSA < 4.7.3, MerkleProof multiproof < 4.9.2, TransparentUpgradeableProxy < 4.8.3, Initializable < 4.4.1, ERC1155Supply < 4.3.3, UUPSUpgradeable < 4.3.2, TimelockController < 4.3.1, GovernorVotesQuorumFraction < 4.7.2, ERC721Consecutive < 4.8.2) at https://github.com/OpenZeppelin/openzeppelin-contracts/security/advisories.
 - **How to confirm**: check against Solidity `bugs_by_version.json` and Vyper security advisories.
 - **False positives**: floating pragma in library code (the application contracts are pinned).
 - **Fix**: pin the version with `pragma solidity 0.8.28;`; set `solc_version` in `foundry.toml`; read the release notes before upgrading.

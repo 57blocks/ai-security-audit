@@ -59,7 +59,7 @@ Part of [sec-web3-evm](../SKILL.md). Its "Read first" section and hard defaults 
 - **How to confirm**: accrue fees via swaps, then read the protocol's valuation before/after a poke; liquidate/withdraw and check where collected tokens end up.
 - **False positives**: protocol calls `collect` with `amount0Max = type(uint128).max` after poke and values with TWAP.
 - **Fix**: poke then `collect(CollectParams(tokenId, address(this), type(uint128).max, type(uint128).max))`; validate position metadata against the allowed pool.
-- **Source**: Uniswap v3 NonfungiblePositionManager docs (https://docs.uniswap.org/contracts/v3/reference/periphery/NonfungiblePositionManager)
+- **Source**: Uniswap v3-periphery NonfungiblePositionManager source (https://github.com/Uniswap/v3-periphery/blob/main/contracts/NonfungiblePositionManager.sol)
 
 ### EVM-112 Tick and range math in custom concentrated-liquidity code · default P1 (P0 when liquidity can be double counted)
 - **What to look for**: ticks not aligned to `tickSpacing` or outside `MIN_TICK/MAX_TICK`; `tickLower >= tickUpper` accepted; crossing logic using `<` vs `<=` at the exact boundary price (sqrtPrice == boundary) so `liquidityNet` is applied twice or never (KyberSwap Elastic class); `int24` ↔ `int256` casts losing sign (EVM-28); `liquidityNet` overflow on `int128`; swap step rounding favouring the trader at the boundary.

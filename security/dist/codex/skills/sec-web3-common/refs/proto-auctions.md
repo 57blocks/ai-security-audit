@@ -3,9 +3,9 @@
 > Back to [SKILL.md](../SKILL.md). Written by 57blocks from the gap analysis in `docs/sec-web3-evm-coverage.md` (OWASP SCSVS and Cyfrin audit-checklist used as checklists, link only); incidents are from public reporting.
 
 ## Key invariants
-- The highest valid bid wins; refunds equal Σ losing bids and are paid by pull (W3-39).
-- Settlement is possible only after the end time; extensions follow a stated rule.
-- Proceeds plus unsold assets equal the deposited assets; nothing is stuck, including when there are no bids (W3-75).
+- Winner selection follows the auction type: English, the highest valid bid at the end; Dutch, the first bid that accepts the current price (settlement may happen before expiry); batch, the clearing price allocated across all bids at or above it. Refunds to losing or partially filled bidders are paid by pull (W3-39).
+- Settlement timing follows the type: English and batch auctions settle only after the end time, with extensions by a stated rule; Dutch auctions settle on acceptance.
+- Conservation holds per asset: each sold asset ends with a buyer or back with the seller (including when there are no bids, W3-75); each payment token's bids equal proceeds + fees + refunds + balances still owed. Nothing is stuck in either.
 - A liquidation auction starts from a manipulation-resistant price and cannot clear below a floor.
 
 ## Main attack patterns

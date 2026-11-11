@@ -12,7 +12,7 @@ Use with [SKILL.md](../SKILL.md) and the threat-model invariants from sec-audit 
    - **EXPLORATORY**: a property you expect but cannot cite. A violation is a lead to trace by hand, not a finding.
 2. **Write a handler** contract that wraps each external function with bounded inputs (`bound`), a small set of actors (`vm.prank` over 3–5 addresses), and ghost variables that track what the property needs (deposited, withdrawn, minted). Use `targetContract(address(handler))` and `targetSelector` so the fuzzer calls only the handler.
 3. **Write the invariants** as `invariant_*` functions asserting the properties against the ghost variables and contract state.
-4. **Run**: `forge test --mt invariant_ --fuzz-runs 256` with `[invariant] runs = 256, depth = 100, fail_on_revert = false` in a profile (more runs for the properties that matter). Medusa (`medusa fuzz`) can run the same suite in parallel when installed; Echidna is optional.
+4. **Run**: `forge test --mt invariant_ --fuzz-runs 256` with `[invariant] runs = 256, depth = 100, fail_on_revert = false` in a profile (more runs for the properties that matter). Forge is the default. Medusa or Echidna can add coverage only after the suite is adapted to them (a harness whose constructor does the setup, the properties as Medusa/Echidna property or assertion functions, and a `medusa.json` that targets the harness); report their results as separate runs, not as the Forge suite.
 5. **Shrink and reproduce**: for each violation, turn the shrunk call sequence into a `test_repro_*` unit test under `test/poc/`, replaying `vm.warp`/`vm.roll` as in the trace. The repro is the PoC for the finding.
 
 ## What to write

@@ -259,6 +259,11 @@ def main():
                     root = prepare(t)
                 except subprocess.CalledProcessError as e:
                     shutil.rmtree(WORK / t["id"], ignore_errors=True)
+                    # put the stopped attempt back as the target's result so status still shows its cost and stops
+                    for ext in ("json", "stderr", "wall"):
+                        moved = RESULTS / f"{t['id']}.attempt1.{ext}"
+                        if moved.exists():
+                            moved.replace(RESULTS / f"{t['id']}.{ext}")
                     print(f"  {t['id']} retry prepare failed, keeping the stopped attempt only: {e}")
                     return
                 run_audit(t, root)

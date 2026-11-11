@@ -221,7 +221,7 @@ contract PoC_EVM07 is Test {
     }
 }
 ```
-Run: `forge test --match-path test/poc/PoC_EVM07_Init.t.sol -vvvv`. Put PoCs under `test/poc/` without modifying the source under test; after the fix the same test should revert (add a `test_fixed` using `vm.expectRevert`).
+Run: `forge test --match-path test/poc/PoC_EVM07_Init.t.sol -vvvv`. Put PoCs under `test/poc/` without modifying the source under test; after the fix the exploit test fails, and a `test_fixed_*` test (the same steps with `vm.expectRevert` or an unprofitable-outcome assertion) passes; keep `test_fixed_*` as the regression test.
 
 ## Self-check process
 1. `forge build` → `slither . --json slither.json` (optionally `aderyn .`) → confirm each result manually; static results cannot be used directly as findings.

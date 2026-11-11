@@ -9,7 +9,7 @@
 - Proof verification failure, including a failing precompile, rejects (EVM-21).
 
 ## Main attack patterns
-1. **Public inputs not reduced mod p**: x and x + p both verify, so a nullifier can be spent twice.
+1. **Nullifiers and public inputs not range-checked**: the proof works on field elements, but the contract stores spent nullifiers by their uint256 value. Without `require(x < p)`, x and x + p are the same field element to the verifier but different keys in the spent map, so one note is spent twice.
 2. **Recipient or relayer fee not bound** in the proof, so a relayer front-runs and redirects the withdrawal.
 3. **Stale or arbitrary root accepted**.
 4. **Verifier precompile failure treated as success**; a verifier contract regenerated with wrong constants.

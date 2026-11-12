@@ -26,7 +26,7 @@ Chain-agnostic issues in the **design, coding, and audit** phases of any on-chai
 
 ## Checklist
 
-The 94 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 97 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - Writing or changing code, or `sec-check`: read the files covering what the change touches.
 - Full audit: sec-audit assigns item IDs to each perspective; read only those items.
@@ -69,6 +69,9 @@ The 94 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - W3-24 Coupled state not updated together (missing reward/debt checkpoint) · default P1
 - W3-25 Double claims / receipts usable more than once · default P0
 - W3-26 Self-transfer / from == to doubles the balance · default P0
+- W3-95 Same record loaded twice and written back separately: the later write wins (in == out, filler == user, from == to) · default P1 (P0 when the lost write is a debit, so value is duplicated)
+- W3-96 Overwrite instead of accumulate; balance, allowance or quota not reduced after use · default P1 (P0 when the counter limits what can be withdrawn or minted)
+- W3-97 Protocol's own address accepted as the user or recipient argument · default P1
 - W3-27 Caller-controlled fee/reward/parameter with no upper bound · default P2
 - W3-61 Cap/capacity checks miss amounts pending mint or settlement · default P2
 - W3-62 Charged quantity differs from delivered quantity · default P2
@@ -161,6 +164,7 @@ When auditing, go through each of the following five perspectives (the same line
 - Loops allocating pro rata across multiple pools/recipients: who gets the remainder, and can the last item absorb it (W3-67)?
 - Exits and queues: which rate an exit uses and whether a pending loss is booked first; queue totals and head-of-line blocking (W3-70~72, W3-89, W3-90).
 - Multi-step and multi-item inputs: per-leg tokens, record overwrites, duplicates in arrays, caps enforced on every writer, boundary cases (W3-83~87, W3-92).
+- Same record, two copies: when two arguments or roles can name the same record (in == out, filler == user, from == to), does each copy get written back so one overwrites the other; is every running total accumulated, not overwritten, and every quota reduced after use; can the protocol's own address be passed as the user or recipient (W3-95~97)?
 - For every fee-rate/share/exchange-rate input, list all write points and pair the inbound side with the outbound side to confirm the basis is consistent (gross/net, fee-rate snapshot, charged quantity vs delivered quantity) (W3-24, W3-62, W3-63).
 
 **3. Oracle and price perspective (can the price lie)**

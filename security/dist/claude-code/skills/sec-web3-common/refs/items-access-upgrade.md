@@ -21,6 +21,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-03 Roles can escalate themselves / role admin chain too broad · default P1
 - **What to look for**: an operational role is its own admin role (can grant itself or others higher roles); a `grantRole` chain leads from a low-privilege role to `DEFAULT_ADMIN_ROLE`; keepers can modify the keeper list.
+- **Also check**: Separate roles that end up held by one address in the deployed configuration (upgrade, daily operations, emergency pause, price relaying) give one key every power; read the deployment scripts and the live role assignments, not only the code (Reflector DAO Certora L-01; Aquarius Certora M-03; Band Standard Reference RV A3, where every relayer could force-overwrite prices).
 - **How to confirm**: draw the directed "who can grant whom" graph and check for any path from a non-admin to admin.
 - **False positives**: every edge to admin in the role graph goes through multisig + timelock.
 - **Fix**: `_setRoleAdmin(KEEPER_ROLE, DEFAULT_ADMIN_ROLE);` operational roles must not administer themselves; admin is held by a multisig.

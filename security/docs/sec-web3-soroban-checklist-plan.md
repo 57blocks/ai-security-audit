@@ -222,3 +222,14 @@
 - 补充检查：约 45 处。
 
 和 Q6 定的 80–90 条一致。
+
+## 9. Changes made while writing (P2)
+
+- W3-98 was not created: W3-13 already covers thin-liquidity collateral; the case is an "Also check" on W3-13, and SOR-82 points there. common has 97 items.
+- SOR-12/13: the new code runs once the current contract function returns, so an upgrader contract can call `upgrade` then `migrate` in one root invocation (source: CAP-85, sdk `deploy.rs`); the plan's "separate invocation" wording was wrong.
+- SOR-10: `authorize_as_current_contract` entries last only for the contract's next sub-call (auth.rs 1698-1722), not the whole frame.
+- SOR-60: the current host rejects high-S signatures for both curves explicitly; duplicate `require_auth` on one address in a frame fails at simulation.
+- SOR-83/85: `poseidon_permutation` reduces `U256` inputs mod p silently (new); BN254 G2 points are only checked inside `pairing_check`.
+- `stellar contract build` is required from SDK 28 (not 30).
+- Shared rules: severity.md (a stuck liquidation or shared health check is a solvency issue, not admin-recoverable liveness) and sec-audit Step 4 (check that "self-harm" cannot be the counterparty), from the baseline misses on bench soroban-3.
+- Coverage matrix: [sec-web3-soroban-coverage.md](sec-web3-soroban-coverage.md).

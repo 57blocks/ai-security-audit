@@ -6,11 +6,52 @@
 
 sources:
   - repo: stellar/stellar-dev-skill
-    commit: 313832e98b76
+    commit: fb63412da701
     license: Apache-2.0
     rewrite: true
-    paths: [skills/smart-contracts]
+    paths: [skills/smart-contracts, skills/assets, skills/zk-proofs]
     maps_to: [sec-web3-soroban]
+    # bumped from 313832e98b76 (2026-11-12): upgrade API (CAP-85), try_ result nesting, resource limits, SEP-41 signatures, issuer lock
+
+  - repo: mariaelisaaraya/stellar-security-guide
+    commit: 87e4b478242e
+    license: MIT
+    rewrite: true
+    paths: [skills/soroban-common-mistakes]
+    maps_to: [sec-web3-soroban, sec-web3-common]
+    # two checks rewritten (W3-96, SOR-35 parallel Vec lengths); SkillSpector: docs/skillspector-scans.md
+
+  - repo: stellar/rs-soroban-env
+    commit: 0c99950e
+    license: Apache-2.0
+    rewrite: false
+    paths: [soroban-env-host/src]
+    maps_to: [sec-web3-soroban]
+    # cited for host behaviour (auth matching, self re-entry, error recoverability); facts only, no text
+
+  - repo: stellar/rs-soroban-sdk
+    commit: bd6cc60f
+    license: Apache-2.0
+    rewrite: false
+    paths: [soroban-sdk/src]
+    maps_to: [sec-web3-soroban]
+    # cited for API semantics and _migrating notes; facts only
+
+  - repo: stellar/stellar-protocol
+    commit: ced008c3
+    license: Apache-2.0
+    rewrite: false
+    paths: [core]
+    maps_to: [sec-web3-soroban]
+    # CAP-46..90 cited by number
+
+  - repo: OpenZeppelin/stellar-contracts
+    commit: ddc327eb
+    license: MIT
+    rewrite: true
+    paths: [packages, audits]
+    maps_to: [sec-web3-soroban]
+    # audit reports v0.1-v0.5, v0.7, v0.8 cited by finding id; v0.6 audit not used (bench holdout soroban-5)
 
   - repo: coinfabrik/scout-audit
     commit: f99a7982e2fd

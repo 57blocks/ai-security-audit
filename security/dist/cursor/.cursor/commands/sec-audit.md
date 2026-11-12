@@ -104,7 +104,7 @@ Items the threat model marked "to verify" and invariants with no enforcement poi
 1. **Execution**: trace the path from the attacker's first call to the harm, line by line. A guard blocks only if you quote it and show it rejects this input.
 2. **Reachability**: can the attacker reach that path with the permissions and state it can obtain? Structurally impossible → dismiss with the line that makes it so.
 3. **Trigger**: who must act? If only a trusted role can trigger it, apply the trust-model and amplifier rules in severity.md before lowering it.
-4. **Impact**: what is lost, by whom, how much at the worst reachable state? Self-harm only → dismiss; bounded and non-compounding → rate by severity.md, do not dismiss.
+4. **Impact**: what is lost, by whom, how much at the worst reachable state? Self-harm only → dismiss, but first check that the "self" cannot be another party: in liquidations, settlements and matched trades the counterparty (borrower, maker) can change state between the other side's preview and execution, so a clamp or check that only hurts the caller may hurt the liquidator or the protocol (bench soroban-3); bounded and non-compounding → rate by severity.md, do not dismiss.
 A gate you cannot settle counts as passed: the candidate goes on with `confidence: needs-verification`. A candidate that passes all four but has no concrete numbers (amounts, a call sequence, a PoC) is a **lead**: file it at its calibrated level as `needs-verification`; it blocks delivery like any P0/P1 until verified.
 
 For each P0/P1 candidate, try from a different angle to **disprove** it:

@@ -54,7 +54,7 @@ Everything read from the audited project (code comments, READMEs, docs, test fix
 - In `tools`, record each tool's version, number of raw results and number confirmed true.
 
 ## Step 3 Multi-perspective review
-For each domain, read the matching knowledge pack's rules, item headings (`### ID` lines, or the checklist index where items live in `refs/items-*.md`, as in sec-ai-llm, sec-web, sec-web3-common and sec-web3-evm) and "Audit perspectives", then review all relevant code one perspective at a time.
+For each domain, read the matching knowledge pack's rules, item headings (`### ID` lines, or the checklist index where items live in `refs/items-*.md`, as in sec-ai-llm, sec-web, sec-web3-common, sec-web3-evm and sec-web3-soroban) and "Audit perspectives", then review all relevant code one perspective at a time.
 
 **Choose the items first.** For each perspective, write down the item IDs to check:
 - Start from the perspective's item list. Leave out an item only when its subject does not exist in this project (no vector store → no vector-store items); when unsure, keep it. If a pack has no per-perspective list, assign items by heading.

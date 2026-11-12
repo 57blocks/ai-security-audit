@@ -96,6 +96,17 @@ def prepare(t):
     sh(f"git {NO_LFS} checkout -q FETCH_HEAD", cwd=dest)
     sh(f"git {NO_LFS} submodule update -q --init --recursive --depth 1", cwd=dest, check=False)
     sh("git remote remove origin", cwd=dest)
+    # Extra repositories the build needs beside the checkout (e.g. a workspace path dependency outside the repo)
+    for x in t.get("extra_checkouts") or []:
+        xdest = (dest / x["path"]).resolve()
+        if xdest.exists():
+            shutil.rmtree(xdest)
+        xdest.mkdir(parents=True)
+        sh("git init -q", cwd=xdest)
+        sh(f"git remote add origin {x['repo']}", cwd=xdest)
+        sh(f"git fetch -q --depth 1 origin {x['commit']}", cwd=xdest)
+        sh(f"git {NO_LFS} checkout -q FETCH_HEAD", cwd=xdest)
+        sh("git remote remove origin", cwd=xdest)
     root = dest / t.get("root", ".")
     for p in t.get("remove_before_audit") or []:
         target = root / p

@@ -8,7 +8,7 @@ Use with sec-audit [live-mode.md](../../sec-audit/refs/live-mode.md), which sets
 
 ## Setup
 - `stellar snapshot create --network <mainnet|testnet> --address <C… or G…> [--address …] [--ledger <seq>] --output json --out security-audit/raw/snapshot.json`. Contract addresses bring their WASM and contract data; a SAC brings its issuer account and trustlines, but not other holders' trustlines, so add the accounts a test needs. Record the network, ledger sequence and addresses.
-- Load it in a test: `let env = Env::from_ledger_snapshot_file("security-audit/raw/snapshot.json");`, then call the deployed contracts by ID with clients generated from the project (or `contractimport!` of the fetched WASM), or register the repository's build next to the real dependencies.
+- Load it in a test with an absolute path, because `cargo test` runs from the crate directory: `let env = Env::from_ledger_snapshot_file(concat!(env!("CARGO_MANIFEST_DIR"), "/<relative path to>/security-audit/raw/snapshot.json"));` (or copy the snapshot next to the crate's `Cargo.toml`), then call the deployed contracts by ID with clients generated from the project (or `contractimport!` of the fetched WASM), or register the repository's build next to the real dependencies.
 - Run with the project's toolchain like any other test (`cargo test <name> -- --nocapture`).
 
 ## Checks

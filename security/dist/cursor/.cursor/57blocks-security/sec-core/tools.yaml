@@ -96,7 +96,7 @@ web3-soroban:
     install:
       macos: rustup toolchain install nightly && cargo install --locked cargo-fuzz
       linux: rustup toolchain install nightly && cargo install --locked cargo-fuzz
-    run: none in Step 2; longer stateful runs per sec-web3-soroban method-invariant-fuzz.md (cargo +nightly fuzz run <target> --sanitizer=thread -- -max_total_time=600)
+    run: none in Step 2; longer stateful runs per sec-web3-soroban method-invariant-fuzz.md (cargo +nightly fuzz run <target> -- -max_total_time=600; add --sanitizer=thread on macOS only)
     level: recommended
     fallback: proptest inside `cargo test` (no install); say under "Limitations" that cargo-fuzz did not run. `--sanitizer=thread` is needed on macOS.
 

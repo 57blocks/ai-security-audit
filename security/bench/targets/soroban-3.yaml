@@ -30,3 +30,7 @@ notes: >
 env:   # rustup toolchain that builds this soroban-sdk (Homebrew rustc first in PATH breaks old ethnum)
   PATH: "~/.cargo/bin:$PATH"
   RUSTUP_TOOLCHAIN: "1.89.0"
+extra_checkouts:   # workspace path deps resolve to ../../openzeppelin-stellar-contracts from peridot-contracts/
+  - repo: https://github.com/OpenZeppelin/stellar-contracts.git
+    commit: 028c429147cf1646b271505010cd88deea25f3e5   # the checkout the build was verified with (stellar-contracts 0.4.1 tree)
+    path: ../openzeppelin-stellar-contracts

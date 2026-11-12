@@ -58,7 +58,7 @@ cargo install --locked cargo-fuzz && cargo +nightly fuzz run <target>
 cargo install --locked cargo-mutants && cargo mutants
 ```
 
-Map Scout results by detector name to the items in SKILL.md marked "Scout detector: xxx", then triage manually. Scout cannot find business-logic authorization errors (SOR-02/03/04/09/10, SOR-49~63), TTL design errors (SOR-21/23/24, SOR-69), or token semantics issues (SOR-36~42, SOR-78~81); these must be reviewed manually.
+Map Scout results by detector name to the items in `refs/items-*.md` marked "Scout detector: xxx", then triage manually. Scout cannot find business-logic authorization errors (SOR-02/03/04/09/10, SOR-49~63), TTL design errors (SOR-21/23/24, SOR-69), or token semantics issues (SOR-36~42, SOR-78~81); these must be reviewed manually.
 
 ## Known limitations
 

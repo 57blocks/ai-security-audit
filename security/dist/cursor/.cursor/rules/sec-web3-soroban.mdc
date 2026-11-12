@@ -195,7 +195,7 @@ Full templates in [refs/poc-guide.md](.cursor/57blocks-security/sec-web3-soroban
 
 ## Audit perspectives
 
-A full Soroban audit runs the perspectives of sec-web3-common with the Soroban items below added, and two method lenses. Perspective 5 (sibling-function diff) of sec-web3-common runs inside lens 6, so the audit uses six sub-agents: 1, 2, 3, 4, lens 6, lens 7. Run `cargo scout-audit --output-format json` once before the perspectives and hand each perspective the detector results for its items.
+A full Soroban audit runs the perspectives of sec-web3-common with the Soroban items below added, and two method lenses. Perspective 5 (sibling-function diff) of sec-web3-common runs inside lens 6, so the audit uses six sub-agents: 1, 2, 3, 4, lens 6, lens 7. Scout runs once in Step 2 (`security-audit/raw/scout.json`, per sec-core tools.yaml); hand each perspective the detector results for its items instead of running it again.
 
 | Perspective | Soroban items added |
 |---|---|
@@ -217,7 +217,7 @@ Both outputs go into the funds/accounting write table appendix. Seams between le
 After the perspectives return and before Step 4, run [method-invariant-fuzz.md](.cursor/57blocks-security/sec-web3-soroban/refs/method-invariant-fuzz.md) on the value-moving contracts (at most 30 minutes). In live mode, contracts are checked against a ledger snapshot per [method-snapshot-fork.md](.cursor/57blocks-security/sec-web3-soroban/refs/method-snapshot-fork.md), including the deployed WASM hash.
 
 ## Self-check process
-1. Build with the pinned toolchain, run `cargo test`, then `cargo scout-audit --output-format json`; confirm each detector result manually.
+1. Build with the pinned toolchain, run `cargo test`, then Scout (`cargo scout-audit --output-format json --output-path security-audit/raw/scout.json`) if Step 2 has not; confirm each detector result manually.
 2. Record `soroban-sdk` version and protocol version; check SOR-47's advisory table against `Cargo.lock`.
 3. Walk through the perspectives above, then cross-check the item files that match what the code uses (custom accounts, factories, SAC/classic assets, oracles, ZK/crypto host functions) and the matching protocol page.
 4. For every cross-contract call: where the address comes from, what interface and return type it assumes (SOR-77), whether a failure can be caught (SOR-32), and whether the callee or a custom account can run attacker code (SOR-37, SOR-50).

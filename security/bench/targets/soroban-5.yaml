@@ -38,6 +38,6 @@ notes: >
   audits/ at the pin holds older reports (0.1.0..0.5.0) -> remove. No CHANGELOG in the tree. The repo's main
   branch later adds the v0.6/0.7/0.8 PDFs, so the runner must not fetch beyond the pin. Build not run here
   (untrusted-code policy).
-env:   # rustup toolchain that builds this soroban-sdk (Homebrew rustc first in PATH breaks old ethnum)
+env:   # overrides the repo's rust-toolchain.toml (channel = stable): current stable fails to build this soroban-sdk's ethnum dependency, so pin the Rust it was built with; 1.89.0 must have wasm32v1-none installed (rustup target add wasm32v1-none --toolchain 1.89.0)
   PATH: "~/.cargo/bin:$PATH"
   RUSTUP_TOOLCHAIN: "1.89.0"

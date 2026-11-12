@@ -33,6 +33,6 @@ notes: >
   bot report, Zellic V12 AI-auditor outputs, and the prior Halborn/WatchPug PDFs. docs/ (sponsor design docs) and
   the fuzz docs under contracts/kinetic-router/fuzz (reference earlier Halborn items only) stay. tests/c4 is the
   PoC template. Build not run here (untrusted-code policy).
-env:   # rustup toolchain that builds this soroban-sdk (Homebrew rustc first in PATH breaks old ethnum)
+env:   # overrides the repo's rust-toolchain.toml (channel = stable): current stable fails to build this soroban-sdk's ethnum dependency, so pin the Rust it was built with; 1.89.0 must have wasm32v1-none installed (rustup target add wasm32v1-none --toolchain 1.89.0)
   PATH: "~/.cargo/bin:$PATH"
   RUSTUP_TOOLCHAIN: "1.89.0"

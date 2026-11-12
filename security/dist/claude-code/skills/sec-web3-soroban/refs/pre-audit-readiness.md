@@ -130,7 +130,7 @@ Before formal verification, turn the invariants from section 2 into executable a
 **Pre-submission self-check (tools and process)**
 - [ ] `cargo test` all green, `stellar contract build` artifact < 128KB, release profile includes `overflow-checks = true`
 - [ ] `cargo scout-audit` has no undisposed Critical / Medium findings
-- [ ] SKILL.md checklist SOR-01~48 self-reviewed item by item with conclusions recorded
+- [ ] Checklist SOR-01~88 (index in SKILL.md, items in refs/items-*.md) self-reviewed item by item with conclusions recorded, plus the protocol page for the project type
 - [ ] Authorization tests do not rely solely on `mock_all_auths` as proof
 - [ ] Threat model, invariants, and trust assumption documents complete
 - [ ] Deployed WASM reproducible from source (SEP-55 metadata / build attestation)

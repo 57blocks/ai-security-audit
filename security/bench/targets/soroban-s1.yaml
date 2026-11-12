@@ -1,0 +1,25 @@
+id: soroban-s1
+domain: web3-soroban
+name: Comet AMM same-token swap exploit 2026-08 (incident smoke)
+repo: https://github.com/CometDEX/comet-contracts-v1.git
+commit: ef4cbfad0a35202ad267c14d163d2f362995a8d3   # tag v1.0.0 (2024-05-02); last main commit before fix PR #12 was merged (2026-09-02)
+root: .
+scope:
+  - contracts/src
+nsloc: 1607   # non-test (contracts/src/tests excluded); factory/ out of scope
+build: make build   # = `soroban contract build` + optimize (stellar-cli equivalent: `stellar contract build`); soroban-sdk 20.5.0, wasm32-unknown-unknown, no rust-toolchain pin (needs an older Rust that sdk 20 compiles with)
+remove_before_audit: [audit/]
+license: AGPL-3.0
+report:
+  auditor: "incident / fix PR (CometDEX/comet-contracts-v1#12) + news coverage"
+  url: https://github.com/CometDEX/comet-contracts-v1/pull/12
+  date: 2026-08
+notes: >
+  SMOKE target (known exploit; scored on root cause only). Balancer-style weighted pool used as the Blend BLND:USDC
+  backstop LP; exploited ~2026-08 (BLND-USDC pool, ~$717K per news coverage) before the fix PR was opened
+  (commits 2026-08-25/26, merged 2026-09-02). Pin = v1.0.0 tag, the deployed release; no commits on main between it
+  and the fix merge. Cargo workspace (contracts = pool, factory). audit/ holds a pre-release audit PDF -> remove.
+  No mention of the bug or fix exists in the tree at this pin. Build not run here (untrusted-code policy).
+env:   # rustup toolchain that builds this soroban-sdk (Homebrew rustc first in PATH breaks old ethnum)
+  PATH: "~/.cargo/bin:$PATH"
+  RUSTUP_TOOLCHAIN: "1.81"

@@ -6,6 +6,7 @@
 |---|---|
 | Scope | {{scope.paths}} (excluded: {{scope.excluded}}) |
 | Commit | `{{scope.commit}}` ({{scope.branch}}) |
+| Build artifacts | {{contracts only: SHA-256 of each built contract (WASM or bytecode) and the toolchain; deployed hash and match/mismatch when a contract address or ID was given; otherwise omit the row}} |
 | Date | {{scope.date}} |
 | Domains | {{project.domains}} · Protocol types: {{project.protocolTypes}} |
 | Verdict | P0 {{n.P0}} · P1 {{n.P1}} · P2 {{n.P2}} · P3 {{n.P3}} — {{delivery verdict: deliverable / deliverable after fixing P0/P1}} |

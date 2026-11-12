@@ -8,7 +8,7 @@ Recall: HIT = 1, PARTIAL = 0.5. C+H = Critical + High; "All" = every graded seve
 |---|---|---|---|---|---|
 | evm-1 | Curves | 5/5 | 93% | 0 | |
 | evm-2 | PoolTogether V5 PrizeVault | 1/1 | 89% (8/9) | 0 | One Medium (lossy withdraw without slippage bound) still dismissed |
-| soroban-1 | Reflector oracle | 1/1 | 75% | 0 | Cross-price Medium missed |
+| soroban-1 | Reflector oracle | 1/1 | 75% | 0 | Cross-price Medium missed. Older run; not rerun for v2 |
 | soroban-2 | Blend | 1/1 | 92% | 0 | |
 | solana-1 | Pump Science | 2/2 | 100% (4.5/5 strict) | 0 | Both Highs rated exactly P1 |
 | solana-2 | WOOFi Solana | 2/2 | 100% | 0 | |
@@ -146,3 +146,14 @@ Recall unchanged; holdout strict false positives 1 → 0; every smoke run now wr
 - Sharpen the line between P2 and P3: high- and low-value findings share P2 (47 on web-1).
 - Re-check the evm-2 and other contract costs after the audit rule changes.
 - Findings writes blocked by a safety system: ai-4, ai-5, ai-6, web-9, web-10, web-11. Recheck web-9..11 after `e9427da`.
+
+## Soroban pack v2 (SOR-01..88)
+Baseline and v2 per-target grades: [compare-soroban-baseline](compare-soroban-baseline/README.md), [compare-soroban-v2](compare-soroban-v2/README.md).
+
+| Group | Targets | Baseline C+H+M | v2 C+H+M | Strict P0/P1 false positives (v2) |
+|---|---|---|---|---|
+| Tuning | soroban-3, soroban-4, soroban-8 | 20.5/23 | 22.5/23 | 0 |
+| Holdout | soroban-5, soroban-6, soroban-7 | 13/15 | 12.5/15 | 1 |
+| Smoke | soroban-s1 (Comet) | root cause found | root cause found | 0 |
+
+v2 costs 1.18× baseline per contest target on average. Holdout recall did not improve, and holdout severity is still mostly one level low; tuning gains come from targets whose reports informed items.

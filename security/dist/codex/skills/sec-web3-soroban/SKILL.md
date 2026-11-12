@@ -135,7 +135,7 @@ The 88 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 **[refs/items-tokens.md](refs/items-tokens.md)**
 - SOR-39 Not reconciling against the amount actually received (non-standard / fee-on-transfer tokens) · default P1
 - SOR-40 Stellar Asset Contract (SAC) properties not handled · default P2
-- SOR-41 Assuming decimals is 7 · default P1
+- SOR-41 Decimals not normalized: assuming 7, or comparing two tokens' amounts or prices without scaling (oracle valuation, slippage and price limits, invariants) · default P1
 - SOR-42 Self-implemented SEP-41 token: allowance expiry, approve race, interface deviations · default P1
 - SOR-43 Missing caller constraints such as slippage and deadline (check-then-act) · default P1
 - SOR-78 SAC `balance()` is not the spendable amount; issuer balance is `i64::MAX`; XLM to a new G-address needs the minimum balance · default P2 (P1 when used in liquidation, payout sweeps or solvency checks)

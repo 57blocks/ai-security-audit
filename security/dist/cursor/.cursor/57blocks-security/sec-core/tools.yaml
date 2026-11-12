@@ -90,7 +90,15 @@ web3-soroban:
       macos: brew install stellar-cli
       linux: cargo install --locked stellar-cli
     run: stellar contract build && cargo test
-    note: Used to compile and run PoC tests.
+    note: Used to compile and run PoC tests. soroban-sdk 28+ needs stellar-cli 25.2+ (`stellar contract build`; plain `cargo build --target wasm32v1-none` stops with an error). Use the toolchain the project pins (rust-toolchain.toml); old SDKs (20-22) need an older Rust. Also used for `stellar snapshot create` and `stellar contract fetch` in live mode.
+  - name: cargo-fuzz
+    check: cargo +nightly fuzz --version
+    install:
+      macos: rustup toolchain install nightly && cargo install --locked cargo-fuzz
+      linux: rustup toolchain install nightly && cargo install --locked cargo-fuzz
+    run: none in Step 2; longer stateful runs per sec-web3-soroban method-invariant-fuzz.md (cargo +nightly fuzz run <target> --sanitizer=thread -- -max_total_time=600)
+    level: recommended
+    fallback: proptest inside `cargo test` (no install); say under "Limitations" that cargo-fuzz did not run. `--sanitizer=thread` is needed on macOS.
 
 web3-solana:
   - name: cargo-clippy

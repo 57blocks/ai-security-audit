@@ -209,18 +209,21 @@ A full Soroban audit runs the perspectives of sec-web3-common with the Soroban i
 
 The W3 items named for a lens are reviewed by that lens only: leave them out of the sec-web3-common perspective lists for this audit, so no item is assigned twice.
 
-**Lens 6, authorization tree.** For every entry function build the table: `Address` arguments × whose authority is consumed × which address is authenticated (argument or storage) × `require_auth` / `require_auth_for_args` and the bound arguments × downstream calls that need someone's auth (token transfers, sub-invocations, `authorize_as_current_contract` entries) × implicit authorization (direct invoker, transaction source account). Compare guards across functions of the same privilege level and across sibling functions (deposit/withdraw, set/remove, submit/flash). For custom accounts add: what `signature_payload` covers, every field of the signature argument that is not covered, every context type, the signer and policy lifecycle. Output the auth table and the sibling-function diff.
+**Lens 6, authorization tree** ([method-auth-tree.md](refs/method-auth-tree.md)). For every entry function build the table: `Address` arguments × whose authority is consumed × which address is authenticated (argument or storage) × `require_auth` / `require_auth_for_args` and the bound arguments × downstream calls that need someone's auth (token transfers, sub-invocations, `authorize_as_current_contract` entries) × implicit authorization (direct invoker, transaction source account). Compare guards across functions of the same privilege level and across sibling functions (deposit/withdraw, set/remove, submit/flash). For custom accounts add: what `signature_payload` covers, every field of the signature argument that is not covered, every context type, the signer and policy lifecycle. Output the auth table and the sibling-function diff.
 
-**Lens 7, storage lifecycle and precision.** For every storage key: type (instance/persistent/temporary), who writes it, growth (fixed, per user, unbounded), TTL policy, what happens when it is archived or expires, which keys must live and die together, and every place a copy is loaded, changed and written back. Then the arithmetic: units and decimals of each amount, rounding direction of each division, i128 sign handling, wide-int and fixed-point helpers, ledger time and sequence use. Output the storage table, the rounding table and boundary counterexamples.
+**Lens 7, storage lifecycle and precision** ([method-storage-lifecycle.md](refs/method-storage-lifecycle.md)). For every storage key: type (instance/persistent/temporary), who writes it, growth (fixed, per user, unbounded), TTL policy, what happens when it is archived or expires, which keys must live and die together, and every place a copy is loaded, changed and written back. Then the arithmetic: units and decimals of each amount, rounding direction of each division, i128 sign handling, wide-int and fixed-point helpers, ledger time and sequence use. Output the storage table, the rounding table and boundary counterexamples.
 
 Both outputs go into the funds/accounting write table appendix. Seams between lenses (an auth gap with an economic payoff, a TTL desync that breaks an invariant, a cross-contract call that fails a shared loop) are given to the Step 3b wildcard hunt.
+
+After the perspectives return and before Step 4, run [method-invariant-fuzz.md](refs/method-invariant-fuzz.md) on the value-moving contracts (at most 30 minutes). In live mode, contracts are checked against a ledger snapshot per [method-snapshot-fork.md](refs/method-snapshot-fork.md), including the deployed WASM hash.
 
 ## Self-check process
 1. Build with the pinned toolchain, run `cargo test`, then `cargo scout-audit --output-format json`; confirm each detector result manually.
 2. Record `soroban-sdk` version and protocol version; check SOR-47's advisory table against `Cargo.lock`.
 3. Walk through the perspectives above, then cross-check the item files that match what the code uses (custom accounts, factories, SAC/classic assets, oracles, ZK/crypto host functions) and the matching protocol page.
 4. For every cross-contract call: where the address comes from, what interface and return type it assumes (SOR-77), whether a failure can be caught (SOR-32), and whether the callee or a custom account can run attacker code (SOR-37, SOR-50).
-5. Write PoCs for P0/P1 as above; report the source commit and, when a contract ID is given, compare the deployed WASM hash with the built one (`stellar contract fetch`).
+5. Write PoCs for P0/P1 as above; add property tests for value-moving contracts ([method-invariant-fuzz.md](refs/method-invariant-fuzz.md)).
+6. Report the source commit and the SHA-256 of each built WASM; when contract IDs are given, compare them with the deployed WASM ([method-snapshot-fork.md](refs/method-snapshot-fork.md)).
 
 ## Further reading
 

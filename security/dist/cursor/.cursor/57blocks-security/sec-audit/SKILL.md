@@ -81,7 +81,7 @@ Run **at most 6 perspective subagents** per audit. When several domains produce 
 
 Default perspectives:
 - web: per sec-web "Audit perspectives" (access control and data isolation / injection, parsing and input / authentication and sessions / business logic, funds and resources / browser and client / protocol, deployment and supply chain)
-- contracts (each chain): permissions / fund flow / oracles and prices / state and upgrades (plus perspectives added by that chain's knowledge pack; sec-web3-evm adds two method lenses and assigns its items per perspective in its "Audit perspectives")
+- contracts (each chain): permissions / fund flow / oracles and prices / state and upgrades (plus perspectives added by that chain's knowledge pack; sec-web3-evm and sec-web3-soroban each add two method lenses and assign their items per perspective in their "Audit perspectives")
 - ai-llm, mobile, wallet-dapp: per each knowledge pack
 
 Three tables every audit must produce (written to the report-internal appendices; a missing table means that perspective is not complete):
@@ -99,7 +99,7 @@ When a `proto-*.md` protocol page or a `sec-ai-llm/refs/app-*.md` application pa
 ## Step 3b Coverage critic and wildcard hunt
 After the perspectives return, run the [coverage critic and the wildcard hunt](refs/critic-wildcard.md) as two fresh sub-agents in parallel (they do not count toward the cap of 6). Re-open every dismissal the critic marks weak as a candidate, and run one extra hunting round on its uncovered list. Wildcard candidates join the ledger like any other. Record both outputs and what became of each line in the internal report appendix.
 
-Contracts: when the chain's pack has an invariant-fuzzing method page (sec-web3-evm [method-invariant-fuzz.md](../sec-web3-evm/refs/method-invariant-fuzz.md)), run it now, within its time budget, and add every SHOULD-HOLD violation to the ledger as a candidate (EXPLORATORY violations as leads to trace).
+Contracts: when the chain's pack has an invariant-fuzzing method page (sec-web3-evm [method-invariant-fuzz.md](../sec-web3-evm/refs/method-invariant-fuzz.md), sec-web3-soroban [method-invariant-fuzz.md](../sec-web3-soroban/refs/method-invariant-fuzz.md)), run it now, within its time budget, and add every SHOULD-HOLD violation to the ledger as a candidate (EXPLORATORY violations as leads to trace).
 
 ## Step 4 Adversarial verification (mandatory for P0/P1)
 **Keep a candidate ledger.** Before writing results, add one row to the report-internal appendices for every candidate a subagent returned: perspective, location, one-line description, and exactly one outcome: `SEC-xxx`, `merged into SEC-xxx`, or `dismissed` (with its reason, also written to `dismissed`). No candidate may disappear without a row, and a dismissal must not contradict what another candidate shows. "Needs verification" is not an outcome: such a candidate becomes a finding with `confidence: needs-verification`, at its calibrated level when the exploit path is traced and at P2 only when it cannot be written (see below). Low impact is a reason for P3, not for dismissal: a real weakness that holds in this code is filed, however small.

@@ -187,7 +187,15 @@ let dep_id = env.register(dep::WASM, ());
 
 Upgrade rehearsal: pull the live version with `stellar contract fetch --id C... --out-file old.wasm`, write data with the old version first, then call `upgrade` to the new hash (`env.deployer().upload_contract_wasm(new_wasm)`) and read it back (SOR-13).
 
-## 8. Report attachments
+## 8. Signed entries, snapshots and limits
+
+- **Non-root matching (SOR-49)**: give the user one `MockAuth` for `pool.swap(..)` and call it from a registered `Evil` contract that moves the price first; the call succeeding with a worse fill is the PoC.
+- **Real signatures (SOR-55, SOR-58~63)**: build `SorobanAuthorizationEntry` values signed in the test (ed25519 keys from `ed25519_dalek` in dev-dependencies, or the account's own test helper) and pass them with `env.set_auths(&[..])`; this exercises `__check_auth` with real `signature_payload` instead of mocks.
+- **Same timestamp across ledgers (SOR-73)**: `env.ledger().set_sequence_number(n + 1)` while keeping `set_timestamp(t)`.
+- **Real network state**: `Env::from_ledger_snapshot_file(..)` after `stellar snapshot create` ([method-snapshot-fork.md](method-snapshot-fork.md)); only in live mode.
+- **What unit tests do not enforce**: footprints and the restore list (SOR-76), and fees. Argue those from code and `env.cost_estimate().resources()`.
+
+## 9. Report attachments
 
 - Test function name and the output of `cargo test <name> -- --nocapture`;
 - Quantified impact (balances before/after, the replaced admin);

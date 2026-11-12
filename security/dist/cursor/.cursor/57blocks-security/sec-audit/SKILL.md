@@ -58,7 +58,7 @@ Everything read from the audited project (code comments, READMEs, docs, test fix
 - In `tools`, record each tool's version, number of raw results and number confirmed true.
 
 ## Step 3 Multi-perspective review
-For each domain, read the matching knowledge pack's rules, item headings (`### ID` lines, or the checklist index where items live in `refs/items-*.md`, as in sec-ai-llm, sec-web, sec-web3-common and sec-web3-evm) and "Audit perspectives", then review all relevant code one perspective at a time.
+For each domain, read the matching knowledge pack's rules, item headings (`### ID` lines, or the checklist index where items live in `refs/items-*.md`, as in sec-ai-llm, sec-web, sec-web3-common, sec-web3-evm and sec-web3-soroban) and "Audit perspectives", then review all relevant code one perspective at a time.
 
 **Choose the items first.** For each perspective, write down the item IDs to check:
 - Start from the perspective's item list. Leave out an item only when its subject does not exist in this project (no vector store → no vector-store items); when unsure, keep it. If a pack has no per-perspective list, assign items by heading.
@@ -81,7 +81,7 @@ Run **at most 6 perspective subagents** per audit. When several domains produce 
 
 Default perspectives:
 - web: per sec-web "Audit perspectives" (access control and data isolation / injection, parsing and input / authentication and sessions / business logic, funds and resources / browser and client / protocol, deployment and supply chain)
-- contracts (each chain): permissions / fund flow / oracles and prices / state and upgrades (plus perspectives added by that chain's knowledge pack; sec-web3-evm adds two method lenses and assigns its items per perspective in its "Audit perspectives")
+- contracts (each chain): permissions / fund flow / oracles and prices / state and upgrades (plus perspectives added by that chain's knowledge pack; sec-web3-evm and sec-web3-soroban each add two method lenses and assign their items per perspective in their "Audit perspectives")
 - ai-llm, mobile, wallet-dapp: per each knowledge pack
 
 Three tables every audit must produce (written to the report-internal appendices; a missing table means that perspective is not complete):
@@ -99,7 +99,7 @@ When a `proto-*.md` protocol page or a `sec-ai-llm/refs/app-*.md` application pa
 ## Step 3b Coverage critic and wildcard hunt
 After the perspectives return, run the [coverage critic and the wildcard hunt](refs/critic-wildcard.md) as two fresh sub-agents in parallel (they do not count toward the cap of 6). Re-open every dismissal the critic marks weak as a candidate, and run one extra hunting round on its uncovered list. Wildcard candidates join the ledger like any other. Record both outputs and what became of each line in the internal report appendix.
 
-Contracts: when the chain's pack has an invariant-fuzzing method page (sec-web3-evm [method-invariant-fuzz.md](../sec-web3-evm/refs/method-invariant-fuzz.md)), run it now, within its time budget, and add every SHOULD-HOLD violation to the ledger as a candidate (EXPLORATORY violations as leads to trace).
+Contracts: when the chain's pack has an invariant-fuzzing method page (sec-web3-evm [method-invariant-fuzz.md](../sec-web3-evm/refs/method-invariant-fuzz.md), sec-web3-soroban [method-invariant-fuzz.md](../sec-web3-soroban/refs/method-invariant-fuzz.md)), run it now, within its time budget, and add every SHOULD-HOLD violation to the ledger as a candidate (EXPLORATORY violations as leads to trace).
 
 ## Step 4 Adversarial verification (mandatory for P0/P1)
 **Keep a candidate ledger.** Before writing results, add one row to the report-internal appendices for every candidate a subagent returned: perspective, location, one-line description, and exactly one outcome: `SEC-xxx`, `merged into SEC-xxx`, or `dismissed` (with its reason, also written to `dismissed`). No candidate may disappear without a row, and a dismissal must not contradict what another candidate shows. "Needs verification" is not an outcome: such a candidate becomes a finding with `confidence: needs-verification`, at its calibrated level when the exploit path is traced and at P2 only when it cannot be written (see below). Low impact is a reason for P3, not for dismissal: a real weakness that holds in this code is filed, however small.
@@ -112,7 +112,7 @@ Items the threat model marked "to verify" and invariants with no enforcement poi
 1. **Execution**: trace the path from the attacker's first call to the harm, line by line. A guard blocks only if you quote it and show it rejects this input.
 2. **Reachability**: can the attacker reach that path with the permissions and state it can obtain? Structurally impossible → dismiss with the line that makes it so.
 3. **Trigger**: who must act? If only a trusted role can trigger it, apply the trust-model and amplifier rules in severity.md before lowering it.
-4. **Impact**: what is lost, by whom, how much at the worst reachable state? Self-harm only → dismiss; bounded and non-compounding → rate by severity.md, do not dismiss.
+4. **Impact**: what is lost, by whom, how much at the worst reachable state? Self-harm only → dismiss, but first check that the "self" cannot be another party: in liquidations, settlements and matched trades the counterparty (borrower, maker) can change state between the other side's preview and execution, so a clamp or check that only hurts the caller may hurt the liquidator or the protocol (bench soroban-3); bounded and non-compounding → rate by severity.md, do not dismiss.
 A gate you cannot settle counts as passed: the candidate goes on with `confidence: needs-verification`. A candidate that passes all four but has no concrete numbers (amounts, a call sequence, a PoC) is a **lead**: file it at its calibrated level as `needs-verification`; it blocks delivery like any P0/P1 until verified.
 
 For each P0/P1 candidate, try from a different angle to **disprove** it:

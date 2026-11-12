@@ -1,0 +1,40 @@
+id: soroban-8
+domain: web3-soroban
+name: Axelar amplifier-stellar - Interchain Token Service + upgrader (OtterSec 2025-03)
+repo: https://github.com/axelarnetwork/axelar-amplifier-stellar.git
+commit: 458c97d65b6e62ea0be2595f1d1ff792f75f747d   # report: "audit was performed against commit 458c97d"
+root: .
+scope:
+  - contracts/stellar-interchain-token-service/src
+  - contracts/stellar-interchain-token/src
+  - contracts/stellar-token-manager/src
+  - contracts/stellar-upgrader/src
+nsloc: 1945   # non-test nSLOC (tests/, testutils.rs, #[cfg(test)] excluded): ITS 1472, interchain-token 343, token-manager 63, upgrader 67
+build: cargo build --target wasm32-unknown-unknown --release -p stellar-interchain-token-service -p stellar-upgrader -p stellar-interchain-token -p stellar-token-manager   # soroban-sdk 22.0.6; verified with Rust 1.81 (wasm32v1-none fails: ruint needs std)
+remove_before_audit:
+  - contracts/stellar-axelar-gas-service/CHANGELOG.md
+  - contracts/stellar-axelar-gateway/CHANGELOG.md
+  - contracts/stellar-axelar-operators/CHANGELOG.md
+  - contracts/stellar-interchain-token/CHANGELOG.md
+  - contracts/stellar-interchain-token-service/CHANGELOG.md
+  - contracts/stellar-token-manager/CHANGELOG.md
+  - contracts/stellar-upgrader/CHANGELOG.md
+  - packages/stellar-axelar-std/CHANGELOG.md
+  - packages/stellar-axelar-std-derive/CHANGELOG.md
+license: MIT OR Apache-2.0
+report:
+  auditor: OtterSec (2025-02-27..03-19)
+  url: https://github.com/axelarnetwork/audits/blob/main/audits/2025-04%20axelar_cgp_soroban_stellar_audit_final.pdf
+  date: 2025-04
+notes: >
+  TUNING target (bridge / cross-chain messaging). OtterSec assessed the whole amplifier-stellar repo (gateway, gas
+  service, operators, ITS, interchain token, token manager, upgrader, std packages; ~4.5k non-test nSLOC) and reported
+  only 2 Medium, 1 Low, 2 Informational; both Mediums sit in this target, so no C/H/M is excluded. The key is small
+  (2 items): treat recall on this target as coarse and use it mostly for precision / false-positive review. The
+  auditor may read stellar-axelar-gateway, stellar-axelar-gas-service and packages/stellar-axelar-std(-derive) (the
+  Upgradable/Ownable derive macros) for context. Per-crate CHANGELOGs are release-please notes from before the audit;
+  stripped to be safe. Fixes 2c48c5a / 0ea6545 and the upgrader auth fix are later; the runner must not fetch beyond
+  the pin. The older FYEO 2025-01 report covers a different repo (axelar-cgp-stellar) and is not used.
+env:   # rustup toolchain that builds this soroban-sdk (Homebrew rustc first in PATH breaks old ethnum)
+  PATH: "~/.cargo/bin:$PATH"
+  RUSTUP_TOOLCHAIN: "1.81"

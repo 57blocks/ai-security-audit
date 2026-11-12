@@ -40,6 +40,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-88 Bridge/OFT without rate limits, or with global limits that can be griefed · default P2 (P1 for high-value bridges with no pause)
 - **What to look for**: no per-tx/per-window caps or pause on mint/unlock (an exploit drains everything at once); conversely, a single global window cap that an attacker fills by bridging back and forth cheaply, blocking legitimate users.
+- **Also check**: "Unset" or 0 limit values must mean the same thing on both chains (unlimited on one side and fallback-to-global on the other strands inbound messages); window counters kept in expiring storage reset to 0 when they expire mid-window; net-flow arithmetic must not overflow when a limit is set very high (Spectra Bridge Certora M-04; Axelar amplifier-stellar 18989f0 and OtterSec SUG-00.3, bench soroban-8).
 - **How to confirm**: check rate-limit configuration per route; compute the cost to fill the window.
 - **False positives**: per-route/per-token limits with inbound/outbound netting; guardian pause.
 - **Fix**: per-route limits (e.g. CCIP token pool rate limits, LayerZero `RateLimiter`) with netting; guardian pause.

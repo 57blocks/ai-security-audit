@@ -17,6 +17,7 @@ Two to four sentences: what was assessed, what was found, current status. If any
 ## 2. Scope
 - Repository / paths:
 - Commit:
+- Build artifacts (contracts only): SHA-256 of each built contract, and whether it matches the deployed code when addresses were given
 - Out of scope:
 - Methodology: automated analysis ({{tools}}) + AI-assisted multi-perspective manual review + adversarial verification of every Critical/High finding.
 

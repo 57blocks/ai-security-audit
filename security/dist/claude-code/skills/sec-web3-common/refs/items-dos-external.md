@@ -20,6 +20,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-40 Dust/small-amount griefing blocks others' operations · default P2
 - **What to look for**: liquidation requires "full liquidation" while the attacker leaves unliquidatable dust; closing a pool requires `totalSupply == 0` while the attacker leaves 1 wei; adding dust to someone else's position resets its lock period.
+- **Also check**: A per-account creation cost or minimum balance on the chain is not a sybil barrier, because accounts are cheap and can be reused; require a minimum collateral or debt per position. Dust collateral that only its owner can add to or remove can block protocol actions such as moving bad debt to the insurance fund (Blend v2 Certora H-01 and C4 M-17, bench soroban-2; Slender Certora C-4).
 - **How to confirm**: operate on others' or shared state with the minimum unit and check whether the normal flow is blocked.
 - **False positives**: the cost of the dust operation exceeds the damage.
 - **Fix**: minimum position/minimum amount; functions that act on others' positions are restricted to the owner or authorized parties; state checks do not depend on "exactly 0".

@@ -26,6 +26,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-13 TWAP window too short or based on a low-liquidity pool · default P1
 - **What to look for**: TWAP window of seconds to minutes; low pool TVL; insufficient observation cardinality making the effective window shorter.
+- **Also check**: Thin-liquidity listing is a separate risk from window length. An aggregated, VWAP or off-chain feed whose input market is thin passes a manipulated price straight through, however long its window. For every collateral asset compare the cost of moving its source market by the needed amount for the feed's window with what can be borrowed against it, and require a supply cap and collateral factor sized to that depth, a deviation check against a second source or a maximum per-update change, and a way to pause the asset (YieldBlox pool on Blend v2, 2026-02: a thin market pumped about 100x, the VWAP feed passed it through, about $10M borrowed, https://rekt.news/yieldblox-rekt; Mango Markets 2022). Soroban: SOR-82.
 - **How to confirm**: estimate the cost of keeping the price off for N blocks vs the achievable profit (multi-block manipulation is easier under PoS for consecutive block proposers).
 - **False positives**: window ≥ 30 minutes and pool depth far larger than the protocol's borrowable amount.
 - **Fix**: window ≥ 30min, only deep mainstream pools, cross-check deviation against Chainlink; lower LTV/caps for low-liquidity assets.

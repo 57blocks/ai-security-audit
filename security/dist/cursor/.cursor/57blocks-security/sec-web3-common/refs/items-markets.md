@@ -6,6 +6,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-73 Liquidation math edge cases: extreme drops, inconsistent discounts, repeat/partial/self-liquidation · default P1 (P0 when it lets a liquidator seize more than the debt warrants)
 - **What to look for**: `collateralToSeize = debt * (1+bonus) / price` exceeding the position's collateral (reverts → unliquidatable bad debt); discount/bonus applied in one path (seize) but not in another (debt repaid, bad-debt write-off); position not marked/updated so it can be liquidated again beyond close factor; partial liquidation leaving health lower than before (liquidator picks the best collateral); self-liquidation from a second address capturing the bonus profitably.
+- **Also check**: While a liquidation or auction is open, block the user's own position changes, or a repay or withdraw after creation makes the auction unfillable until it decays to almost nothing; test the boundary where liabilities equal collateral; a zero-amount leg must not revert the whole liquidation; cap the bonus below 100% (Blend v2 Certora H-02, C4 QA-05; Slender Certora C-2, H-1). Check the order of repay and seize: if the repayment is taken before the seize amount is clamped to the borrower's collateral and is not scaled down when the clamp applies, the liquidator overpays, and a borrower who moves collateral between the liquidator's preview and execution makes them overpay (Peridot Halborn HAL-07, bench soroban-3).
 - **How to confirm**: price drop to 5% of entry and liquidate; compare health before/after a partial liquidation; liquidate twice in one block; self-liquidate and compute profit.
 - **False positives**: seize capped at collateral with bad debt socialized; post-liquidation health must improve; bonus below the cost of being liquidatable.
 - **Fix**: `seize = min(seize, collateral)`, record residual bad debt; single function for discounted value; `require(healthAfter > healthBefore || debt == 0)`.
@@ -13,6 +14,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-74 Health checks on incomplete debt or intermediate state; no LTV–liquidation buffer · default P1
 - **What to look for**: health/LTV computed from principal without accrued interest (or before `accrue()`); max borrow LTV equal to liquidation threshold (positions born liquidatable, especially with origination fees); multi-step user flows (repay then withdraw) checked on intermediate state or split across txs so a bot liquidates in between.
+- **Also check**: Batch entry points that run a list of actions (supply, borrow, withdraw, repay) in one call: decide for each invariant whether it must hold after every action or only at the end, and confirm caps and health are checked on the final state, not on a mid-batch snapshot. A cap checked right after a borrow can be bypassed by supply then borrow then withdraw, and a utilization check placed between a flash borrow and its repay blocks valid use (Blend v2 C4 M-14 and M-02, bench soroban-2).
 - **How to confirm**: accrue interest for a long period and compare health with true debt; borrow at max LTV and check immediate liquidatability; trace health checks in composite functions.
 - **False positives**: `getDebt()` includes interest and accrual runs first; meaningful buffer (e.g. 80% vs 85%); composite ops atomic with a final-state check.
 - **Fix**: accrue then check; enforce `maxLTV < liqThreshold - buffer`; check health once on the final state.
@@ -20,6 +22,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-75 Terminal/emergency state transitions skip settlement and cleanup · default P1
 - **What to look for**: moving an entity to a terminal state (repaid, liquidated, killed gauge, deprecated market, emergency mode, auction with no bids) before settling what it owes or is owed: interest not settled before `Repaid` (accrual skips repaid loans), liquidated positions still in reward distribution or with stale `rewardDebt`, killed gauges blocking claims of already accrued rewards, emergency withdrawal leaving staking/reward/queue records orphaned or accrual continuing during pause, no-bid auctions leaving collateral escrowed with no path back.
+- **Also check**: Two-sided flows (request then off-chain fulfilment, request-to-mint or redeem, cross-chain approve then execute, auction created then filled) need a timeout with cancel or refund, and the escrowed lot must stay backed: a withdrawal after an auction is created can leave it unfillable and undeletable, blocking new auctions (Matrixdock XAUm RV A3; Blend v2 C4 M-03, M-09, bench soroban-2).
 - **How to confirm**: for each status enum/flag, list transitions and check settlement and cleanup happen before the flag flips; exercise every terminal state and try to claim/withdraw/re-auction.
 - **False positives**: settlement modifier runs on every transition; claims remain open for pre-terminal balances.
 - **Fix**: `_settle(id)` before every status change; terminal states keep claim paths open; emergency exits clear associated records atomically.
@@ -36,6 +39,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-77 Governance thresholds and preconditions computed from live, manipulable state · default P1
 - **What to look for**: quorum `= totalSupply() * bps` read at vote/execute time (mint/burn after proposal creation changes the bar); proposal thresholds from current balances; parameter-update preconditions depending on TVL/liquidity/utilization that an attacker can push to block critical changes (or to enable them).
+- **Also check**: Quorum must come from checkpointed supply at the proposal's snapshot, and any quorum override must be used by the snapshot read as well (OZ stellar-contracts v0.7 M-04).
 - **How to confirm**: create a proposal, change supply/TVL, and check whether quorum or the precondition flips.
 - **False positives**: quorum and power snapshotted at proposal creation (`quorum(timepoint)`); absolute thresholds; emergency override.
 - **Fix**: snapshot at proposal creation; use time-weighted or absolute thresholds.
@@ -43,6 +47,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-78 Governance/timelock timing checks wrong · default P0 (P1 when execution still needs a privileged executor)
 - **What to look for**: `execute` checks quorum/majority but not `now >= voteEnd` (proposal executes as soon as quorum is reached); timelock `eta` computed from deployment or from a global `lastQueued` instead of each action's queue time; delay changeable without delay; cancel/veto not possible after early execution.
+- **Also check**: Reject a zero voting or grace period; state where the protocol uses block or ledger counts and where wall-clock time, because block time drifts; any expiring storage that holds proposal or supply snapshots must outlive vote + grace + timelock; token holders must be able to remove a malicious council, and upgrade proposals should be limited to the role meant to run them (Soroban Governor OtterSec OS-SGR-ADV-02, ADV-03; soroban-governor b616d59, d0a9387).
 - **How to confirm**: reach quorum mid-vote and call execute; queue an action long after deployment and try executing immediately.
 - **False positives**: OZ Governor state machine (`Succeeded` only after deadline) + `TimelockController`.
 - **Fix**: `require(block.timestamp > p.voteEnd && state(id) == Succeeded)`; `eta = block.timestamp + delay` at queue.

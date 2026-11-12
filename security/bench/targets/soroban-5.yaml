@@ -1,0 +1,43 @@
+id: soroban-5
+domain: web3-soroban
+name: OpenZeppelin Stellar Contracts v0.6.0 (OpenZeppelin diff audit 2025-12, math / fee-abstraction / timelock / accounts)
+repo: https://github.com/OpenZeppelin/stellar-contracts.git
+commit: 0a89f5410d468cd52051f9b161a65d7edc1e0b60   # audit HEAD (diff vs BASE a5fada3912bc4744eea81db97ad3a0f8adda6099)
+root: .
+scope:
+  - packages/contract-utils/src/math/i128_fixed_point.rs
+  - packages/contract-utils/src/math/i256_fixed_point.rs
+  - packages/contract-utils/src/math/mod.rs
+  - packages/contract-utils/src/math/wad.rs
+  - packages/fee-abstraction/src/lib.rs
+  - packages/fee-abstraction/src/storage.rs
+  - packages/governance/src/lib.rs
+  - packages/governance/src/timelock/mod.rs
+  - packages/governance/src/timelock/storage.rs
+  - packages/accounts/src/policies/simple_threshold.rs
+  - packages/accounts/src/policies/spending_limit.rs
+  - packages/accounts/src/policies/weighted_threshold.rs
+  - packages/accounts/src/smart_account/mod.rs
+  - packages/accounts/src/smart_account/storage.rs
+  - packages/accounts/src/verifiers/webauthn.rs
+nsloc: 2188   # non-test, non-comment (doc comments excluded); full 30-file audit scope is ~4650
+build: cargo build --target wasm32v1-none --release   # rust-toolchain.toml: stable + wasm32v1-none; soroban-sdk 23.0.2; or `stellar contract build` per example
+remove_before_audit: [audits/]
+license: MIT
+report:
+  auditor: OpenZeppelin (diff audit a5fada3..0a89f54, 2025-12-04 to 2025-12-24)
+  url: https://github.com/OpenZeppelin/stellar-contracts/blob/main/audits/Stellar%20Contracts%20Library%20v0.6.0%20Audit.pdf
+  date: 2026-01
+notes: >
+  HOLDOUT target. Library (no deployed contract): Cargo workspace of packages/ + examples/; soroban-sdk 23.0.2.
+  The audit was differential (HEAD 0a89f54 vs BASE a5fada3, 30 files, ~4650 non-test nSLOC); this target is
+  narrowed to the newly added / most-changed modules (fixed-point math + Wad, fee-abstraction, governance
+  timelock, smart-account policies/storage/webauthn), which contain every keyed finding. Excluded audit-scope
+  files (access, macros, tokens) carry only Notes-level items. examples/ (fee-forwarder-*, timelock-controller,
+  multisig-smart-account) are useful context for the auditor. Pin predates the v0.6.0 audit PDF and the fix PRs;
+  audits/ at the pin holds older reports (0.1.0..0.5.0) -> remove. No CHANGELOG in the tree. The repo's main
+  branch later adds the v0.6/0.7/0.8 PDFs, so the runner must not fetch beyond the pin. Build not run here
+  (untrusted-code policy).
+env:   # rustup toolchain that builds this soroban-sdk (Homebrew rustc first in PATH breaks old ethnum)
+  PATH: "~/.cargo/bin:$PATH"
+  RUSTUP_TOOLCHAIN: "1.89.0"

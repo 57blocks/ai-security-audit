@@ -1,0 +1,30 @@
+id: soroban-6
+domain: web3-soroban
+name: DeFindex vault + Blend strategy (OtterSec 2025-03)
+repo: https://github.com/paltalabs/defindex.git
+commit: cde24931a2c2714c74c50200d5d73154ce95b34f   # audited commit per the OtterSec report ("cde2493")
+root: apps/contracts
+scope:
+  - vault/src
+  - strategies/blend/src
+  - strategies/core/src
+nsloc: 2720   # non-test (vault 2088, blend 560, core 72); factory/src (438) left out as context
+build: cargo build --target wasm32-unknown-unknown --release   # per-crate Makefiles (vault/, strategies/*); soroban-sdk 22.0.3; no rust-toolchain pin; `make build` in apps/contracts builds strategies, vault, factory
+remove_before_audit: []   # pin predates audits/ (added later on main); no CHANGELOG/advisory for the contracts in the tree
+license: GPL-3.0   # workspace Cargo.toml; no LICENSE file at repo root
+report:
+  auditor: OtterSec
+  url: https://github.com/paltalabs/defindex/blob/main/audits/2025_03_18_ottersec_defindex_audit.pdf
+  date: 2025-03
+notes: >
+  HOLDOUT target. Monorepo; contracts are a Cargo workspace under apps/contracts (common, strategies/*, vault,
+  factory, integration-test), soroban-sdk 22.0.3. OtterSec assessed factory, vault and strategies
+  (2025-02-07..2025-03-10) at commit cde2493 (2025-02-17). Target = vault + Blend strategy (+ strategy core
+  trait); three keyed items are in the Blend strategy, so it is in scope. factory/ (~440 nSLOC, no keyed item)
+  and the other strategies (hodl, fixed_apr, soroswap, xycloans) are readable context only. The strategy talks to
+  Blend v2 pools and Soroswap (external wasms under strategies/external_wasms). Tests live in src/test dirs and
+  src/test.rs (excluded from count). Do not use main (adds audits/ with the OtterSec PDF and the fix commits).
+  Build not run here (untrusted-code policy).
+env:   # rustup toolchain that builds this soroban-sdk (Homebrew rustc first in PATH breaks old ethnum)
+  PATH: "~/.cargo/bin:$PATH"
+  RUSTUP_TOOLCHAIN: "1.81"

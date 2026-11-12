@@ -1,0 +1,32 @@
+id: soroban-4
+domain: web3-soroban
+name: Phoenix DeFi Hub AMM - pool / factory / multihop / stake (Veridise 2024-01)
+repo: https://github.com/Phoenix-Protocol-Group/phoenix-contracts.git
+commit: 384c8cf8b7edfefcb5842cc4be06a6453ccf523d   # report's second commit 384c8cf; identical to first commit d65eef7 except pool_stable/ and packages/decimal
+root: .
+scope:
+  - contracts/pool/src
+  - contracts/factory/src
+  - contracts/multihop/src
+  - contracts/stake/src
+  - packages/phoenix/src
+  - packages/decimal/src
+nsloc: 2550   # non-test nSLOC (tests.rs, tests/ and #[cfg(test)] excluded): pool 766, stake 685, factory 280, multihop 253, decimal 245, phoenix 52
+build: cargo build --target wasm32-unknown-unknown --release -p soroban-token-contract && cargo build --target wasm32-unknown-unknown --release -p phoenix-stake && cargo build --target wasm32-unknown-unknown --release   # soroban-sdk 20.0.0-rc2; pool/factory contractimport the token + stake wasm, so build those first; verified with Rust 1.81 (sdk 20 predates wasm32v1-none)
+remove_before_audit: [CHANGELOG.md]   # pre-audit release notes ("Bug fixes" section) - stripped to be safe; no audit PDFs at this commit (the Veridise PDF lands later in docs/)
+license: GPL-3.0
+report:
+  auditor: Veridise (2024-01-03..01-18; official report v2)
+  url: https://github.com/Phoenix-Protocol-Group/phoenix-contracts/blob/main/docs/VAR_MoonBite_240103_OfficialR.pdf
+  date: 2024-05   # initial draft 2024-01-23, official report 2024-01-31, v2 2024-05-03
+notes: >
+  TUNING target (older, 2024 report; chosen for protocol-type diversity: constant-product AMM + LP staking + router).
+  Veridise reviewed d65eef7 and, for stable_pool, 384c8cf; per-finding "Commit" fields say d65eef7 for pool/factory/
+  multihop items and 384c8cf for stake/stable-pool items. git diff d65eef7..384c8cf touches only contracts/pool_stable
+  and packages/decimal, so 384c8cf contains the audited code for every keyed file. contracts/pool_stable (stableswap,
+  ~1.2k nSLOC with packages/curve) and contracts/token (LP token) are excluded to stay near 2.5k nSLOC; packages/curve
+  (reward curves used by stake) is context. Fixes land in PRs #188-#194, #233, #234, #249, #270, #280, #289; the runner
+  must not fetch beyond the pin. Cargo workspace, no rust-toolchain file.
+env:   # rustup toolchain that builds this soroban-sdk (Homebrew rustc first in PATH breaks old ethnum)
+  PATH: "~/.cargo/bin:$PATH"
+  RUSTUP_TOOLCHAIN: "1.81"

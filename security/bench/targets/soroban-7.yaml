@@ -1,0 +1,38 @@
+id: soroban-7
+domain: web3-soroban
+name: K2 lending price-oracle (Code4rena 2026-04, price-oracle module only)
+repo: https://github.com/code-423n4/2026-04-k2.git
+commit: 2485e332a07cc5c39984995858142362fcf7040b   # contest repo HEAD at start (2026-04-17); report links cite the same line numbers
+root: .
+scope:
+  - contracts/price-oracle/src
+nsloc: 1274   # non-test; full contest scope (shared + 13 contracts) is far above 3k
+build: ./build.sh   # runs `stellar contract build` per contract + optimize; or `stellar contract build` in contracts/price-oracle; rust-toolchain.toml stable + wasm32v1-none; soroban-sdk 23.0.3
+brief: briefs/soroban-7.md
+remove_before_audit:
+  - README.md
+  - README_SPONSOR.md
+  - 4naly3er-report.md
+  - K2-V12-Critical-output.md
+  - K2-V12-High-output.md
+  - K2-V12-Med-Low-output.md
+  - k2-watchpug-audit-report-rev3.pdf
+  - k2-borrow-lend-protocol-ssc.pdf
+license: none stated   # no LICENSE file and no license field in Cargo.toml (contest repo)
+report:
+  auditor: Code4rena (contest, judged)
+  url: https://code4rena.com/reports/2026-04-k2
+  date: 2026-08
+notes: >
+  HOLDOUT target. Cargo workspace (kinetic-router, a-token, debt-token, price-oracle, pool-configurator,
+  liquidation-engine, interest-rate-strategy, incentives, treasury, flash-liquidation-helper, token, swap adapters,
+  shared), soroban-sdk 23.0.3. Narrowed to the price-oracle contract (oracle cascade manual override -> custom ->
+  Reflector -> fallback/batch adapter, TTL price cache, circuit breaker); only findings whose root cause is in
+  contracts/price-oracle are keyed. kinetic-router/src/price.rs and liquidation.rs are the consumers and may be read
+  as context. Removed: contest README (known issues + trusted roles moved to the brief), sponsor README, 4naly3er
+  bot report, Zellic V12 AI-auditor outputs, and the prior Halborn/WatchPug PDFs. docs/ (sponsor design docs) and
+  the fuzz docs under contracts/kinetic-router/fuzz (reference earlier Halborn items only) stay. tests/c4 is the
+  PoC template. Build not run here (untrusted-code policy).
+env:   # rustup toolchain that builds this soroban-sdk (Homebrew rustc first in PATH breaks old ethnum)
+  PATH: "~/.cargo/bin:$PATH"
+  RUSTUP_TOOLCHAIN: "1.89.0"

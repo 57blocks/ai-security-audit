@@ -1,0 +1,32 @@
+id: soroban-3
+domain: web3-soroban
+name: Peridot lending - SimplePeridottroller risk engine (Halborn 2026-03, controller only)
+repo: https://github.com/PeridotFinance/Peridot-Soroban.git
+commit: f1432ea8d1f3456defc92f13a9c9735546ce1b3a   # main HEAD at audit start (2026-02-03 merge of PR #1); see notes
+root: peridot-contracts
+scope:
+  - contracts/simple-peridottroller/src
+nsloc: 2029   # non-test nSLOC (test.rs and #[cfg(test)] excluded); contract.rs alone 1657
+build: cargo build -p simple-peridottroller --target wasm32v1-none --release   # soroban-sdk 25.0.2; needs a sibling checkout at ../../openzeppelin-stellar-contracts (workspace path deps of other members); verified with Rust 1.89.0
+remove_before_audit: []   # no audit PDFs, findings files or AI-agent files at this commit; THREAT_MODEL.md / README / margin.md are pre-audit design docs (no findings) and stay
+license: none   # no LICENSE file; GitHub reports no license (public repo, all rights reserved) - keep the checkout local
+report:
+  auditor: Halborn (smart contract assessment, 2026-03-09..04-09)
+  url: https://www.halborn.com/audits/peridot-protocol/smart-contract-assessment-e9c4bc
+  date: 2026-04
+notes: >
+  TUNING target. Halborn audited a zip "Peridot-Soroban-main" (no commit hash in the report). Its 35 scope files match the
+  tree of f1432ea exactly (main HEAD from 2026-02-03 until the first remediation commits on 2026-03-13/16; the first fix
+  merge 919c0a3 has f1432ea as first parent), and the report's cited line numbers for simple-peridottroller
+  (get_market_cf 153-157, sum_positions_usd 1374-1384, liquidate repay_on_behalf ~1145 / preview_redeem_max 1175)
+  match this commit; simple-peridottroller is unchanged between f1432ea and the first post-start commit ed3fa3c.
+  Full scope (8 contracts: receipt-vault, simple-peridottroller, jump-rate-model, peridot-token, margin-controller,
+  swap-adapter, smart-account-basic/factory) is ~6.1k non-test nSLOC and has 3 C / 5 H / 17 M; this target is narrowed
+  to the Compound-style controller (markets, collateral factors, oracle cache/fallback via Reflector, liquidation,
+  reward distribution). The auditor may read receipt-vault/, jump-rate-model/ and peridot-token/ for context.
+  Cargo workspace lists stellar-tokens / stellar-contract-utils as path deps at ../../openzeppelin-stellar-contracts
+  (outside the repo; only peridot-token/receipt-vault use them), so a plain workspace build fails without that sibling
+  checkout; the controller itself depends only on soroban-sdk. Lockfile pins soroban-sdk 25.0.2.
+env:   # rustup toolchain that builds this soroban-sdk (Homebrew rustc first in PATH breaks old ethnum)
+  PATH: "~/.cargo/bin:$PATH"
+  RUSTUP_TOOLCHAIN: "1.89.0"

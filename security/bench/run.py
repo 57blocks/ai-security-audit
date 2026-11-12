@@ -135,7 +135,9 @@ def run_audit(t, root):
     print(f"  $ (cd {root} && {' '.join(cmd[:3])} …) > {out}")
     started = time.time()
     # Store stderr separately: the user's SessionEnd hook etc. print to stderr, which would make out invalid JSON
-    env = {**os.environ, "CLAUDE_CONFIG_DIR": os.path.expanduser(CLAUDE_CONFIG_DIR)} if CLAUDE_CONFIG_DIR else None
+    env = {**os.environ, "CLAUDE_CONFIG_DIR": os.path.expanduser(CLAUDE_CONFIG_DIR)} if CLAUDE_CONFIG_DIR else dict(os.environ)
+    # A target's env (e.g. RUSTUP_TOOLCHAIN for an old soroban-sdk) applies to the audit agent and its builds
+    env.update({k: os.path.expandvars(os.path.expanduser(str(v))) for k, v in (t.get("env") or {}).items()})
     with open(out, "w") as f, open(RESULTS / f"{t['id']}.stderr", "w") as err:
         subprocess.run(cmd, cwd=root, stdout=f, stderr=err, env=env)
     # claude -p's duration_ms only covers the last turn (with background subagents the last turn may just be a wrap-up reminder), so record wall-clock time here

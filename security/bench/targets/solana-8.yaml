@@ -1,0 +1,22 @@
+id: solana-8
+domain: web3-solana
+name: LazorKit program-v2 - passkey smart wallet with role-based authorities, sessions and execute (Accretion 2026-02)
+repo: https://github.com/lazor-kit/program-v2.git
+commit: cd09588d2459571ceb6fe7bd8764abb139b6d3de   # report "Commit:" (pre-fix); "Audited Commit: 79cfc6c" in the report is the post-remediation state
+root: .
+scope:
+  - program/src
+nsloc: 1986   # non-blank, non-comment; no-padding/ and assertions/ helper crates (~360) are context
+build: cargo build-sbf --manifest-path program/Cargo.toml   # Pinocchio 0.9 (pinocchio-system/-pubkey 0.3), solana-sdk 2.1 for tests; rust-toolchain 1.89.0; no Anchor
+remove_before_audit: []   # at this commit there is no audits/, issues.md or Report.md (all added later); README has a generic "audited logic" bullet only
+license: MIT
+report:
+  auditor: Accretion (for the Solana Foundation)
+  url: https://github.com/lazor-kit/program-v2/blob/main/audits/2026-accretion-solana-foundation-lazorkit-audit-A26SFR1.pdf
+  date: 2026-02
+notes: >
+  HOLDOUT target. Pinocchio program: wallet PDA + per-authority PDAs (Ed25519 and Secp256r1/WebAuthn passkeys
+  with slothash nonces and instructions-sysvar introspection), owner/admin/spender roles, sessions, ownership
+  transfer, and execute of compacted inner instructions signed by the wallet PDA. Later commits on main add
+  issues.md / Report.md / docs/audit/ with the findings - the runner must not fetch beyond the pin. tests-e2e/
+  and sdk/ (TypeScript/Rust clients) are context. Build not run (untrusted-code policy).

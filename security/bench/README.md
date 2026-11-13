@@ -39,6 +39,7 @@ To measure generalization, some targets are held out: their answer keys must not
 | Web | web-3 Rallly, web-4 Halo, web-5 changedetection.io, web-6 filebrowser, web-7 Grav, web-8 Mastodon | web-9 Hoppscotch backend, web-10 JeecgBoot, web-11 Jellyfin, web-12 Gogs |
 | EVM | evm-3 Super DCA Gauge, evm-4 stNXM | evm-5 Brix Money, evm-6 Monolith Stablecoin Factory, evm-7 Intuition, evm-8 Merkl |
 | Soroban | soroban-3 Peridot (controller), soroban-4 Phoenix AMM, soroban-8 Axelar ITS | soroban-5 OpenZeppelin stellar-contracts v0.6, soroban-6 DeFindex, soroban-7 K2 price oracle |
+| Solana | solana-3 Reserve Index DTFs, solana-4 Sanctum Infinity, solana-5 Jito Restaking vault | solana-6 Jupiter Lend, solana-7 Meteora Dynamic Bonding Curve 0.2.2, solana-8 LazorKit, solana-9 Light Protocol compressed token |
 
 ai-1 and ai-2 are older tuning targets with known leakage (below); so are web-1 and web-2 (WEB-07, WEB-60, WEB-61 cite them).
 
@@ -49,6 +50,8 @@ evm-1 and evm-2 are older tuning targets with known leakage (EVM-02, EVM-20, EVM
 **EVM smoke targets** (evm-s1..s6) are known 2025 exploits from [learn-evm-attacks](https://github.com/coinspect/learn-evm-attacks) (Cork, SIR.trading, 1inch Fusion v1, Bunni v2, Balancer V2 composable stable pools, LyraDepositWrapper), pinned before the attack. They are scored on root cause only and reported separately. The incidents are public, so the scores overstate detection ability; treat their keys like holdout keys and do not write items from them.
 
 Holdout caveat: the headline CVE of each holdout target (Gradio `/component_server` file read, vLLM pickle over ZeroMQ, langchain-experimental PALChain exec bypass, MCP filesystem server prefix/symlink bypass) was named in the planning notes before the split, and AI-56 (which names Gradio and vLLM/ZMQ ports), AI-58 and the AI-12 / app-page wording cover those classes; AI-74 uses LangChain serialization as its example. Report holdout recall twice: all key items, and key items excluding each target's headline CVE (the clean generalization number).
+
+**Solana.** solana-1 (Pump Science) and solana-2 (WOOFi) are older tuning targets whose keys informed SOL-15, SOL-20, SOL-49, SOL-50 and several W3 items. The v2 holdouts (solana-6..9) were chosen and keyed by a separate agent; the pack author has seen only their names, sizes and key counts. Their keys hold 4 Critical, 6 High and 17 Medium items (one target has Mediums only), so Solana recall is judged on Critical+High+Medium, with Critical+High reported for reference. solana-3, solana-4 and solana-5 tune the v2 items; solana-3's scope (about 4,300 nSLOC) is above the usual size. Several targets carry restrictive licences (solana-3 and solana-4 none, solana-5 and solana-6 BUSL-1.1, solana-7 Meteora non-commercial, solana-9 GPL-3.0 at the pin): keep their checkouts local and do not redistribute or quote their code. solana-8's later commits add the audit's issue list, and solana-7's commit lives on a pull-request branch, so the runner must fetch exactly the pinned commit (it does). solana-9 keeps the repository's own CLAUDE.md developer guides in the tree.
 
 ## Known leakage
 These hits do not show real detection ability and are reported separately:

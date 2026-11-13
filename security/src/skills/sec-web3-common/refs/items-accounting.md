@@ -225,7 +225,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 - **What to look for**: flows split into a start and an end step (start/end rebalance, flash borrow/repay, begin/finish withdraw, request/settle, open/close in the same transaction or later) where the end step re-reads its parameters from the caller (destination asset, account, pool entry, amount owed) instead of from a record written by the start step. The end leg can then name a different asset, repay into the wrong account or close with an amount that does not cover what was taken. Also: the start step does not check the operation is warranted (the source actually needs rebalancing, the destination is an allowed entry).
 - **Chain specifics**: EVM: flash loan callback that trusts arguments instead of stored loan state. Solana: a start instruction that checks the paired end instruction through the instructions sysvar but not every account it will use (SOL-28). Soroban: two entry points in one transaction sharing state in Temporary storage.
 - **How to confirm**: run the start leg, then the end leg with a different destination mint, account or amount; check whether the end accepts it and what the pool loses.
-- **False positives**: the start leg stores every parameter the end uses (asset, account, amount, expected value) and the end reads only that record and clears it.
+- **False positives**: the start leg stores every parameter the end uses (asset, account, amount, expected value), checks each account it names against the protocol's own registry (allowed mint, pool entry, vault), and the end reads only that record and clears it. A value check across the pair (value after ≥ value before) does not close this when the start leg accepts an account that was never validated: write one row per account the start leg names.
 - **Fix**: persist a start record (asset ids, accounts, amount, value before) and make the end leg verify against it, enforce a value invariant across the pair, then delete the record.
 - **Source**: bench solana-4 OS-SCT-ADV-01
 
@@ -243,6 +243,22 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 - **False positives**: the setter inserts into the first free slot when no key matches and fails when the table is full; zero is never a valid key.
 - **Fix**: implement find-or-insert, reject the zero key, revert when no slot is free, and test the first write.
 - **Source**: bench solana-3 3.2.9
+
+### W3-109 Removing an entry from a list corrupts the entries that remain · default P1
+- **What to look for**: removal from an array, vector or packed list (validator lists, market lists, reward tokens, basket members, order books) by swap-with-last, shift-down or manual memcpy: off-by-one in the copy range, copying from or to the wrong offset, a length decremented before or after the wrong step, a removed index that other records still hold (positions, per-entry balances, a parallel array not shifted the same way), or removal while the entry still carries value.
+- **Chain specifics**: EVM: swap-and-pop that leaves a moved element's index mapping stale. Solana: lists packed in account data or zero-copy arrays shifted with `copy_within` / `sol_memmove` (SOL-59, SOL-61). Soroban: `Vec::remove` on a `Vec` mirrored by an index map (SOR-70).
+- **How to confirm**: build a list of three or more distinct entries, remove the first, a middle and the last one, and compare every remaining entry field by field with the expected list; check every record that stores an index into the list.
+- **False positives**: removal only from the end; entries are addressed by stable key, not position; parallel structures are updated in the same helper and covered by a test with distinct entries.
+- **Fix**: one removal helper used everywhere, a test with distinct entries at every position, stable keys instead of indices, and a guard that the entry holds no value before removal.
+- **Source**: bench solana-4 ND-SCT01-H1
+
+### W3-110 Steps of one flow read the same quantity from different snapshots · default P2
+- **What to look for**: a flow split across instructions or calls (distribute then crank, accrue then claim, settle then pay out, snapshot then vote) where each step reads a shared quantity (total supply, supply including pending fees, total shares, index) at a different time or with a different definition, so the amounts do not add up: one step counts pending fees or minted-but-unclaimed shares and the other does not, or a mint between the steps changes the denominator.
+- **Chain specifics**: EVM: `totalSupply()` read in two transactions of a keeper flow. Solana: a crank instruction recomputing supply from the mint after another instruction minted fees. Soroban: a cached total in instance storage next to a live SAC supply (SOR-26).
+- **How to confirm**: list each step's reads of the shared quantity with their definition; run step 1, mint or burn in between, run step 2, and sum what was paid out against what was set aside.
+- **False positives**: step 1 stores the quantity it used and step 2 reads only that stored value; or the quantity cannot change between steps.
+- **Fix**: snapshot the quantity once (with one definition) and pass or store it for the later steps; assert the total paid equals the total set aside.
+- **Source**: bench solana-3 3.2.7
 
 ### W3-85 Duplicate entries in caller-supplied arrays · default P0 (P2 when duplicates only waste gas)
 - **What to look for**: `claim(ids[])`, `withdraw(positions[])`, `vote(gauges[], weights[])`, `liquidate(accounts[])`, signature arrays for multisig thresholds — no uniqueness check, and per-item state is checked before but updated after the loop (or not keyed per item), so the same id counts several times.

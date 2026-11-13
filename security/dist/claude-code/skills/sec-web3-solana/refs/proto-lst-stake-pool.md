@@ -14,7 +14,7 @@ Part of [sec-web3-solana](../SKILL.md). Chain-agnostic principles (exchange-rate
 2. Every stake account the pool counts has the pool's PDA as **both** Staker and Withdrawer, no lockup custodian outside the pool's control, and a delegation to a validator in the list (SOL-76).
 3. Deposits and withdrawals are refused until the per-epoch update has run for the current epoch, so nobody trades at last epoch's rate after rewards or losses arrived (W3-76, W3-99).
 4. Rounding favours the pool on both sides: mint rounds down, burn and fees round up (W3-18).
-5. A validator list entry is removed only when its stake is fully withdrawn or merged back, and removal never moves another entry's data (bench solana-4 ND-SCT01-H1; W3-106).
+5. A validator list entry is removed only when its stake is fully withdrawn or merged back, and removal never moves another entry's data (bench solana-4 ND-SCT01-H1; W3-109).
 6. A rebalance or move-stake end leg delivers to the account the start leg recorded and returns at least the recorded value (W3-107).
 
 ## Main attack patterns

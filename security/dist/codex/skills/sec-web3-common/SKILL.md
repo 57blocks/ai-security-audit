@@ -25,7 +25,7 @@ Chain-agnostic issues in the **design, coding, and audit** phases of any on-chai
 
 ## Checklist
 
-The 108 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 110 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - Writing or changing code, or `sec-check`: read the files covering what the change touches.
 - Full audit: sec-audit assigns item IDs to each perspective; read only those items.
@@ -93,6 +93,8 @@ The 108 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - W3-107 Two-leg operations: the end leg is not bound to what the start leg recorded · default P1
 - W3-84 Record written without checking the key is free · default P1
 - W3-106 Update-only "upsert" over a zero-initialised fixed-size array · default P2
+- W3-109 Removing an entry from a list corrupts the entries that remain · default P1
+- W3-110 Steps of one flow read the same quantity from different snapshots · default P2
 - W3-85 Duplicate entries in caller-supplied arrays · default P0 (P2 when duplicates only waste gas)
 - W3-86 Invariant or cap enforced on one entry path only · default P1
 - W3-87 Locks and per-account limits bypassed by modification or receipt transfer · default P2 (P1 when it unlocks reward or governance weight)
@@ -174,7 +176,7 @@ When auditing, go through each of the following five perspectives (the same line
 - Loops allocating pro rata across multiple pools/recipients: who gets the remainder, and can the last item absorb it (W3-67)?
 - Exits and queues: which rate an exit uses and whether a pending loss is booked first; queue totals and head-of-line blocking; does any non-queue exit take liquidity reserved for queued withdrawals; can anyone execute a user's queued action against a stale stored bound (W3-70~72, W3-89, W3-90, W3-108)?
 - Balances and units: after each external call, is only the measured delta forwarded; is every term of a total in one unit, with no secondary asset counted at par; are exposure caps on the right base and grouping (W3-100~102)?
-- Multi-step and multi-item inputs: per-leg tokens, record overwrites, duplicates in arrays, caps enforced on every writer, boundary cases; is the end leg of a two-leg operation bound to the start leg's record; do fixed-size tables insert as well as update (W3-83~87, W3-92, W3-106, W3-107)?
+- Multi-step and multi-item inputs: per-leg tokens, record overwrites, duplicates in arrays, caps enforced on every writer, boundary cases; is the end leg of a two-leg operation bound to the start leg's record; do fixed-size tables insert as well as update; does removal keep the remaining entries intact; do the steps of one flow read shared totals from the same snapshot (W3-83~87, W3-92, W3-106, W3-107, W3-109, W3-110)?
 - Same record, two copies: when two arguments or roles can name the same record (in == out, filler == user, from == to), does each copy get written back so one overwrites the other; is every running total accumulated, not overwritten, and every quota reduced after use; can the protocol's own address be passed as the user or recipient (W3-95~97)?
 - For every fee-rate/share/exchange-rate input, list all write points and pair the inbound side with the outbound side to confirm the basis is consistent (gross/net, fee-rate snapshot, charged quantity vs delivered quantity) (W3-24, W3-62, W3-63).
 

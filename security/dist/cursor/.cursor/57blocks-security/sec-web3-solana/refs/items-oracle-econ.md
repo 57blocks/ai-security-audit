@@ -25,7 +25,7 @@ Part of [sec-web3-solana](../SKILL.md). Its "Read first" section, attacker model
 ### SOL-43 Missing slippage and deadline (Jito bundle sandwiching) · default P1 (W3-33/34)
 - **What to look for**: swap / share deposit-withdraw / liquidation reward instructions have no caller-supplied `min_out` / `max_in`; `min_out` computed on-chain from the current price (W3-35); no expiry (`Clock::get()?.unix_timestamp`). On Solana, Jito bundles allow sandwiching without gas bidding.
 - **How to confirm**: insert pool transactions before and after inside a bundle.
-- **False positives**: the amount is exact with no price dependency.
+- **False positives**: the amount is exact with no price dependency. Not exact: an in-kind basket or index mint/redeem, share mint or LP add/remove whose ratio depends on state that can change before the transaction lands (supply, pending fees, basket or pool balances); these need a min-out or max-in bound (W3-33, bench solana-3 3.1.5).
 - **Fix**: `require!(out >= min_out, Slippage); require!(Clock::get()?.unix_timestamp <= deadline, Expired);`
 - **Source**: radar `anchor_missing_min_output`, `missing_slippage_on_swap`, `missing_deadline_on_swap`; sec-web3-common W3-33~35
 

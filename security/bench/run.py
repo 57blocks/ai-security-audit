@@ -11,6 +11,7 @@ Concurrency: BENCH_JOBS=3 python3 security/bench/run.py run   (default 1, one at
 
 Targets are defined in bench/targets/<id>.yaml, reference answers in bench/expected/<id>.md (not given to the AI during the audit).
 The working directory defaults to ~/57blocks-bench; override with the BENCH_WORK environment variable.
+Outputs go to bench/results/runs; BENCH_RESULTS writes a repeated round elsewhere (also read by `status`).
 """
 
 import json
@@ -37,7 +38,8 @@ SECURITY = BENCH.parent
 PLUGIN_DIR = Path(os.path.expanduser(os.environ.get("BENCH_PLUGIN_DIR") or SECURITY / "dist" / "claude-code")).resolve()
 TOOLS = SECURITY / "src" / "skills" / "sec-core" / "tools.yaml"
 WORK = Path(os.environ.get("BENCH_WORK", Path.home() / "57blocks-bench"))
-RESULTS = BENCH / "results" / "runs"
+# BENCH_RESULTS keeps a repeated round apart (e.g. results/runs-r2), so the previous round is not overwritten
+RESULTS = Path(os.path.expanduser(os.environ.get("BENCH_RESULTS") or BENCH / "results" / "runs")).resolve()
 # Which Claude Code account the audits bill to: shell aliases do not reach subprocesses, so pass the config dir explicitly
 CLAUDE_CONFIG_DIR = os.environ.get("BENCH_CLAUDE_CONFIG_DIR") or os.environ.get("CLAUDE_CONFIG_DIR")
 

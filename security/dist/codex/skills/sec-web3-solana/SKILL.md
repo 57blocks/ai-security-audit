@@ -1,6 +1,6 @@
 ---
 name: "sec-web3-solana"
-description: "Security checklist for Solana programs (Anchor / native solana-program / pinocchio). Triggers when the repo has Anchor.toml, or Cargo.toml depends on anchor-lang / solana-program / pinocchio, or when writing/auditing programs/**/*.rs: signer/owner/discriminator checks, PDA, CPI, account closing and re-initialization, sysvars and instruction introspection, arithmetic, SPL Token / Token-2022 extensions, oracles, upgrade authority."
+description: "Security checklist for Solana programs (Anchor / native solana-program / pinocchio). Triggers when the repo has Anchor.toml, or Cargo.toml depends on anchor-lang / solana-program / pinocchio, or when writing/auditing programs/**/*.rs: signer/owner/discriminator checks, PDA, CPI, account closing and re-initialization, sysvars and instruction introspection, arithmetic, SPL Token / Token-2022 extensions, Token-2022 policy, zero-copy and unsafe casts, durable-nonce governance, events consumed off-chain, sponsored fee payers, compressed state, native stake, oracles, upgrade authority, plus protocol pages (launchpad, LST/stake pool, Token-2022 integration, multisig/executor, compression)."
 ---
 
 # sec-web3-solana · Solana program security
@@ -15,6 +15,8 @@ Writing and auditing on-chain programs that run on the SVM (Rust -> sBPF): Ancho
 - Severity follows [severity.md](../sec-core/severity.md); P0/P1 must give `file:line` + exploit path + impact.
 - Anchor constraints quick reference (what each constraint checks and what it does **not**): [refs/anchor-constraints.md](refs/anchor-constraints.md)
 - PoC templates (LiteSVM / anchor test / solana-program-test / Mollusk): [refs/poc-guide.md](refs/poc-guide.md)
+- Note the framework and versions before reading items (`Cargo.lock`: `anchor-lang`, `solana-program` or the split `solana-*` crates, `pinocchio`, `spl-token-2022`): Anchor's dup, discriminator and close checks changed in 0.26, 0.30, 1.0 and 1.2, and items say which version they apply to.
+- Mainnet facts that items rely on (as of 2026-11): transaction v1 (4096 bytes, 64 accounts, no lookup tables) is live beside legacy and v0 (1232 bytes); slots are about 200 ms since SIMD-0525; CPI nesting is still 4 levels (SIMD-0268 is not active).
 
 ## Attacker model and platform guarantees
 
@@ -36,6 +38,21 @@ Writing and auditing on-chain programs that run on the SVM (Rust -> sBPF): Ancho
 | Anchor >=1.0: `Account<T>` passed twice as `mut` | Rejected by default; requires explicit `dup` | `UncheckedAccount`, `AccountLoader`, `remaining_accounts`, Anchor <1.0 (SOL-09) |
 | owner / discriminator / signer / address of `Account<T>` / `Signer` / `Program<T>` | Checked by Anchor during deserialization | **Relationships between** accounts (SOL-03) and `UncheckedAccount` (SOL-05) |
 
+### Noise reduction: do not report these as findings (unless there is a concrete exploit path)
+- Reentrancy through a transfer hook, oracle or other callee back into this program: the runtime rejects it. What remains is self-CPI, stale data after a CPI (SOL-25) and callbacks that credit value elsewhere (SOL-75).
+- "Address lookup table manipulation": a lookup table cannot add an account the transaction author could not list inline (SOL-46).
+- A one-byte or hand-chosen discriminator in a native or Pinocchio program, when every account type has a distinct value and it is checked (SOL-04).
+- Bare `+ - *` when `overflow-checks = true` is set for the release profile (SOL-31 covers the profile itself).
+- A transaction-level replay or durable-nonce concern for an ordinary user instruction; durable nonces matter for privileged approvals (SOL-65).
+
+### Reasons that do not dismiss a candidate
+- "`Account<T>` checks the account": it proves owner and type, not which instance (SOL-03, SOL-49).
+- "Anchor 1.x rejects duplicate accounts": not for `AccountLoader`, `UncheckedAccount` or `remaining_accounts`, and not before 1.0 (SOL-09).
+- "The CPI would fail anyway": an unchecked account still reaches code before the CPI, and the callee may accept it (SOL-60).
+- "The multisig signed it": a signature proves who approved, not when; check freshness (SOL-65).
+- "Owner checked when it was stored": owners and types can change later (SOL-51, SOL-58).
+- "The runtime forbids reentrancy": see SOL-75.
+
 ## Defaults when writing code (AI-generated Solana code must follow these)
 
 1. Prefer Anchor's strong types: `Signer`, `Account<T>`, `InterfaceAccount<T>`, `Program<T>`, `Sysvar<T>`; `UncheckedAccount` must carry an `address` / `owner` / `seeds` constraint, and `/// CHECK:` must state which checks are **actually** performed.
@@ -48,7 +65,7 @@ Writing and auditing on-chain programs that run on the SVM (Rust -> sBPF): Ancho
 
 ## Checklist
 
-The 50 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 76 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - Writing or changing code, or `sec-check`: read the files covering what the change touches.
 - Full audit: sec-audit assigns item IDs to each perspective (see "Audit perspectives"); read only those items.
@@ -66,6 +83,10 @@ The 50 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - SOL-09 Duplicate mutable accounts · default P1
 - SOL-10 Anchor constraint pitfalls · default P1
 - SOL-49 Role account's own invariants not constrained · default P1
+- SOL-58 Transient owner spoofing: an address trusted as type X after a single owner check · default P1
+- SOL-59 `unsafe` casts, alignment and packed structs; zero-copy casts before length/discriminator checks · default P1
+- SOL-60 Pinocchio lazy entrypoint / hand-rolled parsing: paths that never validate an account · default P1 (P0 when a signer/owner check is skipped on a value path)
+- SOL-61 Zero-copy lifecycle: `load_init` vs `load_mut`, layout drift, `RefMut` held across a CPI · default P2
 
 **[refs/items-pda.md](refs/items-pda.md)**
 - SOL-11 Non-canonical PDA bump · default P1
@@ -83,6 +104,9 @@ The 50 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - SOL-20 Rent and direct lamports manipulation · default P2
 - SOL-21 Account space and realloc · default P2 (P1 when a vault is shrunk with a refund)
 - SOL-22 Incompatible account layout upgrade · default P1
+- SOL-65 Privileged actions without freshness: durable-nonce pre-signed approvals, zero timelock · default P1 (W3-09/W3-47)
+- SOL-66 Debug, test or feature-gated instructions in the deployed build; admin fees without a hard cap · default P1
+- SOL-67 Upgrade migration lifecycle: version marker, idempotent and resumable migration, half-migrated state blocks exits · default P1 (W3-10/W3-93)
 
 **[refs/items-cpi.md](refs/items-cpi.md)**
 - SOL-23 Arbitrary CPI (target program ID not validated) · default P0
@@ -99,6 +123,8 @@ The 50 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 **[refs/items-math-time.md](refs/items-math-time.md)**
 - SOL-31 Release build without overflow checks / raw arithmetic · default P1 (P0 when it directly affects balances)
 - SOL-32 Type truncation, rounding direction, division by zero, saturating masking errors · default P1
+- SOL-68 Slot vs seconds: durations, rates and staleness in slots (slot time is no longer ~400 ms) · default P1 (P2 when display-only)
+- SOL-69 Floating point in value math · default P2
 
 **[refs/items-tokens.md](refs/items-tokens.md)**
 - SOL-33 Token account mint / authority / token program not validated · default P0
@@ -109,18 +135,49 @@ The 50 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - SOL-38 Dangerous Token-2022 extensions not rejected (permanent delegate, close authority, freezing, confidential transfer, etc.) · default P1
 - SOL-39 Mismanaged mint / freeze authority · default P1 (W3-46)
 - SOL-40 SOL / wSOL handling errors · default P2
+- SOL-51 Mint closed and recreated at the same address; extensions checked once and cached · default P1
+- SOL-52 Token-2022 account close blocked (withheld fees, confidential balances, CPI Guard destination) or by a donated dust balance · default P2 (P1 when it blocks withdraw/settle/migration)
+- SOL-53 Required-memo (MemoTransfer) destinations make push payouts revert · default P2
+- SOL-54 Metadata / group pointer trusted without a two-way check · default P2 (P1 when name/symbol/URI/group gates listing, pricing or authorization)
+- SOL-55 Token-account size or rent hard-coded (165 bytes / fixed lamports) despite extensions · default P2
+- SOL-56 Permissioned mints and gate programs (Token ACL / default-frozen + thaw gates) · default P2 (P1 for protocols holding such tokens)
+- SOL-57 Confidential-transfer dependency: pending-credit counter fill, proof program disabled · default P2
 
 **[refs/items-oracle-econ.md](refs/items-oracle-econ.md)**
 - SOL-41 Incomplete Pyth price validation · default P1 (P0 when any price account is accepted)
 - SOL-42 Other oracles / custom price sources not validated · default P1 (W3-11/12/16)
 - SOL-43 Missing slippage and deadline (Jito bundle sandwiching) · default P1 (W3-33/34)
 - SOL-44 Randomness from predictable on-chain data · default P1
+- SOL-74 Signed price payloads (pull/low-latency oracles, custom signer feeds): signer set, Ed25519 offsets, timestamp binding · default P1 (P0 when any signer is accepted)
+- SOL-75 Callback or hook payment checked by balance delta that the callback can also credit elsewhere · default P1
 
 **[refs/items-runtime-ops.md](refs/items-runtime-ops.md)**
 - SOL-45 Compute budget / account count / transaction size DoS · default P1 (when it blocks withdrawal or liquidation)
 - SOL-46 Address lookup table (ALT) / versioned transaction assumptions · default P2
 - SOL-47 Upgrade authority and deployment · default P1 (W3-09)
 - SOL-48 Dependencies, build configuration, and observability · default P2
+- SOL-62 SBF stack-frame or heap exhaustion on a rare branch · default P2 (P1 when it blocks withdraw/liquidation)
+- SOL-63 Write-lock contention on a hot shared account starves time-critical instructions · default P2 (P1 for liquidation/settlement)
+- SOL-64 Lamport payouts that can fail (reserved recipient, below rent-exempt) and exact-lamport checks bricked by donations · default P2 (P1 when it blocks exits)
+
+**[refs/items-offchain.md](refs/items-offchain.md)**
+- SOL-70 Events, logs and inner instructions used as proof by off-chain consumers · default P1 (P2 when no value moves on them)
+- SOL-71 Keeper/crank and off-chain-computed amounts: signed without validating inputs, no on-chain sufficiency check · default P2 (P1 when funds move)
+- SOL-72 Sponsored fee payer / relayer: fee payer reused as signer, authority or close receiver; no program/amount caps · default P1
+- SOL-73 Compressed state (cNFT / account compression): ownership from an indexer, proof against a stale root, canopy and changelog · default P1
+- SOL-76 Native stake accounts: Staker vs Withdrawer authority, hidden `Authorize` CPIs, activation/deactivation epochs · default P1
+
+## Protocol pages
+
+Solana implementation details per protocol type. Chain-agnostic principles stay in the matching sec-web3-common page; read both when the project is of that type.
+
+| Type | Page |
+|---|---|
+| Launchpad, bonding curve and graduation to an AMM | [refs/proto-launchpad.md](refs/proto-launchpad.md) |
+| Liquid staking, stake pools and restaking vaults on native stake | [refs/proto-lst-stake-pool.md](refs/proto-lst-stake-pool.md) |
+| Any program that accepts arbitrary SPL / Token-2022 mints | [refs/proto-token2022-policy.md](refs/proto-token2022-policy.md) |
+| Multisig, smart account, executor and DAO treasury | [refs/proto-multisig-executor.md](refs/proto-multisig-executor.md) |
+| Compressed NFTs and compressed accounts | [refs/proto-compression.md](refs/proto-compression.md) |
 
 ## PoC guide
 
@@ -135,33 +192,32 @@ Full templates in [refs/poc-guide.md](refs/poc-guide.md). Key points:
 
 ## Audit perspectives
 
-Run the tools first (`cargo clippy`, `anchor build` / `cargo build-sbf`, `radar -p . -o security-audit/raw/radar.json`, `anchor test` / `cargo test`), then review manually along four dimensions. Map radar results to the items above by template name, then triage manually.
+A full Solana audit runs the perspectives of sec-web3-common with the Solana items below added, and two method lenses. Perspective 5 (sibling-function diff) of sec-web3-common runs inside lens 6, so the audit uses six sub-agents: 1, 2, 3, 4, lens 6, lens 7. Run the tools once in Step 2 (`cargo clippy`, `anchor build` / `cargo build-sbf`, `radar -p . -o security-audit/raw/radar.json`, `anchor test` / `cargo test`); hand each perspective the radar results for its items instead of running it again.
 
-**Account validation** (SOL-01~10, 16, 18, 33, 49)
-- For each instruction draw an account table: position / type / owner / signer / writable / bound to which account or signer / origin (Accounts struct or remaining_accounts).
-- Find every `UncheckedAccount`, `AccountInfo`, `remaining_accounts`, `Option<Account>`, and write down the actual checks for each.
-- Ask: "Can **someone else's** account of the same type be passed in?" "Can an account of another type be passed in?" "Can the same account be passed twice?" "For an account playing a role (quote pool, fee pool, primary oracle), are its role invariants enforced by seeds / constraint, or are only its relationships constrained?" (SOL-49)
-- If a dismiss reason is a general assertion ("all pools share the quote mint", "everything is constrained"), list the matching constraint line number for each account field; if any is missing, withdraw the dismissal.
-- Native / pinocchio: compare each entry point's manual validation with the `raw-account-access` table item by item.
+| Perspective | Solana items added |
+|---|---|
+| 1. Permissions (sec-web3-common) | SOL-16, SOL-17, SOL-19, SOL-47, SOL-65, SOL-66, SOL-72, SOL-76 |
+| 2. Funds flow (sec-web3-common) | SOL-20, SOL-21, SOL-31~40, SOL-43, SOL-51~57, SOL-64, SOL-69 |
+| 3. Oracle and price (sec-web3-common) | SOL-41, SOL-42, SOL-44, SOL-68, SOL-74 |
+| 4. State and upgrade (sec-web3-common) | SOL-18, SOL-22, SOL-45, SOL-46, SOL-48, SOL-62, SOL-63, SOL-67, SOL-70, SOL-71, SOL-73 |
+| 6. Account graph (lens; includes sec-web3-common perspective 5) | SOL-01~14, SOL-49, SOL-50, SOL-58~61, plus W3-107 |
+| 7. CPI and privilege flow (lens) | SOL-15, SOL-23~30, SOL-75, plus W3-100 |
 
-**Authority and signatures** (SOL-01, 11~17, 19, 28~30, 47)
-- List all privileged instructions (config, fees, pause, mint, upgrade, close) and where their signer comes from (stored vs argument).
-- Initialization: whether it uses `init`, whether it is bound to the upgrade authority, whether it can be repeated; whether accounts created via CPI in third-party programs can be created first by others (SOL-15).
-- PDA: seed composition, bump source, who can make the program sign with that PDA.
-- Signatures and introspection: sysvar address, relative indices, ed25519 offsets, message domain separation and nonce.
-- Holders and delays of the upgrade authority and mint/freeze authorities.
+The W3 items named for a lens are reviewed by that lens only: leave them out of the sec-web3-common perspective lists for this audit, so no item is assigned twice. When a protocol page below is loaded, its patterns go to the perspective whose code they concern.
 
-**Funds and tokens** (SOL-20~21, 31~44)
-- Trace every flow of funds: requested amount -> actually received (Token-2022 fee) -> accounting -> event; overflow, truncation, rounding direction.
-- Set of supported token programs and mint extensions: allowlist or arbitrary? Impact of permanent delegate / hook / freeze on solvency and availability.
-- Oracles: feed binding, staleness, confidence interval, verification level; slippage and deadline.
-- Write down the conservation-of-funds invariant (vault balance >= sum of user shares) and verify it with Trident or proptest + LiteSVM.
+**Lens 6, account graph** ([method-account-graph.md](refs/method-account-graph.md)). For every instruction, one row per account: source, wrapper type, owner, type, signer, writable, constraints and the root the constraint chain ends at (seeds with a signer or pinned key, a fixed address, a signer). A chain with no root, a role whose own invariant is unchecked, an address trusted because its owner was checked once, and a constraint one sibling instruction lacks are candidates. Output the instruction × account matrix and the sibling diff.
 
-**CPI and upgrades** (SOL-22~27, 45~48)
-- Each CPI: source of the target program id, which signer/writable privileges are passed, whether it reloads afterwards, whether errors are swallowed, source of return data.
-- Variable external programs (hooks, plugins, routers): are user funds safe under their worst-case behavior?
-- Upgrades: account layout compatibility, migration instructions, upgrade authority, verifiable build, dependency versions.
-- Resources: whether worst-case CU, account count, and transaction size can make withdrawal/liquidation impossible.
+**Lens 7, CPI and privilege flow** ([method-cpi-privilege.md](refs/method-cpi-privilege.md)). For every CPI: target and where its ID comes from, accounts passed with signer and writable flags, PDA signer seeds, who controls the callee, what is reloaded and re-checked afterwards, how the value moved is measured, and what an attacker can make fail. Output the CPI table.
+
+Both outputs go into the sec-audit appendices (authorization matrix; funds/accounting write table). Seams between lenses (an unrooted account that reaches a CPI signer, a callback that changes an account the account graph assumed fixed) go to the Step 3b wildcard hunt.
+
+After the perspectives return and before Step 4, run [method-invariant-fuzz.md](refs/method-invariant-fuzz.md) on the value-moving programs (at most 30 minutes), including the donation pass.
+
+## Self-check process
+1. Build with the pinned toolchain, run the project's tests, then radar if Step 2 has not; confirm each radar result manually.
+2. Record the Anchor / Pinocchio / Token-2022 versions and check the version notes in [anchor-constraints.md](refs/anchor-constraints.md).
+3. Walk through the perspectives above, then the item files matching what the code uses (Token-2022 extensions, zero-copy, native stake, compression, off-chain consumers) and the matching protocol page.
+4. Write PoCs for P0/P1 with the harness the [PoC guide](refs/poc-guide.md) matrix names, and record the evidence level reached.
 
 ## Further reading
 

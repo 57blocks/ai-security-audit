@@ -21,3 +21,17 @@ Part of [sec-web3-solana](../SKILL.md). Its "Read first" section, attacker model
 - **False positives**: the value range is already strictly limited by earlier checks.
 - **Fix**: `u64::try_from(x).map_err(|_| ErrorCode::Overflow)?`; round deposits down and withdrawals/debt up; use `checked_sub` and return an error; integer fixed-point instead of floating point.
 - **Source**: slowmist@1efbc2e9 "Loss of precision", "Inaccurate calculation results", "Panic due to division by zero"; solana-foundation/anchor@d5b56d8d release-notes/2-0-0-rc-2.mdx (NaN); radar `unsafe_integer_downcast`, `loss_of_precision`
+
+### SOL-68 Slot vs seconds: durations, rates and staleness in slots (slot time is no longer ~400 ms) · default P1 (P2 when display-only)
+- **What to look for**: constants such as `SLOTS_PER_DAY = 216_000` or `SLOTS_PER_YEAR = 78_840_000`, or `slots * 400 / 1000`, used to turn slots into time; vesting, lockups, cooldowns, auction lengths or grace periods counted in slots but specified in seconds; interest or emissions accrued per slot from an annual rate; oracle staleness in slots compared with a publish time in seconds; one formula mixing `Clock::slot` and `Clock::unix_timestamp`; per-epoch rates assuming a two-day epoch. SIMD-0525 stepped mainnet slot time down from 400 ms through 350/300/250 to 200 ms in 2026-10, with epochs still 432,000 slots: slot-based windows now last half as long in wall-clock time, and per-slot accrual from an annual rate earns about twice as much.
+- **False positives**: slots used only for ordering or same-slot guards (one action per slot, same-slot flash checks); display-only values.
+- **How to confirm**: list every time constant and conversion; recompute each window and rate at 200 ms; check which unit each oracle staleness check uses.
+- **Fix**: durations and rates in seconds from `Clock::get()?.unix_timestamp`; keep slots for ordering only; if slot math is unavoidable, make the conversion a bounded, timelocked config value rather than a constant.
+- **Source**: solana-foundation/solana-improvement-documents@ae7b00f proposals/0525-reduce-slot-times.md; sanbir/solana-auditor-skills@e501915 solana-auditor/references/attack-vectors/attack-vectors-3.md V68; solanabr/auditor-skill@8ecccb4 known-vectors/138-slot-denominated-time-assumptions.md (ideas only)
+
+### SOL-69 Floating point in value math · default P2
+- **What to look for**: `f32`/`f64`, `as f64`, `powf`, `sqrt` or `ui_amount` in amounts, prices, shares, fees or interest. `f64` holds integers exactly only up to 2^53, so large `u64` base-unit amounts lose units; float-to-int `as` saturates silently (NaN becomes 0, negatives 0, infinity `u64::MAX`); rounding direction cannot be chosen per side (W3-18); equality tests on floats; NaN/infinity reaching math from instruction arguments (SOL-32). SBF has no FPU, so float operations are software-emulated and cost many CU (SOL-45).
+- **False positives**: logging or display only; a float heuristic whose result is bounded afterwards by integer checks.
+- **How to confirm**: test with amounts above 2^53, values that round in the user's favour, and NaN/infinity arguments.
+- **Fix**: integer fixed-point (`u128` scaled by 1e12/1e18, or Q64.64) with explicit floor/ceil; integer square root; reject float instruction arguments.
+- **Source**: sanbir/solana-auditor-skills@e501915 solana-auditor/references/attack-vectors/attack-vectors-3.md V74; SOL-32

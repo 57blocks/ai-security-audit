@@ -14,7 +14,8 @@ Part of [sec-web3-solana](../SKILL.md). Its "Read first" section, attacker model
 - **How to confirm**: build an Ed25519 instruction verifying the attacker's own (pubkey, msg), but make the program read the victim's pubkey / a different message.
 - **False positives**: uses an audited library that fully parses the offsets and compares byte by byte.
 - **Fix**: require `num_signatures == 1`; all `*_instruction_index == u16::MAX` (pointing to this instruction); extract pubkey / message via the offsets and compare byte by byte with the expected values; validate that instruction's `program_id == ed25519_program::ID`, and locate it with a relative index (SOL-28).
-- **Source**: Solana Docs "Ed25519 Program" (offsets struct); compiled for this pack (offsets pointing at other instructions is a public attack pattern)
+- **Also check**: signed price/quote payloads verified this way (SOL-74); the same offset rules apply to the secp256k1 and secp256r1 precompiles.
+- **Source**: Solana Docs "Ed25519 Program" (offsets struct); Zellic 2025-01 Pyth Lazer audit (Critical: wrong signature/public-key/payload offset checks let an attacker forge a trusted signer's price); Rain, 2026-08-28, about $1.1M: unchecked Ed25519 instruction offsets allowed signature forgery (Verichains analysis)
 
 ### SOL-30 Off-chain signatures without domain separation and replay protection · default P0 (W3-28/29/30)
 - **What to look for**: signed messages for permit / airdrop claim / relayer / oracle push do not include a nonce, program id, config account key, or expiry; blockhash only prevents whole-transaction replay, **not message replay**; the same signature can be reused across devnet and mainnet.

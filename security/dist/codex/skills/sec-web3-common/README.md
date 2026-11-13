@@ -2,7 +2,7 @@
 
 Chain-agnostic smart contract security knowledge pack (ID prefix `W3-`). The AI loads it when writing contracts, reviewing DeFi designs, or auditing, together with the chain-specific knowledge packs (`sec-web3-evm`, etc.).
 
-**Coverage** (97 items, W3-01 ~ W3-97; the index in SKILL.md lists them by file)
+**Coverage** (108 items, W3-01 ~ W3-108; the index in SKILL.md lists them by file)
 - Access control and privileged roles, confused deputy (W3-01~06)
 - Upgrades and initialization (W3-07~10)
 - Oracles and prices: spot price, TWAP, freshness, precision, derivative asset pricing, circuit breakers (W3-11~16)

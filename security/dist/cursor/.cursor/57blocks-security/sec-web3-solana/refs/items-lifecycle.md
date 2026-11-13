@@ -67,3 +67,30 @@ Part of [sec-web3-solana](../SKILL.md). Its "Read first" section, attacker model
 - **False positives**: fields are only appended at the end, with reserved `_reserved: [u8; N]` and length handling.
 - **Fix**: version field + migration instruction (Anchor 1.0 `Migration<'info, From, To>`); append only; reserve padding; test "old account + new program".
 - **Source**: solana-foundation/anchor@d5b56d8d release-notes/1-0-0.mdx (Migration type); sec-web3-common W3-10
+
+### SOL-65 Privileged actions without freshness: durable-nonce pre-signed approvals, zero timelock · default P1 (W3-09/W3-47)
+- **What to look for**: admin-change, upgrade, threshold-change, oracle/collateral-list or fee instructions that take effect in the same transaction that approves them, with no delay enforced by program state; approvals (Squads or a home-grown approval account) with no expiry and not bound to a hash of the exact instruction set; a timelock the same quorum can set to zero in the same batch as other changes. A durable nonce keeps a signed transaction valid until the nonce is advanced, so approvals gathered weeks earlier (social engineering, blind signing) can be landed at a moment the attacker picks.
+- **False positives**: queue-then-execute with an on-chain minimum delay, cancellable, with events that are monitored; approvals that carry an expiry checked at execution.
+- **How to confirm**: for every privileged instruction, can approval and effect land in one transaction? Is a delay read from state, and can that delay itself be changed instantly?
+- **Fix**:
+  ```rust
+  // queue: pending = { ix_hash, eta: now + cfg.delay } ; execute:
+  require!(now >= pending.eta && now <= pending.eta + GRACE, Err::Timelock);
+  require!(cfg.delay >= MIN_DELAY_SECS, Err::DelayTooShort); // floor is a constant, not config
+  ```
+  Keep delay/threshold changes in their own proposal. Optional defence in depth: reject admin instructions in a transaction whose first instruction is `AdvanceNonceAccount` (instructions sysvar, SOL-28); this only covers the transaction that carries the admin instruction, not approvals signed earlier in a multisig program, and was not checked against transaction v1 nonce handling.
+- **Source**: Drift, 2026-04-01, about $280M: two durable-nonce pre-signed Squads 2-of-5 approvals with zero timelock executed `UpdateAdmin`, then markets were drained (BlockSec analysis; no full official post-mortem); beriktassuly/solana-audit-skill@a7f89b2 skill/references/taxonomy/durable-nonce-governance.md; sanbir/solana-auditor-skills@e501915 solana-auditor/references/attack-vectors/attack-vectors-2.md V42; sec-web3-common W3-09, W3-47
+
+### SOL-66 Debug, test or feature-gated instructions in the deployed build; admin fees without a hard cap · default P1
+- **What to look for**: handlers or branches behind `#[cfg(feature = "...")]` (`test`, `devnet`, `localnet`, `no-checks`, `skip-oracle`) or `cfg(not(feature = "mainnet"))` that skip signer/oracle/time checks, set prices or clocks, mint, or airdrop; a `default = [...]` feature list in the program's `Cargo.toml`, or a deploy script / CI job / `Anchor.toml` that builds with those features; admin keys or program IDs chosen per feature; `debug_*` / `force_*` / `set_*_for_test` instructions in the program module. Separately: admin-settable fee, spread, penalty or bps parameters with no compile-time ceiling (only `<= 10_000`, i.e. up to 100%), applied to positions already open (W3-27, W3-46).
+- **False positives**: the feature only toggles logging or cluster constants that are validated elsewhere; fee caps are constants in program code and rate changes are delayed (SOL-65).
+- **How to confirm**: `grep -rn 'cfg(feature\|cfg(not(feature' programs/`; build with the exact release command and diff the instruction list against the IDL and the on-chain binary (`solana program dump` + verifiable build, SOL-47).
+- **Fix**: keep test-only state setup in the test harness (LiteSVM/Mollusk account injection), not in the program; `#[cfg(all(feature = "test", feature = "mainnet"))] compile_error!("test build for mainnet");`; `const MAX_FEE_BPS: u16 = 500; require!(fee_bps <= MAX_FEE_BPS, Err::FeeTooHigh);`
+- **Source**: solanabr/auditor-skill@8ecccb4 checklists/07-program-opsec-governance.md §7.2, §7.11 (ideas only); sec-web3-common W3-27, W3-46; compiled for this pack
+
+### SOL-67 Upgrade migration lifecycle: version marker, idempotent and resumable migration, half-migrated state blocks exits · default P1 (W3-10/W3-93)
+- **What to look for**: after a layout or logic change (SOL-22): no per-account version field, so handlers cannot tell migrated from unmigrated accounts and read old bytes as new fields; a migration that is not idempotent (running it twice re-applies a scale factor or re-credits); a migration that is not resumable (one transaction must touch every account and exceeds CU/account limits, SOL-45); a global "migrating" status that blocks withdraw, repay, liquidation or fee cranks until every account is done; accumulators not settled before the switch (W3-104); a permissionless migration whose caller picks destination accounts or new values; old instruction paths that still accept v1 accounts (W3-93).
+- **False positives**: lazy per-account migration on first touch behind a version check, with every exit path accepting both versions.
+- **How to confirm**: create v1 accounts, upgrade, then run every instruction (especially withdraw/close/crank) on unmigrated, migrated and half-migrated sets; run the migration twice; interrupt a batched migration midway.
+- **Fix**: `match acc.version { 1 => migrate_v1_to_v2(acc)?, 2 => {}, _ => return err!(Err::BadVersion) }` then `acc.version = 2`; store a batch cursor on-chain; never gate exits on global migration completion; validate every destination in permissionless migrations. Anchor 1.x `Migration<'info, From, To>` handles one account's type change only, not the rollout.
+- **Source**: otter-sec/anchor@c414468 CHANGELOG.md (`Migration` type); bench solana-3 3.1.10, 3.2.5, 3.2.8; sec-web3-common W3-10, W3-93

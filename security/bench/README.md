@@ -17,6 +17,7 @@ From the repository root:
 python3 security/bench/run.py check              # which tools each target needs, and which are missing
 python3 security/bench/run.py run evm-2 ai-1     # prepare and audit selected targets (all when no id is given)
 python3 security/bench/run.py status             # cost, time, safety stops, models and P0–P3 counts of the last run
+python3 security/bench/clean.py --yes            # free disk: delete build output (target/, node_modules/), keep reports and findings
 ```
 
 > **Run it isolated.** The audit agent runs unattended with Bash inside freshly cloned third-party repositories, and building or testing PoCs may execute their install and build scripts (`npm install`, `build.rs`, `uv sync`). Run the benchmark in a VM, a container, or a separate user account that cannot read your SSH keys, cloud credentials or other projects.

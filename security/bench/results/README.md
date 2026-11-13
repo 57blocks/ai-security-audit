@@ -157,3 +157,14 @@ Baseline and v2 per-target grades: [compare-soroban-baseline](compare-soroban-ba
 | Smoke | soroban-s1 (Comet) | root cause found | root cause found | 0 |
 
 v2 costs 1.18× baseline per contest target on average. Holdout recall did not improve, and holdout severity is still mostly one level low; tuning gains come from targets whose reports informed items.
+
+## Solana pack v2 (in progress)
+
+Baseline per-target grades: [compare-solana-baseline](compare-solana-baseline/README.md). Recall judged on C+H+M; holdouts graded blind.
+
+| Group | Targets | Baseline C+H+M | Baseline C+H | Strict P0/P1 FP |
+|---|---|---|---|---|
+| Tuning | solana-3, solana-4, solana-5 | 23/30 | 12.5/16 | 0 |
+| Holdout | solana-6, solana-7, solana-8, solana-9 | 19.5/27 | 9/10 | 0 |
+
+Mean cost $21.1 per target. solana-3 and solana-9 each hit two safety stops that the reports under-disclosed (see the baseline page).

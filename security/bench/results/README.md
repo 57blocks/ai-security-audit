@@ -168,3 +168,5 @@ Baseline per-target grades: [compare-solana-baseline](compare-solana-baseline/RE
 | Holdout | solana-6, solana-7, solana-8, solana-9 | 19.5/27 | 9/10 | 0 |
 
 Mean cost $21.1 per target. solana-3 and solana-9 each hit two safety stops that the reports under-disclosed (see the baseline page).
+
+v2 at 06a3640 ([compare-solana-v2](compare-solana-v2/README.md)): holdout C+H+M 19.5/27 (unchanged), C+H 9/10; tuning 22.5/30, C+H 14/16; strict false positives 0; mean cost $24.6 (1.16×). Does not pass the "holdout above baseline" bar; single runs, with swings of about one item per target in both directions.

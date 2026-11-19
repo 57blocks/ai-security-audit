@@ -169,10 +169,11 @@ RECORD_START = "<!-- harness-record:start -->"
 RECORD_END = "<!-- harness-record:end -->"
 
 
-def run_record(r):
-    """What the harness measured about a run, independent of what the audit agent saw or wrote."""
+def run_record(r, first=None):
+    """What the harness measured about a run, independent of what the audit agent saw or wrote.
+    first is the result of an attempt that was stopped before writing anything and then retried."""
     sub = r.get("subagent_stats") or {}
-    return {
+    rec = {
         "source": "bench/run.py, measured outside the audit agent",
         "safetyStops": r.get("safety_stops") or 0,
         "models": {m: round(u.get("costUSD", 0), 2) for m, u in (r.get("modelUsage") or {}).items()},
@@ -180,15 +181,26 @@ def run_record(r):
         "terminalReason": r.get("terminal_reason"),
         "isError": bool(r.get("is_error")),
     }
+    if first is not None:
+        rec["stoppedFirstAttempt"] = {"safetyStops": first.get("safety_stops") or 0,
+                                      "costUSD": round(first.get("total_cost_usd", 0), 2)}
+    return rec
+
+
+RECORD_LEAD = "Run record (measured by the benchmark harness, outside the audit agent)."
 
 
 def record_text(rec):
-    """One paragraph for the reports, or None when nothing needs disclosing."""
+    """The record's sentences for the reports, or None when nothing needs disclosing."""
     stops, models, sub = rec["safetyStops"], rec["models"], rec["subagents"]
     unfinished = sub["spawned"] - sub["completed"]
-    if not stops and len(models) <= 1 and unfinished <= 0 and not rec["isError"]:
+    first = rec.get("stoppedFirstAttempt")
+    if not stops and len(models) <= 1 and unfinished <= 0 and not rec["isError"] and not first:
         return None
     parts = []
+    if first:
+        parts.append(f"A first attempt was stopped by a safety system ({first['safetyStops']} stops) before writing anything "
+                     "and the audit was restarted from a fresh checkout; this report comes from the second attempt.")
     if stops:
         parts.append(f"The audit session recorded {stops} safety stop{'s' if stops != 1 else ''}. "
                      "The audit agent cannot see every stop (stops inside sub-agents and automatic model fallbacks may not reach it), "
@@ -201,7 +213,7 @@ def record_text(rec):
                      f"the work of {unfinished} did not finish, whatever this report says about it.")
     if rec["isError"]:
         parts.append("The session ended with an error.")
-    return "**Run record (measured by the benchmark harness, outside the audit agent).** " + " ".join(parts)
+    return " ".join(parts)
 
 
 def _strip_record(text):
@@ -212,28 +224,54 @@ def _strip_record(text):
     return text
 
 
-def _insert_after_heading(text, block, html=False):
-    """Insert block right after the first top-level heading, or at the top if there is none."""
+def _insert_html(text, block):
+    """After the first <h1>, else right after <body>, else after <html>, else at the top; never before a doctype."""
     text = _strip_record(text)
-    if html:
-        i = text.find("</h1>")
-        cut = i + len("</h1>") if i >= 0 else (text.find(">", text.find("<body")) + 1 if "<body" in text else 0)
-        return text[:cut] + "\n" + block + "\n" + text[cut:]
+    low = text.lower()
+    i = low.find("</h1>")
+    if i >= 0:
+        cut = i + len("</h1>")
+    else:
+        cut = 0
+        for tag in ("<body", "<html", "<!doctype"):
+            j = low.find(tag)
+            if j >= 0:
+                cut = low.find(">", j) + 1
+                break
+    return text[:cut] + "\n" + block + "\n" + text[cut:]
+
+
+def _insert_md(text, block):
+    """After the first top-level heading outside a code fence, else at the top."""
+    text = _strip_record(text)
     lines = text.split("\n")
-    at = next((n + 1 for n, l in enumerate(lines) if l.startswith("# ")), 0)
+    at, fenced = 0, False
+    for n, line in enumerate(lines):
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        elif not fenced and line.startswith("# "):
+            at = n + 1
+            break
     return "\n".join(lines[:at] + ["", block, ""] + lines[at:])
 
 
-def write_record(t):
-    """Write harness-record.json for a finished run and, when a stop, model change or unfinished sub-agent
-    happened, put the record at the top of both reports and into findings.json (results copy only)."""
-    out = RESULTS / f"{t['id']}.json"
-    dest = RESULTS / t["id"]
+def _read_result(path):
     try:
-        r, _ = json.JSONDecoder().raw_decode(out.read_text())
+        r, _ = json.JSONDecoder().raw_decode(path.read_text())
+        return r
     except (OSError, json.JSONDecodeError):
         return None
-    rec = run_record(r)
+
+
+def write_record(t):
+    """Write harness-record.json for a finished run and, when a stop, model change, unfinished sub-agent,
+    error or stopped first attempt happened, put the record at the top of both reports and into
+    findings.json (results copy only)."""
+    r = _read_result(RESULTS / f"{t['id']}.json")
+    if r is None:
+        return None
+    rec = run_record(r, _read_result(RESULTS / f"{t['id']}.attempt1.json"))
+    dest = RESULTS / t["id"]
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "harness-record.json").write_text(json.dumps(rec, indent=2) + "\n")
     text = record_text(rec)
@@ -245,17 +283,17 @@ def write_record(t):
         if text is None:
             new = _strip_record(body)
         elif name.endswith(".html"):
-            new = _insert_after_heading(body, f"{RECORD_START}\n<p class=\"harness-record\"><strong>Run record (measured by the benchmark harness, outside the audit agent).</strong> "
-                                        + html_escape(text.split(".** ", 1)[1]) + f"</p>\n{RECORD_END}", html=True)
+            new = _insert_html(body, f"{RECORD_START}\n<p class=\"harness-record\"><strong>{html_escape(RECORD_LEAD)}</strong> "
+                                     f"{html_escape(text)}</p>\n{RECORD_END}")
         else:
-            new = _insert_after_heading(body, f"{RECORD_START}\n> {text}\n{RECORD_END}")
+            new = _insert_md(body, f"{RECORD_START}\n> **{RECORD_LEAD}** {text}\n{RECORD_END}")
         if new != body:
             f.write_text(new)
     fj = dest / "findings.json"
     if fj.exists():
         try:
             data = json.loads(fj.read_text())
-            if isinstance(data, dict):
+            if isinstance(data, dict) and data.get("harnessRecord") != rec:
                 data["harnessRecord"] = rec
                 fj.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
         except json.JSONDecodeError:
@@ -393,6 +431,7 @@ def main():
                         if moved.exists():
                             moved.replace(RESULTS / f"{t['id']}.{ext}")
                     print(f"  {t['id']} retry prepare failed, keeping the stopped attempt only: {e}")
+                    write_record(t)
                     return
                 run_audit(t, root)
             write_record(t)

@@ -165,7 +165,7 @@ web3-move:
       Also applies when Move.toml has no explicit Sui dependency (newer CLIs pull in the framework implicitly). Run build and test separately so neither blocks the other.
       On "unresolved named address" or a floating framework dependency rev="main", copy the project to security-audit/raw/sui-build/ and edit [addresses] or pin the framework version there,
       without modifying the original repo; if it still fails, record failed in tools and continue with static review. For pure Move projects record osv-scanner as not-applicable.
-      Classify lint results under the MOV items of sec-web3-move. Optional: Sui Prover (brew install asymptotic-code/sui-prover/sui-prover).
+      Classify lint results under the MOV items of sec-web3-move. Property tests (`#[random_test]`) per sec-web3-move method-invariant-test.md. Optional: Sui Prover (brew install asymptotic-code/sui-prover/sui-prover) for P0/P1 arithmetic claims per method-prover.md; when missing, settle the claim with a bounded random test and say so.
   - name: aptos
     when: Move.toml depends on AptosFramework
     check: aptos --version
@@ -173,7 +173,7 @@ web3-move:
       macos: brew install aptos
       linux: curl -fsSL "https://aptos.dev/scripts/install_cli.sh" | sh
     run: aptos move lint 2>&1 | tee security-audit/raw/aptos-lint.log && aptos move test
-    note: Optional - aptos move prove after aptos update prover-dependencies.
+    note: Optional - aptos move prove after aptos update prover-dependencies, only for P0/P1 arithmetic or conservation claims (sec-web3-move method-prover.md); when Boogie/Z3 are missing, settle the claim with a deterministic-PRNG test loop and say so.
   - name: initiad
     when: Move.toml depends on initia_std (InitiaStdlib)
     level: recommended
@@ -190,13 +190,31 @@ web3-move:
       without modifying the original repo. Classify items under [Aptos] + [General] and the "Initia differences" section of sec-web3-move. For pure Move projects record osv-scanner as not-applicable.
 
 web3-ton:
+  - name: acton
+    when: the project contains *.tolk
+    level: recommended
+    check: acton --version
+    install:
+      macos: see ton-blockchain/acton README (sec-web3-ton method-tools.md)
+      linux: see ton-blockchain/acton README (sec-web3-ton method-tools.md)
+    run: none in Step 2 beyond `acton check` as described in sec-web3-ton method-tools.md
+    fallback: Review Tolk sources against TON-47~49 by hand; say under "Limitations" that the Tolk linter did not run.
+  - name: tsa
+    level: recommended
+    check: tsa --version
+    install:
+      macos: see espritoxyz/tsa README (sec-web3-ton method-tools.md)
+      linux: see espritoxyz/tsa README (sec-web3-ton method-tools.md)
+    run: none in Step 2; per sec-web3-ton method-tools.md, at most 20 minutes on compiled code
+    when: the project builds to BoC (FunC, Tolk or Tact) and a P0/P1 candidate rests on a reachable-state or arithmetic claim
+    fallback: Settle the claim with a sandbox property test (method-sandbox-properties.md) and say so.
   - name: misti
     when: the project contains *.tact
     check: misti --version
     install:
       macos: npm install -g @nowarp/misti
       linux: npm install -g @nowarp/misti
-    run: misti . --output-format json --output-path security-audit/raw/misti.json
+    run: misti . --output-format json --output-path security-audit/raw/misti/   # directory; writes warnings.json
     note: >-
       Analyzes Tact only and requires Tact ≥ 1.6.7; if an older project fails to parse, copy the source to security-audit/raw/misti-src/, apply minimal line-preserving syntax patches and scan again;
       if it still fails record failed. Record pure FunC/Tolk projects as not-applicable. Soufflé enables more detectors; it is checked and installed separately by the souffle entry below.
@@ -290,7 +308,8 @@ wallet-dapp:
     install:
       macos: brew install semgrep
       linux: pipx install semgrep
-    run: semgrep scan --config p/javascript --config p/typescript --config p/react --config p/secrets --json --output security-audit/raw/semgrep-wallet.json .
+    run: semgrep scan --config p/javascript --config p/typescript --config p/react --config p/secrets --json --output security-audit/raw/semgrep-wallet.json . ; semgrep scan --config "$WALLET_RULES" --metrics=off --json --output security-audit/raw/semgrep-wallet-rules.json --exclude node_modules --exclude dist --exclude build .
+    note: The second scan runs the pack's own wallet rules. Set WALLET_RULES to the installed `sec-wallet-dapp/rules/wallet-dapp.yml` first (Claude Code and Codex: `skills/sec-wallet-dapp/rules/wallet-dapp.yml` in the plugin directory; Cursor: `.cursor/57blocks-security/sec-wallet-dapp/rules/wallet-dapp.yml`); if the file is not found, skip the second scan and say so under Limitations. Lockfile and install-script checks are in sec-wallet-dapp method-static-rules.md. Every hit is a lead to verify.
 
 ai-llm:
   - name: semgrep

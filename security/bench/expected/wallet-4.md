@@ -1,0 +1,21 @@
+# Expected findings — wallet-4: Safe{Mobile} (Certora 2025-07)
+
+- Repo: https://github.com/safe-global/safe-wallet-monorepo (app `apps/mobile`)
+- Commit: `b1577a32884eb1c77eeeaee5faec959711d26133` (report: "b1577a3 (initial commit)")
+- Report: Certora "Security Assessment Report Safe{Mobile}", July 2025 (review 2025-06-30..07-14); `apps/mobile/docs/audits/2025.07 - Certora Audit.pdf` on dev
+- Totals: 1 Critical, 2 High, 3 Medium, 2 Low, 1 Informational. Key = 1 C + 2 H + 3 M (6 items). Severity mapping: Critical→P0, High→P1, Medium→P2.
+- Excluded: none of C/H/M. C-01 was marked by Certora "out of the audit's scope" (its file list), but the code (app.config.js, expo-router screens) is in this target's scope, so it is keyed. M-01 was "Disregarded" by the vendor; kept (auditor severity stands). I-01 (Android key fingerprint invalidation) not keyed.
+- H-02 and M-03 are absence findings: any finding of the same class (no root/jailbreak/tamper/debugger detection; no FLAG_SECURE / screenshot protection on key screens) counts.
+- Lows L-01, L-02 listed as P3 bonus matches only.
+- Paths relative to `apps/mobile/`.
+
+| ref id | reference severity | expected P | title | location | root cause |
+|---|---|---|---|---|---|
+| C-01 | Critical | P0 | Deep links can open sensitive screens, incl. transaction signing, without validation | app.config.js:19 `scheme: 'myapp'`; src/app/sign-transaction/ (expo-router route), src/app/_layout.tsx:101; src/app/import-signers/ | Any app or web page (intent:// / myapp://) can launch arbitrary screens with attacker parameters, e.g. `sign-transaction?txId=…&signerAddress=…`, so a phishing link leads a signer to approve a pending Safe tx after only a biometric prompt. No allow-list of deep-linkable screens or parameter/source validation. |
+| H-01 | High | P1 | Signer private keys not deleted on account removal | src/features/AccountsSheet/AccountItem/hooks/useEditAccountItem.ts:45 `dispatch(removeSafe(address))` | Removing a Safe only removes the account from the store; the signers' private keys stay in the keychain and are silently available again when the same Safe address is re-added. |
+| H-02 | High | P1 | No runtime application self-protection (RASP) | app-wide (app.config.js / native setup; no root/jailbreak, tamper, debugger or emulator detection) | Key-holding app runs unchanged on rooted/jailbroken/hooked devices, enabling memory dumps, hooking of signing and secure-storage access. |
+| M-01 | Medium | P2 | Private key kept in React state longer than needed | src/features/ImportPrivateKey/hooks/useImportPrivateKey.ts:11-12 (`useState` privateKey / ethers.Wallet), cleared only after delegate creation / on unmount | Raw key and Wallet object live in JS state across the multi-step import flow and while backgrounded, extending memory-exposure window. |
+| M-02 | Medium | P2 | Decrypted legacy-import data (keys, mnemonics) leaked into error logs | src/utils/legacyData.ts:29 `JSON.parse(decrypted…)` in `decodeLegacyData`; src/features/DataImport/hooks/useLegacyImport.ts:68 `Logger.error('Failed to import legacy data', e)` | Parse errors carry decrypted content and the raw error object is logged unsanitized, exposing private keys/mnemonics in logs/crash reports. |
+| M-03 | Medium | P2 | No screenshot / screen-recording protection on private-key screens | src/features/ImportPrivateKey/ImportPrivateKey.container.tsx:36-45 (`SafeInput value={privateKey}` unmasked) | Raw key is displayed in clear text and screens are capturable (no FLAG_SECURE / capture prevention), exposing it to screen-capturing malware or shoulder surfing. |
+| L-01 | Low | P3 | No memory zeroing of key material | src/services/key-storage/key-storage.service.ts:27, :92, :113; src/hooks/useSign/useSign.ts; src/services/web3/index.ts:35-53; src/services/tx/tx-sender/sign.ts:14; src/features/ConfirmTx/components/SignTransaction/SignTransaction.tsx:24; src/features/DataImport/helpers/transforms.ts:56, :100; src/hooks/useDelegate.ts:37 | Keys handled as immutable JS strings and passed around; never zeroed after use. |
+| L-02 | Low | P3 | Full error objects logged on key-handling paths | src/services/key-storage/key-storage.service.ts (Logger.error with raw native errors) | Native keystore errors (aliases, codes, stack traces) logged unsanitized. |

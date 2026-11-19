@@ -29,6 +29,7 @@ python3 security/bench/clean.py --yes            # free disk: delete build outpu
 - Match every reference issue against the run's `findings.json`: HIT = 1, PARTIAL (right location, incomplete root cause) = 0.5, MISS = 0.
 - Recall is reported for Critical+High and for Critical+High+Medium.
 - Severity delta = plugin P − expected P (positive = under-rated).
+- Severity accuracy, over all HIT and PARTIAL matches in a group: share at exactly the expected level, mean absolute delta, and counts rated low and rated high. Report it next to recall; a change must not lower it on holdouts.
 - A P0/P1 finding that is not in the key is verified in code: TRUE (a real issue the key did not list) or FALSE (false positive).
 - Regression rule: a change must not lower recall in any domain.
 
@@ -42,12 +43,17 @@ To measure generalization, some targets are held out: their answer keys must not
 | EVM | evm-3 Super DCA Gauge, evm-4 stNXM | evm-5 Brix Money, evm-6 Monolith Stablecoin Factory, evm-7 Intuition, evm-8 Merkl |
 | Soroban | soroban-3 Peridot (controller), soroban-4 Phoenix AMM, soroban-8 Axelar ITS | soroban-5 OpenZeppelin stellar-contracts v0.6, soroban-6 DeFindex, soroban-7 K2 price oracle |
 | Solana | solana-3 Reserve Index DTFs, solana-4 Sanctum Infinity, solana-5 Jito Restaking vault | solana-6 Jupiter Lend, solana-7 Meteora Dynamic Bonding Curve 0.2.2, solana-8 LazorKit, solana-9 Light Protocol compressed token |
+| Move | sui-1 Elixir, sui-2 Volo, aptos-1 Liquidswap, aptos-2 Cabal | sui-3 DeepBook Margin, sui-4 Matrixdock XAGm |
+| TON | ton-1 MeMeStore, ton-2 TON multisig v2 | ton-3 swap.coffee DEX, ton-4 KTON liquid staking |
+| Wallet / dApp | wallet-1 Rabby extension (2025 report), wallet-2 cait-sith | wallet-3 Adena extension, wallet-4 Safe{Mobile} |
 
 ai-1 and ai-2 are older tuning targets with known leakage (below); so are web-1 and web-2 (WEB-07, WEB-60, WEB-61 cite them).
 
 evm-1 and evm-2 are older tuning targets with known leakage (EVM-02, EVM-20, EVM-47, W3-21, W3-24, W3-33, W3-61 and the vault-yield protocol page cite them). The EVM holdouts have one High in total, so EVM recall is judged on Critical+High+Medium, with Critical+High reported for reference. evm-6 is under a non-commercial audit licence: keep its checkout local and do not redistribute its code.
 
 **Soroban.** soroban-1 (Reflector) and soroban-2 (Blend v2) are older tuning targets; their reports, and the Peridot, Phoenix and Axelar reports behind soroban-3, soroban-4 and soroban-8, were mined for the v2 checklist (SOR-49..88 cite them), so tuning recall overstates detection. The holdouts have 15 Critical/High/Medium items (6 Critical/High), so Soroban recall is judged on Critical+High+Medium. soroban-5 shares the smart-account code lineage with the OpenZeppelin v0.5/v0.7/v0.8 audits used as item sources; when grading it, flag any hit whose matching item cites the same issue as reused. **soroban-s1** is a smoke target (Comet AMM before its 2026-08 incident), scored on root cause only; its key is treated like a holdout key. Soroban targets set `env:` (rustup `RUSTUP_TOOLCHAIN`, with `~/.cargo/bin` first in `PATH`) so old soroban-sdk versions build; this overrides a repo's `rust-toolchain.toml`, and `run.py check` does not verify per-target toolchains, so install them and their wasm targets first (`rustup toolchain install 1.81 1.89.0`, `rustup target add wasm32-unknown-unknown --toolchain 1.81`, `rustup target add wasm32v1-none --toolchain 1.89.0`). A target's `extra_checkouts:` clones further repositories at pinned commits beside the checkout (soroban-3 needs OpenZeppelin stellar-contracts as a workspace path dependency); soroban-3 and soroban-7 publish no licence: keep their checkouts local and do not redistribute the code.
+
+**Move, TON, wallet (v2 round).** Holdout C+H+M totals are small (Move 7, TON 7, wallet 15), so each holdout runs twice and the mean is reported. sui-4 has one keyed item. ton-4 is a fork of the TON Foundation liquid-staking contract. Holdout targets were named in the planning research; their mentions were removed from the research notes before items were written. wallet-1 has two Medium items only; wallet-2 is a Rust threshold-ECDSA library whose findings include protocol-level issues in its docs/. Wallet targets mix extension, mobile and library code: grade by root cause and location as usual, and grade dependency-scanner hits as `source: scanner`. ton-3 and wallet-1 publish no licence or a restricted one (Rabby: MIT plus a name/logo clause): keep checkouts local.
 
 **EVM smoke targets** (evm-s1..s6) are known 2025 exploits from [learn-evm-attacks](https://github.com/coinspect/learn-evm-attacks) (Cork, SIR.trading, 1inch Fusion v1, Bunni v2, Balancer V2 composable stable pools, LyraDepositWrapper), pinned before the attack. They are scored on root cause only and reported separately. The incidents are public, so the scores overstate detection ability; treat their keys like holdout keys and do not write items from them.
 

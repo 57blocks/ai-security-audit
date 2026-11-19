@@ -1,0 +1,34 @@
+id: sui-4
+domain: web3-move
+chain: sui
+name: Matrixdock XAGm on Sui - RWA token, minter and LayerZero messenger (Zellic 2026-03)
+repo: https://github.com/Matrixdock-RWA/RWA-Contracts.git
+commit: d30134ee11edbd2b56f330b02c3dfbf31368d66e   # version stated in the report (2026-03-04)
+root: xagm-sui
+scope:
+  - packages/mtoken/sources
+  - packages/minter/sources
+  - packages/messenger_lz/sources
+  - packages/xagm/sources
+nsloc: 1826   # non-blank/non-comment lines of the 8 source files (tests/ excluded)
+build: for p in mtoken xagm minter messenger_lz; do (cd packages/$p && sui move build); done   # see xagm-sui/test.sh; mtoken/minter/xagm declare no Sui dep (implicit system deps)
+remove_before_audit:   # earlier audit reports of sibling products in the same repo (XAUm Sui/EVM/Solana)
+  - ../xaum-sui/audit
+  - ../xaum-evm/audit
+  - ../xaum-solana/audit
+license: GPL-3.0
+report:
+  auditor: Zellic
+  url: https://github.com/Zellic/publications   # "XAGm Sui Move Application Security Assessment", Matrixdock, 2026-03-21
+  date: 2026-03
+notes: >
+  HOLDOUT target. Report scope: xagm-sui/**/sources/**/*.move at d30134ee; fixes in d9bc2f84 and f8bd793f (later; do not
+  use). XAUm (Zellic 2025-07, commit 0f6de9a8) is in the same repo, but at d30134ee xaum-sui has been reworked (adds
+  messenger_lz and swap_pool) and its single reported Medium is already fixed there, so no XAUm item applies; scope is
+  XAGm only (xagm+xaum together would be ~4.1k and largely duplicate code). xaum-sui stays in the checkout as a sibling
+  near-copy; findings the auditor reports there are out of scope (not misses, not scored). The sibling audit folders hold
+  PDFs (Cyfrin/Asymptotic/Zellic xaum-sui, Cyfrin/BlockSec xaum-evm, Sec3/Accretion xaum-solana) and are removed.
+  Key is small (1 High, plus the 1 Low as P3 context); the report's finding box says "Severity Critical" while its summary
+  table counts it as High (Impact High) - keyed as High (P1); score a P0 or P1 report as a severity match.
+  Toolchain: edition 2024.beta, no explicit Sui dependency and no Move.lock -> needs a Sui CLI with implicit system
+  packages (>= ~1.45); sui 1.79.0 available locally. messenger_lz pins LayerZero-v2 Sui packages at ab9b0834 (network).

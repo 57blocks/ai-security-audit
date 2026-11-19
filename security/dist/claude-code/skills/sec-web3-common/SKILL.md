@@ -26,7 +26,7 @@ Chain-agnostic issues in the **design, coding, and audit** phases of any on-chai
 
 ## Checklist
 
-The 110 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 114 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - Writing or changing code, or `sec-check`: read the files covering what the change touches.
 - Full audit: sec-audit assigns item IDs to each perspective; read only those items.
@@ -74,6 +74,10 @@ The 110 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - W3-96 Overwrite instead of accumulate; balance, allowance or quota not reduced after use · default P1 (P0 when the counter limits what can be withdrawn or minted)
 - W3-97 Protocol's own address accepted as the user or recipient argument · default P1
 - W3-100 Forwarding the whole balance after an external call instead of the measured delta · default P2
+- W3-111 Per-call limit bypassed by repeating the call inside one atomic batch · default P2 (P0 when the limit is the only bound on a withdrawal, mint or price impact)
+- W3-112 A read, quote or refresh function changes state · default P1 (P2 when the change only moves a timestamp or cache that is recomputed anyway)
+- W3-113 Value parked where no code path can withdraw it · default P2 (P0 when user deposits land there by default)
+- W3-114 Assets delivered outside the intended entry point bypass the flow's guards · default P2 (P0 when the bypass lets anyone settle or withdraw without the checks)
 - W3-27 Caller-controlled fee/reward/parameter with no upper bound · default P2
 - W3-61 Cap/capacity checks miss amounts pending mint or settlement · default P2
 - W3-102 Exposure caps measured on the wrong base or grouping · default P2
@@ -179,6 +183,7 @@ When auditing, go through each of the following five perspectives (the same line
 - Balances and units: after each external call, is only the measured delta forwarded; is every term of a total in one unit, with no secondary asset counted at par; are exposure caps on the right base and grouping (W3-100~102)?
 - Multi-step and multi-item inputs: per-leg tokens, record overwrites, duplicates in arrays, caps enforced on every writer, boundary cases; is the end leg of a two-leg operation bound to the start leg's record; do fixed-size tables insert as well as update; does removal keep the remaining entries intact; do the steps of one flow read shared totals from the same snapshot (W3-83~87, W3-92, W3-106, W3-107, W3-109, W3-110)?
 - Same record, two copies: when two arguments or roles can name the same record (in == out, filler == user, from == to), does each copy get written back so one overwrites the other; is every running total accumulated, not overwritten, and every quota reduced after use; can the protocol's own address be passed as the user or recipient (W3-95~97)?
+- Batches, reads and side doors: can a per-call limit be beaten by repeating the call in one transaction (W3-111); does any read, quote or refresh function write state (W3-112); can value end up where nothing can withdraw it (W3-113); can the assets of a multi-step flow arrive by a direct transfer that skips the entry point's guards (W3-114)?
 - For every fee-rate/share/exchange-rate input, list all write points and pair the inbound side with the outbound side to confirm the basis is consistent (gross/net, fee-rate snapshot, charged quantity vs delivered quantity) (W3-24, W3-62, W3-63).
 
 **3. Oracle and price perspective (can the price lie)**

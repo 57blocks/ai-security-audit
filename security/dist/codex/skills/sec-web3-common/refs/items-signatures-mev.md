@@ -46,11 +46,11 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-33 Swap without minimum output or hard-coded to 0 · default P1
 - **What to look for**: internal swaps (harvest, compounding, liquidation sells, zaps) pass `amountOutMin = 0`; user interfaces do not expose `minOut`. Not just swaps: vault withdraw/redeem in lossy scenarios (price per share < 1, losses shared pro rata, exit fees that vary with state) also need `minAssetsOut` (redeem) / `maxSharesIn` (withdraw) (bench evm-2 M-04).
-- **Also check**: For multi-hop swaps the slippage bound must apply to the final amount the user receives (balance delta), not to the first or an intermediate hop; for cross-chain swaps the destination-side swap needs its own bound, not only a quote taken at source time (pashov #20, #35).
+- **Also check**: For multi-hop swaps the slippage bound must apply to the final amount the user receives (balance delta), not to the first or an intermediate hop; for cross-chain swaps the destination-side swap needs its own bound, not only a quote taken at source time (pashov #20, #35). "Exact amounts, no price dependency" is only an exemption when the output is a fixed function of the inputs: in-kind basket, index or multi-asset mint/redeem, share mint and LP add/remove whose ratio depends on mutable state (total supply, pending or unminted fees, basket balances, pending deposits) is not exact, because that state can change between signing and execution; those calls need `minSharesOut`/`maxAmountsIn` or `minAmountsOut` too (bench solana-3 3.1.5).
 - **How to confirm**: simulate a sandwich on the call and compute the extractable value.
 - **False positives**: the transaction goes through a private channel and the amount is tiny (still recommend fixing). "The standard ERC4626 signature has no minOut", "handled by the router/integrator", "no attacker-manipulable price source", "not extractable MEV", and "losses shared pro rata, compliant with EIP-4626" are none of them reasons to dismiss (in lossy vaults this item targets users unknowingly exiting at a worse price than expected, and no attacker is needed): as long as the code has a branch where value per share < 1 (loss, recovery mode, exit fee), this item applies.
 - **Fix**: `require(amountOut >= minAmountOut, "slippage")`, with `minAmountOut` supplied by the caller (off-chain quote).
-- **Source**: ECC@b38be6a7 skills/defi-amm-security (Slippage protection); stellar/stellar-dev-skill@313832e9 security.md (Check-then-act races); bench evm-2 M-04
+- **Source**: ECC@b38be6a7 skills/defi-amm-security (Slippage protection); stellar/stellar-dev-skill@313832e9 security.md (Check-then-act races); bench evm-2 M-04; bench solana-3 3.1.5
 
 ### W3-34 Missing deadline · default P2
 - **What to look for**: swap/deposit/withdraw/liquidation transactions with no expiry; `deadline = block.timestamp` (equivalent to none).
@@ -79,3 +79,11 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 - **False positives**: yield is released linearly (vesting) and deposits/withdrawals have a lock period.
 - **Fix**: keeper passes minOut; release yield linearly over multiple blocks (`lockedProfit` decay); add a deposit/withdraw cooldown.
 - **Source**: pashov/skills@eacfc09b solidity-auditor/trust-gap-agent (access × economics); x-ray/references/threats.md (Harvest sandwich)
+
+### W3-98 Taker terms not pinned: the maker or admin changes terms before the taker lands · default P1
+- **What to look for**: offers, listings, RFQ quotes, loan offers, launch or bonding-curve parameters, and pools with an admin-set fee where the taker's call names the object by id only. The maker (or the fee admin) can change price, fee, size, collateral or token, expiry or recipient after the taker reads it and before the taker's transaction executes, by front-running or by ordering both in one block or bundle; the taker then fills at terms they never saw.
+- **Chain specifics**: EVM: `fill(orderId)` beside an `updateOrder` the maker can call. Solana: a taker instruction that reads a listing or config account the maker can update in the same slot or bundle (SOL-43). Soroban: an offer entry the owner can rewrite, filled by key (SOR-43).
+- **How to confirm**: order `update(worse terms)` before `fill` in one block; check the fill succeeds at the new terms instead of reverting.
+- **False positives**: the taker passes the expected terms (max price, expected fee, min out, a version counter) and the contract checks them; terms are immutable once posted (changes mean cancel and repost under a new id); edits only take effect after a delay longer than quote validity.
+- **Fix**: bump a version on every edit and require the taker's expected version, or take the taker's price/fee/amount bounds as arguments; timelock fee and parameter changes (W3-47).
+- **Source**: beriktassuly/solana-audit-skill@a7f89b2 skill/references/taxonomy/state-machine-invariants.md (fee front-run between quote and execution); W3-33, W3-47

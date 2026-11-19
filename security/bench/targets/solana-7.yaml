@@ -1,0 +1,35 @@
+id: solana-7
+domain: web3-solana
+name: Meteora Dynamic Bonding Curve 0.2.2 - launchpad with Token-2022 transfer fees and DAMM v2 migration (Offside Labs 2026-10)
+repo: https://github.com/MeteoraAg/dynamic-bonding-curve.git
+commit: 746806e6a1a1a2306ae0336a8c7659f2b2005e4c   # report: "Release 0.2.2: PR-211, Commit Hash 746806e..."; fixes at 82054df / 53dbdb7 / bf7d1cc
+root: .
+scope:
+  - programs/dynamic-bonding-curve/src/instructions/migration/dynamic_amm_v2/migrate_damm_v2_initialize_pool.rs
+  - programs/dynamic-bonding-curve/src/instructions/migration/withdraw_leftover.rs
+  - programs/dynamic-bonding-curve/src/instructions/creator/ix_transfer_pool_creator.rs
+  - programs/dynamic-bonding-curve/src/instructions/partner/create_config/ix_create_config2.rs
+  - programs/dynamic-bonding-curve/src/instructions/initialize_pool/process_initialize_virtual_pool_with_token2022.rs
+  - programs/dynamic-bonding-curve/src/instructions/swap/process_swap.rs
+  - programs/dynamic-bonding-curve/src/instructions/swap/swap_exact_in.rs
+  - programs/dynamic-bonding-curve/src/instructions/swap/swap_exact_out.rs
+  - programs/dynamic-bonding-curve/src/instructions/swap/swap_partial_fill.rs
+  - programs/dynamic-bonding-curve/src/state/config.rs
+  - programs/dynamic-bonding-curve/src/utils/token.rs
+nsloc: 3610   # non-blank, non-comment; the report's 39-file 0.2.2 list is ~7450 and the whole program ~11700
+build: anchor build   # anchor-lang/anchor-spl 1.0.2, solana crates 3.x; rust-toolchain 1.94.0
+remove_before_audit: [CHANGELOG.md]   # lists earlier releases' Fixed/Security entries and describes the 0.2.2 change set
+license: "Meteora Non-commercial Licence (license.md)"   # not open source - keep the checkout local, do not redistribute or publish code excerpts
+report:
+  auditor: Offside Labs (release 0.2.2 review, 2026-09-24..10-07)
+  url: https://github.com/MeteoraAg/audits/blob/main/dbc/offside-labs-dbc-audit-0.2.2.pdf
+  date: 2026-10
+notes: >
+  HOLDOUT target. Anchor 1.0.2 launchpad/bonding-curve program (virtual pools, rate-limiter/dynamic fees,
+  partial-fill swaps, graduation to Meteora DAMM v1/v2) with release 0.2.2 adding Token-2022 transfer-fee base
+  and quote mints, configurable transfer-fee authorities and a transfer-fee migration path. Report is a
+  release review of PR-211 (all findings Medium). Scope narrowed to the files carrying the keyed items plus the
+  swap/config/token helpers they use; the rest of the program (pool state, curve math, fee schedulers, DAMM v1
+  migration) is context. Commit sits on the PR-211 branch; a by-hash shallow fetch works. Earlier DBC audits
+  (Offside/Zenith/OtterSec 0.1.x, Code4rena 2025-08) concern older code and are not keyed. Build not run
+  (untrusted-code policy).

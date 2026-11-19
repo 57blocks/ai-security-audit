@@ -15,6 +15,17 @@ API names are based on material from the LiteSVM 0.18 / Anchor 1.x era; the Sola
 | ~~solana-bankrun~~ | — | Deprecated; migrate to the LiteSVM npm package |
 | Trident (Ackee) | Stateful fuzzing to find invariant violations | See section 6 |
 
+### Harness by finding type, and evidence levels
+
+| Finding type | Harness |
+|---|---|
+| One instruction accepts a bad account or argument (validation, signer, owner, PDA) | Mollusk or one LiteSVM transaction |
+| Multi-step lifecycle (init → use → close → reuse, start/end legs, queues, migrations) | LiteSVM with several transactions and clock moves |
+| Economic: depends on real pools, oracles or third-party program state | Surfpool mainnet fork (section 3a); LiteSVM with accounts copied from mainnet when Surfpool is not installed |
+| Found by fuzzing | The shrunk `test_repro_*` from [method-invariant-fuzz.md](method-invariant-fuzz.md) |
+
+Record the strongest evidence reached in the finding's `poc` field: **reproduced** (test passes and shows the impact) > **simulated** (fork or forged-state run) > **fuzzed** (property violation, not yet a scenario) > **attempted** (test written, did not reach the impact; say why) > **traced** (code trace only). Below "reproduced" the finding keeps its level with `confidence: needs-verification`.
+
 **Rule**: in PoCs, **build `Instruction` and `AccountMeta` by hand**. Do not use Anchor TS automatic account resolution (`.accounts({...})` derives the correct PDA/ATA for you), which hides SOL-03/12/33-class bugs; in TS use `.accountsStrict()`.
 
 ## 1. LiteSVM base skeleton (Anchor program)
@@ -215,6 +226,10 @@ it("poc: non-owner can withdraw", async () => {
 
 Since 1.0 the TS package is `@anchor-lang/core` (formerly `@coral-xyz/anchor`); the 2.0 rc client is based on Solana Kit (`bigint` instead of `BN`, `Address` instead of `PublicKey`).
 
+## 3a. Surfpool mainnet fork (economic PoCs)
+
+Surfpool (`surfpool start`; install it as the official txtx/surfpool repository says, not with `cargo install surfpool`, whose crate name is squatted, per solana-dev-skill@c9da262) runs a local validator that lazily copies mainnet accounts. Use its `surfnet_*` RPC cheatcodes to set token balances and accounts (`surfnet_setTokenAccount`, `surfnet_setAccount`), move time (`surfnet_timeTravel`) and profile a transaction's compute (`surfnet_profileTransaction`). Deploy the audited program at its address, then run the attack against real pool and oracle state. Write down the slot you forked from; the result is evidence level "simulated".
+
 ## 4. Mollusk (precise single-instruction tests)
 
 ```rust
@@ -242,6 +257,7 @@ let mut ctx = pt.start_with_context().await;
 
 - **Trident** (Ackee-Blockchain/trident, MIT): `cargo install trident-cli`; `trident init` generates a fuzz skeleton; compose instruction sequences in `#[flow]` and assert conservation of funds in invariant checks; `trident fuzz run <fuzz_test>`.
 - Suggested invariants: vault token balance >= sum of user shares; the ratio of total shares to total assets never decreases from any single user's operation; closed accounts cannot be used again; only admin can change config fields; no instruction sequence leaves a program-owned account below the rent minimum.
+- **Crucible** (Asymmetric Research; LibAFL with LiteSVM) does coverage-guided sBPF fuzzing; use it when installed. Procedure, properties and the donation pass: [method-invariant-fuzz.md](method-invariant-fuzz.md).
 - Combining LiteSVM with `proptest` also works: randomly generate amounts and instruction order, and check invariants after each step.
 
 ## 7. Reporting requirements

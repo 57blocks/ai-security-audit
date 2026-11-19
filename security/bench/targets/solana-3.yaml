@@ -1,0 +1,40 @@
+id: solana-3
+domain: web3-solana
+name: Reserve Index DTFs Solana - folio basket, Dutch auctions, fee distribution, staking rewards (Cantina competition 2025-03)
+repo: https://github.com/reserve-protocol/dtfs-solana.git   # renamed from reserve-index-dtfs-solana (the name in the report links)
+commit: c7db01ae06ae1e63f7a1be784c02f2b48defef8e   # 2025-03-04, last commit before the competition fixes (contest ran 2025-03-03..10; ToB results, rewards-program split and "Cantina finding #NN fix" commits follow)
+root: .
+scope:
+  - programs/folio/src/instructions/auction/bid.rs
+  - programs/folio/src/instructions/crank
+  - programs/folio/src/instructions/owner/update_folio.rs
+  - programs/folio/src/instructions/owner/migration
+  - programs/folio/src/instructions/owner/kill_folio.rs
+  - programs/folio/src/instructions/owner/add_to_basket.rs
+  - programs/folio/src/instructions/owner/remove_from_basket.rs
+  - programs/folio/src/instructions/stake
+  - programs/folio/src/instructions/user/mint_folio
+  - programs/folio/src/instructions/user/redeem_folio
+  - programs/folio/src/utils/accounts
+  - programs/folio/src/utils/account_util.rs
+  - programs/folio/src/utils/external/callback.rs
+  - programs/folio/src/state.rs
+nsloc: 4267   # non-blank, non-comment, non-test; whole folio program is ~5980 (+ folio-admin ~560). Above the 3500 target: kept because the 21 keyed items span fees, auctions, baskets, migration and rewards
+build: anchor build   # Anchor 0.30.1 (README: avm install 0.30.1), rust-toolchain 1.83.0, solana-program 1.18.26, spl-token-2022 3.0.5
+remove_before_audit: []   # no audits/, CHANGELOG or findings docs at this commit (ToB results arrive in 72fec60 on 03-05); README is a protocol spec
+license: none   # no LICENSE file and no GitHub licence - keep the checkout local, do not redistribute code
+report:
+  auditor: Cantina (competition, judged; fix review by krikolkk + shaflow01)
+  url: https://github.com/reserve-protocol/dtfs-solana/blob/main/audits/cantina-spearbit/cantina-audit.pdf
+  date: 2025-07
+notes: >
+  TUNING target. Anchor 0.30.1 workspace with programs folio, folio-admin (+ shared crate). Index-fund ("folio")
+  program: two-step pending-basket mint/redeem, Dutch-auction rebalancing with an optional CPI callback during bid,
+  TVL/mint fee accrual and cranked distribution to fee recipients via indexed FeeDistribution PDAs, folio
+  migration to a registered new program, staking-reward accrual; supports SPL Token and Token-2022 mints.
+  Report: 11 High + 11 Medium; key = 10 H + 11 M (H 3.1.11 is a [FIX REVIEW] issue in the later standalone
+  rewards program and is not in this code). Cantina competition snapshot id 8b94becd; its line links
+  (distribute_fees.rs#L188, bid.rs#L186, update_folio.rs#L144, account_util.rs#L60, user_pending_basket.rs#L266)
+  match this commit exactly. The rewards logic still lives in programs/folio/src/instructions/stake at this pin
+  (split into programs/rewards on 03-07). Build not run here (untrusted-code policy); tests need amman/bankrun
+  and the reserve fork of spl-governance (download-programs.sh) - not needed for a source audit.

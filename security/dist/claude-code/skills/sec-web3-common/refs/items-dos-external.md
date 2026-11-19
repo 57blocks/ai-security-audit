@@ -26,6 +26,14 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 - **Fix**: minimum position/minimum amount; functions that act on others' positions are restricted to the owner or authorized parties; state checks do not depend on "exactly 0".
 - **Source**: pashov/skills@eacfc09b solidity-auditor/economic-security-agent (cheapest griefing vector)
 
+### W3-103 Third-party dust resets a cooldown, lock or vesting clock · default P2
+- **What to look for**: deposit-for, stake-for, top-up, transfer-in, vest-to or "add to position" paths that anyone can call on someone else's position and that reset or extend its clock (`last_deposit_time = now`, `unlock_at = now + lock`, vesting restart, unstake cooldown restart, a weighted unlock time rounded up). An attacker sends the minimum unit just before the victim's lock ends, again and again, and the victim can never withdraw or claim.
+- **Chain specifics**: EVM: `stakeFor(victim, 1)`. Solana: crediting a victim's stake or position account (anyone can transfer tokens to a token account, and a position PDA derived from the victim's key needs no victim signature) (SOL-52 covers donated dust blocking a close). Soroban: a `deposit(from, to)` where only `from` authorizes.
+- **How to confirm**: as a third party, add the minimum amount to a victim's position just before its unlock and check the unlock time.
+- **False positives**: only the owner can add to their position; third-party additions get their own lock; the reset is weighted by amount so dust moves the clock by a negligible amount (check the rounding).
+- **Fix**: require the owner's authorization to change their position, or keep the clock per deposit lot, or weight the new unlock time by amount with rounding down; set a meaningful minimum for third-party deposits.
+- **Source**: sanbir/solana-auditor-skills@e501915 solana-auditor/references/attack-vectors/attack-vectors-4.md V85; W3-40, W3-87
+
 ### W3-41 External dependency failure freezes critical paths · default P1
 - **What to look for**: withdrawal/repayment/liquidation depends on successful calls to oracles, external protocols, or blacklistable tokens; a price failure in one market blocks liquidation in all markets.
   - Out of scope ≠ not read: for out-of-scope dependencies called by in-scope paths (staking modules, DEXs, bridges, vaults, token contracts), read their assert/abort conditions, limits, caps, pause switches, and "once per block/per account" restrictions; they are revert sources for the in-scope paths. Typical: the protocol uses one shared proxy account (StakePool, vault object) to call downstream on behalf of all users, and the downstream allows only one call per caller per block (reentrancy lock keyed by block height) → the second user's deposit in the same block reverts; the downstream has a per-transaction/daily cap and the protocol batches several users' amounts into one submission → exceeding the cap fails the whole batch.

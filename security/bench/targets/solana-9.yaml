@@ -1,0 +1,38 @@
+id: solana-9
+domain: web3-solana
+name: Light Protocol compressed-token program upgrade - cToken accounts, transfer2, compressed mints, rent top-ups (Certora 2025-12)
+repo: https://github.com/Lightprotocol/light-protocol.git
+commit: e3eef25dbf8c742548d7030a1eb95c2a4a24ff8e   # diff-audit head (93c5828..e3eef25); every fix commit cited in the report is a descendant
+root: .
+scope:
+  - programs/compressed-token/program/src/transfer2
+  - programs/compressed-token/program/src/mint_action/accounts.rs
+  - programs/compressed-token/program/src/mint_action/processor.rs
+  - programs/compressed-token/program/src/mint_action/actions/create_mint.rs
+  - programs/compressed-token/program/src/mint_action/actions/mint_to_ctoken.rs
+  - programs/compressed-token/program/src/mint_action/actions/process_actions.rs
+  - programs/compressed-token/program/src/shared/create_pda_account.rs
+  - programs/compressed-token/program/src/create_associated_token_account.rs
+  - programs/compressed-token/program/src/lib.rs
+  - programs/registry/src/compressible/compress_and_close.rs
+  - program-libs/compressible/src/compression_info.rs
+  - program-libs/ctoken-types/src/instructions/extensions/compressible.rs
+  - program-libs/ctoken-types/src/state/ctoken/zero_copy.rs
+nsloc: 3353   # non-blank, non-comment; the report scope (compressed-token program, registry, account-checks, array-map, compressible, ctoken-types, hasher, zero-copy) is >15k
+build: cargo build-sbf --manifest-path programs/compressed-token/program/Cargo.toml   # Pinocchio 0.9 entrypoint with anchor-lang =0.31.1 types, solana-program 2.3; rust-toolchain 1.90.0; full workspace also needs the light system/account-compression programs and the Go prover for tests
+remove_before_audit: [audits/, js/compressed-token/CHANGELOG.md, js/stateless.js/CHANGELOG.md]   # audits/ = earlier V1/zero-copy/pinocchio reports; JS changelogs
+license: GPL-3.0   # LICENSE at this commit is GPL v3 (the repo is Apache-2.0 today)
+report:
+  auditor: Certora (manual review + formal verification, 2025-10-20..12-05; fixes reviewed to 13c64a1)
+  url: https://github.com/Lightprotocol/light-protocol/blob/main/audits/certora_2025-12_light-token.pdf
+  date: 2025-12
+notes: >
+  HOLDOUT target. ZK-compression token program: rent-sponsored "cToken" Solana token accounts with a
+  compressible extension (rent top-ups, compress-and-close by a compression/rent authority via the registry),
+  transfer2 batching compress/decompress/transfer across mints, compressed mints and mint actions, and a
+  CPI-context path into the light system program; mixes Pinocchio account handling, zero-copy structs and
+  unsafe PDA derivation. Report lists C-01..M-07 (body text rates H-04 High; the summary table says Critical -
+  keyed as High per the 2C/4H/7M totals). Scope narrowed to the files carrying the keyed items. Repo ships
+  CLAUDE.md / docs/*.md developer guides under the program and libs (descriptive, no findings) - left in place.
+  A follow-up Certora review (2026-02, Token-2022 extensions) covers later code and is not keyed. Large repo
+  (~55 MB shallow). Build not run (untrusted-code policy).

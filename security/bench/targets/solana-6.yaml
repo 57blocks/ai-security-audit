@@ -1,0 +1,24 @@
+id: solana-6
+domain: web3-solana
+name: Jupiter Lend (Fluid Solana) - liquidity layer + vault liquidation (Code4rena 2026-02)
+repo: https://github.com/Instadapp/fluid-solana-programs.git
+commit: 626b177f235224bc5d074d39439cd2558f542886   # commit named by the C4 contest repo (code was removed from code-423n4/2026-02-jupiter-lend at the sponsor's request)
+root: .
+scope:
+  - programs/liquidity/src
+  - programs/vaults/src/utils/liquidate.rs
+  - programs/vaults/src/utils/operate.rs
+  - crates/library/src/math/tick.rs
+nsloc: 3261   # non-blank, non-comment; the full C4 scope (119 files: liquidity, vaults, lending, oracle, flashloan, library) is ~12.5k
+build: anchor build   # Anchor.toml [toolchain] anchor_version 0.32.0, solana_version 2.3.0; rust-toolchain 1.89.0; pnpm workspace for TS tests
+remove_before_audit: []   # no audit files in the tree; README only links to earlier third-party reports hosted elsewhere
+license: BUSL-1.1   # Business Source License 1.1 (Instadapp Labs) - keep the checkout local, do not redistribute
+report:
+  auditor: Code4rena (contest, judged)
+  url: https://code4rena.com/reports/2026-02-jupiter-lend
+  date: 2026-07
+notes: >
+  HOLDOUT target. Anchor 0.32 multi-program lending stack (liquidity layer with exchange prices and
+  with-interest/interest-free positions, tick-based vaults, lending fTokens, oracle, flashloan). Scope narrowed
+  to the liquidity program plus the vault liquidation/operate helpers and the tick math they rely on; all keyed
+  items lie there. Lending/oracle/flashloan/vault modules are context. Build not run (untrusted-code policy).

@@ -74,6 +74,15 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 - **Chain specifics**: Soroban: SOR-81 (address kind and identity).
 - **Source**: Blend v1 OtterSec OS-BCL-SUG-00 (liquidation auction against the backstop) and Certora BLRC-011/012 (`from == backstop` in deposit/donate) https://github.com/blend-capital/blend-contracts/tree/main/audits; Blend fixes 9b9bfce (block liquidation of the pool or backstop) https://github.com/blend-capital/blend-contracts/commit/9b9bfce and a10f49d (block self-liquidation); Axelar FYEO-AX-SOR-03 (destination chain == self) https://github.com/axelarnetwork/audits/blob/main/audits/2025-01%20FYEO_Soroban.pdf
 
+### W3-100 Forwarding the whole balance after an external call instead of the measured delta · default P2
+- **What to look for**: after a swap, claim, unwrap, withdrawal from a strategy or any external call, the code sends, credits or re-deposits the contract's (or escrow account's) entire balance of the output asset (`balanceOf(this)`, the token account's `amount`, the native balance) rather than `after - before`. The balance also holds other users' pending deposits, fees owed to the protocol, earlier dust and donations, so the caller receives them, or the next leg uses an amount the call never produced.
+- **Also check**: the reverse: a refund of "whatever is left" after a partial fill sweeps value that belongs to the protocol; an empty or no-op call (zero-length route, a callee the caller chose) that still triggers the sweep (W3-83); escrow accounts shared between users.
+- **Chain specifics**: EVM: sweep with `balanceOf(address(this))` after a router call. Solana: reading the output token account after a CPI and transferring all of it (SOL-26 reload, SOL-75 callbacks). Soroban: `token.balance(&env.current_contract_address())` after `invoke_contract`.
+- **How to confirm**: leave a balance in the contract (another user's pending deposit, a donation), call the path with a tiny or empty external leg, and check whether the caller receives more than the call produced.
+- **False positives**: the contract holds no balance between transactions by construction (every path ends at zero) and that is enforced; the sweep goes only to the protocol treasury.
+- **Fix**: measure `before`/`after` around the external call and forward only the delta; keep per-user and protocol balances in internal accounting (W3-23).
+- **Source**: W3-23, W3-83; solanabr/auditor-skill@8ecccb4 checklists/04-program-cpi-pda.md RE-006 (idea: snapshot balances around a CPI)
+
 ### W3-27 Caller-controlled fee/reward/parameter with no upper bound · default P2
 - **What to look for**: external functions accept `fee`, `bonus`, `slippageBps`, `referralRate` parameters; admin setters have no cap (fee can be set to 100%). Expiry/deadline only checks `>= now` with no upper bound: orders, proposals, and locks can be set to practically never expire, and funds or permissions locked in the meantime cannot be recovered.
 - **How to confirm**: pass the maximum value and check whether it drains funds or bricks a path; is `expiration = u64::MAX` accepted?
@@ -89,6 +98,14 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 - **False positives**: pending amounts are already reserved in the cap computation, or the landing path explicitly handles exceeding the cap (truncates and records).
 - **Fix**: cap checks use `totalSupply + pendingMint` (including accrued fee shares and pending rewards); size narrow types for "the maximum amount eventually reachable" or `SafeCast` at the point of entry.
 - **Source**: bench evm-2 M-05, M-07
+
+### W3-102 Exposure caps measured on the wrong base or grouping · default P2
+- **What to look for**: concentration, allocation, deposit or borrow caps whose numerator or denominator uses the wrong base: a per-asset cap checked against the deposit amount instead of the resulting total; a share-of-TVL cap computed against TVL that already includes the new deposit, or against a stale total; caps in token units on one side and value units on the other; caps keyed per market, pool or vault while the risk is shared by several of them (same underlying, same oracle, same counterparty, wrapped and unwrapped forms of one asset, several pools that redeploy into one venue).
+- **Also check**: caps that are only checked on deposit while price moves, interest or rebalancing push the exposure past them (W3-86); caps that count only active positions and miss pending or queued amounts (W3-61).
+- **How to confirm**: write the intended limit as a formula (exposure to X / total assets <= k); compare with the code term by term; split the same exposure across two markets or two wrappers and check whether each passes while the sum breaks the limit.
+- **False positives**: the cap is documented per instrument and the shared risk is bounded elsewhere; the denominator choice only makes the cap stricter.
+- **Fix**: define each cap on the grouping that carries the risk (underlying asset, oracle, counterparty) and on post-operation totals in one unit; re-check on every writer of the exposure.
+- **Source**: solanabr/auditor-skill@8ecccb4 checklists/06-program-economic-logic.md ECON-074 (idea: concentration and counterparty caps); W3-61, W3-86
 
 ### W3-62 Charged quantity differs from delivered quantity · default P2
 - **What to look for**: charging by the requested count/periods/amount while actual delivery is truncated (caps, insufficient availability), skips empty values (`None`/records not found), or is hard-coded to 1; on partial fills, the fee is computed on `amount_in` and the actual fill is recomputed afterwards without adjusting the fee.
@@ -166,12 +183,29 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 - **Fix**: settle at `min(rateAtRequest, rateAtClaim)`; apply pending losses before processing exits; cooldown.
 - **Source**: pashov/skills@749903d attack-vectors #7, #117 (MIT)
 
+### W3-99 Refresh or report that cannot lower a value (loss-blind refresh) · default P1
+- **What to look for**: functions that update an exchange rate, NAV, `totalAssets`, collateral value or a strategy's tracked balance but only move it up: `if new > old { stored = new }`, `max(previous, current)`, a report that adds rewards but ignores slashing, penalties, bad debt or a strategy loss, unsigned `current - last` that saturates to zero (loss dropped) or underflows (refresh reverts, so the loss can never be booked). The stored value then stays above reality: exits are paid at the pre-loss rate (W3-70), collateral is overvalued and fees are taken on gains that never happened.
+- **Chain specifics**: EVM: strategy `report(gain, loss)` that ignores `loss`. Solana: a stake-pool or LST balance update that counts rewards but not slashed or deactivated lamports (SOL-76). Soroban: a vault that keeps the higher of the stored and observed underlying balance.
+- **How to confirm**: create a loss (slash, write-off, depeg of the underlying, losing strategy, funds taken out of a sub-vault) and call the refresh; check whether the value drops by the loss and whether the call reverts.
+- **False positives**: losses are tracked separately and applied before every valuation and exit; a high-water mark is used only for the performance fee, never for the share price.
+- **Fix**: use signed deltas and apply losses on the same path as gains, before any exit is priced; add tests with negative yield.
+- **Source**: W3-70; docs/sec-web3-solana-v2-plan.md (new W3 topics)
+
 ### W3-71 Withdrawal queue integrity: totals not reduced and head-of-line blocking · default P1
 - **What to look for**: partial fills that do not reduce `totalQueuedShares`/`totalPendingAssets` proportionally (share price and capacity skewed); queue processing that `break`s/reverts on a cancelled/zero/unfillable entry, blocking everyone behind it; cancelled requests left in the array; entries whose recipient reverts.
-- **How to confirm**: partial-fill a request and compare tracked totals with Σ outstanding; cancel or zero an entry at the head and process the queue.
-- **False positives**: per-request tracking with totals derived; queue skips zero/cancelled entries; recipient failures escrowed.
-- **Fix**: update totals with the same delta as the request; skip-and-continue; pull-based claims.
-- **Source**: pashov/skills@749903d attack-vectors #8, #104 (MIT)
+- **Also check**: Any exit path that bypasses the queue (direct burn, instant redeem, a liquidity-op withdraw, an admin or rebalance move) must leave untouched the liquidity already reserved for queued or ticketed withdrawals. Draining that reserve is direct loss for the queued users, not a fairness issue: rate it as theft of their funds (bench solana-5 OS-JRS-ADV-00). A keeper or anyone executing a queued request on the user's behalf is W3-108.
+- **How to confirm**: partial-fill a request and compare tracked totals with Σ outstanding; cancel or zero an entry at the head and process the queue; with requests queued, take the instant path and check that `available = balance - reserved_for_queue` still covers every queued claim.
+- **False positives**: per-request tracking with totals derived; queue skips zero/cancelled entries; recipient failures escrowed; every non-queue exit is capped at unreserved liquidity.
+- **Fix**: update totals with the same delta as the request; skip-and-continue; pull-based claims; subtract reserved amounts from what any other exit can take.
+- **Source**: pashov/skills@749903d attack-vectors #8, #104 (MIT); bench solana-5 OS-JRS-ADV-00
+
+### W3-108 Permissionless execution of a queued user action with a stale stored bound · default P1
+- **What to look for**: queued withdrawals, tickets, limit orders, delayed redemptions or cross-chain messages that anyone (keeper, crank, any caller) can execute for the user, using a `min_amount_out`, max price or deadline the user stored at request time, or none at all. The executor picks the moment: right after a fee increase, before rewards or a pending gain are booked, after a price move, so the user settles at the worst rate the stale bound still allows. A stored bound set to zero, or set long before execution, is no protection.
+- **Chain specifics**: EVM: `executeWithdrawal(requestId)` callable by anyone. Solana: a permissionless crank that burns a withdrawal ticket with no staker signature (SOL-71). Soroban: a keeper entry point that settles a stored request without `require_auth` from the owner.
+- **How to confirm**: queue a request with a loose stored bound; move fees, rates or prices within what the protocol allows; execute as a third party and compare the payout with what the owner would get by executing at a time of their choice.
+- **False positives**: only the owner (or a delegate they signed for this request) can execute; execution must first refresh state (W3-99) and the stored bound is tight and re-checked against current fees; execution timing cannot change the payout.
+- **Fix**: require the owner's signature to settle, or bound execution with fresh data (fees and rate as of request, `min(rateAtRequest, rateAtClaim)` per W3-70), and let the owner update or cancel the stored bound.
+- **Source**: bench solana-5 OS-JRS-ADV-03; W3-70, W3-71
 
 ### W3-72 Redemption at a projected (not realized) rate · default P1
 - **What to look for**: fixed-term or yield-bearing products redeeming early exits at the expected end-of-term rate, target APY, or accrued-but-unrealized yield; early redeemers drain realized assets, late redeemers find a shortfall.
@@ -187,12 +221,44 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 - **Fix**: carry token and amount through the pipeline from on-chain results; `if (data.length == 0) require(tokenIn == tokenOut)`.
 - **Source**: pashov/skills@749903d attack-vectors #105, #120 (MIT)
 
+### W3-107 Two-leg operations: the end leg is not bound to what the start leg recorded · default P1
+- **What to look for**: flows split into a start and an end step (start/end rebalance, flash borrow/repay, begin/finish withdraw, request/settle, open/close in the same transaction or later) where the end step re-reads its parameters from the caller (destination asset, account, pool entry, amount owed) instead of from a record written by the start step. The end leg can then name a different asset, repay into the wrong account or close with an amount that does not cover what was taken. Also: the start step does not check the operation is warranted (the source actually needs rebalancing, the destination is an allowed entry).
+- **Chain specifics**: EVM: flash loan callback that trusts arguments instead of stored loan state. Solana: a start instruction that checks the paired end instruction through the instructions sysvar but not every account it will use (SOL-28). Soroban: two entry points in one transaction sharing state in Temporary storage.
+- **How to confirm**: run the start leg, then the end leg with a different destination mint, account or amount; check whether the end accepts it and what the pool loses.
+- **False positives**: the start leg stores every parameter the end uses (asset, account, amount, expected value), checks each account it names against the protocol's own registry (allowed mint, pool entry, vault), and the end reads only that record and clears it. A value check across the pair (value after ≥ value before) does not close this when the start leg accepts an account that was never validated: write one row per account the start leg names.
+- **Fix**: persist a start record (asset ids, accounts, amount, value before) and make the end leg verify against it, enforce a value invariant across the pair, then delete the record.
+- **Source**: bench solana-4 OS-SCT-ADV-01
+
 ### W3-84 Record written without checking the key is free · default P1
 - **What to look for**: `orders[id] = ...`, `requests[user] = ...`, `refunds[key] = ...` overwriting an existing unclaimed record (id chosen by caller, per-user single slot, hash without nonce), so a victim's pending claim is erased or redirected.
 - **How to confirm**: create a record for victim, then call the writer with the same key from attacker/victim and check the old value.
 - **False positives**: keys include a monotonic nonce; `require(records[key].amount == 0)`.
 - **Fix**: existence check or append-only ids.
 - **Source**: pashov/skills@749903d attack-vectors #119 (MIT)
+
+### W3-106 Update-only "upsert" over a zero-initialised fixed-size array · default P2
+- **What to look for**: fixed-size arrays or slot tables created with default (zeroed) entries, plus a setter that only updates entries whose key already matches (`for e in arr { if e.key == key { e.value = v } }`) and never inserts into an empty slot. Every update silently does nothing, so the per-key value (auction end, cap, last update time) is never written and every check that reads it passes against zero. The mirror bug: an insert that matches the zero key, so the default address or id gets data.
+- **Chain specifics**: EVM: `struct[10]` in storage with a find-and-update loop. Solana: fixed arrays in zero-copy accounts (SOL-61). Soroban: a missing map entry read with a default value (SOR-23).
+- **How to confirm**: call the setter on a fresh account for a new key and read the stored value back; call it with the zero key.
+- **False positives**: the setter inserts into the first free slot when no key matches and fails when the table is full; zero is never a valid key.
+- **Fix**: implement find-or-insert, reject the zero key, revert when no slot is free, and test the first write.
+- **Source**: bench solana-3 3.2.9
+
+### W3-109 Removing an entry from a list corrupts the entries that remain · default P1
+- **What to look for**: removal from an array, vector or packed list (validator lists, market lists, reward tokens, basket members, order books) by swap-with-last, shift-down or manual memcpy: off-by-one in the copy range, copying from or to the wrong offset, a length decremented before or after the wrong step, a removed index that other records still hold (positions, per-entry balances, a parallel array not shifted the same way), or removal while the entry still carries value.
+- **Chain specifics**: EVM: swap-and-pop that leaves a moved element's index mapping stale. Solana: lists packed in account data or zero-copy arrays shifted with `copy_within` / `sol_memmove` (SOL-59, SOL-61). Soroban: `Vec::remove` on a `Vec` mirrored by an index map (SOR-70).
+- **How to confirm**: build a list of three or more distinct entries, remove the first, a middle and the last one, and compare every remaining entry field by field with the expected list; check every record that stores an index into the list.
+- **False positives**: removal only from the end; entries are addressed by stable key, not position; parallel structures are updated in the same helper and covered by a test with distinct entries.
+- **Fix**: one removal helper used everywhere, a test with distinct entries at every position, stable keys instead of indices, and a guard that the entry holds no value before removal.
+- **Source**: bench solana-4 ND-SCT01-H1
+
+### W3-110 Steps of one flow read the same quantity from different snapshots · default P2
+- **What to look for**: a flow split across instructions or calls (distribute then crank, accrue then claim, settle then pay out, snapshot then vote) where each step reads a shared quantity (total supply, supply including pending fees, total shares, index) at a different time or with a different definition, so the amounts do not add up: one step counts pending fees or minted-but-unclaimed shares and the other does not, or a mint between the steps changes the denominator.
+- **Chain specifics**: EVM: `totalSupply()` read in two transactions of a keeper flow. Solana: a crank instruction recomputing supply from the mint after another instruction minted fees. Soroban: a cached total in instance storage next to a live SAC supply (SOR-26).
+- **How to confirm**: list each step's reads of the shared quantity with their definition; run step 1, mint or burn in between, run step 2, and sum what was paid out against what was set aside.
+- **False positives**: step 1 stores the quantity it used and step 2 reads only that stored value; or the quantity cannot change between steps.
+- **Fix**: snapshot the quantity once (with one definition) and pass or store it for the later steps; assert the total paid equals the total set aside.
+- **Source**: bench solana-3 3.2.7
 
 ### W3-85 Duplicate entries in caller-supplied arrays · default P0 (P2 when duplicates only waste gas)
 - **What to look for**: `claim(ids[])`, `withdraw(positions[])`, `vote(gauges[], weights[])`, `liquidate(accounts[])`, signature arrays for multisig thresholds — no uniqueness check, and per-item state is checked before but updated after the loop (or not keyed per item), so the same id counts several times.

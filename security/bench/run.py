@@ -6,11 +6,13 @@ Usage (from the skills repo root):
   python3 security/bench/run.py prepare [id ...] # only clone and prepare the target code
   python3 security/bench/run.py run [id ...]     # prepare + run sec-audit with Claude Code
   python3 security/bench/run.py status           # show the run results of each target
+  python3 security/bench/run.py record [id ...]  # (re)write the harness run record into the outputs of finished runs
 
 Concurrency: BENCH_JOBS=3 python3 security/bench/run.py run   (default 1, one at a time)
 
 Targets are defined in bench/targets/<id>.yaml, reference answers in bench/expected/<id>.md (not given to the AI during the audit).
 The working directory defaults to ~/57blocks-bench; override with the BENCH_WORK environment variable.
+Outputs go to bench/results/runs; BENCH_RESULTS writes a repeated round elsewhere (also read by `status`).
 """
 
 import json
@@ -37,7 +39,8 @@ SECURITY = BENCH.parent
 PLUGIN_DIR = Path(os.path.expanduser(os.environ.get("BENCH_PLUGIN_DIR") or SECURITY / "dist" / "claude-code")).resolve()
 TOOLS = SECURITY / "src" / "skills" / "sec-core" / "tools.yaml"
 WORK = Path(os.environ.get("BENCH_WORK", Path.home() / "57blocks-bench"))
-RESULTS = BENCH / "results" / "runs"
+# BENCH_RESULTS keeps a repeated round apart (e.g. results/runs-r2), so the previous round is not overwritten
+RESULTS = Path(os.path.expanduser(os.environ.get("BENCH_RESULTS") or BENCH / "results" / "runs")).resolve()
 # Which Claude Code account the audits bill to: shell aliases do not reach subprocesses, so pass the config dir explicitly
 CLAUDE_CONFIG_DIR = os.environ.get("BENCH_CLAUDE_CONFIG_DIR") or os.environ.get("CLAUDE_CONFIG_DIR")
 
@@ -162,6 +165,146 @@ def run_audit(t, root):
         shutil.copytree(audit_dir, dest, ignore=shutil.ignore_patterns("raw"))
 
 
+RECORD_START = "<!-- harness-record:start -->"
+RECORD_END = "<!-- harness-record:end -->"
+
+
+def run_record(r, first=None):
+    """What the harness measured about a run, independent of what the audit agent saw or wrote.
+    first is the result of an attempt that was stopped before writing anything and then retried."""
+    sub = r.get("subagent_stats") or {}
+    rec = {
+        "source": "bench/run.py, measured outside the audit agent",
+        "safetyStops": r.get("safety_stops") or 0,
+        "models": {m: round(u.get("costUSD", 0), 2) for m, u in (r.get("modelUsage") or {}).items()},
+        "subagents": {"spawned": sub.get("spawned", 0), "completed": sub.get("completed", 0)},
+        "terminalReason": r.get("terminal_reason"),
+        "isError": bool(r.get("is_error")),
+    }
+    if first is not None:
+        rec["stoppedFirstAttempt"] = {"safetyStops": first.get("safety_stops") or 0,
+                                      "costUSD": round(first.get("total_cost_usd", 0), 2)}
+    return rec
+
+
+RECORD_LEAD = "Run record (measured by the benchmark harness, outside the audit agent)."
+
+
+def record_text(rec):
+    """The record's sentences for the reports, or None when nothing needs disclosing."""
+    stops, models, sub = rec["safetyStops"], rec["models"], rec["subagents"]
+    unfinished = sub["spawned"] - sub["completed"]
+    first = rec.get("stoppedFirstAttempt")
+    if not stops and len(models) <= 1 and unfinished <= 0 and not rec["isError"] and not first:
+        return None
+    parts = []
+    if first:
+        parts.append(f"A first attempt was stopped by a safety system ({first['safetyStops']} stops) before writing anything "
+                     "and the audit was restarted from a fresh checkout; this report comes from the second attempt.")
+    if stops:
+        parts.append(f"The audit session recorded {stops} safety stop{'s' if stops != 1 else ''}. "
+                     "The audit agent cannot see every stop (stops inside sub-agents and automatic model fallbacks may not reach it), "
+                     "so where this report gives a different number, this record is the correct one. "
+                     "The model may have changed after each stop, and conclusions reached after a stop were not re-checked by the harness.")
+    if len(models) > 1:
+        parts.append("Models used: " + ", ".join(f"{m} (${c:.2f})" for m, c in models.items()) + ".")
+    if unfinished > 0:
+        parts.append(f"Sub-agents: {sub['spawned']} started, {sub['completed']} completed; "
+                     f"the work of {unfinished} did not finish, whatever this report says about it.")
+    if rec["isError"]:
+        parts.append("The session ended with an error.")
+    return " ".join(parts)
+
+
+def _strip_record(text):
+    while RECORD_START in text and RECORD_END in text:
+        a = text.index(RECORD_START)
+        b = text.index(RECORD_END) + len(RECORD_END)
+        text = text[:a].rstrip("\n") + "\n" + text[b:].lstrip("\n")
+    return text
+
+
+def _insert_html(text, block):
+    """After the first <h1>, else right after <body>, else after <html>, else at the top; never before a doctype."""
+    text = _strip_record(text)
+    low = text.lower()
+    i = low.find("</h1>")
+    if i >= 0:
+        cut = i + len("</h1>")
+    else:
+        cut = 0
+        for tag in ("<body", "<html", "<!doctype"):
+            j = low.find(tag)
+            if j >= 0:
+                cut = low.find(">", j) + 1
+                break
+    return text[:cut] + "\n" + block + "\n" + text[cut:]
+
+
+def _insert_md(text, block):
+    """After the first top-level heading outside a code fence, else at the top."""
+    text = _strip_record(text)
+    lines = text.split("\n")
+    at, fenced = 0, False
+    for n, line in enumerate(lines):
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        elif not fenced and line.startswith("# "):
+            at = n + 1
+            break
+    return "\n".join(lines[:at] + ["", block, ""] + lines[at:])
+
+
+def _read_result(path):
+    try:
+        r, _ = json.JSONDecoder().raw_decode(path.read_text())
+        return r
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def write_record(t):
+    """Write harness-record.json for a finished run and, when a stop, model change, unfinished sub-agent,
+    error or stopped first attempt happened, put the record at the top of both reports and into
+    findings.json (results copy only)."""
+    r = _read_result(RESULTS / f"{t['id']}.json")
+    if r is None:
+        return None
+    rec = run_record(r, _read_result(RESULTS / f"{t['id']}.attempt1.json"))
+    dest = RESULTS / t["id"]
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "harness-record.json").write_text(json.dumps(rec, indent=2) + "\n")
+    text = record_text(rec)
+    for name in ("report-internal.md", "report-client.md", "report-client.html"):
+        f = dest / name
+        if not f.exists():
+            continue
+        body = f.read_text()
+        if text is None:
+            new = _strip_record(body)
+        elif name.endswith(".html"):
+            new = _insert_html(body, f"{RECORD_START}\n<p class=\"harness-record\"><strong>{html_escape(RECORD_LEAD)}</strong> "
+                                     f"{html_escape(text)}</p>\n{RECORD_END}")
+        else:
+            new = _insert_md(body, f"{RECORD_START}\n> **{RECORD_LEAD}** {text}\n{RECORD_END}")
+        if new != body:
+            f.write_text(new)
+    fj = dest / "findings.json"
+    if fj.exists():
+        try:
+            data = json.loads(fj.read_text())
+            if isinstance(data, dict) and data.get("harnessRecord") != rec:
+                data["harnessRecord"] = rec
+                fj.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        except json.JSONDecodeError:
+            pass
+    return rec
+
+
+def html_escape(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def stopped_empty(t):
     """True when a safety system stopped the run before any finding file was written."""
     try:
@@ -200,6 +343,9 @@ def status(targets):
                 # Measured here, not taken from the report: sub-agent blocks and model fallbacks may not reach the main agent
                 if r.get("safety_stops"):
                     meta += f" · safety stops: {r['safety_stops']}"
+                sub = r.get("subagent_stats") or {}
+                if sub.get("spawned", 0) > sub.get("completed", 0):
+                    meta += f" · sub-agents {sub.get('completed', 0)}/{sub['spawned']} completed"
                 models = r.get("modelUsage") or {}
                 if len(models) > 1:
                     meta += " · models: " + ", ".join(f"{m} ${u.get('costUSD', 0):.2f}" for m, u in models.items())
@@ -230,7 +376,7 @@ def status(targets):
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in {"check", "prepare", "run", "status"}:
+    if len(sys.argv) < 2 or sys.argv[1] not in {"check", "prepare", "run", "status", "record"}:
         sys.exit(__doc__)
     cmd, ids = sys.argv[1], sys.argv[2:]
     targets = load_targets(ids)
@@ -238,6 +384,13 @@ def main():
         sys.exit(0 if check_tools(targets) else 1)
     if cmd == "status":
         return status(targets)
+    if cmd == "record":
+        for t in targets:
+            rec = write_record(t)
+            print(f"{t['id']:12} " + ("no result" if rec is None else
+                  f"stops {rec['safetyStops']} · models {len(rec['models'])} · sub-agents {rec['subagents']['completed']}/{rec['subagents']['spawned']}"
+                  + (" · written into reports" if record_text(rec) else " · nothing to disclose")))
+        return
     if not PLUGIN_DIR.exists():
         sys.exit("Run npm run build in security/ first")
     if cmd == "run":
@@ -278,8 +431,10 @@ def main():
                         if moved.exists():
                             moved.replace(RESULTS / f"{t['id']}.{ext}")
                     print(f"  {t['id']} retry prepare failed, keeping the stopped attempt only: {e}")
+                    write_record(t)
                     return
                 run_audit(t, root)
+            write_record(t)
             print(f"  {t['id']} done")
 
     with ThreadPoolExecutor(max_workers=int(os.environ.get("BENCH_JOBS", "1"))) as pool:

@@ -191,12 +191,52 @@ sources:
     paths: ["."]
     maps_to: [sec-ai-llm]
 
-  - repo: solana-foundation/anchor
-    commit: d5b56d8dc420
+  - repo: solana-foundation/anchor   # redirects to otter-sec/anchor
+    commit: c414468f6549   # CHANGELOG 1.0-1.2.2 facts; docs were read at d5b56d8dc420
     license: Apache-2.0
     rewrite: true
-    paths: [docs]
+    paths: [docs, CHANGELOG.md]
     maps_to: [sec-web3-solana]
+
+  - repo: solana-foundation/solana-dev-skill
+    commit: c9da2624cc6b
+    license: MIT
+    rewrite: true
+    paths: [skills/solana-dev/references]
+    maps_to: [sec-web3-solana]
+
+  - repo: sanbir/solana-auditor-skills
+    commit: e501915ff495
+    license: MIT
+    rewrite: true
+    paths: ["."]
+    maps_to: [sec-web3-solana, sec-web3-common]
+
+  - repo: beriktassuly/solana-audit-skill
+    commit: a7f89b274f0c
+    license: MIT
+    rewrite: true
+    paths: [skill]
+    maps_to: [sec-web3-solana, sec-web3-common]
+
+  - repo: solana-program/token-2022
+    commit: 58ac9918b66e
+    license: Apache-2.0
+    rewrite: true
+    paths: [program/src, interface/src]
+    maps_to: [sec-web3-solana]
+    note: behaviour read from source to state Token-2022 rules; no code copied
+
+  - repo: anza-xyz/pinocchio
+    commit: 1d7a9caa2a81
+    license: Apache-2.0
+    rewrite: true
+    paths: [README.md, sdk/src]
+    maps_to: [sec-web3-solana]
+
+  # solanabr/auditor-skill (8ecccb4a4013, MIT, but parts derive from CC-BY-SA trailofbits/skills) was
+  # used for ideas only; no text adapted. gabrielkoerich/skills (20aa4bba1b55) has no licence: link only.
+  # solana-foundation/solana-improvement-documents (ae7b00f3287a) is cited for facts only.
 
   - repo: MystenLabs/sui
     commit: 4f46db796a68

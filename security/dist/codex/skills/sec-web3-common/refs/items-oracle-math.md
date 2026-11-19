@@ -47,6 +47,14 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 - **Fix**: price derivative assets with their own market price or (exchange rate × underlying price) with a cap; price LPs with "fair reserves" (based on √(k·p0·p1)).
 - **Source**: pashov/skills@eacfc09b x-ray/references/threats.md (Correlated asset depeg)
 
+### W3-101 Secondary asset counted as the primary asset at par · default P1
+- **What to look for**: totals, backing checks, caps or share mints that add a second asset's raw amount to the primary asset as if one unit were worth one unit: a liquid staking or wrapped token, a bridged variant, an LP or receipt token, a yield-bearing version, inactive or deactivating stake, pending or locked amounts, or the protocol's own share token, summed into "total base asset". This differs from W3-15 (a price feed that assumes 1:1): here no price is read at all, the units are simply mixed in accounting.
+- **Chain specifics**: EVM: `totalAssets = weth.balanceOf + steth.balanceOf`. Solana: an LST or wSOL balance plus stake-account lamports counted as one SOL total, including lamports that are not active stake (SOL-76). Soroban: a SAC-wrapped and a contract-issued version of the same asset summed as one balance.
+- **How to confirm**: list every term of each total and its unit; depeg or discount the secondary asset (or deposit the cheaper one) and check whether shares, borrowing power or redemptions change as if it were the primary asset.
+- **False positives**: each secondary amount is converted with a validated rate (W3-12, W3-15) before it is added; the secondary asset is redeemable 1:1 on demand by the protocol itself, with no delay or fee.
+- **Fix**: convert every term to one unit with an explicit, validated rate and a haircut where redemption is delayed; keep separate ledgers per asset.
+- **Source**: W3-15; docs/sec-web3-solana-v2-plan.md (new W3 topics)
+
 ### W3-16 Single price source, no circuit breaker or fallback strategy · default P2
 - **What to look for**: failure of the only oracle freezes the whole protocol or uses a wrong price; no maximum per-update change limit; no handling when the feed is paused.
 - **How to confirm**: simulate the oracle reverting / returning extreme values and check whether liquidation, withdrawal, and repayment still work.
@@ -65,10 +73,11 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-18 Rounding direction favors the user · default P1
 - **What to look for**: shares on deposit rounded up, assets on withdrawal rounded up, debt rounded down, fees rounded down.
-- **How to confirm**: repeat small deposit→withdraw or borrow→repay and check whether each round nets 1 wei or more and can be looped.
+- **Also check**: Check rounding per function and per conversion direction, not once per file or per library: a pair of converters (A→B and B→A, value→amount and amount→value) often shares one ratio type, and its inverse (`reverse()`, `1/ratio`, swapped numerator and denominator) can round the other way. Trace each output amount a user receives to the last division in its path and confirm that division rounds against the user, even when the forward direction was already checked (bench solana-4 OS-SCT-ADV-00).
+- **How to confirm**: repeat small deposit→withdraw or borrow→repay and check whether each round nets 1 wei or more and can be looped; for every swap or conversion, compute the exact rational result and compare with the output in both directions, with fees set to zero.
 - **False positives**: the rounding error is fully absorbed by minimum amounts/fees and cannot be looped.
 - **Fix**: principle "in favor of the protocol": deposit shares ↓, withdrawn assets ↓, shares required to withdraw ↑, debt ↑, fees ↑. `mulDiv(x, y, z, Math.Rounding.Ceil)`.
-- **Source**: pashov/skills@eacfc09b solidity-auditor/math-precision-agent (wrong rounding); OpenZeppelin ERC4626 docs
+- **Source**: pashov/skills@eacfc09b solidity-auditor/math-precision-agent (wrong rounding); OpenZeppelin ERC4626 docs; bench solana-4 OS-SCT-ADV-00
 
 ### W3-19 Small amounts rounded to 0 (free ride or bypass) · default P2
 - **What to look for**: fee `amount * fee / 10000` is 0 for small amounts; reward `reward * x / totalStaked` is 0 at large totals while the timestamp is still updated (rewards swallowed); shares are 0 but assets were transferred in.

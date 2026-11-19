@@ -1,6 +1,6 @@
 # Method: CPI and privilege flow
 
-Use with [SKILL.md](../SKILL.md), lens 7. A CPI hands the callee every signer and writable flag of the accounts passed, plus any PDA signature the program adds, and the callee can be code the attacker chose. This lens follows privileges and value across every CPI and back.
+Use with [SKILL.md](../SKILL.md), lens 7. A CPI hands the callee the signer and writable flags set in the inner instruction's account metas (capped at the caller's own privileges; builders and `CpiContext` usually copy them from the accounts passed), plus any PDA signature the program adds, and the callee can be code the attacker chose. This lens follows privileges and value across every CPI and back.
 
 ## Procedure
 1. **List every CPI**: `invoke`, `invoke_signed`, `CpiContext::new` / `new_with_signer`, Pinocchio `invoke*`, helper wrappers, and token, system, ATA, stake and memo program calls. Include calls made from hooks and callbacks.

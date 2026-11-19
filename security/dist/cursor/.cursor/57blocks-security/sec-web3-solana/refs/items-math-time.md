@@ -19,7 +19,7 @@ Part of [sec-web3-solana](../SKILL.md). Its "Read first" section, attacker model
 - **What to look for**: `u128 as u64`, `i64 as u64` silently truncate/change sign (overflow-checks does not cover `as`); share/interest math rounds in the user's favor (`try_round_u64` should be `try_floor_u64`, W3-18); `saturating_sub` turns an underflow that should error into 0 (an overpaid fee becomes 0); a zero divisor panics; `f64` for amounts (Anchor v2 lets NaN into instruction arguments).
 - **How to confirm**: minimum/maximum/zero inputs; whether a deposit->withdraw round trip yields a net profit.
 - **False positives**: the value range is already strictly limited by earlier checks.
-- **Fix**: `u64::try_from(x).map_err(|_| ErrorCode::Overflow)?`; round deposits down and withdrawals/debt up; use `checked_sub` and return an error; integer fixed-point instead of floating point.
+- **Fix**: `u64::try_from(x).map_err(|_| ErrorCode::Overflow)?`; round by quantity in the protocol's favour (W3-18): shares minted on deposit ↓, assets paid on redemption ↓, shares burned for an exact-asset withdrawal ↑, debt ↑; use `checked_sub` and return an error; integer fixed-point instead of floating point.
 - **Source**: slowmist@1efbc2e9 "Loss of precision", "Inaccurate calculation results", "Panic due to division by zero"; solana-foundation/anchor@d5b56d8d release-notes/2-0-0-rc-2.mdx (NaN); radar `unsafe_integer_downcast`, `loss_of_precision`
 
 ### SOL-68 Slot vs seconds: durations, rates and staleness in slots (slot time is no longer ~400 ms) · default P1 (P2 when display-only)

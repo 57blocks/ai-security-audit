@@ -11,8 +11,8 @@ Part of [sec-web3-solana](../SKILL.md). Chain-agnostic principles (threshold bou
 - **What it governs**: program upgrade authorities, protocol admin keys, treasury. The blast radius sets severity.
 
 ## Key invariants
-1. `1 ≤ threshold ≤ number of members with vote permission`, no duplicate members, after every config change (W3-05, W3-66).
-2. A stored transaction executes exactly once, only after `threshold` distinct approvals, and only after the time lock elapsed from the moment approval completed.
+1. `1 ≤ threshold ≤ total vote weight of distinct members with vote permission` (the member count when unweighted), no duplicate members, after every config change (W3-05, W3-66).
+2. A stored transaction executes exactly once, only after the summed weight of distinct approving members reaches `threshold`, and only after the time lock elapsed from the moment approval completed.
 3. The executed instruction list, account keys and their signer/writable flags are exactly what members approved; the executor adds no signer or writable privilege beyond the stored message (SOL-24).
 4. A config change makes every proposal created before it stale (cannot be approved or executed under the new member set).
 5. A vault-signed instruction cannot change the multisig's own members, threshold or time lock except through a proper config proposal (no self-administration bypass).

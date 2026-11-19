@@ -1,0 +1,25 @@
+id: solana-4
+domain: web3-solana
+name: Sanctum Infinity (S) - multi-LST liquidity pool controller, native solana-program (Neodyme + OtterSec 2024-01)
+repo: https://github.com/igneous-labs/S.git
+commit: dd0768d496fdba80a019ccce86d187fbc2355223   # OtterSec "performed against commit dd0768d"; Sec3 lists the same full hash
+root: .
+scope:
+  - programs/s-controller/src
+  - libs/sol-value-calculator-programs/spl-calculator-lib/src
+nsloc: 3465   # s-controller 3148 + spl-calculator-lib 317 (non-blank, non-comment); libs/s-controller-lib (account/ix builders, ~2790) and the other calculator/pricing programs are context only
+build: cargo build-sbf   # native solana-program 1.16.20 (ellipsislabs/solana:1.16.20 verifiable build), rust-toolchain 1.68.0; no Anchor
+remove_before_audit: []   # audits/ is added later on master; docs/ holds design docs (docs/risks.md lists economic design risks, none of the keyed bugs)
+license: none   # no LICENSE file - keep the checkout local
+report:
+  auditor: Neodyme (ND-SCT01) + OtterSec (OS-SCT) ; Sec3 report has only Low/Info
+  url: https://github.com/igneous-labs/S/tree/master/audits
+  date: 2024-02
+notes: >
+  TUNING target. Native solana-program (no Anchor; "Ideally"-style hand-written account verification, bytemuck
+  list PDAs manipulated with unsafe ptr::copy). LST swap/liquidity pool: S Controller holds LST reserves and
+  CPIs into pricing programs and per-LST SOL-value-calculator programs; rebalance is a start/end instruction pair
+  checked via instruction introspection. Key: 1 High (Neodyme, Feb 2024) + 3 Medium (OtterSec, Jan 2024).
+  Neodyme gives no commit hash; its High (list-PDA memmove destination) is present verbatim at this commit
+  (list_account.rs:75-79). Older than the 2025 preference: acceptable for tuning, and it is the only native-program
+  LST target. Build not run (untrusted-code policy); old 1.16 toolchain may be awkward.

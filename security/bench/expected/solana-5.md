@@ -1,0 +1,15 @@
+# Expected findings — solana-5: Jito Restaking vault program (OtterSec 2024-10)
+
+- Repo: https://github.com/jito-foundation/restaking
+- Commit: `f2cad7bd07420bfb23b381d7c293ea2c034df473` (2024-10-16, last first-parent commit before the fix PRs #137/#140/#141/#142/#150). The report's stated commit `f04242f` resolves to an unrelated 2024-08 snapshot (burn is a stub, LRT naming), so it is not used.
+- Report: OtterSec, "Jito Restaking Audit", 2024-10-25 (review 2024-09-20..10-10) — https://github.com/jito-foundation/restaking/blob/master/security_audits/ottersec_jito_restaking_audit.pdf
+- Totals: 1 Critical, 4 High, 0 Medium, 0 Low, 3 Info. Key = all 5. Certora v1/v2 and Offside vault reports target other commits — not keyed.
+- Paths relative to the repo root; line numbers refer to this commit.
+
+| ref id | reference severity | expected P | title | location | root cause |
+|---|---|---|---|---|---|
+| OS-JRS-ADV-00 | Critical | P0 | Direct burn bypasses the withdrawal-ticket queue | vault_program/src/burn.rs:40 `process_burn`; vault_core/src/vault.rs:896 `burn_with_fee` | A staker can burn VRT for underlying directly (only amount/min-out and an optional admin are checked), ignoring the cooldown/ticket flow and the amounts reserved for enqueued withdrawals, so ticket holders' unstaked funds can be taken. |
+| OS-JRS-ADV-01 | High | P1 | Full slashing leaves VRT outstanding → new depositors donate | vault_core/src/vault.rs:779-789 `calculate_vrt_mint_amount`; vault_program/src/slash.rs:21 | When `tokens_deposited` reaches 0 while VRT supply > 0, minting falls back to 1:1, so new deposits are shared with existing holders (and repeated slashes skew the ratio toward overflow). |
+| OS-JRS-ADV-02 | High | P1 | Withdrawal-ticket token account can be desynced to block claims | vault_program/src/burn_withdrawal_ticket.rs:~80-175 (burns `ticket.vrt_amount()`, then `close_account`) | The program burns the amount stored in the ticket rather than the account's real balance; anyone can send extra VRT to the ticket token account so `close_account` fails (non-zero balance) and the staker cannot redeem. |
+| OS-JRS-ADV-03 | High | P1 | Permissionless ticket burn with unfair min_amount_out | vault_program/src/burn_withdrawal_ticket.rs:24-~95 (`ticket.min_amount_out()`, no staker signature) | Anyone can trigger the burn for a staker using a stored/weak minimum output, so the staker can be forced to settle at an unfavourable rate (high fees or before rewards are reflected). Partly mitigated at the pin by `check_update_state_ok`; grade on the min-out / permissionless-burn root cause. |
+| OS-JRS-ADV-04 | High | P1 | Share inflation via donation + UpdateVaultBalance after slashing | vault_program/src/update_vault_balance.rs:11 `process_update_vault_balance`; vault_core/src/vault.rs:779-789 | Tokens sent directly to the vault and folded in by the permissionless balance update change the VRT/asset ratio; with a tiny or slashed supply this lets an attacker take a disproportionate share from later or first depositors (no minimum deposit / dead shares). |

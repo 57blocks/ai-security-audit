@@ -5,14 +5,16 @@ Security knowledge pack for Solana on-chain programs (Anchor / native `solana-pr
 **Covers**
 - Solana attacker model and platform guarantees (to avoid false positives about indirect reentrancy, forged signatures, cross-program account rewrites, writable privilege escalation, etc.)
 - 50 checklist items SOL-01~50: account validation (signer, owner, relationships, discriminator, `UncheckedAccount`, native/pinocchio, sysvar, `remaining_accounts`, duplicate accounts, Anchor constraint pitfalls, role-account invariants); PDA (bump, signer seeds missing bump, seed validation, sharing, concatenation collisions, address pre-creation (including third-party program accounts)); lifecycle (re-initialization, init front-running, closing, rent, realloc, layout upgrades); CPI (arbitrary CPI, signer privilege propagation, reload, post-CPI re-checks, swallowed errors); instruction introspection and ed25519 verification; arithmetic; SPL Token and Token-2022 (transfer fee, transfer hook, permanent delegate and other extensions, mint/freeze authority, wSOL); oracles (Pyth pull, Switchboard); slippage; randomness; CU/transaction-size DoS; ALT/versioned transactions; upgrade authority; dependencies and builds
+- 26 items added in v2 (SOL-51~76): Token-2022 mint recreation, close conditions, memo-required destinations, metadata pointers, account sizing, permissioned mints and confidential transfers; transient owner spoofing, `unsafe`/zero-copy casts, Pinocchio lazy parsing, zero-copy lifecycle, stack/heap limits, write-lock contention, failing lamport payouts; privileged actions without freshness (durable nonces), shipped debug instructions, migration lifecycle, slot-vs-seconds, floats; events and logs as proof, keepers, sponsored fee payers, compressed state, signed price payloads, callback double-credit, native stake authorities
+- Two method lenses (account graph, CPI and privilege flow), invariant fuzzing with a donation pass, and five protocol pages (launchpad, LST/stake pool, Token-2022 integration policy, multisig/executor, compression): `refs/method-*.md`, `refs/proto-*.md`
 - Anchor account types and constraints quick reference (what is checked / what is not / native equivalents / 0.x-1.x-2.0 differences): `refs/anchor-constraints.md`
-- PoC guide (LiteSVM attack test template, forged accounts, malicious callee programs, introspection, time/oracle/CU, anchor test, Mollusk, Trident): `refs/poc-guide.md`
+- PoC guide (harness by finding type and evidence levels, LiteSVM attack test template, forged accounts, malicious callee programs, introspection, time/oracle/CU, anchor test, Surfpool mainnet fork, Mollusk, Trident, Crucible): `refs/poc-guide.md`
 
 **Does not cover**
 - Frontend / wallet / transaction building and signing UX (owned by the wallet pack); web security of off-chain relayer and keeper services (`sec-web`)
 - General DeFi economic attack details (flash loans, first depositor, governance) -> `sec-web3-common`
 - Validator/consensus layer, the Firedancer/Agave clients themselves, differences in SVM side chains (Eclipse, etc.)
-- Cryptographic correctness of ZK Compression, Light Protocol, confidential transfer
+- Cryptographic correctness of ZK compression proofs and confidential-transfer proofs (SOL-57 and SOL-73 cover only how a program integrates them)
 
 ## Upstream sources
 
@@ -20,6 +22,15 @@ Security knowledge pack for Solana on-chain programs (Anchor / native `solana-pr
 |---|---|---|---|
 | slowmist/solana-smart-contract-security-best-practices | `1efbc2e9` | Apache-2.0 | All README.md sections (Common pitfalls, Attacks using the Anchor framework, Case Analysis: Wormhole sysvar, Jet arbitrary withdrawal) - main source, translated and rewritten as SOL items |
 | solana-foundation/anchor (now redirects to otter-sec/anchor) | `d5b56d8d` | Apache-2.0 | docs/content/docs/references/account-constraints.mdx, account-types.mdx, security-exploits.mdx; docs-v2/.../v1/security/footguns.mdx; docs-v2/.../v2/security/secure-by-default.mdx, raw-account-access.mdx, production-builds.mdx; release-notes 1-0-0.mdx, 2-0-0-rc-2.mdx |
+| solana-foundation/anchor (CHANGELOG) | `c414468f` | Apache-2.0 | 1.0-1.2.2 changes (dup checks, discriminators, LazyAccount, zero-copy errors, close) in anchor-constraints.md and SOL-04/09/48 |
+| solana-foundation/solana-dev-skill | `c9da2624` | MIT | references/security.md, tokens.md, programs/pinocchio.md, kora.md, testing.md, surfpool: Token-2022 edge cases, transient owner, unsafe casts, fee payers, Surfpool and Crucible; rewritten as SOL-51~64, SOL-72 and PoC-guide sections |
+| sanbir/solana-auditor-skills | `e501915f` | MIT | Attack-vector ideas (stack and heap limits, close-blocking balances, account sizing, cooldown reset, interest while paused) rewritten as SOL and W3 items |
+| beriktassuly/solana-audit-skill | `a7f89b27` | MIT | Taxonomy ideas (durable-nonce governance, upgrade migration, lamport payouts, Token-2022 policy matrix) rewritten as SOL-64/65/67 and proto-token2022-policy.md |
+| solana-program/token-2022 | `58ac9918` | Apache-2.0 | Processor and interface source read to state CPI Guard, fee, close and memo rules (no code copied) |
+| anza-xyz/pinocchio | `1d7a9caa` | Apache-2.0 | Entrypoint and allocator semantics (SOL-60) |
+| solana-foundation/solana-improvement-documents | `ae7b00f3` | — | Cited for facts (SIMD-0385, 0525, 0268, 0166) |
+| solanabr/auditor-skill | `8ecccb4a` | MIT (parts derive from CC-BY-SA) | Ideas only (invariant catalogue, harness by finding type, protocol worksheets); no text adapted |
+| gabrielkoerich/skills | `20aa4bba` | No license | Link only |
 | Auditware/radar | `3439053d` | GPL-3.0 | Only the built-in template **names** are referenced, for item mapping and tool notes (no template content copied) |
 | LiteSVM/litesvm | README / `crates/litesvm/src/lib.rs` (2026-11-02 HEAD) | Apache-2.0 | API names and usage in the PoC guide |
 | Ackee-Blockchain/trident | README (2026-11-02 HEAD) | MIT | Install and run commands |
@@ -43,6 +54,8 @@ Security knowledge pack for Solana on-chain programs (Anchor / native `solana-pr
 | `cargo test` (LiteSVM / Mollusk) | LiteSVM Apache-2.0, v0.18.1 2026-10-18 | required tool | Runs PoCs |
 | **radar** (Auditware/radar) | GPL-3.0; last commit 2026-09-07, active | **recommended tool (static scanner, needs Docker)**; when not installed, sec-audit falls back to manual review | AST-based Anchor/Rust rule engine, ~40 Solana templates (signer/owner/has_one/type cosplay/arbitrary CPI/bump/PDA sharing/closing/sysvar/introspection/token constraints/Pyth conf, etc.), JSON/SARIF output, needs Docker |
 | Trident (Ackee) | MIT; stable 0.12.0 (2025-11), 0.13.0-rc.4 (2026-05) | Optional (strongly recommended before an audit) | Stateful fuzzing to verify invariants such as conservation of funds |
+| Surfpool (txtx) | Apache-2.0 | Optional | Mainnet-fork PoCs for economic findings (poc-guide section 3a) |
+| Crucible (Asymmetric Research) | — | Optional | Coverage-guided sBPF fuzzing ([method-invariant-fuzz.md](refs/method-invariant-fuzz.md)) |
 | sec3 X-Ray open-source edition (sec3-product/x-ray) | AGPL-3.0; last commit 2026-03-27 | Optional | LLVM-IR-level rules (overflow, type cosplay, bump, arbitrary CPI); the open-source edition has few rules, the commercial edition is paid; use as a second opinion to radar |
 | `solana-verify` | Active 2026-11 | Optional | Consistency between deployed artifact and source (SOL-47) |
 | ~~crytic/solana-lints~~ | Archived | Do not use | — |

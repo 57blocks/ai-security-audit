@@ -1,0 +1,26 @@
+id: solana-5
+domain: web3-solana
+name: Jito Restaking vault program - liquid restaking vault (VRT), withdrawal tickets, slashing (OtterSec 2024-10)
+repo: https://github.com/jito-foundation/restaking.git
+commit: f2cad7bd07420bfb23b381d7c293ea2c034df473   # 2024-10-16, parent of the first OtterSec fix PR (#137 "Remove burn instruction"); see notes
+root: .
+scope:
+  - vault_program/src
+  - vault_core/src/vault.rs
+  - vault_core/src/vault_staker_withdrawal_ticket.rs
+nsloc: 3693   # vault_program 2660 + the two vault_core files (non-blank, non-comment, test modules excluded); restaking_program/core, sdk and clients out of scope
+build: cargo build-sbf   # native solana-program 1.18.20 with jito-bytemuck / jito-jsm-core loaders and shank IDL; rust-toolchain 1.80.0; no Anchor
+remove_before_audit: []   # no audit PDFs at this commit (security_audits/ is added later); docs/ is the public theory-of-operation site
+license: BUSL-1.1   # LICENSE.md at this commit is Business Source License 1.1 (the repo is Apache-2.0 today) - keep the checkout local, do not redistribute
+report:
+  auditor: OtterSec
+  url: https://github.com/jito-foundation/restaking/blob/master/security_audits/ottersec_jito_restaking_audit.pdf
+  date: 2024-10
+notes: >
+  TUNING target. Native program (no Anchor). Report says "performed against commit f04242f", but f04242f in the
+  public repo is a 2024-08 commit whose burn is a no-op stub and whose vault uses LRT naming, i.e. not the code the
+  findings describe. The findings match the code right before their fix PRs (#137 remove burn, #140 ticket-burn DoS,
+  #141 remove slash, #142 remove min_amount_out; #150 inflation), so the pin is the last first-parent commit before
+  #137. ADV-03 is only partly present at the pin (burn_withdrawal_ticket already calls check_update_state_ok; the
+  stale/unfair min_amount_out part remains) - grade it on the min_amount_out root cause. Certora's v1/v2 reports
+  (Aug-Nov 2024) are at other commits and are not keyed. Build not run (untrusted-code policy).

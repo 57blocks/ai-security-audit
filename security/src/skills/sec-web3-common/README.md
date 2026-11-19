@@ -2,12 +2,12 @@
 
 Chain-agnostic smart contract security knowledge pack (ID prefix `W3-`). The AI loads it when writing contracts, reviewing DeFi designs, or auditing, together with the chain-specific knowledge packs (`sec-web3-evm`, etc.).
 
-**Coverage** (114 items, W3-01 ~ W3-114; the index in SKILL.md lists them by file)
-- Access control and privileged roles, confused deputy (W3-01~06)
+**Coverage** (117 items, W3-01 ~ W3-117; the index in SKILL.md lists them by file)
+- Access control and privileged roles, confused deputy, role grant/revoke lifecycle (W3-01~06, W3-117)
 - Upgrades and initialization (W3-07~10)
-- Oracles and prices: spot price, TWAP, freshness, precision, derivative asset pricing, circuit breakers (W3-11~16)
+- Oracles and prices: spot price, TWAP, freshness, precision, derivative asset pricing, circuit breakers, pending exits valued at the live rate (W3-11~16, W3-116)
 - Precision, rounding, decimals (W3-17~21)
-- Accounting invariants: first-depositor inflation, donations, checkpoints, double claims, self-transfers (W3-22~27)
+- Accounting invariants: first-depositor inflation, donations, shares sized after the deposit is counted, checkpoints, double claims, self-transfers (W3-22~27, W3-115)
 - Signature replay: nonce, chainId/domain, parameter binding, expiry, permit front-running (W3-28~32)
 - Front-running / MEV / slippage / deadline (W3-33~37)
 - DoS: unbounded loops, push payments, dust griefing, dependency failure (W3-38~42)

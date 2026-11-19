@@ -46,7 +46,7 @@ Initia's MoveVM is derived from Aptos Move (`initia_std` corresponds to `aptos_f
 
 ## Checklist
 
-The 68 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 69 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - Writing or changing code, or `sec-check`: read the files covering what the change touches.
 - Full audit: sec-audit assigns item IDs to each perspective (see "Audit perspectives"); read only those items.
@@ -110,6 +110,7 @@ The 68 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - MOV-55 [General] Internal staked or locked accumulator not reconciled with the live amount after slashing · default P2 (P1 when the accumulator prices minting or redemption)
 - MOV-56 [General] Value parked where no code path can withdraw it · default P2 (P0 when user principal is trapped)
 - MOV-57 [General] Privileged role directly sets an exchange-rate or share-price input · default P2 (P1 when no on-chain bound limits one update, or the bound can be raised to 100%)
+- MOV-69 [General] Value-moving path aborts on a balance that is assumed zero or large enough · default P1 (P0 when it blocks every liquidation, withdrawal or repayment)
 
 **[refs/items-dos-resources.md](.cursor/57blocks-security/sec-web3-move/refs/items-dos-resources.md)**
 - MOV-34 [General] Unbounded collections, object size and per-transaction object limits · default P1
@@ -167,7 +168,7 @@ Run the tools first (`sui move build --lint` + `sui move test`, or `aptos move l
 - Trace the full path of every Cap, `SignerCapability`, `ExtendRef`, `ConstructorRef`, `MintRef`, `UpgradeCap` from creation to holder.
 - Is each Cap bound to its target object? Is there revocation and two-step transfer?
 
-**Funds and assets** (MOV-17, 26~33, 41~43, 50~51, 53~56, 58, 64)
+**Funds and assets** (MOV-17, 26~33, 41~43, 50~51, 53~56, 58, 64, 69)
 - Every funds entry/exit: is the coin type constrained by types, zero amounts/dust, rounding direction, actual amount received (FA hooks).
 - Abilities, binding fields and repayment checks of flash-loan/lending receipts.
 - mint/burn paths and gating of `TreasuryCap`/`MintRef`; oracle feed ID, freshness, confidence interval.

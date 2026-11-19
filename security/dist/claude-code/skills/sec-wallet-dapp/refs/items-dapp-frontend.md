@@ -37,6 +37,7 @@ Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model
 
 ### WAL-32 Contract addresses / token lists / routing config from untrusted sources · default P0
 - **What to look for**: `?contract=0x…`, `?spender=`, `?router=`; contract addresses editable in a CMS/admin panel; unsigned remote token lists; a `spender` returned by an API used directly in `approve`.
+- **Also check**: wallet SDKs and signer iframes that let a query parameter or `postMessage` field choose the environment (production / staging / development) or the API base URL, which can point the signer at weaker checks or attacker-controlled config; fix the environment at build time per origin. Source: Halborn Crossmint Non-Custodial Signer (2025-10) HAL-02 https://www.halborn.com/audits/crossmint/non-custodial-signer-solution-d1f847
 - **How to confirm**: modify parameters/CMS fields and see whether the approval target changes.
 - **False positives**: display-only, with interaction addresses coming from code constants.
 - **Fix**: make interaction addresses per-chainId constants in code, changed only through code review; use remote lists only for display and intersect them with the allowlist.
@@ -49,8 +50,9 @@ Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model
 - **Fix**: base security decisions on a self-hosted node or cross-check across multiple providers; check `eth_chainId`/genesis at startup; backend RPC over TLS without trusting HTTP redirects.
 - **Source**: compiled by this pack; cloudflare/security-audit-skill@c1c8a8c1 SUPPLY-CHAIN-AND-RELEASE.md (root-of-trust approach)
 
-### WAL-34 RPC / indexing API keys exposed in the frontend · default P2
+### WAL-34 RPC / indexing API keys exposed in the frontend · default P2 (P1 when an exposed bundler or paymaster key can spend the sponsorship balance or uncapped paid usage)
 - **What to look for**: paid Alchemy/Infura/Helius/QuickNode keys in `NEXT_PUBLIC_*` with no origin domain, contract or method allowlist; the exposed key is a write/admin key (e.g. a webhook management token).
+- **Also check**: bundler and paymaster keys (e.g. a Pimlico or Alchemy AA key built into the client RPC URL) can draw on the project's sponsorship balance or paid usage; rate P1 when an exposed key spends money with no per-origin or spend cap, P2 when it only consumes a rate-limited quota. Source: Trail of Bits Gemini Smart Wallet (2025-08) TOB-GSW-4 https://github.com/trailofbits/publications/blob/master/reviews/2025-08-gemini-smartwallet-securityreview.pdf
 - **How to confirm**: inspect the bundle; send requests with the key from another domain.
 - **False positives**: the provider has a domain allowlist + quota set.
 - **Fix**: set an allowlist and quota on frontend keys; route sensitive/paid calls through a rate-limited backend proxy; keep management tokens server-side only.
@@ -84,6 +86,7 @@ Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model
 
 ### WAL-38 Clickjacking · default P2
 - **What to look for**: the DApp can be embedded in an iframe by any site, luring clicks on "approve/sign" buttons.
+- **Also check**: web and popup wallets (passkey or smart wallets opened by an SDK): the wallet's own approval page must refuse framing (`frame-ancestors 'none'`) and the SDK must open it only as a popup or tab, never in an iframe on the dApp page; otherwise the dApp overlays the real signing prompt and the separate-window false positive above does not apply; rate P1. Source: Trail of Bits Gemini Smart Wallet (2025-08) TOB-GSW-9 https://github.com/trailofbits/publications/blob/master/reviews/2025-08-gemini-smartwallet-securityreview.pdf ; Halborn Crossmint Non-Custodial Signer (2025-10) HAL-03 https://www.halborn.com/audits/crossmint/non-custodial-signer-solution-d1f847
 - **How to confirm**: response headers lack `frame-ancestors`/`X-Frame-Options`.
 - **False positives**: wallet signing pop-ups are separate windows, so clickjacking alone rarely completes a signature (hence default P2).
 - **Fix**: `frame-ancestors 'none'`; when the DApp must be embedded (e.g. as a Safe App), allowlist the specific origins.

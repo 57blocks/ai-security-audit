@@ -41,7 +41,7 @@ Any web server, API, BFF, SSR/frontend code, plus the deployment and cloud confi
 
 ## Checklist
 
-The 129 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 131 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - Writing or changing code, or `sec-check`: read the files covering what the change touches.
 - Full audit: sec-audit assigns item IDs to each perspective; read only those items.
@@ -133,6 +133,7 @@ The 129 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - WEB-118 Clickjacking and double-clickjacking · default P2 (P1 for OAuth consent, permission grants or account-takeover actions)
 - WEB-119 Reverse tabnabbing and opener abuse · default P3
 - WEB-120 Response content type, JSONP and XSSI · default P2 (P1 when user content renders as HTML on the app origin)
+- WEB-130 Desktop wrapper turns web content into code execution (Electron, Tauri, webviews) · default P1 (P0 when content another user can author, such as a link or stored XSS in shared data, reaches Node/OS APIs or opens arbitrary URL schemes)
 
 **[refs/items-protocol.md](refs/items-protocol.md)**
 - WEB-62 HTTP request smuggling / desync: front end and back end disagree on message length · default P1 (P0 when the smuggled request reaches other users' responses or bypasses front-end auth)
@@ -170,6 +171,7 @@ The 129 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - WEB-57 Public storage buckets and overly broad presigned URLs · default P0 (when user data is included)
 - WEB-58 Overly broad IAM and network exposure · default P1
 - WEB-59 Secrets in containers and build artifacts, and container privileges · default P1 (P2 when only root/hardening without a reachable host-level capability)
+- WEB-131 User-supplied container or deployment specs run with host privileges · default P1 (P0 when a non-admin role or a repository the user controls reaches host root or other tenants' workloads)
 - WEB-121 Plaintext or weak transport to services · default P2 (P1 when credentials or personal data cross an untrusted network)
 - WEB-122 CI/CD workflow injection and pipeline privilege · default P1 (P0 when it yields release, deploy or cloud credentials)
 - WEB-123 Log injection and missing security audit trail · default P3 (P2 when logs feed an HTML viewer or automated decisions)
@@ -261,11 +263,12 @@ For a full audit, go through the six perspectives separately (they can be split 
 ### 5. Browser and client
 - List every place server data reaches a browser: HTML templates, JSON consumed by the SPA, inline scripts, file downloads, emails, postMessage, WebSocket messages, service workers. For each, name the context and its encoding.
 - Check cross-site rules together: cookies (scope, SameSite, prefixes), CSRF defenses, CORS, framing, COOP/CORP, content types.
-- Items: WEB-29–36, WEB-68, WEB-115–120.
+- If the repo ships a desktop wrapper (Electron, Tauri), check its window, navigation, `openExternal` and IPC settings: any XSS or link in user content becomes code execution there (WEB-130).
+- Items: WEB-29–36, WEB-68, WEB-115–120, WEB-130.
 
 ### 6. Protocol, deployment and supply chain
-- Read the proxy, CDN, cache, DNS, container, CI and IaC config shipped in the repo. Where the deciding config lives outside the repo, record a needs-verification item naming the fact the owner must check.
-- Items: WEB-43, WEB-44, WEB-55, WEB-56, WEB-58, WEB-59, WEB-62–64, WEB-69, WEB-70, WEB-121–126.
+- Read the proxy, CDN, cache, DNS, container, CI and IaC config shipped in the repo. If the product itself deploys compose files, Dockerfiles or manifests that users supply, check what host-level options they may set (WEB-131). Where the deciding config lives outside the repo, record a needs-verification item naming the fact the owner must check.
+- Items: WEB-43, WEB-44, WEB-55, WEB-56, WEB-58, WEB-59, WEB-62–64, WEB-69, WEB-70, WEB-121–126, WEB-131.
 
 ---
 

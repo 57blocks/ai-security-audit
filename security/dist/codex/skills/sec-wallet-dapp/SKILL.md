@@ -28,7 +28,7 @@ Coding and auditing of wallet apps (browser extensions, mobile, web/embedded wal
 
 ## Checklist
 
-The 82 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - Writing or changing code, or `sec-check`: read the files covering what the change touches.
 - Full audit: sec-audit assigns item IDs to each perspective (see "Audit perspectives"); read only those items.
@@ -39,7 +39,7 @@ The 82 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - WAL-02 Private key/mnemonic stored in plaintext in browser or ordinary client storage · default P0
 - WAL-03 Mobile/desktop not using system secure storage, or weak local encryption · default P1
 - WAL-04 Backend hot-wallet private key not in KMS/HSM/MPC · default P0
-- WAL-05 Private key resident in memory long-term and serializable · default P2
+- WAL-05 Private key resident in memory long-term and serializable · default P2 (P1 when shares of a split key that are meant to live apart sit together in one client)
 - WAL-06 Logs / analytics / crash reporting leak keys · default P0
 - WAL-07 Clipboard: copying mnemonics and pasting addresses · default P2
 - WAL-08 Screenshots, screen recording, background snapshots and keyboard caching · default P2
@@ -67,6 +67,7 @@ The 82 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - WAL-67 Signing primitives: vulnerable library versions, primitive misuse and secret-dependent timing · default P1 (P0 when a version with a key-extraction advisory is reachable from signing; P2 when the only issue is a timing leak)
 - WAL-68 Passkey / WebAuthn wallet verification · default P0
 - WAL-69 HD derivation misuse · default P1 (P0 when a parent private key is recoverable or keys collide across users)
+- WAL-83 DKG / key-refresh dealer contributions not fully validated · default P0 (P1 when a bad contribution can only raise the threshold, stall the run or misattribute a peer, without giving any party control of the key)
 
 **[refs/items-signing.md](refs/items-signing.md)**
 - WAL-15 Blind signing: signed content not decoded and displayed · default P1
@@ -107,7 +108,7 @@ The 82 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - WAL-31 No simulation and no asset-change display before sending · default P2
 - WAL-32 Contract addresses / token lists / routing config from untrusted sources · default P0
 - WAL-33 Security decisions based on a single trusted RPC · default P2 (P0 when backend crediting depends on it, see WAL-45/47)
-- WAL-34 RPC / indexing API keys exposed in the frontend · default P2
+- WAL-34 RPC / indexing API keys exposed in the frontend · default P2 (P1 when an exposed bundler or paymaster key can spend the sponsorship balance or uncapped paid usage)
 - WAL-35 Frontend dependency supply chain (poisoned wallet libraries) · default P1 (P0 when a known malicious version is in the lockfile)
 - WAL-36 Third-party scripts, missing CSP and SRI · default P1
 - WAL-37 Domain / DNS / hosting account hijacking · default P1
@@ -127,6 +128,7 @@ The 82 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - WAL-49 On-chain event webhooks not verified or used directly for crediting · default P0
 - WAL-50 Backend uses manipulable or stale prices · default P1
 - WAL-51 Signing service / custody API lacks authorization and policy · default P0
+- WAL-84 Custody / multisig change requests show the result, not the diff; registry entries renamable · default P1
 
 **[refs/items-aa-smart-wallets.md](refs/items-aa-smart-wallets.md)**
 - WAL-52 ERC-4337 account and paymaster validation · default P0
@@ -157,12 +159,12 @@ For a full audit, make one pass per perspective (can be split across sub-agents 
 ### 1. Key lifecycle
 - List every key (user mnemonic, derived accounts, service hot wallet, relayer, paymaster signer, SIWE/JWT signing key, session keys, deployer) and where it lives.
 - For each key answer: entropy source, storage at rest, memory residency, who can trigger signing, whether logs/telemetry could leak it, backup and export, rotation and leak response, balance cap.
-- Items: WAL-01–14, WAL-51, WAL-53, WAL-60, WAL-63–69; W3-48.
+- Items: WAL-01–14, WAL-51, WAL-53, WAL-60, WAL-63–69, WAL-83; W3-48.
 
 ### 2. Signing and authorization display
 - Enumerate all signature types (transactions, EIP-191, EIP-712, Permit/Permit2, SIWE/SIWS, SEP-10/45/53, ton_proof, 7702 authorization, UserOp) and check each against [signing-standards](refs/signing-standards.md): "what the signer sees / what the verifier verifies".
 - Check the replay surface: nonce source and consumption, domain, chain, expiry, address comparison, contract wallet support.
-- Items: WAL-15–27, WAL-52, WAL-54, WAL-55, WAL-70–82.
+- Items: WAL-15–27, WAL-52, WAL-54, WAL-55, WAL-70–82, WAL-84.
 
 ### 3. Frontend and supply chain
 - Start from "can an attacker change what the user signs": XSS, third-party scripts, dependency poisoning, CDN, DNS/hosting accounts, URL parameters, routing APIs, RPC responses, address display.
@@ -178,7 +180,7 @@ For a full audit, make one pass per perspective (can be split across sub-agents 
 ### 5. Signing path and key lifecycle (lens)
 - Follow [method-signing-key-flow.md](refs/method-signing-key-flow.md): the signing path table (input → decoding → what is shown and from which source → what is signed → where it goes) and the key lifecycle table. Rows marked "signed but not shown", "shown but requester-supplied" or "decided after confirm" are candidates.
 - Run the pack's semgrep rules and the lockfile and install-script checks once in Step 2 per [method-static-rules.md](refs/method-static-rules.md); every hit is a lead.
-- Items: WAL-15–21, WAL-56–61, WAL-63–82 (signing and key handling seen end to end; the perspectives above still own their items).
+- Items: WAL-15–21, WAL-56–61, WAL-63–83 (signing and key handling seen end to end; the perspectives above still own their items).
 
 ---
 

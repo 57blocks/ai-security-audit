@@ -37,6 +37,7 @@ Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model
 
 ### WAL-04 Backend hot-wallet private key not in KMS/HSM/MPC · default P0
 - **What to look for**: relayer/withdrawal/sweeping services read the private key in plaintext from `.env`, config files, the database or a K8s Secret and sign inside the app process; several services share one private key; private key in CI variables.
+- **Also check**: secrets handed to the signing process on its command line (key share, database encryption key, node account key as CLI arguments) are visible to other local users through `ps` and `/proc/<pid>/cmdline` and land in shell history; pass a path to a file with owner-only permissions or fetch from a secret manager at startup. Source: Trail of Bits NEAR One MPC (2025-03) TOB-NEARONE-2 https://github.com/trailofbits/publications/blob/master/reviews/2025-03-near-one-mpc-chain-signatures-securityreview.pdf
 - **How to confirm**: search `PRIVATE_KEY|MNEMONIC|privateKeyToAccount|new Wallet(`; check how the deployment manifest injects it.
 - **False positives**: worthless keys such as a testnet faucet (still must not be committed, see WAL-12).
 - **Fix**: sign with KMS (e.g. AWS KMS `ECC_SECG_P256K1`), HSM or an MPC custody service, with the app holding only invoke permission; IAM grants `kms:Sign` only to the signing service.
@@ -45,8 +46,9 @@ Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model
   ```
 - **Source**: W3-48 (deployment keys); mukul975/Anthropic-Cybersecurity-Skills@54a79883 skills/implementing-secrets-management-with-vault (centralized custody, minimal policy approach)
 
-### WAL-05 Private key resident in memory long-term and serializable · default P2
+### WAL-05 Private key resident in memory long-term and serializable · default P2 (P1 when shares of a split key that are meant to live apart sit together in one client)
 - **What to look for**: private key in a global store (Redux/Zustand/Vuex) exportable via devtools or persist; `JSON.stringify(wallet)`; extension wallet keeps the private key in a content script or page context; never cleared after unlock.
+- **Also check**: split-key wallets (device share + auth/server share): both shares downloaded and kept in the same client's memory or storage for the whole session collapse the split into a single-location key; rate P1 when the shares meant to live apart sit together on the client, and require the second share to be fetched only when needed and wiped after use. Source: Halborn Crossmint Non-Custodial Signer (2025-10) HAL-07 https://www.halborn.com/audits/crossmint/non-custodial-signer-solution-d1f847
 - **How to confirm**: open Redux devtools/React devtools and inspect state; review the store structure.
 - **False positives**: only addresses and public keys are stored.
 - **Fix**: encapsulate signing in a separate module/background/service worker that exposes only `sign(payload)`; null out references on lock; prefer WebCrypto non-extractable keys (`extractable:false`) or hardware wallets.

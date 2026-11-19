@@ -27,6 +27,7 @@ Part of [sec-web3-evm](../SKILL.md). Its "Read first" section and hard defaults 
 
 ### EVM-85 Hand-rolled calldata parsing: hard-coded offsets, out-of-bounds reads, non-canonical encodings · default P1 (P0 when it bypasses an authorization or dedup check)
 - **What to look for**: `calldataload(<constant>)` assuming standard ABI layout for dynamic types (attacker supplies different offset pointers so the checked value and the decoded value differ); index-based `calldataload(add(4, mul(i, 32)))` without bounds — past `calldatasize()` reads zeros silently; dedup/replay keys built from `keccak256(msg.data)` or raw `bytes` (many encodings decode to the same values); selector/permission checks on `data[:4]` while execution decodes elsewhere.
+- **Also check**: Signature or proof encodings whose flag bits choose which checks run (checkpointer or config snapshot, nested signer, chained mode): every flag combination must still run the mandatory checks; a cleared flag that skips a lookup and leaves its result zero must not turn a later `!= 0` check into a pass (Sequence H-01 https://code4rena.com/reports/2025-10-sequence).
 - **How to confirm**: craft calldata with shifted offset pointers or trailing garbage and check that the validated value differs from the executed one; call with truncated calldata.
 - **False positives**: parameters decoded via `abi.decode`/typed calldata (compiler checks); explicit `calldatasize()` validation; keys hash decoded params.
 - **Fix**: decode with Solidity; if assembly is necessary, read the offset pointer and validate `offset + len <= calldatasize()`; dedup on `keccak256(abi.encode(decoded...))` or nonces.
@@ -53,6 +54,7 @@ Part of [sec-web3-evm](../SKILL.md). Its "Read first" section and hard defaults 
 
 ### EVM-88 Low-level call encoding mismatches (`encodeWithSignature`/`encodeWithSelector`) · default P2 (P1 when the mismatch silently hits a fallback that succeeds)
 - **What to look for**: `abi.encodeWithSignature("transfer(address,uint)")` (must be canonical `uint256`, no spaces), wrong argument types/order vs the target ABI, hard-coded `bytes4` constants that do not match; target with a `fallback` (proxies, WETH) returns success for the wrong selector; `abi.decode` of untrusted return data reverting instead of being handled.
+- **Also check**: Interfaces declared for public getters of arrays or `mapping(k => T[])` must take the index argument(s); an interface declaring the whole array as the return value encodes a different selector and always reverts (Hybra Finance M-07 https://code4rena.com/reports/2025-10-hybra-finance).
 - **How to confirm**: `cast sig "<sig>"` for every string; compare selectors against the target ABI; test the call against the real target on a fork.
 - **False positives**: `abi.encodeCall(IFace.fn, (args))` (type-checked) used.
 - **Fix**: replace with `abi.encodeCall`; decode untrusted returns behind length checks.

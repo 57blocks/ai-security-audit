@@ -33,7 +33,7 @@ Coding and auditing of contracts written in Solidity (and Vyper) and deployed on
 
 ## Checklist
 
-The 120 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 123 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - Writing or changing code, or `sec-check`: read the files covering what the change touches.
 - Full audit: sec-audit assigns item IDs to each perspective; read only those items.
@@ -79,6 +79,7 @@ The 120 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - EVM-97 ERC-1167 clones: uninitialized clones, destructible implementation, immutable-args offsets · default P1 (P0 when an uninitialized clone holds or will receive funds)
 - EVM-98 Diamond (ERC-2535) `diamondCut` initialization and facet lifecycle · default P1 (P0 when `diamondCut` or its `_init` target is reachable by non-owners)
 - EVM-99 OZ v5 Transparent proxy admin ownership mistakes · default P2 (P1 when it makes a live proxy permanently non-upgradeable during an incident)
+- EVM-123 Immutable and storage copies of one setting diverge (delegatecall libraries, clones, migrations) · default P2 (P1 when the divergence blocks migrating or withdrawing funds)
 
 **[refs/items-identity-signatures.md](refs/items-identity-signatures.md)**
 - EVM-13 Authorization with `tx.origin` · default P1
@@ -142,6 +143,7 @@ The 120 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - EVM-45 Uniswap V3 TWAP implementation pitfalls · default P2
 - EVM-46 ERC4626 share inflation (first deposit/donation) · default P1
 - EVM-47 ERC4626 spec deviations · default P2
+- EVM-122 Shares or price computed after the caller's own deposit is already counted · default P1
 
 **[refs/items-v4-amm.md](refs/items-v4-amm.md)**
 - EVM-52 Hook entry points not restricted to PoolManager or not bound to the intended pools · default P0 (P2 when the hook holds no funds and keeps no per-pool state)
@@ -169,6 +171,7 @@ The 120 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - EVM-115 Owner/admin- or user-supplied identifiers not checked to belong to the protocol · default P1 (P0 when callable by unprivileged users)
 - EVM-116 External-protocol call paths whose preconditions depend on the position's state · default P2 (P1 when it blocks withdrawal or liquidation)
 - EVM-120 Lending, Balancer and LST integration quirks · default P2 (P1 when it misprices collateral or shares)
+- EVM-121 ETH vs WETH representation mismatch in integrations · default P1 (P2 when the only effect is a revert on one route that users can avoid)
 
 **[refs/items-crosschain.md](refs/items-crosschain.md)**
 - EVM-75 `lzCompose` (and other composed/second-hop receivers) not validating endpoint and origin OApp · default P0
@@ -188,9 +191,9 @@ A full EVM audit runs the five perspectives of sec-web3-common with the EVM item
 | Perspective | EVM items added | Method pages |
 |---|---|---|
 | 1. Permissions (sec-web3-common) | EVM-06, EVM-07, EVM-09, EVM-13, EVM-14, EVM-15, EVM-21, EVM-22, EVM-23, EVM-24, EVM-25, EVM-60, EVM-61, EVM-63, EVM-65, EVM-66, EVM-69, EVM-70, EVM-71, EVM-72, EVM-73, EVM-74, EVM-96, EVM-104, EVM-107, EVM-115, EVM-118 | [method-guard-consistency.md](refs/method-guard-consistency.md) §5 (ids and addresses passed in) |
-| 2. Funds flow (sec-web3-common) | EVM-01, EVM-02, EVM-03, EVM-04, EVM-05, EVM-16, EVM-17, EVM-18, EVM-19, EVM-20, EVM-31, EVM-32, EVM-33, EVM-34, EVM-35, EVM-46, EVM-47, EVM-51, EVM-54, EVM-57, EVM-58, EVM-64, EVM-68, EVM-75, EVM-77, EVM-78, EVM-80, EVM-81, EVM-100, EVM-101, EVM-102, EVM-103, EVM-105, EVM-106, EVM-108, EVM-109, EVM-114, EVM-116, EVM-120 | — |
+| 2. Funds flow (sec-web3-common) | EVM-01, EVM-02, EVM-03, EVM-04, EVM-05, EVM-16, EVM-17, EVM-18, EVM-19, EVM-20, EVM-31, EVM-32, EVM-33, EVM-34, EVM-35, EVM-46, EVM-47, EVM-51, EVM-54, EVM-57, EVM-58, EVM-64, EVM-68, EVM-75, EVM-77, EVM-78, EVM-80, EVM-81, EVM-100, EVM-101, EVM-102, EVM-103, EVM-105, EVM-106, EVM-108, EVM-109, EVM-114, EVM-116, EVM-120, EVM-121, EVM-122 | — |
 | 3. Oracle and price (sec-web3-common) | EVM-26, EVM-40, EVM-41, EVM-42, EVM-43, EVM-44, EVM-45, EVM-53, EVM-110, EVM-111, EVM-113, EVM-119 | — |
-| 4. State and upgrade (sec-web3-common) | EVM-08, EVM-10, EVM-11, EVM-12, EVM-27, EVM-36, EVM-37, EVM-38, EVM-39, EVM-48, EVM-49, EVM-50, EVM-59, EVM-62, EVM-67, EVM-76, EVM-79, EVM-89, EVM-90, EVM-92, EVM-93, EVM-94, EVM-95, EVM-97, EVM-98, EVM-99 | — |
+| 4. State and upgrade (sec-web3-common) | EVM-08, EVM-10, EVM-11, EVM-12, EVM-27, EVM-36, EVM-37, EVM-38, EVM-39, EVM-48, EVM-49, EVM-50, EVM-59, EVM-62, EVM-67, EVM-76, EVM-79, EVM-89, EVM-90, EVM-92, EVM-93, EVM-94, EVM-95, EVM-97, EVM-98, EVM-99, EVM-123 | — |
 | 6. Guard consistency and asymmetry (lens; includes sec-web3-common perspective 5) | EVM-52, EVM-55, EVM-56, EVM-117, plus W3-02, W3-24, W3-66, W3-86 | [method-guard-consistency.md](refs/method-guard-consistency.md), [method-asymmetry.md](refs/method-asymmetry.md) |
 | 7. Precision, boundaries and low-level code (lens) | EVM-28, EVM-29, EVM-30, EVM-82, EVM-83, EVM-84, EVM-85, EVM-86, EVM-87, EVM-88, EVM-91, EVM-112, plus W3-17~21, W3-69, W3-92 | [method-precision-boundary.md](refs/method-precision-boundary.md) |
 

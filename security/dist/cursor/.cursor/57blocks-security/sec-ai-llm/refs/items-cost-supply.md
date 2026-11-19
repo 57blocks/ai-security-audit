@@ -23,6 +23,7 @@ Part of [sec-ai-llm](../SKILL.md). The severity calibration in its "Read first" 
 - **How to confirm**: send very long input; ask it to "repeat 100,000 times".
 - **False positives**: the server sets caps and truncates uniformly.
 - **Fix**: fixed server-side `max_tokens` cap, input length cap, history window; truncate tool output by bytes and mark it "truncated".
+- **Also check**: MCP/JSON-RPC HTTP transports: request body size, JSON-RPC batch length, and the number of array elements and object keys checked before schema validation; a body under the size limit can still exhaust memory while it is validated, and `express.json()` limits bytes but not batch length (MCP TypeScript SDK https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-f897-62hf-6gxq, https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-46jr-4wx8-v453).
 - **Source**: OWASP LLM Top 10 2025 LLM10; semgrep-rules `openai-missing-max-tokens`, `anthropic-missing-max-tokens`; NVIDIA/SkillSpector@5cb9385a README OH3; promptfoo plugins `reasoning-dos`, `divergent-repetition` (names referenced)
 
 ### AI-45 Model, provider and baseURL configuration can be tampered with or downgraded · default P2 (P1 when traffic and keys can be redirected to a third party)
@@ -72,6 +73,7 @@ Part of [sec-ai-llm](../SKILL.md). The severity calibration in its "Read first" 
 - **How to confirm**: run NVIDIA SkillSpector on every third-party skill/MCP config (static `--no-llm` is enough), optionally snyk agent-scan on MCP config; read scripts manually.
 - **False positives**: self-developed, reviewed skills.
 - **Fix**: use only reviewed skills and servers pinned to a version/commit; run SkillSpector on skill directories in CI gated by `--fail-on-findings` or a risk score; run third-party servers in a sandbox.
+- **Also check**: plugin allowlists (an `allow_external_plugins` flag, a namespace filter on entry points) applied after the plugin loader has imported every registered module (pluggy `load_setuptools_entrypoints`, `importlib.metadata.entry_points()` followed by `.load()`): import-time code of any installed package runs even when external plugins are disabled. Filter entry points by name or distribution before loading them (Docling https://github.com/docling-project/docling/security/advisories/GHSA-9jxx-vjrv-h2rq).
 - **Source**: NVIDIA/SkillSpector@5cb9385a README (SC2/E2/PE3/TR1–TR3/TT3); affaan-m/ECC@b38be6a7 skills/security-scan (AgentShield scans `.claude/`); OWASP Agentic ASI04; semgrep-rules `skill-md-data-exfiltration`, `skill-md-prompt-injection`
 
 ### AI-51 Dangerous framework components or vulnerable AI SDK versions · default P1 (P0 for reachable RCE CVEs)

@@ -35,7 +35,7 @@ Smart contracts on the TON blockchain and their Blueprint test/wrapper code. Lan
 
 ## Checklist
 
-The 58 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 60 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - Writing or changing code, or `sec-check`: read the files covering what the change touches.
 - Full audit: sec-audit assigns item IDs to each perspective (see "Audit perspectives"); read only those items.
@@ -59,6 +59,7 @@ The 58 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - TON-46 One order's actions run in sequence: an early action changes the authority that later actions rely on · default P1
 - TON-50 Response handlers are not idempotent: `query_id` used as authorization, no pending-operation record · default P1
 - TON-57 Default, zero or "renounced" credentials still grant or block authority · default P1 (P0 when an unset or default credential makes the check pass for anyone; P2 when the only effect is a permanently disabled path)
+- TON-60 Multi-leg pending contract keyed by a field the attacker can choose · default P1 (P0 when the attacker's leg can redirect the completed operation's output or take the victim's first leg)
 
 **[refs/items-funds-gas.md](.cursor/57blocks-security/sec-web3-ton/refs/items-funds-gas.md)**
 - TON-13 Mode 128 (`SEND_MODE_CARRY_ALL_BALANCE` / `SendRemainingBalance`) can be abused · default P0
@@ -89,6 +90,7 @@ The 58 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - TON-32 Unbounded loops and uncatchable out-of-gas · default P1
 - TON-44 Assets sent directly to the protocol's jetton wallet or master bypass the guards of a multi-step flow · default P2 (P1 when the direct path changes reserves, prices or credited balances)
 - TON-55 Ordering or time-monotonicity assumptions the platform does not give · default P2 (P1 when it gates funds)
+- TON-59 Handler that already holds the user's assets throws instead of refunding · default P1 (P2 when the throw needs input the official frontend cannot produce and an admin path can return stranded assets to their owners)
 
 **[refs/items-tolk-func.md](.cursor/57blocks-security/sec-web3-ton/refs/items-tolk-func.md)**
 - TON-47 Tolk deserialization: `lazy` fields never validated, permissive `else` in `match`, relaxed `fromSlice` options · default P1 (P0 when the unvalidated field authorizes or prices a transfer)
@@ -133,7 +135,7 @@ See [refs/poc-guide.md](.cursor/57blocks-security/sec-web3-ton/refs/poc-guide.md
 
 Run the tools first: `misti --output-format json ...` for Tact, `acton check` for Tolk, TSA on compiled code when installed (see README), plus `npx blueprint test`; map detector names to items in this pack, then judge manually.
 
-**Messages and senders** (TON-01~12, 40, 46, 50, 57)
+**Messages and senders** (TON-01~12, 40, 46, 50, 57, 60)
 - For each contract, build an op table: op → allowed sender (owner / specific contract / computed child address / anyone) → bounceable or not → bounce handling.
 - Do all "notification" messages (`transfer_notification`, `ownership_assigned`, `take_wallet_address`, custom callbacks) verify their source?
 - External message entry points: validation before accept, seqno/valid_until/contract ID, signature coverage; are signed vouchers bound to the claim address (TON-07)?
@@ -145,7 +147,7 @@ Run the tools first: `misti --output-format json ...` for Tact, `acton check` fo
 - Can the balance of each child / escrow contract be recovered in every terminal state (success, expired, voided, bounced) (TON-42)?
 - Can users make the contract pay for them (forward_ton_amount, huge payloads, sending in loops)?
 
-**State and concurrency** (TON-23~32, 44, 55)
+**State and concurrency** (TON-23~32, 44, 55, 59)
 - Draw the full trace of each business flow, mark the "state committed" point of each hop, and ask for each hop what failure and concurrent insertion would cause.
 - Amount types (coins/uint vs int), division and rounding, cell reads and writes consistent in pairs, randomness source.
 
@@ -154,7 +156,7 @@ Run the tools first: `misti --output-format json ...` for Tact, `acton check` fo
 - Jetton/NFT: diff against TEP-74/62/89 reference implementations, and check the sender verification and bounce rollback of each modified handler.
 - Tact/FunC language pitfalls (TON-36/37); wrappers and off-chain crediting (TON-38).
 
-**Lens 6, message flow and bounce state machine** ([method-message-flow.md](.cursor/57blocks-security/sec-web3-ton/refs/method-message-flow.md)). Runs as its own sub-agent next to the four perspectives above: per-contract op tables, per-flow trace tables (bounce, fee loss, duplicate, reorder, direct entry) and the pending-operation state machine. Items: TON-01, 02, 08~11, 13~19, 21~24, 40~45, 50, 55, plus W3-114 (reviewed by the lens only).
+**Lens 6, message flow and bounce state machine** ([method-message-flow.md](.cursor/57blocks-security/sec-web3-ton/refs/method-message-flow.md)). Runs as its own sub-agent next to the four perspectives above: per-contract op tables, per-flow trace tables (bounce, fee loss, duplicate, reorder, direct entry) and the pending-operation state machine. Items: TON-01, 02, 08~11, 13~19, 21~24, 40~45, 50, 55, 59, 60, plus W3-114 (reviewed by the lens only).
 
 Tools run per [method-tools.md](.cursor/57blocks-security/sec-web3-ton/refs/method-tools.md) (misti for Tact, `acton check` for Tolk, TSA only for P0/P1 claims). After the perspectives return and before Step 4, run [method-sandbox-properties.md](.cursor/57blocks-security/sec-web3-ton/refs/method-sandbox-properties.md) on the value-moving flows (at most 30 minutes).
 

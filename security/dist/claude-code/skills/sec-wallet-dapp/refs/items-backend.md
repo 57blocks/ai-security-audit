@@ -4,6 +4,7 @@ Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model
 
 ### WAL-42 Relayer signs arbitrary transactions on behalf of users · default P0
 - **What to look for**: a meta-tx/gasless relayer accepts arbitrary `to`/`data`/`value`; user signatures not verified or verified only in the frontend; the relayer address holds contract roles or assets and can be used as a confused deputy; ERC-2771 forwarder not restricted.
+- **Also check**: executor/relayer reimbursement griefing (P2): when the fee is charged only after the user's call succeeds, the recipient can make the executor pay gas for nothing, by a `receive` that burns all gas and reverts or by front-running with an EIP-7702 redelegation of the user or recipient account; cap gas on outbound value calls, charge the fee independently of the risky call, and check the account's delegation designator just before broadcast. Source: Trail of Bits Otim Smart Wallet (2025-03) TOB-OTIM-8, TOB-OTIM-9 https://github.com/trailofbits/publications/blob/master/reviews/2025-03-otim-smart-wallet-securityreview.pdf
 - **How to confirm**: submit `to = token contract, data = transfer(attacker, …)` to the relayer.
 - **False positives**: the relayer calls only a fixed forwarder, and the forwarder verifies the user's EIP-712 signature.
 - **Fix**: allowlist `to` + function selector + parameter constraints; the relayer wallet holds only gas money; verify user signature and nonce; rate-limit (per user/per IP).
@@ -11,6 +12,7 @@ Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model
 
 ### WAL-43 Gas sponsorship / paymaster policy abuse · default P1
 - **What to look for**: the sponsorship signing service signs any UserOp; no per-user/daily quota; no limit on `callGasLimit`/`maxFeePerGas`; sponsorship signature not bound to sender, nonce, validUntil, chainId; newly registered accounts can claim without limit (Sybil).
+- **Also check**: sponsors that are reimbursed only on success face the same griefing as relayers; see the WAL-42 Also check (TOB-OTIM-8/9).
 - **How to confirm**: create accounts in bulk and request sponsorship; submit a UserOp with a high gas limit.
 - **False positives**: sponsored amounts are tiny and there is a global budget circuit breaker.
 - **Fix**: enforce policy inside the signing service: target/selector allowlist, gas cap, quota, expiry; the signature covers all key userOp fields; stop when the global daily budget is reached.
@@ -75,9 +77,17 @@ Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model
 
 ### WAL-51 Signing service / custody API lacks authorization and policy · default P0
 - **What to look for**: the internal `/sign` endpoint has no service-to-service authentication; it can sign any payload/transaction; policy (allowlist, limits) lives in the caller rather than the signing service; no audit log; KMS key policy grants `kms:Sign` to too many roles.
+- **Also check**: policy rules that only make sense for one operation type (address-book or allowlist rules for transfers) accepted on others, where they always reject and can lock the admin policy itself; validate rule applicability when the policy is saved. Source: Trail of Bits DFINITY Orbit (2025-09) TOB-ORBIT-15 https://github.com/trailofbits/publications/blob/master/reviews/2025-09-dfinity-orbit-securityreview.pdf
 - **How to confirm**: call the signing endpoint directly from any internal service.
 - **False positives**: an MPC/custody platform policy engine is configured and enforced before signing (check the configuration).
 - **Fix**: mTLS/service identity authentication for the signing service; accept only structured intents (withdrawal ID, amount, destination) and build the transaction itself; enforce policy and limits inside the signing boundary; full audit logging + anomaly alerts.
 - **Source**: W3-48; cloudflare/security-audit-skill@c1c8a8c1 CLOUD-AND-DEPLOYMENT.md (Workload identity and IAM)
+
+### WAL-84 Custody / multisig change requests show the result, not the diff; registry entries renamable · default P1
+- **What to look for**: in multisig, treasury and custody consoles (request-and-approve wallets, MPC policy dashboards, Safe-style admin UIs) the approval screen for an edit request (user, group membership, approval policy, address-book entry, asset) shows the object as it will be after the change, not old → new per field; one request may bundle an innocuous field with a privileged one (a name change plus joining the admin group); a policy edit may rename the rule together with changing its approver, so the reviewer recognizes it by its new name; privileged users can edit the name, symbol or decimals of registered assets, with uniqueness checked per step so two assets can be swapped across several edits; transfer and approval screens identify an asset or recipient by an editable label rather than its ledger id or address.
+- **How to confirm**: submit an edit that changes one harmless field and one privilege field and look at the approver's screen; try swapping two assets' symbols in three requests; check what a transfer screen shows after the swap.
+- **False positives**: the UI renders a field-level diff with privilege changes highlighted, rules are shown by a stable id, well-known assets are locked, and transfers show the canonical asset id.
+- **Fix**: show old → new for every changed field and flag permission, policy and quorum changes; keep privilege changes in their own request type; lock metadata of known assets, refuse names or symbols that collide with known assets and check metadata against the ledger; show ledger id or contract address next to every label on transfer screens.
+- **Source**: Trail of Bits, DFINITY Orbit review (2025-09), TOB-ORBIT-14, TOB-ORBIT-18 https://github.com/trailofbits/publications/blob/master/reviews/2025-09-dfinity-orbit-securityreview.pdf ; attacker-supplied token metadata in WAL-61; blind signing in WAL-15
 
 ---

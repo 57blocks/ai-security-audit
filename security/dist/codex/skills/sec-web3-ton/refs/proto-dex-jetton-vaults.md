@@ -22,7 +22,7 @@ Chain-agnostic AMM principles (invariant checks, rounding direction, first-LP in
 - **Slippage and deadline**: `min_out` and deadline come from the user and are checked at the hop where the price is computed, not at entry. (TON-24; W3-33, W3-34)
 - **Failure mid-route**: if the pool rejects or the output transfer fails, the input must be refunded and the pool's reserves restored; check bounce handling on every pool → vault and vault → user message, and the refund destination for multi-hop routes. (TON-08, TON-23, TON-43)
 - **Gas for the whole trace**: the entry check must cover all hops, payout transfers, notifications and excess returns; too little gas must fail at entry. (TON-17, TON-21)
-- **LP account and two-leg deposits**: one leg arriving and the other never arriving must be refundable; a pending LP account must not be filled by someone else's leg. (TON-42, TON-50)
+- **LP account and two-leg deposits**: one leg arriving and the other never arriving must be refundable; a pending LP account must not be filled by someone else's leg, so key it by the depositor, not the recipient. (TON-42, TON-50, TON-60)
 - **First liquidity and pool creation**: who may create a pool, at what ratio, and whether a pre-created pool at a bad ratio can trap a launchpad migration. (W3-22; sec-web3-common proto-airdrop-launchpad)
 - **Fees and protocol fee withdrawal**: fee accrual in the pool vs actual vault balances; admin withdraw only of accrued fees. (W3-37)
 - **Send modes**: refunds with mode 64 or explicit amounts, never 128 on a user path; `+2` not used on payouts. (TON-13, TON-15, TON-45)

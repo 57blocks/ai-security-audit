@@ -13,6 +13,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-39 Push payments: one failing recipient blocks everyone · default P1
 - **What to look for**: transfers to multiple addresses in a loop (native coin or blacklistable tokens), where any single revert fails the whole call; auction refunds to the previous bidder.
+- **Also check**: A fallback for failed push payments (claim accounts, escrow) applies per failing recipient, not to the whole batch, and third parties must not be able to trigger it to delay or revert others' payouts (Across SVM Spoke OpenZeppelin, High "Forced Use of Claim Accounts for All Relayers in Certain Scenarios", https://www.openzeppelin.com/news/svm-spoke-audit).
 - **How to confirm**: use a reverting contract/blacklisted address as a recipient.
 - **False positives**: all recipients are trusted protocol addresses.
 - **Fix**: pull over push: record `owed[user] += amt`, and the user calls `withdraw()` themselves.
@@ -20,7 +21,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-40 Dust/small-amount griefing blocks others' operations · default P2
 - **What to look for**: liquidation requires "full liquidation" while the attacker leaves unliquidatable dust; closing a pool requires `totalSupply == 0` while the attacker leaves 1 wei; adding dust to someone else's position resets its lock period.
-- **Also check**: A per-account creation cost or minimum balance on the chain is not a sybil barrier, because accounts are cheap and can be reused; require a minimum collateral or debt per position. Dust collateral that only its owner can add to or remove can block protocol actions such as moving bad debt to the insurance fund (Blend v2 Certora H-01 and C4 M-17, bench soroban-2; Slender Certora C-4).
+- **Also check**: A per-account creation cost or minimum balance on the chain is not a sybil barrier, because accounts are cheap and can be reused; require a minimum collateral or debt per position. Dust collateral that only its owner can add to or remove can block protocol actions such as moving bad debt to the insurance fund (Blend v2 Certora H-01 and C4 M-17, bench soroban-2; Slender Certora C-4). Cross-chain cost asymmetry: items cheap to create on one chain but costly to settle on another (refunds paid on a high-gas chain, messages) need a minimum value or fee per item (Across SVM Spoke OpenZeppelin, High "Exploitation of Cost Asymmetries Across Chains to Impose High Gas Costs on Refund Execution", https://www.openzeppelin.com/news/svm-spoke-audit). A dust allocation that rounds to 0 and trips a `require(x != 0)` can make one's own position immune to third-party refresh (poke, checkpoint, liquidation) (Hybra Finance C4 M-04, https://code4rena.com/reports/2025-10-hybra-finance). Permissionless dispute or challenge tickets that block payouts need a time window, caller auth or a bond, and an admin resolve path (GrantPicks Veridise V-GRP-VUL-010, https://veridise.com/wp-content/uploads/2025/06/VAR-Potlock-250113-GrantPicks-V3.pdf).
 - **How to confirm**: operate on others' or shared state with the minimum unit and check whether the normal flow is blocked.
 - **False positives**: the cost of the dust operation exceeds the damage.
 - **Fix**: minimum position/minimum amount; functions that act on others' positions are restricted to the owner or authorized parties; state checks do not depend on "exactly 0".
@@ -44,6 +45,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-42 Strict equality assertions on balances/state · default P2
 - **What to look for**: `require(balance == expected)`, `require(totalSupply == 0)` used for state transitions.
+- **Also check**: Equality between a counter kept by another program and a local registry breaks when the two define "counted" differently (pending, inactive or never-registrable entries) (Jito Tip Router Offside Labs 4.4, https://github.com/jito-foundation/jito-tip-router/blob/master/security_audits/offside.pdf).
 - **How to confirm**: does the flow get stuck after donating 1 wei to the contract?
 - **False positives**: the comparison is on an internal variable, not an externally modifiable balance.
 - **Fix**: use `>=` and internal accounting variables; SWC-132 pattern.
@@ -113,7 +115,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-59 Other token quirks: approve-to-zero first, zero-value transfer reverts, blacklists, pausable, upgradeable · default P2
 - **What to look for**: changing a USDT-like token's allowance directly from non-zero (reverts); tokens that revert on 0-value transfers; USDC/USDT blacklists making transfers to an address fail permanently; the token itself is pausable/upgradeable.
-- **Also check**: flash-mintable tokens can raise `totalSupply` or a balance temporarily inside one transaction; never base governance, rewards or prices on a balance or supply read in the same transaction.
+- **Also check**: flash-mintable tokens can raise `totalSupply` or a balance temporarily inside one transaction; never base governance, rewards or prices on a balance or supply read in the same transaction. Zero-amount calls into external protocols revert too (Morpho `repay` with 0 shares and 0 assets, a staking reward distributor given 0); guard each call that can legitimately be zero with `if (amount > 0)` (Cap Sherlock M-3, https://github.com/sherlock-audit/2025-07-cap-judging/issues/150; Notional Exponent Sherlock M-17, https://github.com/sherlock-audit/2025-06-notional-exponent-judging/issues/674).
 - **How to confirm**: run every flow with the corresponding mocks (especially liquidation and withdrawal paths).
 - **False positives**: the protocol supports only an allowlist of tokens whose behavior has been reviewed.
 - **Fix**: `forceApprove`; transfer only `if (amt > 0)`; use the pull model for payments to blacklistable recipients; document the supported token behaviors.

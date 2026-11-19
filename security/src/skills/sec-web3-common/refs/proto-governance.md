@@ -17,6 +17,8 @@
 5. **Timelock delay of 0 or bypassable by admins**; `TimelockController` proposer/executor/admin configured too broadly.
 6. **Initialization/upgrade flaws in the governance contract itself** (W3-07, W3-10).
 7. **Guardian power abuse**: emergency powers usable for non-emergency actions.
+8. **Sybil and multi-ballot voting on fund allocation**: "one vote per address" is the only guard, so open rounds are stuffed with fresh addresses and a whitelisted voter submits several ballots for the same pair; cap weight per voter across the round (W3-77; GrantPicks Veridise V-GRP-VUL-002, https://veridise.com/wp-content/uploads/2025/06/VAR-Potlock-250113-GrantPicks-V3.pdf).
+9. **Sentinel values accepted as votes**: an all-zero root, default key or zero address accepted as a ballot or recipient occupies a tally slot or a denominator; reject them before they enter tallies (Jito Tip Router Offside Labs 4.7, https://github.com/jito-foundation/jito-tip-router/blob/master/security_audits/offside.pdf).
 
 ## Real incidents (examples)
 - **Beanstalk (2022)**: flash-loaned governance tokens; `emergencyCommit` executed a malicious proposal on the spot and moved about $180M in assets.

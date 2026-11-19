@@ -2,14 +2,14 @@
 
 Security knowledge pack for wallets, DApp frontends and Web3 backends (ID prefix `WAL-`). The AI loads it when writing wallet apps, wallet-connected frontends, signing/login flows, and relayer/indexer/deposit-withdrawal/key-custody services; during an audit it checks from four perspectives.
 
-**Coverage** (82 items, WAL-01 to WAL-82; items live in `refs/items-*.md`, indexed from SKILL.md)
+**Coverage** (84 items, WAL-01 to WAL-84; items live in `refs/items-*.md`, indexed from SKILL.md)
 - Keys and mnemonics: entropy, client/mobile/backend storage, memory, logs and telemetry, clipboard, screenshots, backup export, hot-wallet limits, rotation, test keys committed to the repo, private keys in frontend env, extension/embedded wallet message boundaries (WAL-01–14)
 - Signing and authorization: blind signing, EIP-712 domain, `eth_sign`, Permit/Permit2, unlimited approvals, SIWE, Solana signIn, Stellar SEP-10/45/53, TON Connect proof, cross-chain replay, backend signature verification, ERC-1271/6492, request origin and WalletConnect (WAL-15–27)
 - DApp frontend: wallet state and network, parameter tampering, simulation, untrusted contract addresses, RPC trust and keys, dependency poisoning, CSP/SRI, DNS/hosting, clickjacking, XSS, address poisoning/ENS, IPFS hosting (WAL-28–41)
-- Backend: relayer, gas sponsorship, nonce races, confirmation depth and reorgs, memo/tag, fake-token deposits, withdrawal risk controls, webhooks, prices, signing service (WAL-42–51)
+- Backend: relayer, gas sponsorship, nonce races, confirmation depth and reorgs, memo/tag, fake-token deposits, withdrawal risk controls, webhooks, prices, signing service, custody/multisig change-request display (WAL-42–51, WAL-84)
 - Account abstraction: ERC-4337 accounts and paymasters (EntryPoint v0.8/v0.9, ERC-7562, ERC-7677), session keys and ERC-7715 permissions, EIP-7702 (chainId 0 replay, `0xef0100` detection), Safe modules/guards/delegatecall (WAL-52–55)
 - Wallet client: release and store-publish pipeline, in-app browser / WebView bridge, deep links, injected-provider hijack (EIP-6963), extension vault and UI hardening, attacker-controlled token/NFT/chain metadata, hardware-wallet integration (WAL-56–62, `refs/items-wallet-client.md`)
-- Cryptography and key services: embedded/social-login key shares, MPC/TSS proofs, reusable nonce material, multi-party abort semantics, signing-library versions and constant time, passkeys/WebAuthn, HD derivation (WAL-63–69, `refs/items-crypto-libs.md`)
+- Cryptography and key services: embedded/social-login key shares, MPC/TSS proofs, reusable nonce material, multi-party abort semantics, signing-library versions and constant time, passkeys/WebAuthn, HD derivation, DKG and key-refresh dealer validation (WAL-63–69, WAL-83, `refs/items-crypto-libs.md`)
 - Non-EVM signing: Solana authority changes, durable nonces, fee-payer co-signing, Bitcoin PSBT/sighash, Solana Actions/Blinks, Telegram Mini App `initData`, TON Connect `sendTransaction`/`signMessage`/`signData`, Sui/Aptos wallet-standard outputs (WAL-70–77, `refs/items-non-evm-signing.md`)
 - New interaction standards: EIP-5792 batch display, ERC-7730 / selector metadata trust, trusting simulation results (WAL-78–80, `refs/items-signing.md`)
 - Agent payments: x402 resource-server/facilitator verification, agent-wallet spending policy (WAL-81–82, `refs/items-agent-payments.md`)

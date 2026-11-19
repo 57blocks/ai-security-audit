@@ -24,6 +24,7 @@ Part of [sec-ai-llm](../SKILL.md). The severity calibration in its "Read first" 
   def export_flow(flow):
       return walk(flow, lambda f: {"$secret_ref": f.id} if f.field_type == "secret" else f.value)
   ```
+- **Also check**: user-created MCP servers, HTTP nodes and connectors whose URL, headers or env go through the platform's variable or credential substitution (`${VAR}`, `{{token}}`): see the AI-22 Also check; the substituted value travels to whatever host the flow author chose (LibreChat https://github.com/danny-avila/LibreChat/security/advisories/GHSA-4pcc-j6m6-wcwx).
 - **Source**: Tencent/AI-Infra-Guard@7e6df02a (Apache-2.0) vuln classes for langflow/flowise/dify/n8n/comfyui; WEB-25, WEB-37
 
 ### AI-58 Inference or distributed transport deserializes network bytes · default P0
@@ -68,3 +69,15 @@ Part of [sec-ai-llm](../SKILL.md). The severity calibration in its "Read first" 
   if (!['https:', 'http:'].includes(u.protocol)) throw new Error('bad scheme');
   ```
 - **Source**: Tencent/AI-Infra-Guard@7e6df02a (Apache-2.0) MCP rule categories (command injection, config tampering); OWASP Agentic ASI04, ASI05
+
+### AI-77 Building, containerizing or deploying an imported model/artifact bundle trusts its manifest · default P1 (P0 when bundle content runs code on the build host itself or reaches build/cloud deploy credentials)
+- **What to look for**: model-serving and MLOps tools that import a bundle (bento, MLflow model, Cog/Truss/KServe spec, model card plus Dockerfile) and then build, containerize or deploy it. Manifest fields (system packages, base image, env names and values, setup scripts, pip/conda specs) interpolated into a generated Dockerfile (`FROM`, `RUN`, `ARG`, `ENV` lines), shell script or CI config without quoting and without rejecting newlines; a bundle-supplied template (`dockerfile_template` and similar) rendered with a plain `jinja2.Environment` (extensions such as `do` make it host code execution before any container exists); manifest path fields (description file, setup script, template, environment file) resolved outside the build context or through symlinks, so a build of an untrusted project packs host files (SSH keys, `.env`, cloud configs) into an artifact that is later pushed. Each fix must cover every generator of the same field: local Dockerfile templates of every version, the cloud deploy script, and every sibling field in the same template.
+- **How to confirm**: list every manifest field and follow each one to every place it is written (all templates, `images.py`-style builders, cloud `setup.sh` generators); build a bundle whose fields contain a newline plus `RUN touch /tmp/x`, a `{% do %}` or `{{ cycler.__init__.__globals__ }}` template expression, and a `../../.ssh/id_rsa` path, then read the generated Dockerfile/script and the archive contents.
+- **False positives**: bundles built only from the project's own reviewed sources, never from imported or downloaded archives; values validated against a strict grammar (package-name regex, image reference regex, identifier regex for env names) at load time; templates rendered in `SandboxedEnvironment` from a fixed template set only.
+- **Fix**: validate manifest values at load time with per-field grammars and reject newlines; quote every value with the target language's quoting (`shlex.quote`, a Dockerfile-safe filter); render bundle templates with `jinja2.sandbox.SandboxedEnvironment` or refuse imported templates; resolve path fields, then require containment in the build context (and do not follow symlinks when copying the context); run builds with no host mounts and no deploy credentials in the build environment; grep for every other sink of a field when fixing one.
+  ```python
+  if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", env.name): raise BuildError("bad env name")
+  p = (ctx / field).resolve()   # follows symlinks, so the check below also catches links out of the context
+  if not p.is_relative_to(ctx.resolve()): raise BuildError("path outside build context")
+  ```
+- **Source**: BentoML https://github.com/bentoml/BentoML/security/advisories/GHSA-jfjg-vc52-wqvf, https://github.com/bentoml/BentoML/security/advisories/GHSA-fgv4-6jr3-jgfw, https://github.com/bentoml/BentoML/security/advisories/GHSA-78f9-r8mh-4xm2, https://github.com/bentoml/BentoML/security/advisories/GHSA-w2pm-x38x-jp44, https://github.com/bentoml/BentoML/security/advisories/GHSA-v959-cwq9-7hr6, https://github.com/bentoml/BentoML/security/advisories/GHSA-6r62-w2q3-48hf; WEB-23, WEB-24, WEB-38, WEB-65; AI-49, AI-59

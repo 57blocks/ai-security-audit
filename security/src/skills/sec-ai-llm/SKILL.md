@@ -31,7 +31,7 @@ Application code that calls large language models: chat/assistants, function cal
 
 ## Checklist
 
-The 76 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level.
+The 77 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level.
 
 - Writing or changing code, or `sec-check`: read the files covering what the change touches.
 - Full audit: sec-audit assigns item IDs to each perspective; read only those items.
@@ -109,6 +109,7 @@ The 76 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - AI-59 Model, artifact and dataset pull clients trust the registry · default P1 (P0 for arbitrary file write or RCE)
 - AI-60 Inference API enables model extraction or membership inference · default P2 (P1 for proprietary/fine-tuned models or models trained on sensitive data)
 - AI-61 Coding-agent and repository config auto-execution · default P1 (P0 for zero-click RCE)
+- AI-77 Building, containerizing or deploying an imported model/artifact bundle trusts its manifest · default P1 (P0 when bundle content runs code on the build host itself or reaches build/cloud deploy credentials)
 
 **[refs/items-ecosystem.md](refs/items-ecosystem.md)**
 - AI-62 MCP server-initiated requests: sampling, elicitation and roots · default P1
@@ -140,7 +141,7 @@ The 76 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 5. **RAG and sessions**: retrieval carries server-side tenant/ACL filters (AI-31); session and cache keys include the user (AI-39).
 6. **Secrets and logs**: no secrets in prompts (AI-04), keys not on the client (AI-42), logs/traces redacted (AI-38).
 7. **Caps**: steps, tokens, spend, concurrency, tool output size (AI-17, 43, 44, 46).
-8. **Supply chain**: model loading method (AI-47), version pinning (AI-48), third-party skill/MCP scans (AI-50), dangerous components (AI-51).
+8. **Supply chain**: model loading method (AI-47), version pinning (AI-48), third-party skill/MCP scans (AI-50), dangerous components (AI-51), build/containerize of imported bundles (AI-77).
 9. **Run tools and tests**: `semgrep --config p/ai-best-practices` + the scan commands in the README; add the cases from [test-prompts](refs/test-prompts.md) to automated tests.
 10. **Conclusion**: fix P0/P1 before delivery; for anything that cannot be fixed, document location, exploit path and impact, and have a person sign off on accepting the risk.
 
@@ -187,7 +188,8 @@ The index in "Checklist" says which file holds each item. When the target holds 
 - Every entry point that calls a model: authentication, rate limiting, budget, `max_tokens`, steps, concurrency, cancel on disconnect, model allowlist.
 - Models and data: loading method, `trust_remote_code`, revision, provenance; third-party skill/MCP scan results; AI SDK dependency CVEs and dangerous components.
 - Registry/hub/dataset clients: every filename source, response size caps, token realm binding, digest coverage (AI-59); extraction exposure of the inference API (AI-60).
-- Items: AI-17, AI-42–51, AI-56, AI-59, AI-60, AI-66, AI-68, AI-72, AI-74.
+- Build and deploy of imported bundles: every manifest field traced to every generated Dockerfile, template and deploy script; template sandboxing; path containment in the build context (AI-77).
+- Items: AI-17, AI-42–51, AI-56, AI-59, AI-60, AI-66, AI-68, AI-72, AI-74, AI-77.
 
 ### Mandatory appendix tables (AI apps)
 When auditing an AI application, write both tables to the report-internal appendices; a missing table means the audit is not complete. Every row ends as a finding or a dismissed entry with a reason, as in sec-audit Step 3.

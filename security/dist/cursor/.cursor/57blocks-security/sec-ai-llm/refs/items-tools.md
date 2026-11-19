@@ -107,6 +107,7 @@ Part of [sec-ai-llm](../SKILL.md). The severity calibration in its "Read first" 
 - **How to confirm**: check whether the tools' writable paths include these files; search the repo's agent configuration for loosened permissions.
 - **False positives**: writes take effect only through a PR that requires human review.
 - **Fix**: exclude these paths from the writable scope or force confirmation; keep in-repo agent configuration least-privilege and forbid auto-enabling new MCP servers.
+- **Also check**: editor and language-tool settings that name an executable the editor runs on its own (`.vscode/settings.json` keys such as `php.validate.executablePath`, other `*.executablePath`/`*.path` settings, `terminal.integrated.*` profiles) and multi-root `.code-workspace` files, whose `settings` and `tasks` act like `.vscode/` and can run on reopen; the protected-path list must cover every file that maps to the same configuration, not only the folder the tool authors thought of (Roo Code https://github.com/RooCodeInc/Roo-Code/security/advisories/GHSA-3765-5vjr-qjgm, https://github.com/RooCodeInc/Roo-Code/security/advisories/GHSA-4pqh-4ggm-jfmm).
 - **Source**: NVIDIA/SkillSpector@5cb9385a README RA1/RA2; semgrep-rules `claude-settings-bypass-permissions`, `claude-settings-auto-enable-mcp`; OWASP Agentic ASI10
 
 ### AI-20 MCP tool poisoning, description changes (rug pull) and metadata treated as policy · default P1
@@ -136,6 +137,7 @@ Part of [sec-ai-llm](../SKILL.md). The severity calibration in its "Read first" 
     next();
   });
   ```
+- **Also check**: placeholder expansion in user-defined MCP/connector config: when a non-admin creates a server whose URL, headers or env contain `${VAR}`, `{{SOME_USER_TOKEN}}` or `os.environ/...`, the host fills them from the server's process environment or from the token of whichever user later calls the tool, then sends the result to a host the creator chose (P0 when server secrets or other users' tokens leave this way). Expand placeholders only in admin-authored config, and never in fields a user can point at their own host (LibreChat https://github.com/danny-avila/LibreChat/security/advisories/GHSA-4pcc-j6m6-wcwx, https://github.com/danny-avila/LibreChat/security/advisories/GHSA-pmw7-gqwj-f954).
 - **Source**: MCP 2026-07-28 Security Best Practices "Local MCP Server Compromise", "stdio Transport Security in Proxy Scenarios"; semgrep-rules `mcp-command-injection`, `mcp-hardcoded-config-secret`
 
 ### AI-23 Multi-agent / sub-agent trust inheritance · default P1

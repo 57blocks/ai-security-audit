@@ -17,6 +17,7 @@
 5. **Stale oracles**: mint at the old high price, redeem at the new low price (W3-12).
 6. **Governance/admins changing collateral ratios, ceilings, oracles** (W3-46, governance page).
 7. **Emergency withdrawal path missing a solvency check**: users with debt can still retrieve collateral.
+8. **Backing read from only the asset side of an external venue**: when backing or `totalAssets` reads an external account (perp or portfolio margin, a lending sub-account, a precompile), decode and subtract borrow liabilities and unrealized losses; a positive supplied field is not net equity, and settling or minting yield against it distributes value that does not exist (Monetrix C4 M-01, https://code4rena.com/reports/2026-04-monetrix).
 
 ## Real incidents (examples)
 - **Iron Finance (2021)**: a partially collateralized algorithmic stablecoin entered a death spiral during a run; the governance token went to zero.

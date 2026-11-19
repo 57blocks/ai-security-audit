@@ -1,0 +1,53 @@
+id: wallet-3
+domain: wallet-dapp
+name: Adena wallet browser extension v1.14.0 (Gno; Halborn 2025-01, extension pentest + source review)
+repo: https://github.com/onbloc/adena-wallet.git
+commit: 38f089a900311ec773a3c6c6ae5807ef6db2bebb   # "Assessed Commit ID: 38f089a" in the report; package.json version 1.14.0, 2025-01-17
+root: .
+scope:
+  - packages/adena-extension/public/manifest.json
+  - packages/adena-extension/package.json
+  - packages/adena-module/package.json
+  - packages/adena-extension/src/background.ts
+  - packages/adena-extension/src/content.ts
+  - packages/adena-extension/src/inject.ts
+  - packages/adena-extension/src/inject
+  - packages/adena-extension/src/common
+  - packages/adena-extension/src/repositories
+  - packages/adena-extension/src/services
+  - packages/adena-extension/src/states
+  - packages/adena-extension/src/router
+  - packages/adena-extension/src/types
+  - packages/adena-extension/src/hooks/web
+  - packages/adena-extension/src/hooks/certify
+  - packages/adena-extension/src/hooks/use-wallet.ts
+  - packages/adena-extension/src/hooks/use-session-state.ts
+  - packages/adena-extension/src/hooks/use-grc20-token.ts
+  - packages/adena-extension/src/hooks/use-grc20-tokens.ts
+  - packages/adena-extension/src/hooks/use-token-metainfo.tsx
+  - packages/adena-extension/src/hooks/use-token-balance.ts
+  - packages/adena-extension/src/pages/web/wallet-create-screen
+  - packages/adena-extension/src/pages/web/wallet-import-screen
+  - packages/adena-extension/src/pages/web/wallet-export-screen
+  - packages/adena-extension/src/pages/web/create-password-screen
+  - packages/adena-extension/src/pages/popup/wallet/manage-token-added
+  - packages/adena-extension/src/components/atoms/web-copy-button
+  - packages/adena-extension/src/components/atoms/copy-button
+  - packages/adena-module/src
+nsloc: 19070   # non-blank/non-comment TS/TSX lines, tests/stories/mocks/.d.ts excluded (extension slice 14432 + adena-module 4638); full extension src is ~42k
+build: none (static review only)   # yarn 3.4.1 (vendored .yarn/releases, enableScripts false, LavaMoat allow-scripts), Node 18.14.2 (.nvmrc); `yarn install && yarn build` (build:module then webpack); tests `yarn test` (jest). Not run (untrusted code).
+remove_before_audit: [audits]   # audits/ holds "Adena Security Evaluation Feb 2024.pdf" (earlier audit); the 2025 Halborn PDF is only on later main. No CHANGELOG/SECURITY/advisory files at this commit.
+license: GPL-3.0   # LICENSE is GPLv3 (GitHub: GPL-3.0); root package.json says "Adena License", extension package.json says ISC
+report:
+  auditor: Halborn (Browser Extension Pentest, 2025-01-14..01-27, report updated 2025-03-07)
+  url: https://github.com/onbloc/adena-wallet/blob/main/audits/Adena%20Wallet%20Chrome%20Extension_SSC%20by%20Halborn_202503.pdf
+  date: 2025-03
+notes: >
+  HOLDOUT target (wallet-dapp). Report totals 0 C / 2 H / 8 M / 3 L, ids HAL-01..HAL-13 in section order.
+  Halborn uses a standard Critical/High/Medium/Low scale (impact+likelihood sum); mapped Critical->P0, High->P1, Medium->P2.
+  Report scope is the whole v1.14.0 extension (black+white box) and also tested the Onbloc backend API; backend-only
+  findings are excluded from the key (see expected/wallet-3.md). Code scope here is cut from ~47k to ~19k nSLOC:
+  all non-UI extension logic (background/content/inject scripts, dApp messaging, storage, repositories, services,
+  router), the keyring/crypto module (adena-module), and the UI slices for mnemonic creation/export, password,
+  and custom-token adding. adena-torus-signin (27 LOC) is out of scope. Yarn monorepo with workspaces;
+  root .yarnrc.yml sets enableScripts false.

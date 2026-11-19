@@ -19,6 +19,8 @@
 7. **ERC4626 spec deviations**: `maxDeposit`/`preview*` disagree with actual execution, and integrators break as a result (EVM-47).
 8. **Caps that miss pending amounts**: `maxDeposit`, supply caps, and narrow-type capacity do not account for accrued but unminted fee shares or pending rewards; once full, `mintFees`/harvest reverts or exceeds the cap (W3-61).
 9. **Lossy redemption without slippage protection**: when the underlying yield source loses or charges fees, withdraw/redeem delivers less than expected and the user has no `minOut` to set (W3-33).
+10. **Backing read from only the asset side of an external venue**: when backing or `totalAssets` reads an external account (perp or portfolio margin, a lending sub-account, a precompile), decode and subtract borrow liabilities and unrealized losses; a positive supplied field is not net equity, and settling or minting yield against it distributes value that does not exist (Monetrix C4 M-01, https://code4rena.com/reports/2026-04-monetrix).
+11. **Pending exits valued at the live yield-token rate**: assets sitting in an external unstake or cooldown queue counted in `totalAssets` at the yield token's price, although they stopped earning or are fixed to a known underlying amount (W3-116).
 
 ## Real incidents (examples)
 - **Harvest Finance (2020)**: Curve pool price manipulation affected vault share pricing; repeated deposit/withdraw arbitrage.

@@ -1,0 +1,584 @@
+# sec-wallet-dapp semgrep rules. Every hit is a lead to verify against the WAL item it cites,
+# never a finding by itself. Usage: refs/method-static-rules.md.
+rules:
+  - id: wal-secret-in-web-storage
+    message: >-
+      WAL-02/WAL-53: a value that looks like a mnemonic, seed, private key or session key is written to
+      localStorage/sessionStorage/AsyncStorage. Any XSS or same-origin script can read it. Check whether
+      the stored value is plaintext or an encrypted keystore (WAL-03 KDF parameters).
+    severity: ERROR
+    languages: [javascript, typescript]
+    metadata:
+      wal: [WAL-02, WAL-53]
+      category: key-storage
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $STORE.setItem($K, $V, ...)
+          - pattern: $STORE[$K] = $V
+          - pattern: $STORE.$K = $V
+      - metavariable-regex:
+          metavariable: $STORE
+          regex: ^(window\.)?(localStorage|sessionStorage|AsyncStorage)$
+      - pattern-either:
+          - patterns:
+              - pattern: $STORE.setItem($K, $V, ...)
+              - metavariable-regex:
+                  metavariable: $K
+                  regex: (?i).*(mnemonic|seed_?phrase|seedphrase|\bseed\b|priv(ate)?_?key|secret_?key|signing_?key|session_?key|keypair|xprv).*
+          - patterns:
+              - pattern: $STORE.setItem($K, $V, ...)
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i).*(mnemonic|seed_?phrase|seedphrase|\bseed\b|priv(ate)?_?key|secret_?key|signing_?key|session_?key|keypair|xprv).*
+          - patterns:
+              - pattern: $STORE[$K] = $V
+              - metavariable-regex:
+                  metavariable: $K
+                  regex: (?i).*(mnemonic|seed_?phrase|seedphrase|\bseed\b|priv(ate)?_?key|secret_?key|signing_?key|session_?key|keypair|xprv).*
+          - patterns:
+              - pattern: $STORE[$K] = $V
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i).*(mnemonic|seed_?phrase|seedphrase|\bseed\b|priv(ate)?_?key|secret_?key|signing_?key|session_?key|keypair|xprv).*
+          - patterns:
+              - pattern: $STORE.$K = $V
+              - metavariable-regex:
+                  metavariable: $K
+                  regex: (?i).*(mnemonic|seed_?phrase|seedphrase|\bseed\b|priv(ate)?_?key|secret_?key|signing_?key|session_?key|keypair|xprv).*
+          - patterns:
+              - pattern: $STORE.$K = $V
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: (?i).*(mnemonic|seed_?phrase|seedphrase|\bseed\b|priv(ate)?_?key|secret_?key|signing_?key|session_?key|keypair|xprv).*
+      # skip only when the stored value is encrypted (an encrypt/cipher call or an encrypted/keystore
+      # variable); a key name such as 'encryptedSeed' or 'keystore' says nothing about the value, and
+      # 'unencrypted'/'notEncrypted'/'non_encrypted' values are not encrypted
+      - metavariable-regex:
+          metavariable: $V
+          regex: (?i)^(?![\s\S]*((?<!un)(?<!un[_-])(?<!not)(?<!not[_-])(?<!non)(?<!non[_-])encrypt|(?<!de)cipher|keystore))
+
+  - id: wal-secret-in-log
+    message: >-
+      WAL-06: a mnemonic, seed or private key reaches console, a logger or an analytics/crash SDK. Logs and
+      analytics leave the device (Trust Wallet v2.68 sent mnemonics as analytics). Confirm the value is the
+      secret and not a label.
+    severity: ERROR
+    languages: [javascript, typescript]
+    metadata:
+      wal: [WAL-06]
+      category: key-leak
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: console.$M(..., $X, ...)
+          - patterns:
+              - pattern: $LOG.$M(..., $X, ...)
+              - metavariable-regex:
+                  metavariable: $LOG
+                  regex: (?i)^(logger|log|Sentry|posthog|analytics|mixpanel|amplitude|datadogLogs|bugsnag|crashlytics)$
+      - metavariable-regex:
+          metavariable: $X
+          # identifiers or expressions containing a secret name, or template literals interpolating one;
+          # plain string literals ("Enter your mnemonic") do not match
+          regex: (?i)(^(?!["'`]).*(mnemonic|seed_?phrase|seedphrase|\bseed\b|priv(ate)?_?key|secret_?key|signing_?key|xprv))|(.*\$\{[^}]*(mnemonic|seed|priv(ate)?_?key|secret_?key|xprv))
+
+  - id: wal-message-listener-without-origin-check
+    message: >-
+      WAL-14/WAL-39: a window "message" handler never reads event.origin or event.source. Any page or frame can
+      post to it; if it forwards to the wallet, a signing or connect request, the page is the requester.
+      Check what the handler can trigger and that the origin is compared to an exact allowlist.
+    severity: WARNING
+    languages: [javascript, typescript]
+    metadata:
+      wal: [WAL-14, WAL-39, WAL-57]
+      category: message-boundary
+      confidence: MEDIUM
+    pattern-either:
+      # inline function or arrow
+      - patterns:
+          - pattern-either:
+              - pattern: $W.addEventListener("message", $H, ...)
+              - pattern: addEventListener("message", $H, ...)
+              - pattern: $W.onmessage = $H
+          - metavariable-pattern:
+              metavariable: $H
+              patterns:
+                - pattern-either:
+                    - pattern: "function ($E) { ... }"
+                    - pattern: "($E) => { ... }"
+                    - pattern: "async ($E) => { ... }"
+                    - pattern: "async function ($E) { ... }"
+                - pattern-not: "function ($E) { ... <... $E.origin ...>; ... }"
+                - pattern-not: "($E) => { ... <... $E.origin ...>; ... }"
+                - pattern-not: "async ($E) => { ... <... $E.origin ...>; ... }"
+                - pattern-not: "async function ($E) { ... <... $E.origin ...>; ... }"
+                - pattern-not: "function ($E) { ... if (<... $E.origin ...>) { ... } ... }"
+                - pattern-not: "($E) => { ... if (<... $E.origin ...>) { ... } ... }"
+                - pattern-not: "async ($E) => { ... if (<... $E.origin ...>) { ... } ... }"
+                - pattern-not: "async function ($E) { ... if (<... $E.origin ...>) { ... } ... }"
+                - pattern-not: "function ($E) { ... if (<... $E.source ...>) { ... } ... }"
+                - pattern-not: "($E) => { ... if (<... $E.source ...>) { ... } ... }"
+                - pattern-not: "async ($E) => { ... if (<... $E.source ...>) { ... } ... }"
+                - pattern-not: "async function ($E) { ... if (<... $E.source ...>) { ... } ... }"
+                # origin destructured from the event inside the body: const {origin, data} = e
+                - pattern-not: "function ($E) { ... const {origin, ...} = $E; ... }"
+                - pattern-not: "($E) => { ... const {origin, ...} = $E; ... }"
+                - pattern-not: "async ($E) => { ... const {origin, ...} = $E; ... }"
+                - pattern-not: "async function ($E) { ... const {origin, ...} = $E; ... }"
+                - pattern-not: "({origin, ...}) => { ... }"
+                - pattern-not: "async ({origin, ...}) => { ... }"
+                - pattern-not: "function ({origin, ...}) { ... }"
+                - pattern-not: "({origin, ...}: $T) => { ... }"
+                - pattern-not: "function ({origin, ...}: $T) { ... }"
+      # named handler: function declaration (before or after the call) or a variable holding a function
+      - patterns:
+          - pattern-either:
+              - pattern: $W.addEventListener("message", $H, ...)
+              - pattern: addEventListener("message", $H, ...)
+              - pattern: $W.onmessage = $H
+          - metavariable-regex:
+              metavariable: $H
+              regex: ^[A-Za-z_$][\w$]*$
+          - pattern-either:
+              - pattern-inside: |
+                  function $H($E) { ... }
+                  ...
+              - pattern-inside: |
+                  $S;
+                  ...
+                  function $H($E) { ... }
+              - pattern-inside: |
+                  var $H = ($E) => { ... };
+                  ...
+          - pattern-not-inside: |
+              function $H($E) { ... <... $E.origin ...>; ... }
+              ...
+          - pattern-not-inside: |
+              function $H($E) { ... if (<... $E.origin ...>) { ... } ... }
+              ...
+          - pattern-not-inside: |
+              function $H($E) { ... if (<... $E.source ...>) { ... } ... }
+              ...
+          - pattern-not-inside: |
+              function $H({origin, ...}) { ... }
+              ...
+          - pattern-not-inside: |
+              function $H({origin, ...}: $T) { ... }
+              ...
+          - pattern-not-inside: |
+              $S;
+              ...
+              function $H($E) { ... <... $E.origin ...>; ... }
+          - pattern-not-inside: |
+              $S;
+              ...
+              function $H($E) { ... if (<... $E.origin ...>) { ... } ... }
+          - pattern-not-inside: |
+              $S;
+              ...
+              function $H($E) { ... if (<... $E.source ...>) { ... } ... }
+          - pattern-not-inside: |
+              $S;
+              ...
+              function $H({origin, ...}) { ... }
+          - pattern-not-inside: |
+              $S;
+              ...
+              function $H({origin, ...}: $T) { ... }
+          - pattern-not-inside: |
+              var $H = ($E) => { ... <... $E.origin ...>; ... };
+              ...
+          - pattern-not-inside: |
+              var $H = ($E) => { ... if (<... $E.origin ...>) { ... } ... };
+              ...
+          - pattern-not-inside: |
+              var $H = ($E) => { ... if (<... $E.source ...>) { ... } ... };
+              ...
+          - pattern-not-inside: |
+              var $H = ({origin, ...}) => { ... };
+              ...
+          - pattern-not-inside: |
+              var $H = ({origin, ...}: $T) => { ... };
+              ...
+      # member-expression handler (this.onMessage, obj.handler, this.onMessage.bind(this)): a lead unless it
+      # resolves to a method of the enclosing class that checks the origin
+      - patterns:
+          - pattern-either:
+              - pattern: $W.addEventListener("message", $OBJ.$M, ...)
+              - pattern: addEventListener("message", $OBJ.$M, ...)
+              - pattern: $W.addEventListener("message", $OBJ.$M.bind(...), ...)
+              - pattern: addEventListener("message", $OBJ.$M.bind(...), ...)
+              - pattern: $W.onmessage = $OBJ.$M
+              - pattern: $W.onmessage = $OBJ.$M.bind(...)
+          # the handler text must be a member expression: semgrep also resolves an imported name
+          # (import {onMsg} from './x') to x.onMsg, which stays an unresolvable identifier here
+          - pattern-either:
+              - pattern: $W.addEventListener("message", $H, ...)
+              - pattern: addEventListener("message", $H, ...)
+              - pattern: $W.onmessage = $H
+          - metavariable-regex:
+              metavariable: $H
+              regex: ^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)+(\.bind\([\s\S]*\))?$
+          - pattern-not-inside: |
+              class $C { ... $M($E) { ... <... $E.origin ...>; ... } ... }
+          - pattern-not-inside: |
+              class $C { ... $M($E) { ... if (<... $E.origin ...>) { ... } ... } ... }
+          - pattern-not-inside: |
+              class $C { ... $M($E) { ... if (<... $E.source ...>) { ... } ... } ... }
+          - pattern-not-inside: |
+              class $C { ... $M($E) { ... const {origin, ...} = $E; ... } ... }
+          - pattern-not-inside: |
+              class $C { ... $M({origin, ...}) { ... } ... }
+          - pattern-not-inside: |
+              class $C { ... $M = ($E) => { ... <... $E.origin ...>; ... }; ... }
+          - pattern-not-inside: |
+              class $C { ... $M = ($E) => { ... if (<... $E.origin ...>) { ... } ... }; ... }
+          - pattern-not-inside: |
+              class $C { ... $M = ($E) => { ... const {origin, ...} = $E; ... }; ... }
+
+  - id: wal-postmessage-wildcard-sensitive
+    message: >-
+      WAL-14/WAL-57: postMessage with target origin "*" carries what looks like a key, a signature, a session or
+      a signing request. Any frame or opener can receive it. Check the payload and use the exact target origin.
+    severity: WARNING
+    languages: [javascript, typescript]
+    metadata:
+      wal: [WAL-14, WAL-57]
+      category: message-boundary
+      confidence: MEDIUM
+    patterns:
+      - pattern: $W.postMessage($MSG, "*", ...)
+      - metavariable-regex:
+          metavariable: $MSG
+          regex: (?i).*(sign|mnemonic|seed|priv|secret|key|session|token|auth|account|address|transaction|\btx\b|request|rpc|method).*
+
+  - id: wal-rn-webview-onmessage-without-origin
+    message: >-
+      WAL-57: a React Native WebView onMessage handler never reads nativeEvent.url. Messages from any page the
+      WebView loads, and from its iframes, reach the bridge. Even with a url check, nativeEvent.url is the
+      top-level URL, not the sending frame: check the injected provider, the frame handling and replies.
+    severity: WARNING
+    languages: [javascript, typescript]
+    metadata:
+      wal: [WAL-57]
+      category: webview-bridge
+      confidence: MEDIUM
+    patterns:
+      - pattern: <WebView onMessage={$H} />
+      - metavariable-pattern:
+          metavariable: $H
+          patterns:
+            - pattern-either:
+                - pattern: "($E) => { ... }"
+                - pattern: "async ($E) => { ... }"
+                - pattern: "function ($E) { ... }"
+            - pattern-not: "($E) => { ... <... $E.nativeEvent.url ...>; ... }"
+            - pattern-not: "async ($E) => { ... <... $E.nativeEvent.url ...>; ... }"
+            - pattern-not: "function ($E) { ... <... $E.nativeEvent.url ...>; ... }"
+            - pattern-not: "($E) => { ... if (<... $E.nativeEvent.url ...>) { ... } ... }"
+            - pattern-not: "async ($E) => { ... if (<... $E.nativeEvent.url ...>) { ... } ... }"
+            - pattern-not: "function ($E) { ... if (<... $E.nativeEvent.url ...>) { ... } ... }"
+
+  - id: wal-rn-webview-inject-all-frames
+    message: >-
+      WAL-57: injected JavaScript runs in every frame (ForMainFrameOnly={false}). A cross-origin iframe gets the
+      injected provider and can call the bridge as if it were the page shown in the address bar.
+    severity: WARNING
+    languages: [javascript, typescript]
+    metadata:
+      wal: [WAL-57]
+      category: webview-bridge
+      confidence: HIGH
+    pattern-either:
+      - pattern: <WebView injectedJavaScriptForMainFrameOnly={false} />
+      - pattern: <WebView injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false} />
+
+  - id: wal-android-javascript-interface
+    message: >-
+      WAL-57: addJavascriptInterface exposes the object to every frame and every page the WebView loads, with no
+      origin. Check which @JavascriptInterface methods reach accounts or signing and whether the WebView can
+      load third-party pages; prefer WebViewCompat.addWebMessageListener with an exact allowedOriginRules set.
+    severity: WARNING
+    languages: [kotlin, java]
+    metadata:
+      wal: [WAL-57]
+      category: webview-bridge
+      confidence: MEDIUM
+    pattern: $WV.addJavascriptInterface($OBJ, $NAME)
+
+  - id: wal-eth-sign-method
+    message: >-
+      WAL-17: the eth_sign method is requested or still handled. eth_sign signs an arbitrary 32-byte hash, which
+      can be a transaction hash. A dApp that needs it is itself a finding; a wallet should reject it with -32601.
+    severity: WARNING
+    languages: [javascript, typescript]
+    metadata:
+      wal: [WAL-17]
+      category: signing
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: '"eth_sign"'
+          - pattern: |
+              case "eth_sign": ...
+      - pattern-not: |
+          case "eth_sign": throw $ERR;
+      - pattern-not: |
+          case "eth_sign": ... throw $ERR;
+      - pattern-not-inside: |
+          case "eth_sign": throw $ERR;
+      - pattern-not-inside: |
+          if (<... "eth_sign" ...>) { ... throw $ERR; }
+      # rejected without throwing: reject(new Error(..)), Promise.reject(..), an {error} response, an Error
+      # object or an rpcErrors.methodNotSupported()-style helper
+      - pattern-not-inside: |
+          case "eth_sign": return $REJ(..., new $ERRC(...), ...);
+      - pattern-not-inside: |
+          case "eth_sign": ... return $REJ(..., new $ERRC(...), ...);
+      - pattern-not-inside: |
+          if (<... "eth_sign" ...>) { ... return $REJ(..., new $ERRC(...), ...); }
+      - pattern-not-inside: |
+          case "eth_sign": return reject(...);
+      - pattern-not-inside: |
+          case "eth_sign": ... return reject(...);
+      - pattern-not-inside: |
+          if (<... "eth_sign" ...>) { ... return reject(...); }
+      - pattern-not-inside: |
+          case "eth_sign": return Promise.reject(...);
+      - pattern-not-inside: |
+          case "eth_sign": ... return Promise.reject(...);
+      - pattern-not-inside: |
+          if (<... "eth_sign" ...>) { ... return Promise.reject(...); }
+      - pattern-not-inside: |
+          case "eth_sign": return {..., error: $ERRV, ...};
+      - pattern-not-inside: |
+          case "eth_sign": ... return {..., error: $ERRV, ...};
+      - pattern-not-inside: |
+          if (<... "eth_sign" ...>) { ... return {..., error: $ERRV, ...}; }
+      - pattern-not-inside: |
+          case "eth_sign": return new Error(...);
+      - pattern-not-inside: |
+          case "eth_sign": ... return new Error(...);
+      - pattern-not-inside: |
+          if (<... "eth_sign" ...>) { ... return new Error(...); }
+      - pattern-not-inside: |
+          case "eth_sign": return rpcErrors.$ERRF(...);
+      - pattern-not-inside: |
+          case "eth_sign": ... return rpcErrors.$ERRF(...);
+      - pattern-not-inside: |
+          case "eth_sign": return ethErrors.rpc.$ERRF(...);
+      - pattern-not-inside: |
+          case "eth_sign": ... return ethErrors.rpc.$ERRF(...);
+
+  - id: wal-sign-raw-hash
+    message: >-
+      WAL-17: a message signature is requested over a hash or raw bytes. The user cannot read what is signed and
+      the backend may accept it for something else. Show the preimage or move to EIP-712.
+    severity: WARNING
+    languages: [javascript, typescript]
+    metadata:
+      wal: [WAL-17]
+      category: signing
+      confidence: MEDIUM
+    pattern-either:
+      - patterns:
+          - pattern: $S.signMessage($F($H))
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^((ethers\.|utils\.)?(getBytes|arrayify)|toBytes|hexToBytes)$
+      - pattern: '$S.signMessage({..., message: {raw: $H}, ...})'
+      - patterns:
+          - pattern: '$P.request({method: "personal_sign", params: [$H, ...]})'
+          - metavariable-regex:
+              metavariable: $H
+              regex: (?i).*(hash|keccak|digest).*
+
+  - id: wal-sign-request-params-directly
+    message: >-
+      WAL-15/WAL-17/WAL-42: request params are passed straight to a signing call. Check that the wallet decodes
+      and shows this exact payload (and its chainId, nonce, domain) before the key is used, and that the
+      backend applies a policy before it co-signs.
+    severity: INFO
+    languages: [javascript, typescript]
+    metadata:
+      wal: [WAL-15, WAL-17, WAL-42, WAL-51]
+      category: signing
+      confidence: LOW
+    patterns:
+      - pattern-either:
+          - pattern: $S.$SIGN(..., $REQ.params, ...)
+          - pattern: $S.$SIGN(..., $REQ.params[$I], ...)
+          - pattern: $S.$SIGN(..., $REQ.params[$I].$F, ...)
+          - pattern: $S.$SIGN(..., $REQ.body, ...)
+          - pattern: $S.$SIGN(..., $REQ.body.$F, ...)
+      - metavariable-regex:
+          metavariable: $SIGN
+          regex: ^(signMessage|signTypedData|_signTypedData|signTransaction|sendTransaction|signAndSendTransaction|signAllTransactions|signPsbt|signData|sign)$
+
+  - id: wal-math-random-for-secret
+    message: >-
+      WAL-01/WAL-65: Math.random is used where a key, seed, nonce, salt or IV is produced. Math.random is not a
+      CSPRNG and its state can be recovered from outputs. Use crypto.getRandomValues / crypto.randomBytes.
+    severity: ERROR
+    languages: [javascript, typescript]
+    metadata:
+      wal: [WAL-01, WAL-65]
+      category: entropy
+      confidence: MEDIUM
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              # also matches const/let/var declarations; separate declaration patterns reported each line twice
+              - pattern: $X = <... Math.random() ...>
+              - pattern: "{..., $X: <... Math.random() ...>, ...}"
+          - metavariable-regex:
+              metavariable: $X
+              regex: (?i).*(key|seed|mnemonic|entropy|nonce|salt|secret|\biv\b|password|otp).*
+      - patterns:
+          - pattern-inside: |
+              function $FN(...) { ... }
+          - pattern: Math.random()
+          - metavariable-regex:
+              metavariable: $FN
+              regex: (?i).*(key|seed|mnemonic|entropy|nonce|salt|secret|password).*
+      - patterns:
+          - pattern-inside: |
+              const $FN = (...) => { ... }
+          - pattern: Math.random()
+          - metavariable-regex:
+              metavariable: $FN
+              regex: (?i).*(key|seed|mnemonic|entropy|nonce|salt|secret|password).*
+
+  - id: wal-metadata-html-injection
+    message: >-
+      WAL-61/WAL-39: token, NFT, ENS or dApp-supplied metadata is rendered as HTML. Metadata is attacker-controlled;
+      script in the wallet or dApp origin can read keys or rewrite transactions. Render as text or sanitize.
+    severity: ERROR
+    languages: [javascript, typescript]
+    metadata:
+      wal: [WAL-61, WAL-39]
+      category: xss
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: "<$EL dangerouslySetInnerHTML={{__html: $X}} />"
+          - pattern: $NODE.innerHTML = $X
+          - pattern: $NODE.outerHTML = $X
+          - pattern: $NODE.insertAdjacentHTML($POS, $X)
+      - metavariable-regex:
+          metavariable: $X
+          regex: (?i).*(metadata|token|nft|asset|collection|symbol|description|\bname\b|ens|label|memo|title|dapp|site|icon|attributes).*
+      - metavariable-regex:
+          metavariable: $X
+          regex: ^(?!.*(DOMPurify|sanitize|escapeHtml)).*$
+
+  - id: wal-deeplink-param-to-signing
+    message: >-
+      WAL-58/WAL-15: a value from a deep link, URL query or route param reaches a signing or send call. Link
+      fields are attacker-controlled: they must only pre-fill a full review screen, never decide what is signed.
+    severity: WARNING
+    languages: [javascript, typescript]
+    metadata:
+      wal: [WAL-58, WAL-15, WAL-74]
+      category: deep-link
+      confidence: MEDIUM
+    mode: taint
+    pattern-sources:
+      - pattern: $U.searchParams.get(...)
+      - pattern: new URLSearchParams(...).get(...)
+      - pattern: location.search
+      - pattern: location.hash
+      - pattern: window.location.search
+      - pattern: window.location.hash
+      - pattern: await Linking.getInitialURL()
+      - pattern: Linking.getInitialURL()
+      - pattern: useLocalSearchParams()
+      - pattern: useSearchParams()
+      - patterns:
+          - pattern: $ROUTE.params
+          - metavariable-regex:
+              metavariable: $ROUTE
+              regex: (?i)^(route|props\.route|this\.props\.route|navigation)$
+      - pattern: queryString.parse(...)
+      # expo-linking / RN helpers that parse the incoming link; url.parse, URL.parse and new URL(...) pass
+      # taint through from a tainted argument and are not sanitizers
+      - pattern: Linking.parse(...)
+      - pattern: Linking.parseInitialURLAsync()
+      - pattern: Linking.useURL()
+      - pattern: Linking.useLinkingURL()
+      - patterns:
+          - pattern-inside: |
+              Linking.addEventListener("url", ($EV) => { ... })
+          - pattern: $EV.url
+      - patterns:
+          - pattern-inside: |
+              Linking.addEventListener("url", ({url}) => { ... })
+          - pattern: url
+    pattern-sinks:
+      - patterns:
+          - pattern: $S.$SIGN(...)
+          - metavariable-regex:
+              metavariable: $SIGN
+              regex: ^(signMessage|signTypedData|_signTypedData|signTransaction|sendTransaction|signAndSendTransaction|signAllTransactions|signPsbt|signData|signIn|writeContract|sendCalls)$
+      - pattern: '$P.request({method: $M, params: $X})'
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: (?i)^(validate|verify|assert)\w*$
+      # schema validators only (zod/yup/joi/valibot-style): a schema object or a z./yup./Joi. builder chain;
+      # URL and query parsers (url, URL, Linking, qs, querystring, JSON) are not sanitizers
+      - patterns:
+          - pattern-either:
+              - pattern: $SCHEMA.parse(...)
+              - pattern: $SCHEMA.safeParse(...)
+              - pattern: $SCHEMA.parseAsync(...)
+              - pattern: $SCHEMA.safeParseAsync(...)
+              - pattern: $SCHEMA.validate(...)
+              - pattern: $SCHEMA.validateSync(...)
+              - pattern: $SCHEMA.validateAsync(...)
+          - metavariable-regex:
+              metavariable: $SCHEMA
+              regex: (?i)^((z|yup|Joi|v|valibot|t|s)(\.|$)|.*(schema|validator))
+
+  - id: wal-frontend-env-secret
+    message: >-
+      WAL-13: a private key or mnemonic is read from a frontend-exposed environment variable (NEXT_PUBLIC_,
+      VITE_, REACT_APP_, EXPO_PUBLIC_). Bundlers inline these into public JavaScript.
+    severity: ERROR
+    languages: [javascript, typescript]
+    metadata:
+      wal: [WAL-13, WAL-12]
+      category: key-storage
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: process.env.$V
+          - pattern: import.meta.env.$V
+      - metavariable-regex:
+          metavariable: $V
+          # also a bare _PK token and <role>_KEY names (DEPLOYER_KEY, WALLET_KEY); names that say PUBLIC_KEY,
+          # PUBKEY or ADDRESS are public material and skipped for those two forms
+          regex: ^(NEXT_PUBLIC_|VITE_|REACT_APP_|EXPO_PUBLIC_|PUBLIC_)(.*(PRIVATE_?KEY|PRIV_?KEY|MNEMONIC|SEED|SECRET_?KEY|SIGNER_?KEY)|(?!.*(PUBLIC_?KEY|PUBKEY|ADDRESS|_ADDR(_|$)))((.*_)?PK|.*(DEPLOYER|WALLET|OWNER|ADMIN|RELAYER|OPERATOR|MINTER|KEEPER|EXECUTOR|SIGNING|BOT|FAUCET|TREASURY)_?KEY)(_|$)).*
+
+  - id: wal-runtime-cdn-script
+    message: >-
+      WAL-35/WAL-36: code is loaded from a public CDN at runtime. A compromised package version (Ledger Connect Kit)
+      runs in the dApp origin without a lockfile or review. Bundle a pinned version or pin the exact version with SRI.
+    severity: WARNING
+    languages: [javascript, typescript]
+    metadata:
+      wal: [WAL-35, WAL-36]
+      category: supply-chain
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: import($URL)
+          - pattern: $S.src = $URL
+          - pattern: $S.setAttribute("src", $URL)
+          - pattern: importScripts($URL)
+      - metavariable-regex:
+          metavariable: $URL
+          regex: (?i).*(cdn\.jsdelivr\.net|unpkg\.com|esm\.sh|cdnjs\.cloudflare\.com|skypack\.dev|esm\.run).*

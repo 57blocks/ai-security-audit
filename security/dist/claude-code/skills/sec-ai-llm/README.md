@@ -11,7 +11,7 @@ Security knowledge pack for LLM applications, agents, RAG and MCP. The AI loads 
 - Keys and cost: client-side keys, denial of wallet, length limits, model/baseURL configuration, streaming abuse (AI-42–46)
 - Supply chain and models: pickle/`trust_remote_code`, pinned sources, prompt template injection, third-party skills/plugins/MCP, dangerous framework components (AI-47–51)
 - AI in Web3: agents holding keys, LLM deciding amounts/addresses, LLM as a price/decision source, on-chain data as an injection carrier (AI-52–55)
-- AI infrastructure and developer tooling: exposed model servers/orchestrators, low-code workflow platforms (code nodes, export redaction, HTTP nodes), transport deserialization, registry/artifact/dataset pull clients, model extraction, coding-agent and repo config auto-execution (AI-56–61)
+- AI infrastructure and developer tooling: exposed model servers/orchestrators, low-code workflow platforms (code nodes, export redaction, HTTP nodes), transport deserialization, registry/artifact/dataset pull clients, model extraction, coding-agent and repo config auto-execution (AI-56–61); building and containerizing imported model/artifact bundles (AI-77)
 - Agent ecosystems, delegated access and model lifecycle: MCP sampling/elicitation/roots, computer-use and browser agents, agent-to-agent protocols, delegated user tokens, training/fine-tuning/eval pipeline poisoning, provider-side object IDs, realtime/voice ephemeral credentials (AI-62–68)
 - Agent runtime, gateways and operations: messaging-channel and pairing ingress, command allowlist/approval bypass, sandbox weaknesses, LLM gateway admin plane, MCP/OAuth client discovery, framework serialization injection, audit trail and kill switch, security/operations agent scope (AI-69–76)
 - Layout: `SKILL.md` holds the rules that always apply, an index of every item, and the audit perspectives; the item text lives in `refs/items-*.md`, so an audit perspective or a code change reads only the part it needs
@@ -43,6 +43,7 @@ Security knowledge pack for LLM applications, agents, RAG and MCP. The AI loads 
 | OWASP Top 10 for LLM Applications 2025 | — | CC-BY-SA-4.0 (referenced by number/name only) | LLM01–LLM10 |
 | OWASP Top 10 for Agentic Applications | — | CC-BY-SA-4.0 (referenced by number/name only) | ASI01–ASI10 |
 | MITRE ATLAS | — | MITRE terms of use (IDs referenced only) | AML.T0010, T0024, T0034, T0051(.001), T0056, T0070, etc. |
+| GitHub security advisories of BentoML, Docling, Flowise, LibreChat, MCP TypeScript SDK and Roo Code (2025–2026) | — | Advisory texts cited by link only (not copied) | Root-cause classes rewritten in own words → AI-77 and the "Also check" bullets on AI-19, 22, 25, 33, 39, 44, 50, 57, 70, 71, 73 |
 
 Rewriting principle: every item was rewritten by the pack author in their own words; no large blocks of upstream text were pasted; attribution for Apache-2.0 and CC-BY-4.0 sources is retained here as required. No OWASP text was rewritten into this pack. aliasrobotics/cai was reviewed for general ideas only (disguised injection in tool output, layered guardrails); none of its code, prompts or payloads are used, since its license allows non-commercial research use only.
 

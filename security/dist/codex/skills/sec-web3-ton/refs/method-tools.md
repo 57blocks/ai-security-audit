@@ -1,0 +1,23 @@
+# Method: static and symbolic tools (Misti, Acton, TSA)
+
+Use with [SKILL.md](../SKILL.md) and sec-core `tools.yaml`. Run the tool that matches the contract language before the perspectives start, then hand each perspective the hits that map to its items. Every hit is a lead to verify in the code, never a finding by itself; none of these tools sees whole message traces (TON-08, TON-17, TON-23, TON-24, TON-50 stay manual + sandbox, see [method-message-flow.md](method-message-flow.md)).
+
+## When to run and budget
+- **Misti** (Tact only, Tact ≥ 1.6.7): when the project has `*.tact`. About 5 minutes. Not applicable to FunC/Tolk.
+- **Acton `acton check`** (Tolk linter): when the project has `*.tolk`. About 5 minutes. Not applicable to FunC/Tact.
+- **TSA** (symbolic execution on TVM bytecode, any language once compiled): when a contract parses cells from user input or does arithmetic on user amounts and Docker or a JRE is available. At most 20 minutes in total; pass `--timeout` per contract.
+- A missing or failing tool is recorded as `skipped` / `failed` with the reason in findings.json and under "Limitations"; the audit continues with manual review.
+
+## Commands
+1. **Misti**: `npm install -g @nowarp/misti`, then `misti <dir|tact.config.json> --output-format json -O security-audit/raw/misti/` (`-O` takes a directory; the file is `warnings.json`). `-A` enables all detectors, `--no-souffle` runs without Soufflé (say which detectors were skipped), `--list-detectors` lists names. Exit status is 1 when there are warnings, so do not treat it as a crash. JSON `detectorId` values are PascalCase (`SuspiciousMessageMode`); map them to the README table case-insensitively.
+2. **Acton**: install with `curl -LsSf https://github.com/ton-blockchain/acton/releases/latest/download/acton-installer.sh | sh` (macOS/Linux) or the Docker image `ghcr.io/ton-blockchain/acton:<version>`; check with `acton --version`. With an `Acton.toml`: `acton check --output-format sarif --output-file security-audit/raw/acton.sarif`. Without one (plain Blueprint project), lint each contract by path: `acton check ./contracts/Vault.tolk --output-format json --output-file security-audit/raw/acton-Vault.json`, or run `acton init` in a copy of the project. The preview rule E013 `unauthorized-access` is off by default; run it separately with `acton check --enable-only E013` (it only recognises `assert(in.senderAddress == …admin…)`-style guards in `onInternalMessage`). `acton check --explain E016` prints a rule. `--output-file` is not valid with `plain`. Exit status 1 means lint errors.
+3. **TSA**: Docker `docker run --platform linux/amd64 --rm -v "$PWD":/project ghcr.io/espritoxyz/tsa:latest <mode> …` (paths relative to `/project`) or `java -jar tsa-cli.jar <mode> …` from the releases page (needs a JRE, plus `func`/`fift` or `tact` on PATH for source modes). Modes: `func -i contracts/x.fc --fift-std <fift stdlib dir>`, `tact -c tact.config.json -p <project> -i <contract>`, `fift -i <x.fif> --fift-std <dir>`, `boc -i build/x.boc` (use this for Tolk: compile with `npx blueprint build` first). Common options: `-o security-audit/raw/tsa-<name>.sarif`, `--timeout <seconds>`, `--no-user-errors` (drop paths that end in the contract's own `throw`), `--analyze-bounced-messages`, `-d <persistent data>` (set real c4 to remove false errors from uninitialised storage), `-t <TL-B scheme>`.
+
+## Mapping results to items
+- Misti and Acton: use the README tables (for example Acton E007 → TON-08, E012/E015/E016 → TON-45/13/14/15, E013 → TON-01, E019 → TON-26; Misti `suspiciousMessageMode` → TON-13/36, `unboundMap` → TON-20, `sendInLoop` → TON-22). Gas/style hits may be dismissed as a group; each security hit is judged on its own line.
+- TSA: cell underflow/overflow and wrong-type reads → TON-27 (TON-47 for Tolk `lazy`/`fromSlice`); division by zero or integer overflow on user amounts → TON-25/TON-26; a crash reachable only with `--analyze-bounced-messages` → TON-09. Re-run the reported input as a sandbox test before raising it.
+
+## What to write
+The internal report appendix "Tools": tool, version, command, status (ran / skipped / failed / not applicable + reason), raw output path, hit count, and per hit the item, the verdict (C id or dismissal reason). Name in "Limitations" every tool that did not run and what it would have covered.
+
+Sources: nowarp/misti@2d6a5613 (`misti --help`, verified locally with Misti 0.9.0); ton-blockchain/acton@fbbc3c3e README, `docs/content/docs/commands/check.mdx`, `docs/content/docs/rules/overview.mdx`; espritoxyz/tsa@61391281 `docs/installation.md`, `docs/modes/error-detection-mode.md`.

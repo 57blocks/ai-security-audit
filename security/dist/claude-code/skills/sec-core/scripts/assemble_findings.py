@@ -18,10 +18,11 @@ Carry-over from the previous audit:
     found again stays as it was, and the new duplicate is dropped.
   - Old fixed / accepted-risk / false-positive records not found again are kept as
     they were.
-  - Old open records not found again are dropped: this audit re-checked them. The
-    exception is a record whose every location is a file this audit did not read in full
-    (listed in _meta.json coverage.uncovered, e.g. a shard left out over the cap): it is
-    kept as it was, with notRevalidated set, since nothing re-checked it.
+  - Old open records not found again are dropped: this audit re-checked them. When the
+    audit recorded coverage (<dir>/coverage/summary.json from coverage.py report), a record
+    is dropped only if every one of its locations is a file this audit read in full;
+    otherwise (a location not read in full, outside the inventory, or in a shard left out
+    over the cap) it is kept as it was, with notRevalidated set.
 New SEC ids continue after the highest id ever issued (findings.json keeps it as
 lastIssuedId), so old references never point at an unrelated new finding. Two
 findings may not claim the same previousId. Prints the id mapping, and a warning
@@ -43,6 +44,13 @@ CARRY = ("fixVerdict", "verification", "fixCommit")
 
 def fail(msg):
     sys.exit(f"assemble_findings: {msg}")
+
+
+def norm_path(p):
+    p = str(p or "").strip().replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    return os.path.normpath(p).replace(os.sep, "/") if p else p
 
 
 def load(path):
@@ -120,14 +128,19 @@ def main():
             f["chain"] = [mapping.get(x, x) for x in f["chain"]]
 
     kept = [f for f in previous if f.get("status") in CLOSED and f.get("id") not in matched]
-    unread = {u.get("path") for u in (meta.get("coverage") or {}).get("uncovered", [])}
+    summary_path = os.path.join(root, "coverage", "summary.json")
+    read = None
+    if os.path.exists(summary_path):
+        read = {norm_path(r.get("path")) for r in load(summary_path).get("fileTable", [])
+                if r.get("status") == "read"}
     not_rechecked = []
     for f in previous:
-        if f.get("status") in CLOSED or f.get("id") in matched:
+        if f.get("status") in CLOSED or f.get("id") in matched or read is None:
             continue
         locs = f.get("location") or []
-        paths = {re.split(r":\d", str(x), maxsplit=1)[0] for x in (locs if isinstance(locs, list) else [locs])}
-        if paths and paths <= unread:
+        paths = {norm_path(re.split(r":\d", str(x), maxsplit=1)[0])
+                 for x in (locs if isinstance(locs, list) else [locs])}
+        if not paths or not paths <= read:
             f["notRevalidated"] = True
             not_rechecked.append(f)
     kept += not_rechecked
@@ -153,7 +166,7 @@ def main():
     for c, i, st in dropped:
         print(f"{c} dropped: same root cause as {i}, which is {st}")
     for f in not_rechecked:
-        print(f"{f['id']} kept as notRevalidated: its files were not read in full in this audit")
+        print(f"{f['id']} kept as notRevalidated: not every file it names was read in full in this audit")
     print(f"{len(new)} from this audit, {len(kept)} kept from the previous one, written to {out_path}")
 
 

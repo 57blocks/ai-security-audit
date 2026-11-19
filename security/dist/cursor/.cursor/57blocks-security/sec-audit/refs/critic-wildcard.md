@@ -1,11 +1,11 @@
 # Coverage critic, wildcard hunt and Medium sweep
 
-Used by sec-audit Step 3b, after the perspective sub-agents return and before verification. All three run as fresh sub-agents that did not take part in the perspectives, in parallel, read-only. They do not count toward the cap of 6 perspective sub-agents. Without sub-agents, the main agent does the three passes itself, in this order, after finishing all perspectives.
+Used by sec-audit Step 3b, after the perspective sub-agents return and before verification. The fourth Step 3b sub-agent, the key-flow tracer, is described in [sharding.md](sharding.md) §4. All three below run as fresh sub-agents that did not take part in the perspectives, in parallel, read-only. They do not count toward the perspective sub-agent caps. Without sub-agents, the main agent does the three passes itself, in this order, after finishing all perspectives.
 
 ## Coverage critic
 Goal: find what the perspectives did not look at, and challenge what they dismissed. Most missed issues in benchmarks were code a reviewer read and then dismissed with a weak reason.
 
-**Give it**: the threat model (entry points, principals, sinks, invariants with enforcement points), the item assignment table, every perspective's candidate list, its "checked, nothing found" line and its `uncovered` list, all dismissals so far with their reasons, and the scope.
+**Give it**: the threat model (entry points, principals, sinks, invariants with enforcement points), the item assignment table, every perspective's candidate list, its "checked, nothing found" line and its `uncovered` list, all dismissals so far with their reasons, the scope, and `security-audit/coverage/summary.json` (files and entry points no sub-agent read, from the coverage returns; see [sharding.md](sharding.md)).
 
 **It returns** four lists, one compact line each:
 1. **Uncovered**: entry points, transports, API versions, importers, jobs or consumers no perspective mentioned; invariants no perspective reported on; lifecycle states (deleted, suspended, restored, migrated) nobody tried; sad paths skipped on a security check.

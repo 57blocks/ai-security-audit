@@ -23,6 +23,7 @@ Part of [sec-ai-llm](../SKILL.md). The severity calibration in its "Read first" 
   argv = shlex.split(cmd); exe = shutil.which(argv[0], path=SAFE_PATH)
   assert exe in ALLOWED and set(a for a in argv[1:] if a.startswith("-")) <= FLAGS[exe]
   ```
+- **Also check**: default auto-approve lists that include package installs or builds that run repository code (`npm install`/`yarn`/`pnpm install` lifecycle scripts, `pip install .`, `make`, `cargo build` build scripts), and a command parser that models a different shell from the one that runs the command (bash rules applied to zsh, fish, PowerShell or cmd) (Roo Code https://github.com/RooCodeInc/Roo-Code/security/advisories/GHSA-c292-qxq4-4p2v, https://github.com/RooCodeInc/Roo-Code/security/advisories/GHSA-hwm7-w97p-4h8p).
 - **Source**: Tencent/AI-Infra-Guard@7e6df02a (Apache-2.0) vuln classes; public Gemini CLI allowlist-bypass report (2025); AI-11, AI-15
 
 ### AI-71 Agent sandbox weaknesses · default P0
@@ -30,6 +31,7 @@ Part of [sec-ai-llm](../SKILL.md). The severity calibration in its "Read first" 
 - **How to confirm**: stop the sandbox backend and run a tool; request a mount of `/` or `~/.ssh`; inside the sandbox, try `importlib`/`ctypes` paths around the filter, catch the timeout signal, and reach an external host.
 - **False positives**: out-of-process isolation that fails closed, no host mounts beyond a scratch directory, no egress, and hard kill on timeout.
 - **Fix**: fail closed when isolation is missing; isolate out of process (container, gVisor, Firecracker, WASM); no host mounts and server-fixed sandbox config; resolve paths and copy with `O_NOFOLLOW`; egress allowlist; kill the process group or VM on timeout.
+- **Also check**: module and import allowlists of JS/Python sandboxes (NodeVM `require` allowlists and similar): an allowed package that can launch processes or reach the host (puppeteer/playwright launch options such as `executablePath`, `child_process` wrappers, ORMs with raw access) is a sandbox escape (Flowise https://github.com/FlowiseAI/Flowise/security/advisories/GHSA-5w3r-f6gm-c25w).
 - **Source**: Tencent/AI-Infra-Guard@7e6df02a (Apache-2.0) vuln classes (agent frameworks, low-code sandboxes); AI-18
 
 ### AI-72 LLM gateway / key broker admin plane · default P0
@@ -44,6 +46,7 @@ Part of [sec-ai-llm](../SKILL.md). The severity calibration in its "Read first" 
 - **How to confirm**: point the client at a test server whose metadata names `http://169.254.169.254/` or a second authorization server; inspect the authorization request for `code_challenge_method=S256` and `resource`; return a response with a wrong `iss`.
 - **False positives**: discovery restricted to an allowlist of authorization servers, PKCE S256, `resource` and `iss` checks in place, tokens keyed by server and issuer.
 - **Fix**: SSRF-filter every discovery and redirect fetch (WEB-37); PKCE S256 always; send `resource` and validate token audience; check `iss`; store tokens keyed by (resource server, issuer); bind loopback redirects to a random port with `state`; trust CIMD only from allowlisted domains.
+- **Also check**: that the resource server cannot choose where credentials go: stored refresh tokens and client secrets are bound to the authorization server that issued them and never sent to a different one the MCP server names; the protected-resource metadata `resource` must equal the server URL being connected (RFC 9728), or a malicious server obtains tokens for another; on cross-origin redirects of transport and OAuth requests, custom headers (API keys, `mcp-session-id`) are dropped and 307/308 bodies (token requests) are not re-sent (MCP TypeScript SDK https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-6qxp-vccf-f47h, https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-6prh-2h8m-c8cw; LibreChat https://github.com/danny-avila/LibreChat/security/advisories/GHSA-gvpj-vm2f-2m23).
 - **Source**: modelcontextprotocol.io security best practices and authorization spec (CC-BY-4.0, rewritten); AI-21, AI-61
 
 ### AI-74 Framework serialization injection · default P1 (P0 when it reaches code execution or secret loading)

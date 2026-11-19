@@ -1,0 +1,25 @@
+# Method: objects, capabilities and authority flow
+
+Use with [SKILL.md](../SKILL.md), lens 6. In Move, authority is a value: whoever holds the Cap, the `&mut UID`, the `SignerCapability` or the `ExtendRef` can act. Most P0s are a permission value that reaches the wrong holder, or a mutator of shared state that checks nothing. This lens builds two tables for the internal report appendix: the capability/object flow table and the entry × mutated-state × authorization matrix.
+
+## Procedure
+1. **List authority values**: every struct with `key` or `key, store`, every `*Cap` type, witness/OTW types, and framework capabilities: Sui `UpgradeCap`, `TreasuryCap`, `DenyCapV2`, `MetadataCap`, `Publisher`, `TransferPolicyCap`, `KioskOwnerCap`; Aptos `SignerCapability`, `ConstructorRef`, `ExtendRef`, `TransferRef`, `DeleteRef`, `MintRef`/`BurnRef`/`TransferRef` of FA, and stored `signer`s. Note the abilities: `copy`/`drop` on a permission (MOV-02), `store` on a soulbound or permission object (MOV-03), a framework-like name defined locally (MOV-65).
+2. **Trace each one** (flow table): created where (`init`, factory, constructor) → first holder (MOV-06) → every transfer, share, freeze, wrap or store → every function that takes it, as `&`, `&mut` or by value, and whether that function ties it to the object it governs (`cap.pool_id == object::id(pool)`, MOV-04). Any `public` function that returns it, or returns `&mut` to a struct holding it, leaks it (MOV-08, MOV-11, MOV-12). Destruction and revocation path (MOV-07).
+3. **Entry × state × authorization matrix**: one row per `public`, `entry`, `public(package)` / `public(friend)` / `package` function and per shared object or global resource it writes. Authorization column: Cap (which, bound or not), `ctx.sender()` check, `signer::address_of(s) == stored`, object ownership check, or none (MOV-01). Mark `entry` on package-only functions, which callers can reach directly (MOV-08), and test-only helpers in published code (MOV-09). Compare rows of the same privilege tier: a mutator that skips a check its siblings make is a candidate.
+4. **Sui specifics**:
+   - Ownership kind of each object: owned, shared, immutable, party, wrapped, dynamic-field child. Who may pass a shared object by value or delete it (MOV-18); canonical instance checks for shared objects passed in (MOV-16); generic type parameters checked against the stored type (MOV-17).
+   - `&mut UID` exposure: a function that gives out `&mut UID` lets callers add dynamic fields, receive objects and withdraw address balances from that object (MOV-63, MOV-21, MOV-22); orphaned children on delete (MOV-20).
+   - Address balances and transfers: funds `send_funds`-ed to an object or derived address, transfers to party objects, `Receiving<T>` origins (MOV-19, MOV-56, MOV-63).
+   - PTB composition: between any two `public` calls the attacker can split and merge coins, call other packages, take every return value, repeat a call, and abort after seeing results (MOV-43, MOV-58). Every receipt that must be consumed in the same transaction is a hot potato without abilities; check it is bound to its pool and amount and cannot be satisfied by another call (MOV-29). Version gating of shared objects after upgrade (MOV-46), `UpgradeCap` custody (MOV-45), mint/deny/metadata caps (MOV-26), Kiosk and `TransferPolicy` rules (MOV-64).
+5. **Aptos specifics**:
+   - Resource addresses: each `move_to` / `borrow_global_mut` target address comes from a signer or from storage, not from an argument (MOV-14); resource accounts and `initialize` that can be front-run or rerun (MOV-15).
+   - Objects: every `Object<T>` argument has its owner checked (`object::owner` / `object::is_owner`) against the signer (MOV-13); resources colocated in one object move together (MOV-23).
+   - Signer derivation: every path that produces a signer (`account::create_signer_with_capability`, `object::generate_signer`, `generate_signer_for_extending`) and who can reach it (MOV-10, MOV-11, MOV-12).
+   - `#[view]` functions that write state (MOV-08, MOV-59); dispatchable FA hooks and function-value callbacks that can reenter (MOV-30–32); per-block or per-account locks a later step must clear (MOV-61); account-abstraction authenticators (MOV-66).
+
+## What to write
+- Flow table: authority value, abilities, created in, first holder, transfers/wraps, functions taking it (`&`/`&mut`/value), binding check, leak path, revocation, MOV ids, verdict.
+- Matrix: function, visibility (+`entry`/`#[view]`), shared objects / resources written, authorization, sibling-tier gap, MOV ids, verdict.
+Every "candidate" row ends as a finding or a dismissal with the line that rules it out. On a large codebase, list the value-moving modules first and say which modules the tables do not cover.
+
+Sources: Sui object ownership docs (https://docs.sui.io/concepts/object-ownership), Sui PTB docs (https://docs.sui.io/concepts/transactions/prog-txn-blocks), Aptos objects docs (https://aptos.dev/build/smart-contracts/objects); rewritten.

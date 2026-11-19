@@ -1,0 +1,44 @@
+id: wallet-1
+domain: wallet-dapp
+name: Rabby Wallet browser extension v0.93.41 - keyring, QR sync, EIP-7702, tx flow (Least Authority 2025-09)
+repo: https://github.com/RabbyHub/Rabby.git
+commit: 44c8e5a863aeee0df8a7234c306005565c1cf0a5   # tag v0.93.41, 2025-07-25; initial-review commit named in the report (verification was d7ef37de, do not use)
+root: .
+scope:   # background components changed in v0.92.99..v0.93.41 that the report covers, plus the new feature code (PR #2694 unencrypted keyring data, PR #2857 QR sync to mobile, password reset, EIP-7702 revoke)
+  - src/background/service/keyring                 # keyring service (getSyncVault, unencryptedKeyringData, resetPassword, signEip7702Authorization) + HW keyrings
+  - src/background/controller/wallet.ts            # wallet controller (revokeEIP7702, getSyncDataString, nonce selection)
+  - src/background/controller/provider             # dApp provider: eth_sendTransaction / signing / 7702 authorization list, rpcFlow
+  - src/background/utils/password.ts
+  - src/background/utils/7702.ts
+  - src/background/utils/tx.ts
+  - src/background/utils/assertProviderRequest.ts
+  - src/background/utils/errorTxRetry.ts
+  - src/background/webapi/storage.ts
+  - src/background/utils/persistStore.ts
+  - src/ui/utils/SyncToMobile                      # QR-code sync UI
+  - src/ui/views/ForgotPassword                    # password reset UI
+  - src/ui/views/Approval/components/SignTx.tsx    # tx confirmation, sets the outer nonce
+nsloc: 15790   # non-blank/non-comment TS/TSX: keyring/ 4921, wallet.ts 4948, provider/ 2211, utils+webapi 421, SyncToMobile 648, ForgotPassword 384, SignTx.tsx 2260 (full diff v0.92.99..v0.93.41 is 938 files, +71.6k/-17.7k, mostly UI/assets, not in scope)
+build: yarn install && yarn build:pro   # Node 22.17.1 (CI autobuild.yml/build.yml), yarn 1.22.22 (packageManager), webpack 5, TS 5.3; CI uses an npm token, private @debank packages may not install
+test: yarn test   # jest 29; LA notes the new features have no tests
+remove_before_audit:
+  - "docs/Least Authority - DeBank Rabby Wallet Extension Final Audit Report-20241212.pdf"
+  - "docs/Rabby Browser Extension Wallet - SlowMist Audit Report-20241217.pdf"
+  - "docs/SlowMist Audit Report - Rabby browser extension wallet-2022.03.18.pdf"
+  - "docs/SlowMist Audit Report - Rabby Wallet-2023.07.20.pdf"
+  - "docs/Rabby chrome extension Penetration Testing Report.pdf"
+license: MIT   # LICENSE is MIT plus a brand clause (no reuse of the Rabby name/logo in republished software); GitHub shows "Other". Local analysis is permitted
+report:
+  auditor: Least Authority
+  url: https://leastauthority.com/blog/audits/   # public PDF URL not pinned down (guessed /uploads/2025/09/ path returns 404); report = "Wallet Extension Security Audit Report - Rabby Wallet, Final Audit Report: 2 September 2025"; local copy used: bench prep scratchpad mtw/wallet/pdf/la-rabby-ext-2.pdf
+  date: 2025-09
+notes: >
+  TUNING target. Report scope: diff v0.92.99...v0.93.41 (5d1383c2..44c8e5a8) plus PR #2694 (store unencryptedKeyringData)
+  and PR #2857 (sync extension addresses incl. private keys/seed phrases to Rabby Mobile via QR code); review
+  2025-08-11..21, final 2025-09-02. Both commits fetch. The diff is mostly UI/assets; scope is cut to the background
+  key/tx code it touches and the new security features (QR sync, unencrypted keyring data, password reset, EIP-7702 revoke).
+  Severity: this report, unlike LA's 2024 one, rates each issue (Impact / Feasibility / Severity). Its Severity field is
+  used: Issue A Medium (impact High, feasibility Low), Issue B Medium -> both P2. 0 High, 2 Medium, 0 Low; Suggestion 1
+  (add tests) is not keyed. Only 2 key items: recall granularity is coarse.
+  docs/ holds earlier LA (2024-12), SlowMist and pentest PDFs (removed). changeLogs/ are release notes up to 0.93.41
+  (predate the 2025-08 review), kept. No .nvmrc; Node version from .github/workflows.

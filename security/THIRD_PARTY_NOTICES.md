@@ -21,12 +21,28 @@ The knowledge packs in this plugin contain rewritten content from the following 
 | [MystenLabs/sui](https://github.com/MystenLabs/sui) | Apache-2.0 | Mysten Labs, Inc. |
 | [MystenLabs/sui-docs](https://github.com/MystenLabs/sui-docs) | CC-BY-4.0 | Mysten Labs, Inc. |
 | [aptos-labs/aptos-docs](https://github.com/aptos-labs/aptos-docs) | Apache-2.0 | Aptos Labs |
-| [ton-org/docs](https://github.com/ton-org/docs) | MIT | TON contributors |
 | [nowarp/misti](https://github.com/nowarp/misti) | Apache-2.0 | nowarp |
 | [modelcontextprotocol/modelcontextprotocol](https://github.com/modelcontextprotocol/modelcontextprotocol) (docs) | CC-BY-4.0 | MCP contributors |
+| [MystenLabs/skills](https://github.com/MystenLabs/skills) | Apache-2.0 | Mysten Labs (LICENSE names no holder) |
+| [aptos-labs/aptos-agent-skills](https://github.com/aptos-labs/aptos-agent-skills) | MIT | Aptos Move V2 Agent Skills Contributors |
+| [0x-Shashi/WEB3-AUDIT-SKILLS](https://github.com/0x-Shashi/WEB3-AUDIT-SKILLS) | MIT (plus additional terms for security content) | WEB3-AUDIT-SKILLS Contributors |
+| [ton-blockchain/acton](https://github.com/ton-blockchain/acton) | Apache-2.0 OR MIT | TON Core |
+| [espritoxyz/tsa](https://github.com/espritoxyz/tsa) | MIT | Esprito Tech QFZ LLC |
+| [sanbir/ton-auditor-skills](https://github.com/sanbir/ton-auditor-skills) | MIT | AI Skills Contributors |
+| [fjor1025/InfoSec-Framework](https://github.com/fjor1025/InfoSec-Framework) | MIT | pontifex73 |
+| [tact-lang/tact](https://github.com/tact-lang/tact) | MIT | The Tact Authors |
+| [multiversx/mx-ai-skills](https://github.com/multiversx/mx-ai-skills) | MIT | MultiversX |
+| [coinbase/x402](https://github.com/coinbase/x402) | Apache-2.0 | x402 Foundation |
+| [ton-blockchain/ton-connect](https://github.com/ton-blockchain/ton-connect) | Apache-2.0 | tonkeeper |
+| [aptos-labs/wallet-standard](https://github.com/aptos-labs/wallet-standard) | Apache-2.0 | Aptos Foundation |
+| [MystenLabs/ts-sdks](https://github.com/MystenLabs/ts-sdks) (`packages/wallet-standard`) | Apache-2.0 | Mysten Labs |
 | [NVIDIA/SkillSpector](https://github.com/NVIDIA/SkillSpector) | Apache-2.0 | NVIDIA Corporation |
 | [Tencent/AI-Infra-Guard](https://github.com/Tencent/AI-Infra-Guard) | Apache-2.0 (attribution required) | Tencent Zhuque Lab |
 
 Apache-2.0 projects: this repo rewrote their content (not verbatim copies); rewritten parts are noted in the "Source" field of the corresponding items.
 
-The following projects are only linked as further reading and are not rewritten into this repo: trailofbits/skills (CC-BY-SA-4.0), slowmist's Sui / Aptos / TON / Knowledge-Base repos (no license declared), softstack/Smart-Contract-Security-Audits (no license declared), coral-xyz/sealevel-attacks (no license declared), crytic/building-secure-contracts (AGPL-3.0), sui-foundation/sui-move-intro-course (CC-BY-SA-4.0), MetaMask/eth-phishing-detect, auditware/radar (GPL-3.0, invoked only as an external tool). gabrielkoerich/skills (no license declared). solanabr/auditor-skill was reviewed for ideas only (parts of it derive from CC-BY-SA material); no text is adapted. aliasrobotics/cai was reviewed for general ideas only; none of its code, prompts or payloads are used (its license allows non-commercial research use only).
+NOTICE file of coinbase/x402 (commit 0e6e8c55), reproduced as Apache-2.0 §4(d) requires: "Apache-2.0 License. Copyright 2026 x402 Foundation. Licensed under the Apache License, Version 2.0." The other Apache-2.0 sources added in the Move / TON / wallet v2 round (MystenLabs/skills, acton, ton-connect, aptos-labs/wallet-standard, MystenLabs/ts-sdks) ship no NOTICE file at the pinned commit.
+
+ton-org/docs: since 2025-11-11 its documentation text is CC-BY-SA-4.0 and only code snippets are MIT (`LICENSE-docs` / `LICENSE-code`). Since 2026-11-18 it is link only: the TON pack cites docs.ton.org pages by URL and no longer contains text rewritten from them; the facts it kept were re-sourced to ton-blockchain/ton, the TEPs and the reference contract repos (see [sources.yaml](sources.yaml)).
+
+The following projects are only linked as further reading and are not rewritten into this repo: ton-org/docs (CC-BY-SA-4.0 documentation text), trailofbits/skills (CC-BY-SA-4.0), slowmist's Sui / Aptos / TON / Knowledge-Base repos (no license declared), softstack/Smart-Contract-Security-Audits (no license declared), coral-xyz/sealevel-attacks (no license declared), crytic/building-secure-contracts (AGPL-3.0), sui-foundation/sui-move-intro-course (CC-BY-SA-4.0), MetaMask/eth-phishing-detect, auditware/radar (GPL-3.0, invoked only as an external tool). gabrielkoerich/skills (no license declared). solanabr/auditor-skill was reviewed for ideas only (parts of it derive from CC-BY-SA material); no text is adapted. aliasrobotics/cai was reviewed for general ideas only; none of its code, prompts or payloads are used (its license allows non-commercial research use only).

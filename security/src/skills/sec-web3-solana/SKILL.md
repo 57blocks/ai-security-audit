@@ -68,7 +68,7 @@ Writing and auditing on-chain programs that run on the SVM (Rust -> sBPF): Ancho
 
 ## Checklist
 
-The 76 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 77 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - Writing or changing code, or `sec-check`: read the files covering what the change touches.
 - Full audit: sec-audit assigns item IDs to each perspective (see "Audit perspectives"); read only those items.
@@ -110,6 +110,7 @@ The 76 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - SOL-65 Privileged actions without freshness: durable-nonce pre-signed approvals, zero timelock · default P1 (W3-09/W3-47)
 - SOL-66 Debug, test or feature-gated instructions in the deployed build; admin fees without a hard cap · default P1
 - SOL-67 Upgrade migration lifecycle: version marker, idempotent and resumable migration, half-migrated state blocks exits · default P1 (W3-10/W3-93)
+- SOL-77 Close and re-create: child accounts outlive the parent incarnation · default P1 (P0 when a stale child moves value or executes against the new incarnation's positions)
 
 **[refs/items-cpi.md](refs/items-cpi.md)**
 - SOL-23 Arbitrary CPI (target program ID not validated) · default P0
@@ -202,7 +203,7 @@ A full Solana audit runs the perspectives of sec-web3-common with the Solana ite
 | 1. Permissions (sec-web3-common) | SOL-16, SOL-17, SOL-19, SOL-47, SOL-65, SOL-66, SOL-72, SOL-76 |
 | 2. Funds flow (sec-web3-common) | SOL-20, SOL-21, SOL-31~40, SOL-43, SOL-51~57, SOL-64, SOL-69 |
 | 3. Oracle and price (sec-web3-common) | SOL-41, SOL-42, SOL-44, SOL-68, SOL-74 |
-| 4. State and upgrade (sec-web3-common) | SOL-18, SOL-22, SOL-45, SOL-46, SOL-48, SOL-62, SOL-63, SOL-67, SOL-70, SOL-71, SOL-73 |
+| 4. State and upgrade (sec-web3-common) | SOL-18, SOL-22, SOL-45, SOL-46, SOL-48, SOL-62, SOL-63, SOL-67, SOL-70, SOL-71, SOL-73, SOL-77 |
 | 6. Account graph (lens; includes sec-web3-common perspective 5) | SOL-01~14, SOL-49, SOL-50, SOL-58~61, plus W3-107 |
 | 7. CPI and privilege flow (lens) | SOL-15, SOL-23~30, SOL-75, plus W3-100 |
 

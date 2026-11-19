@@ -1,0 +1,16 @@
+# Expected findings — wallet-2: cait-sith threshold ECDSA (Trail of Bits, 2024-06)
+
+- Repo: https://github.com/cronokirby/cait-sith
+- Commit: `e08a60f7601cc8d20ad78973e13ff1b7318f453b` (version named in the report)
+- Report: https://github.com/trailofbits/publications/blob/master/reviews/2024-06-lit-protocol-cait-sith-securityreview.pdf
+- Totals: 3 High, 3 Medium, 0 Low, 6 Informational. Key = High + Medium. Line numbers are from the report and re-checked in the audited commit.
+- Excluded (Informational, not keyed; score as bonus): TOB-LPCS-4 no timeout in keyshare (keyshare.rs:52), -6 `poke` returns `Wait` after completion (protocol/internal.rs:497), -9 participant mismatch between triple setup and generation deadlocks (triples/multiplication.rs), -10 threshold requirements unclear/inconsistently checked, -11 Batch-Random-OT receiver does not check Y != 0, -12 outdated dependencies.
+
+| ref id | reference severity | expected P | title | location | root cause |
+|---|---|---|---|---|---|
+| TOB-LPCS-1 | High | P1 | Correlated-OT-Extension PRG drops the session ID | src/triples/bits.rs:303-324 `expand_transpose` | A fresh `Meow::new(PRG_CTX)` is built per row instead of cloning the sid-seeded one, so the PRG is unparameterised; a malicious sender reusing the setup recovers receiver choice bits via Gaussian elimination, then triple values, the nonce and the signing key. |
+| TOB-LPCS-2 | Medium | P2 | Rejection-sampling `hash_to_scalar` leaks receiver bits by timing | src/triples/random_ot_extension.rs:23-42 `hash_to_scalar` | Variable number of rejections per input; the sender derives both pair elements and can learn which one the receiver derived from timing (negligible on secp256k1). |
+| TOB-LPCS-3 | High | P1 | Presignatures and triples can be reused (Clone, no destruction rule) | src/presign.rs:18-26 `PresignOutput` (also `PresignArguments` :29, `TripleShare` src/triples/mod.rs:55); src/sign.rs; docs/signing.md, docs/orchestration.md | Structs derive `Clone` and the spec does not mandate discarding them after a failed signing, so a retry with the same presignature yields two signatures with one nonce and leaks the key. |
+| TOB-LPCS-5 | Medium | P2 | Secrets not zeroized after subprotocols | src/keyshare.rs (`reshare` :244-272 / `refresh` :342), presign/triple outputs | Old shares, presignatures and triples stay in freed memory; memory access to old shares defeats a threshold increase via resharing. |
+| TOB-LPCS-7 | High | P1 | Iterated OT extension insecure against a malicious receiver | docs/triples.md:117-121 (setup reused across extensions); check in src/triples/random_ot_extension.rs:125 ("q check failed") | Reusing one setup across extensions lets a cheating receiver flip bits per column and learn Delta_j from whether the sender aborts, then recover sender MTA shares, triples and the signing key; setup is not discarded after an abort. |
+| TOB-LPCS-8 | Medium | P2 | Caller responsibilities around aborts are unclear | src/protocol/internal.rs (`ProtocolError` returned locally, no abort broadcast); src/keyshare.rs end-of-protocol assertions | Errors are only reported locally with no abort-consensus guidance; in refresh/reshare a malicious party can make some parties finish and delete old shares while others abort, destroying the key. |

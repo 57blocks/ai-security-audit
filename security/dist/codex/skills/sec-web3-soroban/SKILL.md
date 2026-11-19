@@ -47,7 +47,7 @@ Owner-only actions are not noise: return each one as a candidate, one per power;
 
 ## Checklist
 
-The 88 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 89 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - Writing or changing code, or `sec-check`: read the files covering what the change touches.
 - Full audit: sec-audit assigns item IDs to each perspective (see "Audit perspectives"); read only those items.
@@ -95,6 +95,7 @@ The 88 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - SOR-66 Executable references (CAP-85): the owner contract holds the code of every contract using its tag; tag keys can collide with caller-supplied storage keys · default P1 (P0 when an attacker can write the owner's tag entry)
 - SOR-67 Security macros do less than they appear to · default P1 (P2 when the guarded function moves no value)
 - SOR-68 Inherent and trait functions with the same name in `#[contractimpl]`: the export calls the inherent one (GHSA-4chv) · default P0
+- SOR-89 Role and membership lifecycle: no revoke path, revoked roles still pass, counters moved by no-op toggles · default P1 (P0 when a revoked or unrevokable role can move funds, mint or upgrade)
 
 **[refs/items-storage.md](refs/items-storage.md)**
 - SOR-18 Critical state in Temporary storage · default P0
@@ -199,7 +200,7 @@ A full Soroban audit runs the perspectives of sec-web3-common with the Soroban i
 
 | Perspective | Soroban items added |
 |---|---|
-| 1. Permissions (sec-web3-common) | SOR-11, SOR-15, SOR-16, SOR-17, SOR-64, SOR-65, SOR-66, SOR-67, SOR-68 |
+| 1. Permissions (sec-web3-common) | SOR-11, SOR-15, SOR-16, SOR-17, SOR-64, SOR-65, SOR-66, SOR-67, SOR-68, SOR-89 |
 | 2. Funds flow (sec-web3-common) | SOR-29, SOR-36, SOR-39, SOR-40, SOR-41, SOR-42, SOR-43, SOR-56, SOR-57, SOR-78, SOR-79, SOR-80, SOR-81, SOR-88 |
 | 3. Oracle and price (sec-web3-common) | SOR-44, SOR-45, SOR-73, SOR-82 |
 | 4. State and upgrade (sec-web3-common) | SOR-12, SOR-13, SOR-14, SOR-31, SOR-32, SOR-33, SOR-34, SOR-35, SOR-37, SOR-38, SOR-46, SOR-47, SOR-48, SOR-75, SOR-76, SOR-77, SOR-83, SOR-84, SOR-85, SOR-86, SOR-87 |

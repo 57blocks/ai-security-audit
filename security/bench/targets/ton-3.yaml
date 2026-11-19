@@ -1,0 +1,43 @@
+id: ton-3
+domain: web3-ton
+chain: ton
+name: swap.coffee TON DEX - factory, jetton vault, CP/stable pools (FunC; Trail of Bits 2025-07)
+repo: https://github.com/swapcoffee/dex.git
+commit: 06caf368c2af686323ab21b9fd0e3efe4dbff3bd   # "Version" in the report's Project Targets (2025-04-08)
+root: .
+scope:
+  - contracts/factory.fc
+  - contracts/vault_jetton.fc
+  - contracts/vault_native.fc
+  - contracts/pool_constant_product.fc
+  - contracts/pool_curve_fi_stable.fc
+  - contracts/pool/amm/constant_product.fc
+  - contracts/pool/amm/curve_fi_stable.fc
+  - contracts/pool/include/jetton_based.fc
+  - contracts/pool/include/commons.fc
+  - contracts/pool/include/recv_internal.fc
+  - contracts/pool/include/storage.fc
+  - contracts/include/commons.fc
+  - contracts/include/constants.fc
+  - contracts/include/gas.fc
+  - contracts/include/lp_wallet_utils.fc
+  - contracts/include/math.fc
+  - contracts/include/messages.fc
+  - contracts/include/reservation.fc
+nsloc: 2575   # non-blank/non-comment FunC lines of the listed files (stdlib.fc excluded); whole repo ~3.24k excl. stdlib and contracts/wrappers/ test contracts
+build: npm install && npx blueprint build --all   # @ton/blueprint ^0.28 (bundled func-js / FunC 0.4.x); no system func needed
+remove_before_audit: []   # no audit files, changelogs or AI-agent files at this commit
+license: none   # no LICENSE file; GitHub reports NOASSERTION - keep the checkout local, do not redistribute
+report:
+  auditor: Trail of Bits
+  url: https://github.com/trailofbits/publications/blob/master/reviews/2025-07-swapcoffee-tondex-securityreview.pdf
+  date: 2025-07
+notes: >
+  HOLDOUT target. Commit is exactly the report's stated version; fixes start at ee66b9b / ecdf615 (2025-04-18) and
+  b7e5ff5 - do not use main. Whole-repo scope was ~3.4k; narrowed to <= 2.6k nSLOC around the factory, jetton/native
+  vaults and pool logic. Every report finding (H, M, L and I) has its root cause in a kept file, so no key item is
+  excluded. Out of scope but present for context: lp_wallet.fc, liquidity_depository.fc, pool_creator.fc, init.fc,
+  vault_extra.fc, contracts/wrappers/ (test contracts), tests/, scripts/. Report totals 3 H / 1 M / 2 L / 1 I.
+  CONTAMINATION: scratchpad research notes (research-ton.md, ~line 88) quote a fix-description snippet tied to one key
+  item; do not write a checklist item from that example, and report that item's hit separately as possibly leaked.
+  Toolchain: Node >= 18 (v24.18.0 available), blueprint ^0.28, sandbox ^0.27; npm install needs network.

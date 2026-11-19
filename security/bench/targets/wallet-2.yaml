@@ -1,0 +1,25 @@
+id: wallet-2
+domain: wallet-dapp
+name: cait-sith threshold ECDSA library (Rust; Trail of Bits 2024-06 for Lit Protocol)
+repo: https://github.com/cronokirby/cait-sith.git
+commit: e08a60f7601cc8d20ad78973e13ff1b7318f453b   # "Update to 0.6.0", 2023-04-17; the version named in the report
+root: .
+scope:
+  - src
+  - docs   # specification is in scope (TOB-LPCS-3 and -7 target docs/signing.md and docs/triples.md)
+nsloc: 3040   # non-blank/non-comment Rust in src/ excluding src/test.rs and #[cfg(test)] blocks (5206 raw lines); docs/*.md 814 lines
+build: cargo build --features k256   # no Cargo.lock and no rust-toolchain file: deps resolve to latest semver-compatible crates, so use a current stable toolchain
+test: cargo test --features k256     # dev-dep haisou-chan is a git dependency (github.com/cronokirby/haisou-chan@d28c46e5); needs network on first build
+remove_before_audit: []   # no audit files; CHANGELOG.md predates the audit (ends at 0.6.0) and describes no fixes
+license: MIT
+report:
+  auditor: Trail of Bits
+  url: https://github.com/trailofbits/publications/blob/master/reviews/2024-06-lit-protocol-cait-sith-securityreview.pdf
+  date: 2024-06
+notes: >
+  TUNING target. Report target: cronokirby/cait-sith @ e08a60f7 (verified: fetchable, commit is v0.6.0 from 2023-04;
+  LIT-Protocol/cait-sith is the fork that took the fixes). Also reviewed: the author's blog security analysis
+  (cronokirby/blog4@bd186670) and a key-derivation proposal - not part of this target. TOB severities used as-is;
+  key = High/Medium (3 H / 3 M); 6 Informational findings (TOB-LPCS-4, 6, 9, 10, 11, 12) not keyed.
+  No env: set; the default stable toolchain is expected to work since there is no lockfile pinning old crates
+  (pin RUSTUP_TOOLCHAIN only if a dependency regression appears; installed: 1.79.0, 1.81, 1.89.0, stable).

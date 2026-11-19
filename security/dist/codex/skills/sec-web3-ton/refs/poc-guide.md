@@ -2,7 +2,7 @@
 
 Use together with [../SKILL.md](../SKILL.md). Goal: every P0/P1 finding has a runnable Blueprint test proving the **impact** (balance drained, forged deposit credited, state and funds inconsistent, contract frozen/destroyed), not just "the transaction succeeded".
 
-Adapted from ton-org/docs@a474c2a5 `contracts/blueprint/testing/overview.mdx` and `contracts/techniques/gas.mdx` (MIT). The `@ton/sandbox` / `@ton/test-utils` APIs change across versions; go by the version pinned in the project's `package.json`.
+Sandbox and Blueprint usage follows ton-org/sandbox@4fb4a5c README (MIT; `printTransactionFees`, `blockchain.now`, `sendMessageIter`) and the ton-org/blueprint README (MIT; project and test commands). Further reading (CC-BY-SA-4.0, link only): https://docs.ton.org/contracts/blueprint/testing/overview . The `@ton/sandbox` / `@ton/test-utils` APIs change across versions; go by the version pinned in the project's `package.json`.
 
 ## 0. Environment
 
@@ -140,7 +140,7 @@ expect(bal1).toEqual(bal0);              // if the balance decreased → accept 
 ## 7. Reproducing Misti results
 
 ```bash
-misti contracts/ --output-format json -O security-audit/raw/misti.json   # Tact projects
+misti contracts/ --output-format json -O security-audit/raw/misti/   # Tact projects; directory, writes warnings.json
 misti contracts/ -A                                                      # enable all detectors (including optional ones)
 ```
 

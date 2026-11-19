@@ -1,0 +1,56 @@
+id: ton-4
+domain: web3-ton
+chain: ton
+name: KTON liquid staking v2 - pool, controller, payout NFTs (FunC; TonBit 2025-04/05)
+repo: https://github.com/KTON-IO/liquid-staking-contract.git
+commit: 10786c786a01ccebffbaa1ad105e536b0511fdd9   # first of the report's 4 commits; pre-fix (2025-03-21, on main)
+root: .
+scope:
+  - contracts/pool.func
+  - contracts/controller.func
+  - contracts/pool_storage.func
+  - contracts/pool_mint_helpers.func
+  - contracts/librarian.func
+  - contracts/messages.func
+  - contracts/address_calculations.func
+  - contracts/op-codes.func
+  - contracts/errors.func
+  - contracts/network_config_utils.func
+  - contracts/roles_helper.func
+  - contracts/types.func
+  - contracts/sudoer_requests.func
+  - contracts/metadata_utils.func
+  - contracts/asserts.func
+  - contracts/versioning.func
+  - contracts/dao_params.func
+  - contracts/payout_nft/nft-collection.func
+  - contracts/payout_nft/nft-item.func
+  - contracts/payout_nft/metadata_utils.func
+  - contracts/payout_nft/messages.func
+  - contracts/payout_nft/errors.func
+  - contracts/payout_nft/types.func
+  - contracts/payout_nft/op-codes.func
+  - contracts/payout_nft/params.func
+nsloc: 2640   # non-blank/non-comment FunC lines of the listed files (both stdlib.func copies excluded)
+build: npm install && git checkout -b bench && npx blueprint build --all   # submodules jetton_dao + awaited_minter required; see notes on detached HEAD
+remove_before_audit: []   # audit PDF only appears later (4c2b493); changelog.md is the upstream TON Foundation 2024 changelog (no KTON findings) and stays
+license: MIT
+report:
+  auditor: TonBit (BitsLab)
+  url: https://github.com/KTON-IO/liquid-staking-contract/blob/main/KTON-Final-Audit-Report.pdf
+  date: 2025-05   # review 2025-04-03..05-26
+notes: >
+  HOLDOUT target. Report lists commits b0352cdc, 10786c78, b0a69b51, 01be54de; its per-file SHA-1 table matches 01be54de
+  (final, all fixes). b0352cdc is a dangling rebased commit (fetchable by SHA) that already contains one fix; b0a69b51
+  and 01be54de are fix commits. 10786c78 is the only listed commit with every keyed issue present (checked by
+  grepping each code location) - fixes are 1956667, b0a69b5, 4722141, 01be54d. Report totals 0 Critical / 0 Major /
+  3 Medium / 0 Minor / 2 Informational; scale Critical/Major/Medium/Minor -> Major would map to High (P1); Mediums
+  -> P2. Informationals not keyed. Elector/config contracts (elector/*.fc, ~1.5k) are listed in the report's file table
+  but are stock TON system contracts used by tests; excluded from scope (no findings there).
+  The code is a fork of ton-blockchain/liquid-staking-contract (TON Foundation; upstream audits are public), so some
+  generic knowledge of the upstream design may help the auditor; KTON-specific changes are the audited delta.
+  Research notes (research-ton.md) name KTON as an example target for a masterchain item - treat that item's hits here
+  as possibly leaked. Scratchpad holds the report text (ton/pdf/kton.txt) and a clone with the PDF - do not read.
+  Build: blueprint ^0.29 (bundled func-js). Pool/Controller compile hooks read .git/HEAD as "ref: <branch>" and crash
+  on a detached HEAD (run.py checkout) -> create a branch first as in the build line. Submodules jetton_dao (7d95e523)
+  and awaited_minter (3319cc74) are fetchable. Node >= 18.

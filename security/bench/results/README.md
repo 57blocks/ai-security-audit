@@ -172,3 +172,16 @@ Mean cost $21.1 per target. solana-3 and solana-9 each hit two safety stops that
 v2 at 06a3640 ([compare-solana-v2](compare-solana-v2/README.md)): holdout C+H+M 19.5/27 (unchanged), C+H 9/10; tuning 22.5/30, C+H 14/16; strict false positives 0; mean cost $24.6 (1.16×). Does not pass the "holdout above baseline" bar; single runs, with swings of about one item per target in both directions.
 
 v2b at d1f67a8 ([compare-solana-v2b](compare-solana-v2b/README.md)), re-running only solana-3/4/6/7/9 (solana-5/8 and solana-1/2 carried from v2): holdout C+H+M 22/27 (81%), C+H 10/10; tuning 20.5/30, C+H 12.5/16; strict false positives 0; mean cost $30.0 on the five re-run targets (1.30×). Above baseline on one run; a full regression run is still needed before merge, and safety-stop counts are still under-reported.
+
+## Move, TON and wallet packs v2 (MOV 68, TON 58, WAL 82 items)
+Baseline and v2 per-target grades: [compare-move-ton-wallet-baseline](compare-move-ton-wallet-baseline/README.md), [compare-move-ton-wallet-v2](compare-move-ton-wallet-v2/README.md). Holdouts ran twice each and the means are shown.
+
+| Pack | Holdouts | Baseline C+H+M | v2 C+H+M | Tuning C+H+M (baseline → v2) | Strict P0/P1 false positives (v2 holdouts) | Cost per run |
+|---|---|---|---|---|---|---|
+| Move | sui-3, sui-4 | 4.75/7 | 5.25/7 | 13.5/15 → 13.5/15 | 0 | 1.12× |
+| TON | ton-3, ton-4 | 3.75/7 | 4/7 | 9/12 → 10/12 | 0 | 1.16× |
+| Wallet | wallet-3, wallet-4 | 11/15 | 11.25/15 | 6/8 → 7/8 | 0 | 1.19× |
+
+Holdout severity accuracy (all matches, both runs): exact 55% → 41%, mean absolute delta 0.52 → 0.68, rated low 13 → 17, rated high 6 → 9.
+
+**Verdict**: on the blind holdouts v2 does not measurably improve recall (+1 of 29 C+H+M, inside run-to-run spread; C+H 9.75 → 9.5 of 11), rates severity less accurately and costs 12–21% more; tuning gains come from targets whose reports informed items. Floor rules added without exclusions are the likely cause of the severity drop; the rules were reworked after these runs (not yet measured). wallet-4 under-rating and ton-4 misses remain open.

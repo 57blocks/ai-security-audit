@@ -2,25 +2,25 @@
 
 Security knowledge pack for web backends, frontends and APIs. The AI loads it when writing or reviewing web code, to avoid high-frequency P0/P1 issues while coding and to check against a single checklist and four perspectives during audits.
 
-**Coverage** (129 items in `refs/items-*.md`; SKILL.md holds the index, the self-check flow and six audit perspectives)
+**Coverage** (131 items in `refs/items-*.md`; SKILL.md holds the index, the self-check flow and six audit perspectives)
 - Access control and data isolation: client-supplied identity, IDOR/BOLA, tenant isolation, mass assignment, function-level and declarative authorization, bulk/export/GraphQL paths, data exposure, ownership/ACL fields (WEB-01–07, 60, 127); key collisions, derived copies (indexes, feeds, caches, share links), soft delete and lifecycle, query oracles, import/restore, request data in shared state, attribution fields (WEB-86–92)
 - Authentication and sessions: JWT, sessions, cookies, OAuth/OIDC client, password reset, brute force, open redirect, forgeable headers, API keys (WEB-08–19); SAML, MFA downgrade, re-authentication, WebAuthn, token scope and type, mTLS, self-built authorization servers, remember-me, stale authorization, auto-provisioned accounts, mutable attributes (WEB-75–85)
 - Injection: SQL and query languages, NoSQL, commands and arguments, SSTI (sandboxes are not a boundary), dynamic code, LDAP/XPath, XXE/XSLT, prototype pollution (WEB-20–28)
 - Parsing and normalization: Unicode and truncation collisions, URL and route/path matching differentials, type confusion, filesystem name semantics, user query languages (jq, XPath 3), incomplete validators, ORM operator injection, format strings, schema-only constraints (WEB-99–106, 114, 129)
 - Legacy sinks: JNDI, framework secret keys, data binding into the object graph, JDBC URL injection, reflective invocation, file inclusion, variable overwrite (WEB-107–113)
-- Browser and client: XSS sinks and output contexts, `javascript:` URLs, CSP and headers, postMessage, frontend secrets, CSRF, CORS, WebSocket (WEB-29–36); DOM clobbering and client-side templates, service worker and storage residue, XS-Leaks, clickjacking, opener, content types/JSONP/XSSI (WEB-115–120)
+- Browser and client: XSS sinks and output contexts, `javascript:` URLs, CSP and headers, postMessage, frontend secrets, CSRF, CORS, WebSocket (WEB-29–36); DOM clobbering and client-side templates, service worker and storage residue, XS-Leaks, clickjacking, opener, content types/JSONP/XSSI (WEB-115–120); desktop wrappers (Electron, Tauri): renderer hardening, navigation, `openExternal`, IPC (WEB-130)
 - HTTP protocol and API transports: request smuggling, cache poisoning and deception, CRLF and SMTP injection, parameter pollution and CSPT, cookie scope, dangling DNS, GraphQL abuse, cross-transport checks, version drift, message queues, signed-envelope identity (WEB-62–74)
 - SSRF, path traversal, uploads, archives, deserialization, media processing (WEB-37–41, 128)
 - Secrets, configuration and cryptography (WEB-42–47, 61); transport, CI/CD workflows, log forging and audit trail, CSV injection, third-party API consumption, temp files (WEB-121–126)
 - Business logic and resources: amounts, races and multi-step writes, payment callbacks, replay, state machines, precision (WEB-48–53); rate limits (WEB-54); fail-open, promotion abuse, pre-auth work, ReDoS, work after cancel, process crashes (WEB-93–98)
-- Dependencies, logging, cloud/IaC basics (WEB-55–59)
+- Dependencies, logging, cloud/IaC basics (WEB-55–59); user-supplied container/deployment specs run with host privileges (WEB-131)
 - Framework pages under `refs/`: Node/Express/NestJS/Fastify, Next.js/React (incl. React Router), Django/FastAPI/Flask, Java/Spring (incl. Quarkus), Java legacy (Struts2, Shiro, Fastjson, Log4j, XStream, Tomcat/Jetty, RuoYi-style scaffolds), .NET/ASP.NET Core, Ruby on Rails, Go (incl. Echo/Fiber), PHP/Laravel (incl. Livewire), PHP others (ThinkPHP, Yii, Symfony, WordPress plugins)
 - Coverage against OWASP ASVS 5.0, CWE Top 25, PortSwigger Academy and Top 10 techniques, recent framework advisories and other rule collections: [docs/sec-web-coverage.md](../../../docs/sec-web-coverage.md)
 
 **Not covered**
 - LLM / Agent / RAG security → `sec-ai-llm`
 - Wallets, signing, DApp frontends → `sec-wallet-dapp`; smart contracts → `sec-web3-*`
-- Native mobile → `sec-mobile`; Electron and desktop apps
+- Native mobile → `sec-mobile`; native desktop apps beyond the web-wrapper settings in WEB-130 (code signing, auto-update, installers)
 - Deep cloud security (Kubernetes admission policies, org-level IAM, network architecture); web-server and proxy product CVEs themselves (Apache, nginx, Tomcat internals) beyond the app's own configuration
 - WebRTC (ASVS V17)
 - Compliance (GDPR, PCI DSS, MLPS) clause mapping

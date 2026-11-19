@@ -27,7 +27,7 @@ Chain-agnostic issues in the **design, coding, and audit** phases of any on-chai
 
 ## Checklist
 
-The 110 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 117 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - Writing or changing code, or `sec-check`: read the files covering what the change touches.
 - Full audit: sec-audit assigns item IDs to each perspective; read only those items.
@@ -39,6 +39,7 @@ The 110 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - W3-03 Roles can escalate themselves / role admin chain too broad · default P1
 - W3-04 Critical address parameters not validated / single-step ownership transfer · default P2
 - W3-05 Renouncing/revoking the last admin makes the protocol unrecoverable · default P2 (multisig/threshold variant P1)
+- W3-117 Role and membership lifecycle: no revoke path, presence checked instead of value, counters moved by no-op updates · default P1 (P0 when a revoked or unremovable role can move funds)
 - W3-06 Confused deputy: a contract holding approvals executes arbitrary external calls · default P0
 - W3-07 Initializer callable by anyone or callable repeatedly · default P0
 - W3-08 Deployment and initialization in two transactions (front-runnable) · default P1
@@ -58,6 +59,7 @@ The 110 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - W3-14 Wrong assumptions about price precision / unit of account · default P1
 - W3-15 Derivative assets priced 1:1 or from reserves · default P1
 - W3-101 Secondary asset counted as the primary asset at par · default P1
+- W3-116 In-flight withdrawal or unstake requests valued as if still holding the yield token · default P2 (P1 when the value prices collateral, shares or NAV)
 - W3-16 Single price source, no circuit breaker or fallback strategy · default P2
 - W3-17 Division before multiplication loses precision · default P2
 - W3-18 Rounding direction favors the user · default P1
@@ -68,6 +70,7 @@ The 110 items live in `refs/items-*.md`, so a task reads only the part it needs.
 **[refs/items-accounting.md](refs/items-accounting.md)**
 - W3-22 First-depositor share inflation (empty pool/empty vault) · default P1
 - W3-23 Accounting derived from `balanceOf(this)` · default P1
+- W3-115 Shares or price computed from state that already includes the caller's deposit · default P1
 - W3-24 Coupled state not updated together (missing reward/debt checkpoint) · default P1
 - W3-25 Double claims / receipts usable more than once · default P0
 - W3-26 Self-transfer / from == to doubles the balance · default P0
@@ -75,6 +78,10 @@ The 110 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - W3-96 Overwrite instead of accumulate; balance, allowance or quota not reduced after use · default P1 (P0 when the counter limits what can be withdrawn or minted)
 - W3-97 Protocol's own address accepted as the user or recipient argument · default P1
 - W3-100 Forwarding the whole balance after an external call instead of the measured delta · default P2
+- W3-111 Per-call limit bypassed by repeating the call inside one atomic batch · default P2 (P0 when the limit is the only bound on a withdrawal, mint or price impact)
+- W3-112 A read, quote or refresh function changes state · default P1 (P2 when the change only moves a timestamp or cache that is recomputed anyway)
+- W3-113 Value parked where no code path can withdraw it · default P2 (P0 when user deposits land there by default)
+- W3-114 Assets delivered outside the intended entry point bypass the flow's guards · default P2 (P0 when the bypass lets anyone settle or withdraw without the checks)
 - W3-27 Caller-controlled fee/reward/parameter with no upper bound · default P2
 - W3-61 Cap/capacity checks miss amounts pending mint or settlement · default P2
 - W3-102 Exposure caps measured on the wrong base or grouping · default P2
@@ -163,7 +170,7 @@ The 110 items live in `refs/items-*.md`, so a task reads only the part it needs.
 When auditing, go through each of the following five perspectives (the same line of code exposes different issues from different perspectives). Every finding must give `file:line` + exploit path + concrete numbers. Without a PoC, follow the severity.md evidence rule: a fully traced path keeps its level as `needs-verification`; a finding whose exploit path cannot be written drops to P2.
 
 **1. Permissions perspective (who can do it)**
-- Draw the permission graph: all roles, modifiers, inline checks, who grants whom (W3-01~06).
+- Draw the permission graph: all roles, modifiers, inline checks, who grants whom (W3-01~06); for every grant, find the revoke path, check that access reads the member's value rather than key presence, and that no-op updates leave role counters unchanged (W3-117).
 - List all write paths per **storage variable** and find the weakest guard (W3-02).
 - List every path where "one signature can harm users" and its delay (W3-09, W3-46~48). Read each against the stated trust model from the threat model before rating it (severity.md funds rules).
 - Migration and deprecation: is every old version disabled and every old approval revoked (W3-93)?
@@ -172,7 +179,7 @@ When auditing, go through each of the following five perspectives (the same line
 
 **2. Funds flow perspective (where money comes from and goes)**
 - For every value-moving function trace from the entry point to the final transfer: requested amount vs received amount vs recorded amount vs event amount (W3-23, W3-56, W3-60).
-- Round-trip tests: can deposit→withdraw, borrow→repay, mint→redeem, stake→unstake net a profit; check rounding in every function and in both conversion directions (W3-18, W3-22)?
+- Round-trip tests: can deposit→withdraw, borrow→repay, mint→redeem, stake→unstake net a profit; check rounding in every function and in both conversion directions; are shares sized from a snapshot taken before the incoming assets are counted (W3-18, W3-22, W3-115)?
 - Is every "used" flag written before the transfer (W3-25, W3-28, W3-53)?
 - Edge cases: small amounts/zero/maximum/self-transfer/empty pool (W3-19, W3-21, W3-26, W3-40).
 - Loops allocating pro rata across multiple pools/recipients: who gets the remainder, and can the last item absorb it (W3-67)?
@@ -180,6 +187,7 @@ When auditing, go through each of the following five perspectives (the same line
 - Balances and units: after each external call, is only the measured delta forwarded; is every term of a total in one unit, with no secondary asset counted at par; are exposure caps on the right base and grouping (W3-100~102)?
 - Multi-step and multi-item inputs: per-leg tokens, record overwrites, duplicates in arrays, caps enforced on every writer, boundary cases; is the end leg of a two-leg operation bound to the start leg's record; do fixed-size tables insert as well as update; does removal keep the remaining entries intact; do the steps of one flow read shared totals from the same snapshot (W3-83~87, W3-92, W3-106, W3-107, W3-109, W3-110)?
 - Same record, two copies: when two arguments or roles can name the same record (in == out, filler == user, from == to), does each copy get written back so one overwrites the other; is every running total accumulated, not overwritten, and every quota reduced after use; can the protocol's own address be passed as the user or recipient (W3-95~97)?
+- Batches, reads and side doors: can a per-call limit be beaten by repeating the call in one transaction (W3-111); does any read, quote or refresh function write state (W3-112); can value end up where nothing can withdraw it (W3-113); can the assets of a multi-step flow arrive by a direct transfer that skips the entry point's guards (W3-114)?
 - For every fee-rate/share/exchange-rate input, list all write points and pair the inbound side with the outbound side to confirm the basis is consistent (gross/net, fee-rate snapshot, charged quantity vs delivered quantity) (W3-24, W3-62, W3-63).
 
 **3. Oracle and price perspective (can the price lie)**
@@ -188,7 +196,7 @@ When auditing, go through each of the following five perspectives (the same line
 - Ask: can "borrow → manipulate → profit → repay" happen in one transaction? What does multi-block manipulation cost?
 - Are paired functions symmetric: asymmetries such as spot on deposit and TWAP on withdrawal get arbitraged (pashov trust-gap seam 2).
 - Do all internal swaps, and every mint/redeem whose ratio depends on mutable state, have an externally supplied minOut and deadline; can the maker or admin change terms between the taker's read and the fill (W3-33~37, W3-98)?
-- Can a refresh or report of a rate, NAV or collateral value move down when a loss happens (W3-99)?
+- Can a refresh or report of a rate, NAV or collateral value move down when a loss happens (W3-99)? Are assets in an external exit queue valued at what they will deliver, not the live yield-token rate (W3-116)?
 - Orders and perps: is each order priced strictly after it was created, and is the mark price independent of the protocol's own trades (W3-80~82)?
 
 **4. State and upgrade perspective (time dimension)**

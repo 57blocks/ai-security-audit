@@ -16,6 +16,8 @@
 4. **Delegation changes strand funds**: undelegation by an operator, a full strategy cap or a paused AVS makes deposits or withdrawals revert.
 5. **Rewards and points not checkpointed on LRT transfers** (W3-24).
 6. **Thin secondary liquidity**: lending markets price the LRT at its market price, which depegs during exits (W3-15).
+7. **Slash snapshot chosen by the slashed party**: the timestamp used to read slashable stake must not be one the agent or operator controls (its own last borrow or action); stake reduced in the same block, or delegation changes that front-run the snapshot, must still be slashable (Cap Sherlock M-5, https://github.com/sherlock-audit/2025-07-cap-judging/issues/316).
+8. **Queued withdrawals valued at the LRT or LST rate**: requests in an exit queue stop earning or are fixed in the underlying; valuing them at the live rate misprices collateral and the rate (W3-116).
 
 ## Real incidents (examples)
 - **Renzo ezETH depeg (2024)**: ezETH traded far below its backing when withdrawals were not yet enabled; lending positions that priced it at market were liquidated.

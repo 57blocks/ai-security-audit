@@ -1,0 +1,40 @@
+id: wallet-4
+domain: wallet-dapp
+name: Safe{Mobile} React Native signer app (Certora 2025-07, key-material review)
+repo: https://github.com/safe-global/safe-wallet-monorepo.git
+commit: b1577a32884eb1c77eeeaee5faec959711d26133   # report "Audited Commits: b1577a3 (initial commit)"; 2025-07-02 "fix(mobile): add missing fingerprint icon"
+root: .
+scope:
+  - apps/mobile/app.config.js
+  - .yarn/patches/react-native-device-crypto-npm-0.1.7-dbd2698fc4.patch
+  - apps/mobile/src/services
+  - apps/mobile/src/hooks
+  - apps/mobile/src/features/ImportPrivateKey
+  - apps/mobile/src/features/ConfirmTx
+  - apps/mobile/src/features/DataImport
+  - apps/mobile/src/features/AccountsSheet
+  - apps/mobile/src/features/Signer
+  - apps/mobile/src/features/Signers
+  - apps/mobile/src/features/Settings
+  - apps/mobile/src/app
+  - apps/mobile/src/utils
+  - apps/mobile/src/store
+  - apps/mobile/src/navigation
+  - apps/mobile/src/platform
+  - apps/mobile/src/config
+nsloc: 11909   # non-blank/non-comment TS/TSX/JS lines, tests/mocks excluded; the report's 13 named files are a subset (~2k)
+build: none (static review only)   # yarn 4.6.0 (packageManager, corepack), Node v22.11.0 (.nvmrc), Expo SDK 53 / react-native 0.79.2, TypeScript 5.8.3; `yarn install` then `yarn workspace @safe-global/mobile lint` (tsc + eslint) / `yarn workspace @safe-global/mobile test` (jest). Native build needs Expo prebuild + Android SDK / Xcode. Not run (untrusted code).
+remove_before_audit: [AGENTS.md, .cursor]   # AI-assistant instruction files (no findings). Audit PDF (apps/mobile/docs/audits/) is only on later dev; no CHANGELOG/SECURITY/advisory files at this commit.
+license: GPL-3.0
+report:
+  auditor: Certora (manual review + on-device runtime testing, 2025-06-30..07-14)
+  url: https://github.com/safe-global/safe-wallet-monorepo/blob/dev/apps/mobile/docs/audits/2025.07%20-%20Certora%20Audit.pdf
+  date: 2025-07
+notes: >
+  HOLDOUT target (wallet-dapp). Report totals 1 C / 2 H / 3 M / 2 L / 1 I; Certora scale is standard
+  (impact x likelihood matrix), mapped Critical->P0, High->P1, Medium->P2. The audit's file list is 13 files
+  (key storage, signing, private-key import, legacy data import, delegate, account removal, app.config.js and the
+  react-native-device-crypto patch); the scope here widens it to the surrounding mobile logic (services, hooks,
+  store, expo-router screens, and the features those files belong to) so the target is ~12k nSLOC and the
+  deep-link Critical (which Certora flagged as outside its file list) is reachable. Pure UI components
+  (src/components, other features) are out of scope. Yarn 4 monorepo; apps/web and other packages are not audited.

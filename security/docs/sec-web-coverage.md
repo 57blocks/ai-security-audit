@@ -1,6 +1,6 @@
 # sec-web coverage matrix
 
-This page maps external checklists and vulnerability lists onto the sec-web checklist (WEB-01…WEB-129 in `src/skills/sec-web/refs/items-*.md`) and its framework pages (`refs/<framework>.md`, entry ids such as `NEXT-02`). It answers two questions: which external requirement or technique a reviewer following sec-web will look for, and which ones the pack leaves out on purpose. A row is **covered** only when the item text tells the reviewer what code to look for; **partial** names what is missing; **excluded** gives the reason (process-only, out of scope, another pack, or hardening left to P3 advice). When an item is added, widened or split, update the rows that cite it, keep the rule that every ASVS row has WEB ids or a reason, and refresh the counts in the summary. When an external list publishes a new version, add a new section rather than editing the old one.
+This page maps external checklists and vulnerability lists onto the sec-web checklist (WEB-01…WEB-131 in `src/skills/sec-web/refs/items-*.md`) and its framework pages (`refs/<framework>.md`, entry ids such as `NEXT-02`). It answers two questions: which external requirement or technique a reviewer following sec-web will look for, and which ones the pack leaves out on purpose. A row is **covered** only when the item text tells the reviewer what code to look for; **partial** names what is missing; **excluded** gives the reason (process-only, out of scope, another pack, or hardening left to P3 advice). When an item is added, widened or split, update the rows that cite it, keep the rule that every ASVS row has WEB ids or a reason, and refresh the counts in the summary. When an external list publishes a new version, add a new section rather than editing the old one.
 
 ## Sources
 
@@ -16,7 +16,7 @@ This page maps external checklists and vulnerability lists onto the sec-web chec
 | Hi-FullHouse/CyberSecurity-Skills | `67d35c0cc8acf2687e6746c2b9c338ac804b8fdb` (MIT; contains factual errors, nothing taken unverified) | 2026-11-04 |
 | ax1sX/SecurityList | `5a99da1aa91685827c1e72429fff9dc63ce7967c` (no license: only directory names and CVE ids are used here) | 2026-11-04 |
 | Semgrep registry / CodeQL query suites | category lists of the public registries, not pinned to a commit | 2026-11-04 |
-| sec-web checklist | WEB-01…WEB-129 and 10 framework pages, branch `feat/sec-web-v2` | 2026-11-05 |
+| sec-web checklist | WEB-01…WEB-131 and 10 framework pages, branch `feat/sec-web-v2` | 2026-11-05 |
 
 ## Summary
 

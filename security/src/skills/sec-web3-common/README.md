@@ -2,12 +2,12 @@
 
 Chain-agnostic smart contract security knowledge pack (ID prefix `W3-`). The AI loads it when writing contracts, reviewing DeFi designs, or auditing, together with the chain-specific knowledge packs (`sec-web3-evm`, etc.).
 
-**Coverage** (110 items, W3-01 ~ W3-110; the index in SKILL.md lists them by file)
-- Access control and privileged roles, confused deputy (W3-01~06)
+**Coverage** (117 items, W3-01 ~ W3-117; the index in SKILL.md lists them by file)
+- Access control and privileged roles, confused deputy, role grant/revoke lifecycle (W3-01~06, W3-117)
 - Upgrades and initialization (W3-07~10)
-- Oracles and prices: spot price, TWAP, freshness, precision, derivative asset pricing, circuit breakers (W3-11~16)
+- Oracles and prices: spot price, TWAP, freshness, precision, derivative asset pricing, circuit breakers, pending exits valued at the live rate (W3-11~16, W3-116)
 - Precision, rounding, decimals (W3-17~21)
-- Accounting invariants: first-depositor inflation, donations, checkpoints, double claims, self-transfers (W3-22~27)
+- Accounting invariants: first-depositor inflation, donations, shares sized after the deposit is counted, checkpoints, double claims, self-transfers (W3-22~27, W3-115)
 - Signature replay: nonce, chainId/domain, parameter binding, expiry, permit front-running (W3-28~32)
 - Front-running / MEV / slippage / deadline (W3-33~37)
 - DoS: unbounded loops, push payments, dust griefing, dependency failure (W3-38~42)
@@ -15,7 +15,7 @@ Chain-agnostic smart contract security knowledge pack (ID prefix `W3-`). The AI 
 - Centralization and key management (W3-46~48), pause and emergency (W3-49~50), events (W3-51)
 - Cross-chain message validation (W3-52~55), token compatibility (W3-56~60)
 - Metering, configuration and boundary consistency: caps that miss pending amounts, charge vs delivery mismatch, gross/net mix-ups, setters that miss fields, piecewise curve discontinuities, collection dedup, remainder assigned to the last item, pool/market uniqueness, inconsistent scaling on the two sides of an invariant (W3-61~69)
-- Exits and withdrawal queues, projected-rate redemptions, per-leg route checks, record overwrites, duplicate array entries, caps on every writer, lock bypasses, idle aggregator deposits, unclaimed external rewards, boundary errors (W3-70~72, W3-83~87, W3-89~90, W3-92); one record loaded twice and written back separately, overwrite instead of accumulate, protocol-owned addresses passed as the user (W3-95~97)
+- Exits and withdrawal queues, projected-rate redemptions, per-leg route checks, record overwrites, duplicate array entries, caps on every writer, lock bypasses, idle aggregator deposits, unclaimed external rewards, boundary errors (W3-70~72, W3-83~87, W3-89~90, W3-92); one record loaded twice and written back separately, overwrite instead of accumulate, protocol-owned addresses passed as the user (W3-95~97); per-call limits beaten by batching, read functions that write, value parked with no withdraw path, direct transfers that skip flow guards (W3-111~114)
 - Lending and liquidation edge cases, terminal-state settlement, epochs, governance thresholds, timing, delegation and proposal mechanics, order pricing after creation, perp mark/funding, self-matching, auction sniping (W3-73~82, W3-91, W3-94)
 - Bridge rate limits (W3-88), migration and deprecation (W3-93)
 - Audit perspectives (permissions / funds flow / oracles and prices / state and upgrades / sibling-function diff table)
@@ -36,6 +36,8 @@ Chain-agnostic smart contract security knowledge pack (ID prefix `W3-`). The AI 
 | cloudflare/security-audit-skill | `c1c8a8c1` | MIT | Reviewed; no contract-related content, not used |
 | SWC Registry, Immunefi Severity v2.3, EIP-712/2612, OpenZeppelin docs | — | Public standards | Referenced by name |
 | SlowMist Knowledge-Base, softstack audits, trailofbits/skills (building-secure-contracts) | — | No license / CC-BY-SA | **Link only**, see Further reading in SKILL.md; not rewritten into this pack |
+
+**NOTICE (Apache-2.0 attribution)**: parts of this pack are adapted from stellar/stellar-dev-skill (https://github.com/stellar/stellar-dev-skill , commit 313832e9, Stellar Development Foundation) and mukul975/Anthropic-Cybersecurity-Skills (https://github.com/mukul975/Anthropic-Cybersecurity-Skills , commit 54a79883), licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Changes: rewritten in our own words into W3-numbered checklist items. MIT sources are credited in the table above and in [THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md).
 
 A source of the form `bench <target> <ref id>` refers to an answer entry in this repository's `bench/expected/` (the finding ID from a public audit report), and records which comparison test added the rule.
 

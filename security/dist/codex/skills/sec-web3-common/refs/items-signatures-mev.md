@@ -22,6 +22,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-30 Signature not binding all critical parameters · default P0
 - **What to look for**: the signature covers only `amount` and not `recipient`/`token`/`deadline`/`fee`; the caller can replace unsigned fields.
+- **Also check**: Per-item signatures in a batch (session calls) must bind the whole ordered batch (a hash over every call and its position, plus the nonce), or a subset can be executed, reordered or front-run alone; a signed call count alone is not enough, because calls from different batches can be recombined into one of the same length; a failing batch that rolls back the nonce leaves every signature usable (Sequence C4 H-02, https://code4rena.com/reports/2025-10-sequence). Quote fields that originate off-chain (rate, price, fee) and are submitted by the user are signed by the quoter or recomputed on chain, and off-chain settlement must not trust them from stored orders or events (Centiiv Veridise V-CENT-VUL-001, https://stellarsecurityportal.com/report/81). Signed automation or relayed instructions that reimburse the executor carry a user-signed cap (max fee or max gas price); a fee of gas used times base fee is unbounded in a gas spike (Otim Smart Wallet Trail of Bits TOB-OTIM-6, https://github.com/trailofbits/publications/blob/master/reviews/2025-03-otim-smart-wallet-securityreview.pdf).
 - **How to confirm**: intercept a valid signature, modify the uncovered parameters, and submit.
 - **False positives**: the uncovered fields have no effect on funds flow.
 - **Fix**: list **all** fields that affect funds flow in the typehash, including the recipient and expiry.
@@ -61,6 +62,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-35 Slippage protection computed on-chain from the current price · default P1
 - **What to look for**: `minOut = getAmountsOut(amountIn) * 99 / 100` computed in the same transaction — the protection fails once the price is manipulated.
+- **Also check**: A user's trigger or limit must not be overwritten with an execution-time value before the slippage bound is applied; a stop-loss replaced by the current net value lets the bound reach zero once the position is underwater (marginfi v2 Ackee M6, https://github.com/mrgnlabs/marginfi-v2/blob/main/audits/June_03_2026_ackee_fullAudit.pdf).
 - **How to confirm**: dump into the pool first, then trigger; minOut drops along with it.
 - **False positives**: minOut is computed from an independent oracle price with a deviation cap.
 - **Fix**: minOut comes from an off-chain quote, or from oracle price × (1 − max slippage).

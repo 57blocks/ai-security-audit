@@ -41,6 +41,7 @@ Part of [sec-web3-evm](../SKILL.md). Its "Read first" section and hard defaults 
 
 ### EVM-64 Code-bearing EOAs break "EOA" assumptions (code checks, callbacks, ETH pushes) · default P2 (P1 when it enables reentrancy into an unguarded function)
 - **What to look for**: `extcodesize`/`code.length` > 0 for delegated EOAs (23-byte `0xef0100 || address` designator), so `code.length == 0` gates reject them and `isContract` branches misroute them; `extcodehash` comparisons and clone/proxy detection return unexpected values; `_safeMint`/`safeTransferFrom` to a delegated EOA calls `onERC721Received`, which reverts if the delegate lacks it (airdrop/distribution loops DoS); ETH sent to "EOA" users runs delegate `receive()` (reentrancy) or exceeds 2300 gas.
+- **Also check**: Executors, relayers and solvers that pay gas up front and are reimbursed only after the user's transfer or call succeeds: the recipient can delegate its EOA (or redelegate the user's account away from the expected delegate) just before execution so the call burns gas and reverts, leaving the executor unpaid; cap the gas forwarded to recipients, charge the fee independently of the transfer outcome, and check the account's delegation designator before submitting (Otim TOB-OTIM-8, TOB-OTIM-9 https://github.com/trailofbits/publications/blob/master/reviews/2025-03-otim-smart-wallet-securityreview.pdf).
 - **How to confirm**: rerun flows with recipients delegated via `vm.etch(user, abi.encodePacked(hex"ef0100", delegate))` / `vm.attachDelegation`.
 - **False positives**: no security branching on code size/hash; distributions use pull pattern; CEI + `nonReentrant`.
 - **Fix**: do not branch security on account type; pull payments; tolerate callback failures in batch distributions (skip and record).
@@ -50,6 +51,7 @@ Part of [sec-web3-evm](../SKILL.md). Its "Read first" section and hard defaults 
 
 ### EVM-65 `validateUserOp` / `execute` not restricted to the EntryPoint (or owner) · default P0
 - **What to look for**: account `validateUserOp`, `execute`, `executeBatch`, `executeUserOp` callable by anyone; `validateUserOp` that pays `missingAccountFunds` to `msg.sender` (anyone can drain ETH by calling it); EntryPoint address mutable by a weak role.
+- **Also check**: External self-calls (`this.isValidSignature(...)`, `this.f()`) inside `validateUserOp` or `execute` make `msg.sender` the account itself, so caller-bound checks in the callee (signature bound to the EntryPoint, `onlyEntryPoint`) compare against the wrong address; pass the intended caller explicitly or call internally (Sequence M-02 https://code4rena.com/reports/2025-10-sequence).
 - **How to confirm**: call each from an arbitrary EOA; call `validateUserOp(op, hash, 1 ether)` directly and check ETH sent to caller.
 - **False positives**: `onlyEntryPoint` (or `onlyEntryPointOrSelf`) on all of them; derived from eth-infinitism `BaseAccount`.
 - **Fix**: `modifier onlyEntryPoint() { require(msg.sender == address(entryPoint())); _; }` on validation/execution; owner-only direct execution if supported.

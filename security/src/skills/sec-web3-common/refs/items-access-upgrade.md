@@ -42,6 +42,14 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 - **Fix**: `function renounceOwnership() public pure override { revert(); }`; or use `AccessControlDefaultAdminRules`; threshold `require(1 <= threshold && threshold <= signers.length)`.
 - **Source**: pashov/skills@eacfc09b solidity-auditor/access-control-agent (renounceRole); bench ton-2 TOB-1
 
+### W3-117 Role and membership lifecycle: no revoke path, presence checked instead of value, counters moved by no-op updates · default P1 (P0 when a revoked or unremovable role can move funds)
+- **What to look for**: for each role or membership set (admins, minters, signers, operators, voter lists, allowlists), the grant path and the revoke path. Bugs: a role that can be granted but never removed, so a compromised key keeps its power for the life of the contract; revocation that writes `false` while the access check only tests that the key exists (`get(k).is_some()`, `contains`, `has`), so revoked members still pass; setters that move a counter (admin count, signer count, quorum denominator) on the requested value without looking at the old one, so setting a flag to its current value or disabling an absent entry drifts the counter, and a minimum-count guard then blocks every later revoke.
+- **Chain specifics**: Soroban: `Map<Address, bool>` checked with `get().is_some()` (SOR-23). EVM: `mapping(address => bool)` with a separate `adminCount` updated without checking the old value; custom role systems with no `revokeRole`. Solana: a role list in a config account with an add instruction and no remove. Move: a capability object with no destroy or reclaim path, or a `Table<address, bool>` checked with `contains`. TON: an admin list in contract data with no remove op.
+- **How to confirm**: grant then revoke each role and call a role-gated function as the revoked member; call the setter with the current value and with an absent member, then read the counter; try to revoke an admin after the counter has drifted.
+- **False positives**: revocation deletes the entry and every check reads the value; counters are derived from the collection's contents; a role is immutable by design and documented (a burned upgrade key).
+- **Fix**: one membership helper that reads the value (`unwrap_or(false)`) used by every check; revoke removes the key; change counters only on a real false-to-true or true-to-false transition; give every grant a revoke path held by a higher role.
+- **Source**: TokenOps Runtime Verification A2 (no-op disable moves the admin counter), A3 (presence check passes revoked admins), https://d3qv7503rlaw88.cloudfront.net/uploads/Token_Ops_47d2e960c9.pdf; Verseprop Veridise V-VSPR-VUL-001 (admins can be added but never removed), https://veridise.com/wp-content/uploads/2026/02/VAR-TheBrookesProject-20251013-Verseprop-V2.pdf
+
 ### W3-06 Confused deputy: a contract holding approvals executes arbitrary external calls · default P0
 - **What to look for**: a Router/Zap/aggregator/multi-purpose executor takes a user-supplied `target` + `calldata` and executes it, while the contract holds user `approve`s or its own assets.
 - **How to confirm**: construct `target = token, data = transferFrom(victim, attacker, amt)` and check whether someone else's approval can be spent.
@@ -90,6 +98,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-46 Privileged party can move user funds directly or mint without limit · default P1
 - **What to look for**: `emergencyWithdraw(to)`, `sweep(token)` can move user deposits; owner can mint without limit; owner can point the oracle address to a self-controlled contract; arbitrary transfer blacklists can be set.
+- **Also check**: Admin functions that wipe accounting state (`reset_storage`, `remove_all_*`, re-initialising global state) are fund-moving powers even when no transfer happens (Alula Finance Halborn HAL-11, https://www.halborn.com/audits/alula-finance/smart-contracts-cd8f6d).
 - **How to confirm**: list every path where "a single signature is enough to make users lose funds", and include them in the report as centralization risks.
 - **Severity note**: give P1 only when user funds can be moved/minted away "in one step"; if the owner can only change parameters (fee rate, configuration, switches) and fund loss requires extra steps or depends on later user actions, downgrade to P2 (bench ton-1 BCJ-6).
 - **Trust model first**: by default an owner-only path is P3 and goes to the centralization appendix ([severity.md](../../sec-core/severity.md) funds rules). It keeps the level above when the project's stated trust model limits the role (README, audit scope or NatSpec says it must not take user funds, or the role is a curator, strategist, keeper or anyone-can-create market owner), or when an unprivileged party can amplify the action. Quote the statement you rely on.
@@ -99,7 +108,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-47 Critical parameter changes with no delay, no events, affecting in-flight funds · default P2
 - **What to look for**: `setFeeRecipient` does not first settle the old recipient's accrued fees; `setInterestModel` does not accrue first; parameter changes take effect immediately.
-- **Also check**: Swapping a dependency (VRF coordinator, oracle, bridge adapter) while requests are pending can strand them forever; block the swap or resolve/cancel pending requests first (pashov #216).
+- **Also check**: Swapping a dependency (VRF coordinator, oracle, bridge adapter) while requests are pending can strand them forever; block the swap or resolve/cancel pending requests first (pashov #216). Setters that require the new value to clear user-growable state (`require(newCap >= current + pending)`) can be kept failing by users growing that state, which also blocks any other parameter set in the same call; allow lowering a cap below usage (stop new entries) instead (Megapot C4 M-03, https://code4rena.com/reports/2025-11-megapot).
 - **How to confirm**: call the setter while there is unsettled value and check whether the value moves to the new address or is lost.
 - **False positives**: the setter settles internally first.
 - **Fix**: call `_accrue()`/`_distributeFees()` first inside the setter; parameter changes go through a timelock and emit events.
@@ -116,6 +125,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-49 Wrong pause scope: blocks withdrawal/repayment/top-up · default P1
 - **What to look for**: `whenNotPaused` on `repay`, `addCollateral`, `withdraw`, while liquidation and interest accrual are not paused → users are trapped and liquidated.
+- **Also check**: Any state lock (pending withdrawal, cooldown, active request) that blocks topping up collateral while liquidation stays enabled has the same effect as a wrong pause scope (Notional Exponent Sherlock M-16, https://github.com/sherlock-audit/2025-06-notional-exponent-judging/issues/673).
 - **How to confirm**: after pausing, call each user-protective operation.
 - **False positives**: liquidation and interest accrual are paused too, and there is a clear recovery process.
 - **Fix**: pause only "risk-increasing" operations (deposit/borrow/mint); keep repayment, collateral top-up, and withdrawal available; pause interest whenever liquidations are paused.

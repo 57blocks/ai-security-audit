@@ -2,18 +2,24 @@
 
 Use with groups B and E of [SKILL.md](../SKILL.md). Each standard lists only the "points that must be verified"; field details follow the original standard.
 
-> Note: this page was compiled and rewritten by the pack author from memory of the original standards; field names and constants were not checked verbatim. Before implementing, compare against the standard linked below (especially constants, prefix bytes and field order).
+> Note: rewritten in the pack author's words. Checked against the primary text on 2026-11-17: EIP-5792, EIP-7702, ERC-7677, ERC-7715, ERC-7730, EntryPoint v0.8 release notes, TON Connect `spec/connect.md` and `spec/rpc.md`, Telegram Mini App validation, Solana Actions, Aptos/Sui wallet-standard types. Other entries (EIP-191/712/2612/4361/1271/6492, Permit2, SEP-10/45/53, SIWS) were not re-checked verbatim; compare constants, prefix bytes and field order with the linked standard before implementing.
 
 ## EVM
 
 ### EIP-191 · `personal_sign`
 - Format: `0x19 || "Ethereum Signed Message:\n" || len(message) || message`. The prefix ensures the signature cannot be used as a transaction.
 - Signer: the message should be human-readable text; signing a 32-byte hex "message" is blind signing (WAL-17).
+- `eth_sign` (no prefix, signs any 32 bytes, including transaction hashes) is deprecated: MetaMask MIP-3 specifies `-32601 Method not found`. Wallets reject it by default.
 - Verifier: the server **rebuilds** the message itself before verifying; compare the recovered address with the claimed address (WAL-25); the message contains nonce, domain, chainId and expiry.
 
 ### EIP-712 · Structured signing
 - Signer (wallet): display `domain.name / version / chainId / verifyingContract`, `primaryType` and all fields; block when `chainId` differs from the current chain (WAL-16).
 - Verifier: use a constant domain (not request parameters); typehash matches the struct; contracts use OZ `EIP712` (see EVM-23, W3-29).
+
+### ERC-7730 · Clear-signing descriptors (Draft)
+- JSON files that tell a wallet how to render a contract call or EIP-712 message. Schema lines: 1.0.0 deprecated, 2.0.0 superseded, 2.1.0 active (alias `erc7730-v2.schema.json`), 3.0.0-next draft.
+- Binding: `context.contract.deployments` (chainId + address, or a proxy to one), `contract.factory`, `eip712.domain` / `eip712.deployments` / `eip712.domainSeparator`. The wallet MUST check every constraint before using a descriptor and treat an unsupported MAJOR version as invalid.
+- Registries must assume they will be attacked; external data (token metadata, ENS names) can be poisoned (WAL-79).
 
 ### EIP-2612 · `permit`
 - Structure: `Permit(owner, spender, value, nonce, deadline)`.
@@ -43,9 +49,24 @@ Use with groups B and E of [SKILL.md](../SKILL.md). Each standard lists only the
 - Account: `validateUserOp` callable only by EntryPoint; signature covers `userOpHash`; return `SIG_VALIDATION_FAILED` on signature failure; follow ERC-7562 restrictions in the validation phase.
 - Paymaster: the sponsorship signature covers sender, nonce, callData, gas fields, chainId, paymaster address, `validUntil/validAfter` (WAL-43, WAL-52).
 
-### EIP-7702 · EOA delegation
-- Transaction type `0x04`; each `authorization_list` entry is `(chain_id, address, nonce, y_parity, r, s)`; `chain_id = 0` means valid on any chain; delegation persists until replaced; the EOA private key still has full control.
-- Wallet: do not expose arbitrary authorization signing to DApps; delegate only to fixed, audited implementations; clearly display the target contract and chain.
+### ERC-4337 EntryPoint versions
+- v0.7; v0.8 (`0x4337084d9e255ff0702461cf8895ce9e3b5ff108`): EIP-7702 support (userOp hash includes the delegation address, `eip7702Auth` in `eth_sendUserOperation`, `Simple7702Account`), ERC-712 userOp hash, factories must check `senderCreator`; v0.9 latest. Verify the address on the release page before use.
+- ERC-7562: validation-phase rules (opcodes, storage, reputation) bundlers enforce.
+- ERC-7677 paymaster web service: `pm_getPaymasterStubData`, `pm_getPaymasterData`; passed to wallets as the EIP-5792 `paymasterService` capability (`url`, `context`). Apps should give wallets a URL to their own backend proxy, which also decides what to sponsor; apps must not assume their paymaster is the one used.
+
+### EIP-5792 · Wallet Call API (Final)
+- Methods: `wallet_sendCalls` (`version`, `id`, `from`, `chainId`, `atomicRequired`, `calls[]` with `to`/`data`/`value`/`capabilities`, `capabilities`), `wallet_getCallsStatus` (100 pending, 200 confirmed, 400 off-chain failure, 500 reverted, 600 partially reverted), `wallet_showCallsStatus`, `wallet_getCapabilities`.
+- Wallet: decode and show every call (WAL-78); batch ids unpredictable; no sensitive data in status; limit who can query capabilities.
+- App: do not assume a batch landed in one transaction; check status and receipts.
+
+### ERC-7715 · Execution permissions (Draft)
+- Methods: `wallet_requestExecutionPermissions`, `wallet_revokeExecutionPermission`, `wallet_getSupportedExecutionPermissions`, `wallet_getGrantedExecutionPermissions`. Request items: `chainId`, optional `from`, `to` (the DApp's session account), `permission { type, isAdjustmentAllowed, data }`, optional `rules` (e.g. `expiry`). Requires ERC-4337 and ERC-7710.
+- Wallet: show and enforce the permission on-chain; warn on broad types (WAL-53).
+
+### EIP-7702 · EOA delegation (Final)
+- Transaction type `0x04`; each `authorization_list` entry is `(chain_id, address, nonce, y_parity, r, s)`, signed over `keccak(0x05 || rlp([chain_id, address, nonce]))`; `chain_id = 0` means valid on any chain, so one signature can be replayed on every chain with 7702; delegation persists until replaced; delegating to `address(0)` clears it; the EOA private key still has full control.
+- Detection: `eth_getCode(eoa)` returns exactly 23 bytes `0xef0100 || delegate` for a delegated account; check every chain the key has used.
+- Wallet: do not expose arbitrary authorization signing to DApps; hardcode the one delegate the wallet supports; sign with the current chainId; clearly display the target contract and chain; show every call of batches a delegated account signs (WAL-78).
 - Delegate contract: initialization requires the EOA's own signature and must not be front-runnable; use namespaced storage (ERC-7201) so delegation can be switched; business contracts no longer rely on `tx.origin == msg.sender` or `extcodesize == 0` to detect EOAs (WAL-54).
 
 ## Stellar
@@ -77,7 +98,13 @@ Use with groups B and E of [SKILL.md](../SKILL.md). Each standard lists only the
   4. compute the address from `walletStateInit` and confirm it matches the claimed address;
   5. take the public key from stateInit (standard wallet contract data) or the on-chain `get_public_key`; **do not** accept a public key supplied directly by the client;
   6. verify the ed25519 signature.
+- Signed object: `sha256(0xffff || "ton-connect" || sha256(message))` (checked against `spec/connect.md`). Domains without a dot (e.g. `tonkeeper`) are reserved for native wallets and must not be accepted from DApps.
 - Transactions: decode and validate `sendTransaction` `messages[].address/amount/payload` in the frontend; watch bounceable vs non-bounceable address formats.
+
+### TON Connect `sendTransaction`, `signMessage`, `signData`
+- `sendTransaction` payload: `valid_until` (wallet MUST reject after it), `network` (`-239` mainnet, `-3` testnet; on mismatch the wallet MUST alert and MUST NOT send), `from` (wallet MUST NOT let the user change the sender), exactly one of `messages`/`items`; addresses MUST be user-friendly (raw rejected) and the bounce flag comes from the address.
+- `signMessage`: same payload, returns a signed internal message (`internalBoc`) without broadcasting; the wallet MUST warn that the DApp can submit it later.
+- `signData`: `text` (shown verbatim), `binary` (MUST warn unknown content), `cell` (with TL-B `schema`; warn if unparsed). Text/binary signature: `Ed25519(sha256(0xffff || "ton-connect/sign-data/" || Address || AppDomain || Timestamp || Payload))` with `Payload = "txt"|"bin" || len || data`. Verifiers check domain, timestamp and the public key from stateInit as for ton_proof (WAL-76).
 
 ## Solana
 
@@ -89,16 +116,45 @@ Use with groups B and E of [SKILL.md](../SKILL.md). Each standard lists only the
 - Server: after `verifySignIn(input, output)` (`@solana/wallet-standard-util`), also check nonce single use and domain (WAL-21).
 
 ### Transaction signing
-- Before `signTransaction`/`signAllTransactions`: show balance changes via `simulateTransaction`; validate fee payer, program ID allowlist, `recentBlockhash`; watch for `SetAuthority`, `Approve`, close-account and similar instructions.
+- Before `signTransaction`/`signAllTransactions`: show balance changes via `simulateTransaction`; validate fee payer, program ID allowlist, `recentBlockhash`; watch for `SetAuthority`, `Approve`, close-account and similar instructions (WAL-70).
+- Durable nonce: first instruction `AdvanceNonceAccount`, `recentBlockhash` = nonce value; the signature stays valid until the nonce is advanced (WAL-71).
+- SDK: `@solana/kit` replaces `@solana/web3.js` 1.x for new code.
+
+### Solana Actions / Blinks
+- Returned transaction is untrusted. Unsigned: client replaces `feePayer` with the request `account` and `recentBlockhash` with a fresh one. Partially signed: do not alter them, verify existing signatures (reject as malformed if invalid). Sign only for the request `account`; any other expected signer → reject as malicious. Show the action domain; auto-unfurl only registry-verified actions (WAL-74).
+
+## Bitcoin
+
+### PSBT (BIP-174/370) and wallet `signPsbt`
+- Wallet APIs: Unisat `signPsbt(psbtHex, { autoFinalized, toSignInputs: [{ index, address | publicKey, sighashTypes, disableTweakSigner }] })` signs every input matching the current address when `toSignInputs` is omitted; Xverse sats-connect `signPsbt({ psbt, signInputs: { [address]: number[] }, broadcast })`.
+- Signer: sign only listed inputs; show inputs, outputs, fee; default `SIGHASH_ALL`/`DEFAULT`; refuse `SIGHASH_SINGLE` without a matching output (legacy sighash becomes the constant 1, Bitcoin Core #35977/#35984); verify input amounts against the previous transaction; protect inscription/rune UTXOs (WAL-73).
+- Login: BIP-322 with server nonce, domain and expiry.
+
+## Telegram Mini Apps
+
+### `initData` validation
+- Server receives the raw `Telegram.WebApp.initData` string (never `initDataUnsafe`). Data-check-string: all fields except `hash`, sorted, `key=value`, joined with `\n`. `secret_key = HMAC_SHA256(key = "WebAppData", msg = bot_token)`; valid if `hex(HMAC_SHA256(key = secret_key, msg = data_check_string)) == hash` (constant-time compare). Check `auth_date` freshness.
+- Third parties without the bot token verify the Ed25519 `signature` field over `"<bot_id>:WebAppData\n" + sorted fields` with Telegram's published public key (WAL-75).
+
+## HTTP agent payments
+
+### x402
+- v2 header `PAYMENT-SIGNATURE` (v1 `X-PAYMENT`); requirements: `scheme`, `network` (CAIP-2, e.g. `eip155:8453`), `amount`, `asset`, `payTo`, `maxTimeoutSeconds`, `extra`; payload also names the `resource`.
+- `exact` EVM verification: signature recovers to `from`; balance; amount and validity window (EIP-3009 `validAfter`/`validBefore`, Permit2 `deadline`) meet the requirements; token and network match; simulate settlement. Resource servers compare the payload with their own route config and settle before serving; record nonces/payment ids (WAL-81).
 
 ## Sui / Aptos (brief)
-- Sui: `signPersonalMessage` uses an intent prefix (PersonalMessage scope), separating it from the transaction signing domain; the server uses `verifyPersonalMessageSignature` from `@mysten/sui` and compares the address.
-- Aptos: the `fullMessage` returned by `signMessage` contains the `APTOS` prefix and optional address/application/chainId/nonce; the server checks nonce and application (domain), then verifies with the account's current public key (note that the authentication key changes after key rotation).
+- Sui: `sui:signPersonalMessage` uses an intent prefix (PersonalMessage scope), separating it from the transaction signing domain; the server uses `verifyPersonalMessageSignature` from `@mysten/sui/verify` with the expected address. `sui:signMessage` and `sui:signTransactionBlock` are deprecated in favour of `sui:signPersonalMessage` and `sui:signTransaction`.
+- Aptos: the `fullMessage` returned by `aptos:signMessage` contains the `APTOS` prefix and optional address/application/chainId plus the nonce; every output field except `signature` is the wallet's own claim, so the server checks that `fullMessage` contains the expected nonce and application (domain), then verifies over `fullMessage` with the account's current public key (the authentication key changes after key rotation). `aptos:signIn` (AIP-116) is the SIWE-style alternative (WAL-77).
 - Both need a server nonce, domain and expiry, same as SIWE.
 
 ## References
-- EIPs: https://eips.ethereum.org/ (191, 712, 1271, 2612, 4337, 4361, 6492, 7702, 7201); ERC-7562
+- EIPs: https://eips.ethereum.org/ (191, 712, 1271, 2612, 4337, 4361, 5792, 6492, 7201, 7677, 7702, 7715, 7730); ERC-7562; EntryPoint releases https://github.com/eth-infinitism/account-abstraction/releases
+- MetaMask MIP-3: https://github.com/MetaMask/metamask-improvement-proposals/blob/main/MIPs/mip-3.md
+- Solana Actions: https://solana.com/docs/tools/actions ; durable nonces https://solana.com/docs/core/transactions/durable-nonces
+- Telegram Mini Apps: https://core.telegram.org/bots/webapps
+- x402: https://github.com/coinbase/x402 (`specs/`)
+- Bitcoin: BIP-174, BIP-322; https://github.com/bitcoin/bitcoin/pull/35977
 - Permit2: https://github.com/Uniswap/permit2
 - Stellar SEPs: https://github.com/stellar/stellar-protocol/tree/master/ecosystem
-- TON Connect: https://github.com/ton-blockchain/ton-connect
+- TON Connect: https://github.com/ton-blockchain/ton-connect (`spec/connect.md`, `spec/rpc.md`)
 - Solana Wallet Standard: https://github.com/anza-xyz/wallet-standard

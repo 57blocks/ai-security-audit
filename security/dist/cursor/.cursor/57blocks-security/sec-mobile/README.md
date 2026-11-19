@@ -11,6 +11,7 @@ Mobile security knowledge pack covering Flutter, React Native / Expo, native iOS
 - Code MASVS-CODE: debuggable builds, third-party SDKs, dependencies, OTA signing, dynamic loading (MOB-43–47)
 - Anti-reversing MASVS-RESILIENCE (defense in depth): root/jailbreak, obfuscation, anti-tampering, Play Integrity / App Attest (MOB-48–51)
 - Privacy MASVS-PRIVACY: permissions, tracking and privacy manifests, device identifiers and PII (MOB-52–54)
+- Local services, nearby peers and hybrid UI: unauthenticated loopback/LAN servers and proxies, P2P discovery and peer TLS, untrusted content rendered as HTML in WebView-based app UI (MOB-55–57)
 - Framework specifics: `refs/flutter.md` (15 items), `refs/react-native-expo.md` (16 items), `refs/ios-swift.md` (15 items), `refs/android-kotlin.md` (19 items)
 
 **Not covered**

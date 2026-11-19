@@ -2,7 +2,7 @@
 
 Solidity / EVM-specific security knowledge pack (ID prefix `EVM-`). Load it when writing or auditing contracts in `.sol`, `foundry.toml`, or `hardhat.config.*` projects; it must be used together with `sec-web3-common` (chain-agnostic W3-xx and protocol type pages).
 
-**Coverage** (120 items, EVM-01 ~ EVM-120; the index in SKILL.md lists them by file)
+**Coverage** (123 items, EVM-01 ~ EVM-123; the index in SKILL.md lists them by file)
 - Reentrancy, external calls, native coin, gas, transient storage (EIP-1153) — `refs/items-reentrancy-calls.md`
 - Proxies, initialization, deployment, compilers, CREATE2 squatting, CPIMP, clones, Diamond — `refs/items-proxy-deploy.md`
 - Identity, permissions and signatures — `refs/items-identity-signatures.md`
@@ -31,6 +31,7 @@ Solidity / EVM-specific security knowledge pack (ID prefix `EVM-`). Load it when
 | stellar/stellar-dev-skill | `313832e9` | Apache-2.0 | Not used directly in this pack (chain-agnostic ideas went into sec-web3-common) |
 | cloudflare/security-audit-skill | `c1c8a8c1` | MIT | Reviewed; no contract-related content, not used |
 | SWC Registry, EIP-150/712/1271/1822/1967/2535/3855/4626/6780/7201/7702, OpenZeppelin docs and security advisories, Chainlink / Uniswap / Aave docs, Solidity docs | — | Public standards/docs | Referenced by name |
+| Public audit reports: Sherlock Notional Exponent (2025-06), Code4rena Hybra Finance and Sequence (2025-10), Trail of Bits Otim Smart Wallet (2025-03) | — | None stated | Cited by link and finding id in EVM-49, 64, 65, 85, 88, 92, 116, 120~123; no report text copied |
 | trailofbits/skills, crytic/building-secure-contracts (CC-BY-SA), SlowMist Knowledge-Base, softstack audits (no license) | — | — | **Link only**, see Further reading in SKILL.md; not rewritten into this pack |
 
 ## Required audit tools

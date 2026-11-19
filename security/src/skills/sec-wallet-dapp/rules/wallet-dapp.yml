@@ -52,10 +52,11 @@ rules:
                   metavariable: $V
                   regex: (?i).*(mnemonic|seed_?phrase|seedphrase|\bseed\b|priv(ate)?_?key|secret_?key|signing_?key|session_?key|keypair|xprv).*
       # skip only when the stored value is encrypted (an encrypt/cipher call or an encrypted/keystore
-      # variable); a key name such as 'encryptedSeed' or 'keystore' says nothing about the value
+      # variable); a key name such as 'encryptedSeed' or 'keystore' says nothing about the value, and
+      # 'unencrypted'/'notEncrypted'/'non_encrypted' values are not encrypted
       - metavariable-regex:
           metavariable: $V
-          regex: (?i)^(?![\s\S]*(encrypt|(?<!de)cipher|keystore))
+          regex: (?i)^(?![\s\S]*((?<!un)(?<!un[_-])(?<!not)(?<!not[_-])(?<!non)(?<!non[_-])encrypt|(?<!de)cipher|keystore))
 
   - id: wal-secret-in-log
     message: >-
@@ -120,6 +121,11 @@ rules:
                 - pattern-not: "($E) => { ... if (<... $E.source ...>) { ... } ... }"
                 - pattern-not: "async ($E) => { ... if (<... $E.source ...>) { ... } ... }"
                 - pattern-not: "async function ($E) { ... if (<... $E.source ...>) { ... } ... }"
+                # origin destructured from the event inside the body: const {origin, data} = e
+                - pattern-not: "function ($E) { ... const {origin, ...} = $E; ... }"
+                - pattern-not: "($E) => { ... const {origin, ...} = $E; ... }"
+                - pattern-not: "async ($E) => { ... const {origin, ...} = $E; ... }"
+                - pattern-not: "async function ($E) { ... const {origin, ...} = $E; ... }"
                 - pattern-not: "({origin, ...}) => { ... }"
                 - pattern-not: "async ({origin, ...}) => { ... }"
                 - pattern-not: "function ({origin, ...}) { ... }"
@@ -195,6 +201,41 @@ rules:
           - pattern-not-inside: |
               var $H = ({origin, ...}: $T) => { ... };
               ...
+      # member-expression handler (this.onMessage, obj.handler, this.onMessage.bind(this)): a lead unless it
+      # resolves to a method of the enclosing class that checks the origin
+      - patterns:
+          - pattern-either:
+              - pattern: $W.addEventListener("message", $OBJ.$M, ...)
+              - pattern: addEventListener("message", $OBJ.$M, ...)
+              - pattern: $W.addEventListener("message", $OBJ.$M.bind(...), ...)
+              - pattern: addEventListener("message", $OBJ.$M.bind(...), ...)
+              - pattern: $W.onmessage = $OBJ.$M
+              - pattern: $W.onmessage = $OBJ.$M.bind(...)
+          # the handler text must be a member expression: semgrep also resolves an imported name
+          # (import {onMsg} from './x') to x.onMsg, which stays an unresolvable identifier here
+          - pattern-either:
+              - pattern: $W.addEventListener("message", $H, ...)
+              - pattern: addEventListener("message", $H, ...)
+              - pattern: $W.onmessage = $H
+          - metavariable-regex:
+              metavariable: $H
+              regex: ^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)+(\.bind\([\s\S]*\))?$
+          - pattern-not-inside: |
+              class $C { ... $M($E) { ... <... $E.origin ...>; ... } ... }
+          - pattern-not-inside: |
+              class $C { ... $M($E) { ... if (<... $E.origin ...>) { ... } ... } ... }
+          - pattern-not-inside: |
+              class $C { ... $M($E) { ... if (<... $E.source ...>) { ... } ... } ... }
+          - pattern-not-inside: |
+              class $C { ... $M($E) { ... const {origin, ...} = $E; ... } ... }
+          - pattern-not-inside: |
+              class $C { ... $M({origin, ...}) { ... } ... }
+          - pattern-not-inside: |
+              class $C { ... $M = ($E) => { ... <... $E.origin ...>; ... }; ... }
+          - pattern-not-inside: |
+              class $C { ... $M = ($E) => { ... if (<... $E.origin ...>) { ... } ... }; ... }
+          - pattern-not-inside: |
+              class $C { ... $M = ($E) => { ... const {origin, ...} = $E; ... }; ... }
 
   - id: wal-postmessage-wildcard-sensitive
     message: >-
@@ -289,6 +330,46 @@ rules:
           case "eth_sign": throw $ERR;
       - pattern-not-inside: |
           if (<... "eth_sign" ...>) { ... throw $ERR; }
+      # rejected without throwing: reject(new Error(..)), Promise.reject(..), an {error} response, an Error
+      # object or an rpcErrors.methodNotSupported()-style helper
+      - pattern-not-inside: |
+          case "eth_sign": return $REJ(..., new $ERRC(...), ...);
+      - pattern-not-inside: |
+          case "eth_sign": ... return $REJ(..., new $ERRC(...), ...);
+      - pattern-not-inside: |
+          if (<... "eth_sign" ...>) { ... return $REJ(..., new $ERRC(...), ...); }
+      - pattern-not-inside: |
+          case "eth_sign": return reject(...);
+      - pattern-not-inside: |
+          case "eth_sign": ... return reject(...);
+      - pattern-not-inside: |
+          if (<... "eth_sign" ...>) { ... return reject(...); }
+      - pattern-not-inside: |
+          case "eth_sign": return Promise.reject(...);
+      - pattern-not-inside: |
+          case "eth_sign": ... return Promise.reject(...);
+      - pattern-not-inside: |
+          if (<... "eth_sign" ...>) { ... return Promise.reject(...); }
+      - pattern-not-inside: |
+          case "eth_sign": return {..., error: $ERRV, ...};
+      - pattern-not-inside: |
+          case "eth_sign": ... return {..., error: $ERRV, ...};
+      - pattern-not-inside: |
+          if (<... "eth_sign" ...>) { ... return {..., error: $ERRV, ...}; }
+      - pattern-not-inside: |
+          case "eth_sign": return new Error(...);
+      - pattern-not-inside: |
+          case "eth_sign": ... return new Error(...);
+      - pattern-not-inside: |
+          if (<... "eth_sign" ...>) { ... return new Error(...); }
+      - pattern-not-inside: |
+          case "eth_sign": return rpcErrors.$ERRF(...);
+      - pattern-not-inside: |
+          case "eth_sign": ... return rpcErrors.$ERRF(...);
+      - pattern-not-inside: |
+          case "eth_sign": return ethErrors.rpc.$ERRF(...);
+      - pattern-not-inside: |
+          case "eth_sign": ... return ethErrors.rpc.$ERRF(...);
 
   - id: wal-sign-raw-hash
     message: >-
@@ -348,10 +429,8 @@ rules:
     pattern-either:
       - patterns:
           - pattern-either:
+              # also matches const/let/var declarations; separate declaration patterns reported each line twice
               - pattern: $X = <... Math.random() ...>
-              - pattern: const $X = <... Math.random() ...>
-              - pattern: let $X = <... Math.random() ...>
-              - pattern: var $X = <... Math.random() ...>
               - pattern: "{..., $X: <... Math.random() ...>, ...}"
           - metavariable-regex:
               metavariable: $X
@@ -422,6 +501,12 @@ rules:
               metavariable: $ROUTE
               regex: (?i)^(route|props\.route|this\.props\.route|navigation)$
       - pattern: queryString.parse(...)
+      # expo-linking / RN helpers that parse the incoming link; url.parse, URL.parse and new URL(...) pass
+      # taint through from a tainted argument and are not sanitizers
+      - pattern: Linking.parse(...)
+      - pattern: Linking.parseInitialURLAsync()
+      - pattern: Linking.useURL()
+      - pattern: Linking.useLinkingURL()
       - patterns:
           - pattern-inside: |
               Linking.addEventListener("url", ($EV) => { ... })
@@ -443,11 +528,20 @@ rules:
           - metavariable-regex:
               metavariable: $F
               regex: (?i)^(validate|verify|assert)\w*$
+      # schema validators only (zod/yup/joi/valibot-style): a schema object or a z./yup./Joi. builder chain;
+      # URL and query parsers (url, URL, Linking, qs, querystring, JSON) are not sanitizers
       - patterns:
-          - pattern: $SCHEMA.parse(...)
+          - pattern-either:
+              - pattern: $SCHEMA.parse(...)
+              - pattern: $SCHEMA.safeParse(...)
+              - pattern: $SCHEMA.parseAsync(...)
+              - pattern: $SCHEMA.safeParseAsync(...)
+              - pattern: $SCHEMA.validate(...)
+              - pattern: $SCHEMA.validateSync(...)
+              - pattern: $SCHEMA.validateAsync(...)
           - metavariable-regex:
               metavariable: $SCHEMA
-              regex: ^(?!JSON$|queryString$|qs$).*
+              regex: (?i)^((z|yup|Joi|v|valibot|t|s)(\.|$)|.*(schema|validator))
 
   - id: wal-frontend-env-secret
     message: >-
@@ -465,7 +559,9 @@ rules:
           - pattern: import.meta.env.$V
       - metavariable-regex:
           metavariable: $V
-          regex: ^(NEXT_PUBLIC_|VITE_|REACT_APP_|EXPO_PUBLIC_|PUBLIC_).*(PRIVATE_?KEY|PRIV_?KEY|MNEMONIC|SEED|SECRET_?KEY|SIGNER_?KEY).*
+          # also a bare _PK token and <role>_KEY names (DEPLOYER_KEY, WALLET_KEY); names that say PUBLIC_KEY,
+          # PUBKEY or ADDRESS are public material and skipped for those two forms
+          regex: ^(NEXT_PUBLIC_|VITE_|REACT_APP_|EXPO_PUBLIC_|PUBLIC_)(.*(PRIVATE_?KEY|PRIV_?KEY|MNEMONIC|SEED|SECRET_?KEY|SIGNER_?KEY)|(?!.*(PUBLIC_?KEY|PUBKEY|ADDRESS|_ADDR(_|$)))((.*_)?PK|.*(DEPLOYER|WALLET|OWNER|ADMIN|RELAYER|OPERATOR|MINTER|KEEPER|EXECUTOR|SIGNING|BOT|FAUCET|TREASURY)_?KEY)(_|$)).*
 
   - id: wal-runtime-cdn-script
     message: >-

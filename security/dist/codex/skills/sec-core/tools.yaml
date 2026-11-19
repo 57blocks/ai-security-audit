@@ -195,16 +195,16 @@ web3-ton:
     level: recommended
     check: acton --version
     install:
-      macos: see ton-blockchain/acton README (sec-web3-ton method-tools.md)
-      linux: see ton-blockchain/acton README (sec-web3-ton method-tools.md)
-    run: none in Step 2 beyond `acton check` as described in sec-web3-ton method-tools.md
+      macos: curl -LsSf https://github.com/ton-blockchain/acton/releases/latest/download/acton-installer.sh | sh
+      linux: curl -LsSf https://github.com/ton-blockchain/acton/releases/latest/download/acton-installer.sh | sh
+    run: acton check --output-format sarif --output-file security-audit/raw/acton.sarif (with an Acton.toml; without one, lint each *.tolk contract by path as in sec-web3-ton method-tools.md)
     fallback: Review Tolk sources against TON-47~49 by hand; say under "Limitations" that the Tolk linter did not run.
   - name: tsa
     level: recommended
-    check: tsa --version
+    check: docker image inspect ghcr.io/espritoxyz/tsa:latest
     install:
-      macos: see espritoxyz/tsa README (sec-web3-ton method-tools.md)
-      linux: see espritoxyz/tsa README (sec-web3-ton method-tools.md)
+      macos: docker pull --platform linux/amd64 ghcr.io/espritoxyz/tsa:latest
+      linux: docker pull ghcr.io/espritoxyz/tsa:latest
     run: none in Step 2; per sec-web3-ton method-tools.md, at most 20 minutes on compiled code
     when: the project builds to BoC (FunC, Tolk or Tact) and a P0/P1 candidate rests on a reachable-state or arithmetic claim
     fallback: Settle the claim with a sandbox property test (method-sandbox-properties.md) and say so.
@@ -309,7 +309,7 @@ wallet-dapp:
       macos: brew install semgrep
       linux: pipx install semgrep
     run: semgrep scan --config p/javascript --config p/typescript --config p/react --config p/secrets --json --output security-audit/raw/semgrep-wallet.json . ; semgrep scan --config "$WALLET_RULES" --metrics=off --json --output security-audit/raw/semgrep-wallet-rules.json --exclude node_modules --exclude dist --exclude build .
-    note: The second scan runs the pack's own wallet rules. Set WALLET_RULES to the installed `sec-wallet-dapp/rules/wallet-dapp.yml` first (Claude Code and Codex: `skills/sec-wallet-dapp/rules/wallet-dapp.yml` in the plugin directory; Cursor: `.cursor/57blocks-security/sec-wallet-dapp/rules/wallet-dapp.yml`); if the file is not found, skip the second scan and say so under Limitations. Lockfile and install-script checks are in sec-wallet-dapp method-static-rules.md. Every hit is a lead to verify.
+    note: "The second scan runs the pack's own wallet rules. Set WALLET_RULES to the installed `sec-wallet-dapp/rules/wallet-dapp.yml` first (Claude Code and Codex: `skills/sec-wallet-dapp/rules/wallet-dapp.yml` in the plugin directory; Cursor: `.cursor/57blocks-security/sec-wallet-dapp/rules/wallet-dapp.yml`); if the file is not found, skip the second scan and say so under Limitations. Lockfile and install-script checks are in sec-wallet-dapp method-static-rules.md. Every hit is a lead to verify."
 
 ai-llm:
   - name: semgrep

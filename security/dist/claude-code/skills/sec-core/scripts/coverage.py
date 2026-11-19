@@ -9,7 +9,9 @@ Usage:
 
 inventory
   Lists the source files in scope (non-blank line counts), leaving out tests, vendored,
-  generated and minified code, and counts them per reason. Dependency and build-output
+  generated and minified code, and counts them per reason. Files named directly in
+  --scope or --include are kept whatever their type (AndroidManifest.xml, Info.plist,
+  manifest.json are also kept when found); other non-source files count as non-source. Dependency and build-output
   directories (node_modules, vendor, target, dist, ...) and hidden directories are not
   walked; each is listed in skippedDirs. --include keeps a path that would be left out
   or skipped; --exclude prunes a path (listed in skippedDirs as excluded).
@@ -97,6 +99,12 @@ ENTRY_MARK = re.compile(
     r"\bpublic\s+(entry\s+)?fun\b|\bentry\s+fun\b|#\[contractimpl\]|\brecv_internal\b|\breceive\(|"
     r"\bon_bounce\b|HandleFunc|\.Handle\(|@Scheduled|@KafkaListener|@RabbitListener|@EventPattern|"
     r"\bdef (get|post|put|patch|delete)\(self")
+# Configuration files that carry security decisions; kept as source when found
+CONFIG_FILES = {
+    "AndroidManifest.xml": "android-manifest", "Info.plist": "ios-plist", "manifest.json": "extension-manifest",
+    "network_security_config.xml": "android-config", "web.config": "iis-config", "nginx.conf": "nginx",
+    "Dockerfile": "dockerfile", "docker-compose.yml": "compose", "docker-compose.yaml": "compose",
+}
 STATUS_RANK = {"read": 2, "entry-only": 1, "not-read": 0}
 
 
@@ -149,6 +157,10 @@ def scan(root, scope, exclude, include=()):
     incl = [os.path.normpath(i).strip("/") for i in include]
     files, left_out, skipped = [], {}, []
     seen = set()
+    # files named directly in --scope or --include are audited whatever their type
+    named = {os.path.normpath(x).strip("/") for x in list(scope) + list(include)
+             if os.path.isfile(os.path.join(root, x))}
+    incl_files = [i for i in incl if i in named]
     for s in list(scope or ["."]) + [i for i in incl if not under(i, [os.path.normpath(x).strip("/") for x in scope or ["."]])]:
         start = os.path.join(root, s)
         if not os.path.exists(start):
@@ -175,15 +187,18 @@ def scan(root, scope, exclude, include=()):
                 seen.add(rel)
                 if under(rel, excl) and not under(rel, incl):
                     continue
-                lang = SOURCE_EXT.get(os.path.splitext(n)[1].lower())
+                explicit = rel in named or under(rel, incl_files)
+                lang = SOURCE_EXT.get(os.path.splitext(n)[1].lower()) or (
+                    CONFIG_FILES.get(n) or ("other" if explicit else None))
                 if not lang:
+                    left_out["non-source"] = left_out.get("non-source", 0) + 1
                     continue
                 try:
                     with open(full, encoding="utf-8", errors="replace") as f:
                         text = f.read()
                 except OSError:
                     continue
-                reason = None if under(rel, incl) else classify(rel, text)
+                reason = None if explicit or under(rel, incl) else classify(rel, text)
                 if reason:
                     left_out[reason] = left_out.get(reason, 0) + 1
                     continue
@@ -393,8 +408,10 @@ def cmd_report(a):
     total_lines = sum(f["lines"] for f in known.values()) or 1
     audited_lines = sum(f["lines"] for f in known.values() if f.get("shard") not in skipped) or 1
     read_lines = sum(known[p]["lines"] for p, s in status.items() if s == "read")
+    audited_read = sum(known[p]["lines"] for p, s in status.items()
+                       if s == "read" and known[p].get("shard") not in skipped)
     pct = round(100 * read_lines / total_lines, 1)
-    audited_pct = round(100 * read_lines / audited_lines, 1)
+    audited_pct = round(100 * audited_read / audited_lines, 1)
     missing_entries = [e for e in all_entries if e not in reviewed]
     entry_pct = round(100 * (len(all_entries) - len(missing_entries)) / len(all_entries), 1) if all_entries else None
     # met is judged on the shards chosen for audit; unselected shards are reported apart

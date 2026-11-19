@@ -157,6 +157,7 @@
           "source": { "enum": ["scanner", "manual-review", "scanner+review"] },
           "scannerRule": { "type": "string" },
           "cvss": { "type": "string", "pattern": "^CVSS:4\\.0/", "description": "CVSS 4.0 base vector; required for P0/P1 (sec-core severity.md)" },
+          "notRevalidated": { "type": "boolean", "description": "Carried from the previous findings.json because this audit did not read its files in full (coverage.uncovered); still open, not re-checked" },
           "pocKind": { "enum": ["unit-test", "live", "code-trace", "none"], "description": "How the claim was verified: PoC test, live request against a local instance, fully traced code path, or not verified" },
           "variantOf": { "type": "string", "description": "ID of the finding this one was found from by variant analysis" },
           "chain": { "type": "array", "items": { "type": "string" }, "description": "For a chain finding: member finding IDs in attack order" },

@@ -18,7 +18,10 @@ Carry-over from the previous audit:
     found again stays as it was, and the new duplicate is dropped.
   - Old fixed / accepted-risk / false-positive records not found again are kept as
     they were.
-  - Old open records not found again are dropped: this audit re-checked them.
+  - Old open records not found again are dropped: this audit re-checked them. The
+    exception is a record whose every location is a file this audit did not read in full
+    (listed in _meta.json coverage.uncovered, e.g. a shard left out over the cap): it is
+    kept as it was, with notRevalidated set, since nothing re-checked it.
 New SEC ids continue after the highest id ever issued (findings.json keeps it as
 lastIssuedId), so old references never point at an unrelated new finding. Two
 findings may not claim the same previousId. Prints the id mapping, and a warning
@@ -117,6 +120,17 @@ def main():
             f["chain"] = [mapping.get(x, x) for x in f["chain"]]
 
     kept = [f for f in previous if f.get("status") in CLOSED and f.get("id") not in matched]
+    unread = {u.get("path") for u in (meta.get("coverage") or {}).get("uncovered", [])}
+    not_rechecked = []
+    for f in previous:
+        if f.get("status") in CLOSED or f.get("id") in matched:
+            continue
+        locs = f.get("location") or []
+        paths = {re.split(r":\d", str(x), maxsplit=1)[0] for x in (locs if isinstance(locs, list) else [locs])}
+        if paths and paths <= unread:
+            f["notRevalidated"] = True
+            not_rechecked.append(f)
+    kept += not_rechecked
     kept += [old_by_id[i] for _, i, _ in dropped]
     meta["lastIssuedId"] = used
     meta["findings"] = sorted(kept + new, key=lambda f: (ORDER.get(f.get("severity"), 9), f.get("id", "")))
@@ -138,6 +152,8 @@ def main():
             print(f"  {c}")
     for c, i, st in dropped:
         print(f"{c} dropped: same root cause as {i}, which is {st}")
+    for f in not_rechecked:
+        print(f"{f['id']} kept as notRevalidated: its files were not read in full in this audit")
     print(f"{len(new)} from this audit, {len(kept)} kept from the previous one, written to {out_path}")
 
 

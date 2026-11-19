@@ -19,10 +19,11 @@ Two to four sentences: what was assessed, what was found, current status. If any
 - Commit:
 - Build artifacts (contracts only): SHA-256 of each built contract, and whether it matches the deployed code when addresses were given
 - Out of scope:
+- Coverage: files read in full (count and share of in-scope lines), entry points reviewed (n of N), number of review shards, and files not covered (count); from `coverage` in findings.json
 - Methodology: automated analysis ({{tools}}) + AI-assisted multi-perspective manual review + adversarial verification of every Critical/High finding.
 
 ### Limitations
-What this assessment did not cover or could not verify: tools that did not run, code that could not be built, and any step or review area blocked by a safety system, with the findings or areas affected. If anything was blocked, also say in the Executive Summary that the assessment is incomplete. Write "None" only when all of this was checked and nothing applies.
+What this assessment did not cover or could not verify: tools that did not run, code that could not be built, directories not covered when coverage is below the threshold (from `coverage.uncovered`, grouped by directory), shards not audited, and any step or review area blocked by a safety system, with the findings or areas affected. If anything was blocked, also say in the Executive Summary that the assessment is incomplete. Write "None" only when all of this was checked and nothing applies.
 
 ## 3. System Overview & Trust Model
 Assets, privileged roles and their permissions, external dependencies (oracles, bridges, third-party APIs, LLM providers).

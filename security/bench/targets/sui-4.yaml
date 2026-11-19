@@ -11,7 +11,7 @@ scope:
   - packages/messenger_lz/sources
   - packages/xagm/sources
 nsloc: 1826   # non-blank/non-comment lines of the 8 source files (tests/ excluded)
-build: for p in mtoken xagm minter messenger_lz; do (cd packages/$p && sui move build); done   # see xagm-sui/test.sh; mtoken/minter/xagm declare no Sui dep (implicit system deps)
+build: for p in mtoken xagm minter messenger_lz; do (cd packages/$p && sui move build) || exit 1; done   # see xagm-sui/test.sh; mtoken/minter/xagm declare no Sui dep (implicit system deps)
 remove_before_audit:   # earlier audit reports of sibling products in the same repo (XAUm Sui/EVM/Solana)
   - ../xaum-sui/audit
   - ../xaum-evm/audit

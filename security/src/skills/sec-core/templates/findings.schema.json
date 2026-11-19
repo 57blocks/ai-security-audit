@@ -27,7 +27,71 @@
         "branch": { "type": "string" },
         "date": { "type": "string", "format": "date" },
         "paths": { "type": "array", "items": { "type": "string" } },
-        "excluded": { "type": "array", "items": { "type": "string" } }
+        "excluded": { "type": "array", "items": { "type": "string" } },
+        "sharded": { "type": "boolean", "description": "True when the scope was split into shards (sec-audit refs/sharding.md)" }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "description": "Written by sec-core/scripts/coverage.py report from the sub-agents' per-file and per-entry returns",
+      "required": ["threshold", "met", "files", "entryPoints"],
+      "properties": {
+        "threshold": { "type": "number", "description": "Percent of in-scope lines that must be read" },
+        "met": { "type": "boolean", "description": "Read lines reach the threshold on the audited shards and every entry point was reviewed" },
+        "allShardsAudited": { "type": "boolean", "description": "False when shards were left out over the shard cap" },
+        "backfillRounds": { "type": "integer" },
+        "files": {
+          "type": "object",
+          "properties": {
+            "total": { "type": "integer" },
+            "read": { "type": "integer" },
+            "entryOnly": { "type": "integer" },
+            "notRead": { "type": "integer" },
+            "notSelected": { "type": "integer", "description": "Files in shards not audited because of the shard cap" },
+            "lines": { "type": "integer" },
+            "readLines": { "type": "integer" },
+            "lineWeightedPct": { "type": "number", "description": "Read lines over all lines in scope" },
+            "auditedLines": { "type": "integer" },
+            "auditedPct": { "type": "number", "description": "Read lines over lines in the audited shards; met is judged on this" }
+          }
+        },
+        "entryPoints": {
+          "type": "object",
+          "properties": {
+            "total": { "type": "integer" },
+            "reviewed": { "type": "integer" },
+            "pct": { "type": ["number", "null"] },
+            "notReviewed": { "type": "array", "items": { "type": "string" } },
+            "unnumbered": { "type": "array", "items": { "type": "string" }, "description": "threatModel.entryPoints lines without an E<n> id; each counts as not reviewed" }
+          }
+        },
+        "shards": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+              "id": { "type": "string" },
+              "paths": { "type": "array", "items": { "type": "string" } },
+              "files": { "type": "integer" },
+              "lines": { "type": "integer" },
+              "riskRank": { "type": "integer" },
+              "selected": { "type": "boolean" }
+            }
+          }
+        },
+        "uncovered": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "status"],
+            "properties": {
+              "path": { "type": "string" },
+              "status": { "enum": ["entry-only", "not-read", "not-selected"], "description": "not-selected: in a shard left out over the shard cap" },
+              "lines": { "type": "integer" }
+            }
+          }
+        }
       }
     },
     "threatModel": {
@@ -93,6 +157,7 @@
           "source": { "enum": ["scanner", "manual-review", "scanner+review"] },
           "scannerRule": { "type": "string" },
           "cvss": { "type": "string", "pattern": "^CVSS:4\\.0/", "description": "CVSS 4.0 base vector; required for P0/P1 (sec-core severity.md)" },
+          "notRevalidated": { "type": "boolean", "description": "Carried from the previous findings.json because this audit did not read its files in full (coverage.uncovered); still open, not re-checked" },
           "pocKind": { "enum": ["unit-test", "live", "code-trace", "none"], "description": "How the claim was verified: PoC test, live request against a local instance, fully traced code path, or not verified" },
           "variantOf": { "type": "string", "description": "ID of the finding this one was found from by variant analysis" },
           "chain": { "type": "array", "items": { "type": "string" }, "description": "For a chain finding: member finding IDs in attack order" },

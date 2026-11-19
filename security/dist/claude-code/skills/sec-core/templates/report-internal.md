@@ -43,7 +43,8 @@ Same format as above; may be abbreviated.
 - Assets:
 - Privileged roles:
 - Trust boundaries:
-- Entry points (count, and where the full list is):
+- Entry points (count, and where the full list is; numbered E1, E2, …):
+- Coverage: files read / entry-only / not read, share of lines read against the threshold, entry points reviewed, shards, backfill rounds, met or not
 - Invariants: one line each with its enforcement point (`file:line` / not found) and the result (held / broken by SEC-xxx)
 
 ## 6. Audit appendices
@@ -53,7 +54,12 @@ Same format as above; may be abbreviated.
 - design assumption table (whether enforced by code)
 - AI projects: agent capability matrix and model-output sink table (sec-ai-llm "Audit perspectives")
 - one row per attack pattern of each loaded application or protocol page (applicable / not applicable with reason / SEC-xxx)
-- item assignment table (item IDs per perspective; item IDs left out, per reason; counts add up to each pack's total)
+- shard plan (sharded audits): shard id, paths, lines, risk rank, selected or not, perspectives dispatched, and what the inventory left out per reason (sec-audit refs/sharding.md)
+- file coverage table: each in-scope file's status (read / entry-only / not read) and the sub-agents that read it, from `coverage/summary.json` `fileTable` (over 300 files: one row per directory with counts, plus every file not read in full)
+- entry-point coverage: each E id, reviewed or not, and by whom
+- backfill rounds: directories dispatched per round and the coverage after each
+- key-flow tracer: one line per flow traced across shards, held or the candidate it became
+- item assignment table (per shard when sharded; item IDs per perspective; item IDs left out, per reason; counts add up to each pack's total)
 - candidate ledger (one row per subagent candidate: perspective, location, description, outcome: SEC-xxx / merged into SEC-xxx / dismissed with reason)
 - lifecycle walk of one protected object (sec-audit refs/threat-model.md §4)
 - coverage critic: uncovered entry points/invariants/states, weak dismissals, suspicious silence; what became of each line
@@ -69,4 +75,4 @@ Same format as above; may be abbreviated.
 List of findings with `category: NEW`, and which knowledge pack they should be added to.
 
 ## 8. Limitations
-Directories not covered, tools that did not run successfully, assumptions that need human confirmation, perspective merges, safety-system blocks and what they affected, any model change during the audit.
+Directories and files not covered (`coverage.uncovered`, and shards not audited), tools that did not run successfully, assumptions that need human confirmation, perspective merges, safety-system blocks and what they affected, any model change during the audit.

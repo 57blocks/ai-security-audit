@@ -3,7 +3,7 @@
 
 Usage:
   python3 coverage.py inventory <project-root> [--scope PATH ...] [--exclude PATH ...] [--include PATH ...]
-                      [--out DIR] [--single-max N] [--shard-max N] [--max-shards N]
+                      [--out DIR] [--single-max N] [--shard-max N] [--max-shards N] [--max-agents N]
                       [--select SHARD ...]
   python3 coverage.py report [security-audit-dir] [--threshold PCT] [--round N]
 
@@ -20,7 +20,10 @@ inventory
   boundaries, keeping a directory's files together where it can. Each shard gets a
   risk score (security-sensitive path names plus entry-point markers, summed); when
   there are more shards than --max-shards (default 6), the highest-risk ones are
-  marked selected (or the ids given with --select) and the plan is flagged overCap. Directories named like shared code
+  marked selected (or the ids given with --select) and the plan is flagged overCap.
+  --max-agents (default 24) is the perspective sub-agent budget for the whole audit; the
+  plan reports how many that leaves per audited shard (at most 6) and warns below 3.
+  Directories named like shared code
   (auth, common, middleware, ...) are listed as read-only context for every shard.
   Writes <out>/inventory.json (default security-audit/coverage/) and prints the plan.
 
@@ -312,11 +315,15 @@ def cmd_inventory(a):
     if unknown:
         fail(f"--select names shards that do not exist: {', '.join(sorted(unknown))}")
     total = sum(f["lines"] for f in files)
+    audited = sum(1 for s in shards if s["selected"])
+    per_shard = round(min(6, a.max_agents / audited), 1)
     inv = {
         "root": root,
         "scope": a.scope or ["."],
         "exclude": a.exclude,
-        "limits": {"singleMax": a.single_max, "shardMax": a.shard_max, "maxShards": a.max_shards},
+        "limits": {"singleMax": a.single_max, "shardMax": a.shard_max, "maxShards": a.max_shards,
+                   "maxAgents": a.max_agents},
+        "agentsPerShard": per_shard,
         "totals": {"files": len(files), "lines": total, "entryFiles": sum(1 for f in files if f["entryMarkers"])},
         "leftOut": left_out,
         "skippedDirs": skipped,
@@ -332,6 +339,11 @@ def cmd_inventory(a):
           + (", ".join(f"{k} {v}" for k, v in sorted(left_out.items())) or "none"))
     if inv["sharded"]:
         print(f"{len(shards)} shards (limit {a.max_shards})" + ("  OVER CAP" if inv["overCap"] else ""))
+        print(f"perspective sub-agents: {a.max_agents} for {audited} audited shards, "
+              f"{per_shard} per shard (at most 6)")
+        if per_shard < 3:
+            print(f"warning: fewer than 3 perspectives per shard; raise --max-agents to about "
+                  f"{4 * audited} (4 per shard) or audit fewer shards per run")
         for s in shards:
             mark = "" if s["selected"] else "  (not selected)"
             print(f"  {s['id']}: {s['lines']} lines, {s['files']} files, {s['entryFiles']} entry files, "
@@ -491,6 +503,8 @@ def main():
     i.add_argument("--single-max", type=int, default=15000)
     i.add_argument("--shard-max", type=int, default=15000)
     i.add_argument("--max-shards", type=int, default=6)
+    i.add_argument("--max-agents", type=int, default=24,
+                   help="perspective sub-agents for the whole audit (thorough mode doubles it)")
     i.add_argument("--select", nargs="*", default=[], help="shard ids to audit, overriding the risk ranking")
     r = sub.add_parser("report")
     r.add_argument("dir", nargs="?", default="security-audit")

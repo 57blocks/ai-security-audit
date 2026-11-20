@@ -7,7 +7,7 @@ Pre-delivery full-project audit. Flow: tool pre-check → file inventory and sha
 - **Read-only**: no code changes other than `security-audit/` and PoC tests; fixing is left to `sec-fix`.
 - **findings.json is the single source of truth**; both reports are generated from it, and re-runs keep the IDs of fixed/accepted findings.
 - **Coverage is measured, not assumed**: every sub-agent returns a status for each file and entry point it was given; `sec-core/scripts/coverage.py` turns them into file and entry-point coverage, missing parts get up to two backfill rounds, and whatever is still short is listed under Limitations in both reports.
-- **Large scopes are sharded**: above 15,000 lines the scope is split along module boundaries into shards of at most 15,000 lines (default cap 6 shards, 24 perspective sub-agents), all reviewed against one shared threat model, with a key-flow tracer for flows that cross shards. Details in `refs/sharding.md`.
+- **Large scopes are sharded**: above 15,000 lines the scope is split along module boundaries into shards of at most 15,000 lines (default cap 6 shards and 24 perspective sub-agents, raised with `--max-shards` and `--max-agents`), all reviewed against one shared threat model, with a key-flow tracer for flows that cross shards. Details in `refs/sharding.md`.
 - P0/P1 must have an exploit path; contract findings should include a PoC test where possible.
 - The audit flow borrows the phased approach of cloudflare/security-audit-skill (MIT).
 

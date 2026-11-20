@@ -8,18 +8,20 @@ Used by sec-audit Step 0.5, Step 1, Step 3 and Step 3b. Every audit records file
 | No sharding up to | 15,000 non-blank lines in scope | |
 | Lines per shard | at most 15,000, cut along module and directory boundaries | |
 | Shards | at most 6 | `--max-shards N` |
-| Perspective sub-agents | at most 6 per shard and 24 per audit; thorough mode doubles both | |
+| Perspective sub-agents | at most 6 per shard and 24 per audit; thorough mode doubles both | `--max-agents N` (per audit) |
 | Coverage threshold | every entry point reviewed, and read files hold ≥ 95% of in-scope lines | `--coverage-threshold P` |
 | Backfill rounds | at most 2 | |
 
 Reconnaissance, Step 3b and backfill sub-agents do not count toward the perspective caps.
+
+`inventory` prints the perspective budget per audited shard (`agentsPerShard` in `inventory.json`) and warns when it falls below 3. Below that, perspectives are merged so far that one sub-agent covers access control, injection and authentication together, and recall drops even when coverage is met. Raise `--max-agents` to about 4 per audited shard (cost grows with it), or audit fewer shards per run and split the project across runs.
 
 ## 1. Inventory (Step 0.5)
 First delete any `security-audit/coverage/` directory left by an earlier audit, so its returns cannot count toward this one; keep this audit's directory across its own backfill rounds. Then run `coverage.py inventory <project root> --scope <scope paths> --exclude <excluded paths> --out security-audit/coverage --max-shards <N>`. It lists every in-scope source file with its non-blank line count, leaves out tests, vendored, generated and minified files (counted per reason in `leftOut`), does not walk dependency, build-output and hidden directories (each listed in `skippedDirs`), and writes `security-audit/coverage/inventory.json`.
 - Check `leftOut`, `skippedDirs` and the shard paths. When something left out or skipped is in fact shipped code (a `generated/` directory edited by hand, a `src/bin/` or `.well-known/` handler, a `vendor/` fork the project maintains), rerun with the same `--scope` and `--exclude` plus that path in `--include`; when a directory in the inventory is someone else's code copied in, add it to `--exclude`. Write the final `leftOut` counts, the skipped directories and any change to the internal report.
 - One shard: the audit runs as before, with the coverage returns below.
 - Several shards: the plan in `inventory.json` is the starting point. Move a directory between shards when it belongs with another (a controller and its service in different shards); keep each shard within the line limit. `sharedContext` lists directories named like shared code (auth, common, middleware, config): each stays in the shard that owns it and is also given to every other shard as read-only context.
-- **More shards than the cap** (`overCap`): shards are ranked by risk (entry-point markers plus security-sensitive paths, summed over the shard). When someone can answer, show the plan (shards, lines, risk rank, the ones that would be left out) and ask whether to raise `--max-shards` or which shards to audit, rerun `inventory` with `--select <shard ids>` (or the new `--max-shards`), then continue. When no one can answer (a headless or benchmark run), audit the selected shards; the report counts the files of every unselected shard as `not-selected` (in `uncovered`, never on the backfill list), judges `met` on the selected shards only, sets `allShardsAudited: false`, and both reports name those shards under "Limitations" as not audited. Never describe an unaudited shard as having no issues.
+- **More shards than the cap** (`overCap`): shards are ranked by risk (entry-point markers plus security-sensitive paths, summed over the shard). When someone can answer, show the plan (shards, lines, risk rank, the ones that would be left out, and perspectives per shard) and ask whether to raise `--max-shards` (with `--max-agents`) or which shards to audit, rerun `inventory` with `--select <shard ids>` (or the new limits), then continue. When perspectives per shard would fall below 3, say so in the question. When no one can answer (a headless or benchmark run), audit the selected shards; the report counts the files of every unselected shard as `not-selected` (in `uncovered`, never on the backfill list), judges `met` on the selected shards only, sets `allShardsAudited: false`, and both reports name those shards under "Limitations" as not audited. Never describe an unaudited shard as having no issues.
 - Write the shard plan (id, paths, lines, risk rank, selected) into the internal report appendix.
 
 ## 2. Shared threat model (Step 1)
@@ -28,7 +30,7 @@ With one shard the main agent does Step 1 itself. With several, dispatch one rea
 Number the entry points `E1`, `E2`, … in `threatModel.entryPoints`, one id at the start of each line (`"E12 POST /api/orders (user) — orders/controller.py:40"`). This list is the denominator of entry-point coverage: a line without an id counts as never reviewed. It lists the entry points of the audited shards only, and every perspective brief carries the ids of the entry points in its shard.
 
 ## 3. Perspectives per shard (Step 3)
-For each shard, choose the perspectives that have attack surface in that shard's code (a shard with no routes and no state changes may need only one or two), at most 6, and assign items as Step 3 says. Write the item assignment table once per shard. When the total over all shards is above 24, merge perspectives within the shards with the least surface first, and list the merges under "Limitations".
+For each shard, choose the perspectives that have attack surface in that shard's code (a shard with no routes and no state changes may need only one or two), at most 6, and assign items as Step 3 says. Write the item assignment table once per shard. When the total over all shards is above `--max-agents` (default 24), merge perspectives within the shards with the least surface first, and list the merges, and the resulting perspectives per shard, under "Limitations".
 
 Each perspective brief adds:
 - the shard's file list from `inventory.json` (paths only) and the shared-context directories, read-only;

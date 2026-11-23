@@ -40,7 +40,15 @@ description: "Fixes security issues by finding ID from the sec-audit report, ver
    - `regressed`: the fix breaks or re-opens another finding.
    - `broken-by-fix`: the fix breaks legitimate behaviour.
    Set `status: fixed` only for `closed`; otherwise keep `open` and explain in `verification`. Add `fixCommit` after the user commits.
-8. Regenerate the affected parts of both reports (status column, counts, Resolution).
+8. Update the reports from `findings.json`; never edit `report-*.md` or `report-*.html` by hand.
+   1. Write the changes into `security-audit/findings.json` directly. Do not run assemble_findings.py: it rebuilds findings.json from the audit's per-finding files and its snapshot of the previous findings.json, so it would drop these changes.
+   2. Render both reports with [render_report.py](../sec-core/scripts/render_report.py) (`python3 <path of that file> security-audit`). It recomputes the status column, counts and Resolution from `findings.json`.
+   3. Run [check_report.py](../sec-core/scripts/check_report.py) (`python3 <path of that file> security-audit`). Fix every error it prints in findings.json or report-text.json, then render and check again until it prints no errors.
+
+## Accepted risk and false positive
+- `accept`: set `status: accepted-risk`, `acceptedBy` (the person's name given by the user) and `acceptedReason`. The schema requires both fields; the reports show them in Resolution.
+- `false-positive`: set `status: false-positive` and write the reason in `verification`. The client report leaves the finding out.
+- Then update the reports as in step 8.
 
 ## Reply
 In the project language (sec-core "Output language"; default English); text written into findings.json and the reports uses the same language.

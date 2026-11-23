@@ -42,8 +42,9 @@ description: "Fixes security issues by finding ID from the sec-audit report, ver
    Set `status: fixed` only for `closed`; otherwise keep `open` and explain in `verification`. Add `fixCommit` after the user commits.
 8. Update the reports from `findings.json`; never edit `report-*.md` or `report-*.html` by hand.
    1. Write the changes into `security-audit/findings.json` directly. Do not run assemble_findings.py: it rebuilds findings.json from the audit's per-finding files and its snapshot of the previous findings.json, so it would drop these changes.
-   2. Render both reports with [render_report.py](../sec-core/scripts/render_report.py) (`python3 <path of that file> security-audit`). It recomputes the status column, counts and Resolution from `findings.json`.
-   3. Run [check_report.py](../sec-core/scripts/check_report.py) (`python3 <path of that file> security-audit`). Fix every error it prints in findings.json or report-text.json, then render and check again until it prints no errors.
+   2. Update the prose in `security-audit/report-text.json` that the scripts copy as written and cannot check against the new status: the current-status sentence of `client.summary`, and `internal.verdict` when it is set. Change only what the new status makes wrong; keep the rest, including limitations that still apply.
+   3. Render both reports with [render_report.py](../sec-core/scripts/render_report.py) (`python3 <path of that file> security-audit`). It recomputes the status column, counts and Resolution from `findings.json`.
+   4. Run [check_report.py](../sec-core/scripts/check_report.py) (`python3 <path of that file> security-audit`). Fix every error it prints in findings.json or report-text.json, then render and check again until it prints no errors.
 
 ## Accepted risk and false positive
 - `accept`: set `status: accepted-risk`, `acceptedBy` (the person's name given by the user) and `acceptedReason`. The schema requires both fields; the reports show them in Resolution.

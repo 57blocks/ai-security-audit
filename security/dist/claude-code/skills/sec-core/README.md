@@ -9,10 +9,12 @@ The security baseline and entry point for every task. In Cursor it is an always-
 | `severity.md` | P0–P3 definitions and rating rules (the single standard for the whole plugin) |
 | `tools.yaml` | Required scanning tools per domain for `sec-audit`: check, install and run commands |
 | `scripts/assemble_findings.py` | Assembles `findings.json` from per-finding files and keeps ids across re-runs |
+| `scripts/check_report.py` | Checks the written reports against `findings.json`: stale ids, audit internals in the client report, multi-location cells, findings outside the stated scope |
 | `scripts/coverage.py` | File inventory and shard plan (`inventory`), and file / entry-point coverage from sub-agent returns (`report`) for `sec-audit` |
 | `templates/findings.schema.json` | Common data format for audit results |
-| `templates/report-internal.md` | Internal report template |
-| `templates/report-client.md` / `.html` | Client report templates (the HTML can be printed to PDF) |
+| `templates/report-text.md` | What the auditor writes in `report-text.json`: the reports' prose, client wording per finding, internal appendices |
+| `templates/report.html` | Page shell for both rendered HTML reports (print to PDF from the browser) |
+| `scripts/render_report.py` | Renders the client and internal reports, Markdown and HTML, from `findings.json` and `report-text.json` |
 
 ## Maintenance notes
 - Keep `SKILL.md` at ≤ 60 lines; it enters the context of every conversation.

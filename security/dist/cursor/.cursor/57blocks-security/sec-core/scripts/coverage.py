@@ -21,6 +21,11 @@ inventory
   risk score (security-sensitive path names plus entry-point markers, summed); when
   there are more shards than --max-shards (default 6), the highest-risk ones are
   marked selected (or the ids given with --select) and the plan is flagged overCap.
+  Files above --file-max (default 3000) non-blank lines are cut into slices of about equal
+  size, each ending before a definition starts; a slice is named "<path>#L<start>-<end>"
+  (physical lines) and listed under the file's "slices". Each shard's files and slices are
+  packed in path order into readGroups of at most --read-max lines (default 6000): one
+  perspective sub-agent owns each group and reads it in full; the others trace into it.
   --max-agents (default 24) is the perspective sub-agent budget for the whole audit; the
   plan reports how many that leaves per audited shard (at most 6) and warns below 3.
   Directories named like shared code
@@ -33,6 +38,19 @@ report
     {"agent": "S1-access-control", "shard": "S1",
      "files": {"src/a.py": "read" | "entry-only" | "not-read", ...},
      "entryPoints": {"E3": "reviewed" | "not-reviewed", ...}}
+  A return may name a slice id instead of a path; a path names every slice of its file. A
+  file is read when all its slices are, and read lines are counted per slice. Units still
+  unread are packed into backfillGroups of at most --read-max lines, one per backfill
+  sub-agent.
+  A perspective's return carries "owns": [<read group ids>] (an empty list when it owns
+  none). The report lists groups no return owns, groups with more than one owner, and the
+  lines each owner marked read outside its own groups (outsideOwnedLines): the other
+  perspectives trace into a group, they do not read it again. Returns without "owns"
+  (Step 3b, backfill) are not counted; when no return has it, ownership is reported as
+  not recorded.
+  A backfill sub-agent's return also carries "round": <n> (1 or 2); firstPassPct is the
+  share of audited lines read in full by returns without one, and backfillOnlyLines the
+  lines that only backfill returns read in full.
   A file takes the best status any return gives it (read > entry-only > not-read); a
   file no return names is not-read, or not-selected when its shard was not selected over
   the shard cap (reported apart, never put on the backfill list). Entry points are
@@ -216,6 +234,68 @@ def scan(root, scope, exclude, include=()):
     return root, files, left_out, skipped
 
 
+# A line that starts a top-level or member definition: where a large file is cut into slices
+DEF_START = re.compile(
+    r"^(?:\t|\s{0,4})(?:@\w|(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:public|private|protected|internal|static|"
+    r"abstract|override|def|function|class|interface|enum|struct|trait|impl|func|fn|pub|contract|library|modifier|"
+    r"module|entry|fun|type)\b|async\s+[A-Za-z_$][\w$]*\s*[(<]|(?!(?:if|for|while|switch|catch|return|else|do|try|with|await|new)\b)"
+    r"(?:async\s+)?[A-Za-z_$][\w$]*\s*(?:<[^>]*>)?\([^;]*\)\s*(?::[^={;]+)?\{\s*$)")
+# Comment and decorator lines just above a definition go with it
+LEAD_IN = re.compile(r"^\s*(?:/\*|\*|//|#|@)")
+
+
+def slice_file(root, rel, file_max):
+    """Cut a file of more than file_max non-blank lines into slices of about equal size,
+    each ending just before a definition starts. Returns [] when no cut is needed."""
+    with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
+        phys = f.read().splitlines()
+    nonblank = sum(1 for x in phys if x.strip())
+    parts = -(-nonblank // file_max)
+    if parts < 2:
+        return []
+    target = -(-nonblank // parts)
+    cuts, acc, i, floor = [], 0, 0, 0
+    while i < len(phys):
+        acc += 1 if phys[i].strip() else 0
+        i += 1
+        if acc >= target and len(cuts) < parts - 1:
+            # cut at the next definition within 400 lines, preferring the shallowest indent
+            # (top-level or class member); the lines before it stay in this slice
+            window = [k for k in range(i, min(i + 400, len(phys))) if DEF_START.match(phys[k])]
+            if window:
+                depth = min(len(phys[k]) - len(phys[k].lstrip()) for k in window)
+                j = next(k for k in window if len(phys[k]) - len(phys[k].lstrip()) == depth)
+                while j > floor + 1 and LEAD_IN.match(phys[j - 1]):
+                    j -= 1
+            else:
+                j = i
+            cuts.append(j)
+            i, acc, floor = j, 0, j
+    bounds = [0] + cuts + [len(phys)]
+    out = []
+    for a, b in zip(bounds, bounds[1:]):
+        n = sum(1 for x in phys[a:b] if x.strip())
+        if n:
+            out.append({"id": f"{rel}#L{a + 1}-{b}", "start": a + 1, "end": b, "lines": n})
+    return out
+
+
+def read_groups(shard_id, files, read_max):
+    """Pack a shard's reading units (whole files, or slices) in path order into groups of
+    at most read_max lines; each group is read in full by one sub-agent."""
+    groups, cur, n = [], [], 0
+    for f in sorted(files, key=lambda f: f["path"]):
+        for u in f.get("slices") or [{"id": f["path"], "lines": f["lines"]}]:
+            if cur and n + u["lines"] > read_max:
+                groups.append((cur, n))
+                cur, n = [], 0
+            cur.append(u["id"])
+            n += u["lines"]
+    if cur:
+        groups.append((cur, n))
+    return [{"id": f"{shard_id}-R{i}", "lines": n, "units": g} for i, (g, n) in enumerate(groups, 1)]
+
+
 def module_of(root, rel, cache):
     """Nearest ancestor directory (relative, '' for root) holding a build manifest."""
     d = os.path.dirname(rel)
@@ -306,24 +386,97 @@ def plan(root, files, single_max, shard_max, max_shards, select=None):
     return out, shared
 
 
+# Rough cost model, fitted on two bench runs at 6 perspectives (web-12: 10k lines, $45;
+# web-12-full: 39k lines, $107): a fixed part, a part per thousand lines read in full by their
+# owner, and a part per thousand audited lines for each perspective that traces through them.
+# Shown as a range; calibrate as runs accumulate.
+COST_FIXED, COST_PER_KLINE_READ, COST_PER_KLINE_PERSPECTIVE, COST_SPREAD = 23.6, 0.94, 0.2, 0.4
+LEVELS = ("focused", "full")
+
+
+def level_plan(level, shards, files, a, per_shard):
+    """What one scan level audits: the key shards read in full, the rest traced from their entry
+    points (focused), or everything read in full (full); sub-agents and a cost range."""
+    audited = [s for s in shards if s["selected"]]  # within the shard cap (or --select)
+    if level == "full":
+        key = audited
+    elif a.focus:
+        key = [s for s in audited if s["id"] in a.focus]
+    else:
+        # the highest-risk shards until they hold --focus-risk percent of the risk score
+        total_risk = sum(s["risk"] for s in audited) or 1
+        key, acc = [], 0
+        for s in sorted(audited, key=lambda s: -s["risk"]):
+            if key and acc >= a.focus_risk / 100 * total_risk:
+                break
+            key.append(s)
+            acc += s["risk"]
+    key_ids = {s["id"] for s in key}
+    others = [s for s in audited if s["id"] not in key_ids]
+    # Perspectives: up to 6 on a key shard, up to 3 (merged) on a traced one, within --max-agents
+    other_p = min(3, per_shard)
+    key_p = min(6, (a.max_agents - other_p * len(others)) / len(key)) if key else 0
+    key_p = round(max(key_p, min(3, per_shard)), 1)
+    lines = sum(s["lines"] for s in audited)
+    full_lines = sum(s["lines"] for s in key)
+    traced = lines - full_lines
+    sharded = len(shards) > 1
+    agents = round(len(key) * key_p + len(others) * other_p)
+    agents += (len(audited) if sharded else 0) + 2  # reconnaissance per shard; PoC check and dismissal review
+    agents += 2 + (1 if sharded else 0)  # Step 3b: critic, fresh-eyes sweep, tracer when sharded
+    mid = (COST_FIXED + COST_PER_KLINE_READ * full_lines / 1000
+           + COST_PER_KLINE_PERSPECTIVE * (key_p * full_lines + other_p * traced) / 1000)
+    return {"keyShards": sorted(key_ids, key=lambda x: int(x[1:])),
+            "tracedShards": [s["id"] for s in others], "lines": lines, "fullReadLines": full_lines,
+            "tracedLines": traced, "perspectives": {"key": key_p, "traced": other_p if others else None},
+            "subAgents": agents,
+            "costUSD": [round(mid * (1 - COST_SPREAD)), round(mid * (1 + COST_SPREAD))], "costMid": round(mid)}
+
+
 def cmd_inventory(a):
     root, files, left_out, skipped = scan(a.root, a.scope, a.exclude, a.include)
     if not files:
         fail("no source files found in scope")
+    for f in files:
+        if f["lines"] > a.file_max:
+            f["slices"] = slice_file(root, f["path"], a.file_max)
     shards, shared = plan(root, files, a.single_max, a.shard_max, a.max_shards, a.select)
+    for s in shards:
+        s["readGroups"] = read_groups(s["id"], [f for f in files if f["shard"] == s["id"]], a.read_max)
     unknown = set(a.select or []) - {s["id"] for s in shards}
     if unknown:
         fail(f"--select names shards that do not exist: {', '.join(sorted(unknown))}")
     total = sum(f["lines"] for f in files)
     audited = sum(1 for s in shards if s["selected"])
     per_shard = round(min(6, a.max_agents / audited), 1)
+    unknown = set(a.focus or []) - {s["id"] for s in shards if s["selected"]}
+    if unknown:
+        fail(f"--focus names shards that are not audited: {', '.join(sorted(unknown))}")
+    plans = {lv: level_plan(lv, shards, files, a, per_shard) for lv in LEVELS}
+    full_mid = plans["full"]["costMid"] or 1
+    for p in plans.values():
+        p["relativeToFull"] = round(100 * p["costMid"] / full_mid)
+    # Unattended default: full up to --single-max lines, focused above
+    default_level = "full" if total <= a.single_max else "focused"
+    if a.level:
+        chosen = plans[a.level]
+        for s in shards:
+            key = s["id"] in chosen["keyShards"]
+            s["key"] = key if s["selected"] else False
+            s["perspectives"] = chosen["perspectives"]["key" if key else "traced"] if s["selected"] else 0
+            for g in s["readGroups"]:
+                g["fullRead"] = s["selected"] and key
+    inv_level = a.level
     inv = {
         "root": root,
         "scope": a.scope or ["."],
         "exclude": a.exclude,
         "limits": {"singleMax": a.single_max, "shardMax": a.shard_max, "maxShards": a.max_shards,
-                   "maxAgents": a.max_agents},
+                   "maxAgents": a.max_agents, "readMax": a.read_max, "fileMax": a.file_max},
         "agentsPerShard": per_shard,
+        "level": inv_level,
+        "defaultLevel": default_level,
+        "levels": plans,
         "totals": {"files": len(files), "lines": total, "entryFiles": sum(1 for f in files if f["entryMarkers"])},
         "leftOut": left_out,
         "skippedDirs": skipped,
@@ -347,15 +500,40 @@ def cmd_inventory(a):
         for s in shards:
             mark = "" if s["selected"] else "  (not selected)"
             print(f"  {s['id']}: {s['lines']} lines, {s['files']} files, {s['entryFiles']} entry files, "
-                  f"risk rank {s['riskRank']}{mark}  {', '.join(s['paths'][:6])}"
+                  f"{len(s['readGroups'])} read groups, risk rank {s['riskRank']}{mark}  {', '.join(s['paths'][:6])}"
                   + (" ..." if len(s["paths"]) > 6 else ""))
     else:
-        print("single shard")
+        print(f"single shard, {len(shards[0]['readGroups'])} read groups")
+    sliced = [f for f in files if f.get("slices")]
+    if sliced:
+        print(f"{len(sliced)} files over {a.file_max} lines cut into slices: "
+              + ", ".join(f"{f['path']} ({len(f['slices'])})" for f in sliced[:8]) + (" ..." if len(sliced) > 8 else ""))
+    # Each read group has one owner that reads it in full, so a shard needs at least as
+    # many perspectives as read groups
+    def owned(s):  # groups that need an owner: all of them, or only the key shards' when focused
+        return [g for g in s["readGroups"] if g.get("fullRead", True)]
+    need = sum(max(len(owned(s)), 3) for s in shards if s["selected"])
+    short = [s["id"] for s in shards if s["selected"] and len(owned(s)) > min(6, s.get("perspectives") or per_shard)]
+    if short:
+        print(f"warning: shards {', '.join(short)} have more read groups than perspectives; raise --max-agents "
+              f"to about {need}, or a perspective owns two groups ({2 * a.read_max} lines) and reads less closely")
     if skipped:
         print(f"skipped directories ({len(skipped)}, listed in skippedDirs): "
               + ", ".join(x["path"] for x in skipped[:15]) + (" ..." if len(skipped) > 15 else ""))
     if shared:
         print("shared context: " + ", ".join(shared[:12]) + (" ..." if len(shared) > 12 else ""))
+    print("scan levels (cost is a rough estimate, about ±40%):")
+    for lv in LEVELS:
+        p = plans[lv]
+        mark = "  <- chosen" if lv == a.level else ("  <- default when no one can answer" if not a.level and lv == default_level else "")
+        traced = (f"; shards {', '.join(p['tracedShards'])} traced from every entry point "
+                  f"({p['tracedLines']} lines, {p['perspectives']['traced']} perspectives each)") if p["tracedShards"] else ""
+        print(f"  {lv:7}: shards {', '.join(p['keyShards'])} read in full ({p['fullReadLines']} lines, "
+              f"{p['perspectives']['key']} perspectives each){traced}; about {p['subAgents']} sub-agents; "
+              f"${p['costUSD'][0]}-{p['costUSD'][1]} ({p['relativeToFull']}% of full){mark}")
+    if not a.level:
+        print("no --level given: this is a plan only; rerun with --level focused|full (and --focus <shard ids> "
+              "to change the key shards)")
     print(f"wrote {out}")
 
 
@@ -381,22 +559,59 @@ def cmd_report(a):
     inv = load(os.path.join(cov, "inventory.json"))
     returns = [(p, load(p)) for p in sorted(glob.glob(os.path.join(cov, "returns", "*.json")))]
     known = {f["path"]: f for f in inv["files"]}
-    status, by = {p: "not-read" for p in known}, {p: [] for p in known}
+    if a.read_max is None:
+        a.read_max = (inv.get("limits") or {}).get("readMax", 6000)
+    # Reading units: a whole file, or each slice of a file cut by --file-max
+    units, unit_path = {}, {}
+    for f in known.values():
+        for u in f.get("slices") or [{"id": f["path"], "lines": f["lines"]}]:
+            units[u["id"]] = u["lines"]
+            unit_path[u["id"]] = f["path"]
+    ustat, by = {u: "not-read" for u in units}, {p: [] for p in known}
+    first_read = set()
     unknown = set()
     reviewed, named_entries = set(), set()
+    group_of = {u: g["id"] for s in inv["shards"] for g in s.get("readGroups") or [] for u in g["units"]}
+    for f in known.values():  # a whole sliced file named by path belongs to its slices' groups
+        for u in f.get("slices") or []:
+            group_of.setdefault(f["path"], group_of.get(u["id"]))
+    level = inv.get("level") or "full"
+    # When focused, only the key shards' groups have owners and count toward file coverage
+    full_groups = {g["id"] for s in inv["shards"] for g in s.get("readGroups") or [] if g.get("fullRead", True)}
+    owners, outside, recorded = {g: [] for g in set(group_of.values()) if g and g in full_groups}, {}, False
     for path, r in returns:
         agent = r.get("agent") or os.path.splitext(os.path.basename(path))[0]
+        backfill_return = bool(r.get("round")) or r.get("shard") == "backfill"
+        if "owns" in r and not backfill_return:
+            recorded = True
+            owns = set(r.get("owns") or [])
+            for g in owns:
+                if g not in group_of.values():
+                    fail(f"{path}: owns {g}, which is not a read group in inventory.json")
+                owners.setdefault(g, []).append(agent)
+            extra = sum(units.get(k, known[k]["lines"] if k in known else 0)
+                        for k, st in (r.get("files") or {}).items()
+                        if st == "read" and group_of.get(k) and group_of.get(k) not in owns)
+            if extra:
+                outside[agent] = extra
         for fp, st in (r.get("files") or {}).items():
             fp = fp[2:] if fp.startswith("./") else fp
             if st not in STATUS_RANK:
                 fail(f"{path}: status for {fp} must be one of {sorted(STATUS_RANK)}, got {st!r}")
-            if fp not in known:
+            if fp in units:
+                targets = [fp]
+            elif fp in known:  # a whole sliced file named by its path covers every slice
+                targets = [u for u in units if unit_path[u] == fp]
+            else:
                 unknown.add(fp)
                 continue
-            if STATUS_RANK[st] > STATUS_RANK[status[fp]]:
-                status[fp] = st
+            for u in targets:
+                if STATUS_RANK[st] > STATUS_RANK[ustat[u]]:
+                    ustat[u] = st
+                if st == "read" and not backfill_return:
+                    first_read.add(u)
             if st != "not-read":
-                by[fp].append(agent)
+                by[unit_path[targets[0]]].append(agent)
         for eid, st in (r.get("entryPoints") or {}).items():
             m = ENTRY_ID.match(eid)
             eid = m.group(1) if m else eid.strip()
@@ -412,16 +627,26 @@ def cmd_report(a):
     else:
         all_entries, unnumbered, extra = sorted(named_entries), [], []
     skipped = {s["id"] for s in inv["shards"] if not s.get("selected", True)}
-    for p in status:
+    # A file is read when every unit is read; entry-only when any unit was looked at
+    status = {}
+    for p in known:
+        sts = [ustat[u] for u in units if unit_path[u] == p]
+        status[p] = ("read" if all(x == "read" for x in sts) else
+                     "entry-only" if any(x != "not-read" for x in sts) else "not-read")
         if status[p] == "not-read" and known[p].get("shard") in skipped:
             status[p] = "not-selected"
     count = {k: sum(1 for s in status.values() if s == k) for k in list(STATUS_RANK) + ["not-selected"]}
     count["notSelected"] = count.pop("not-selected")
-    total_lines = sum(f["lines"] for f in known.values()) or 1
-    audited_lines = sum(f["lines"] for f in known.values() if f.get("shard") not in skipped) or 1
-    read_lines = sum(known[p]["lines"] for p, s in status.items() if s == "read")
-    audited_read = sum(known[p]["lines"] for p, s in status.items()
-                       if s == "read" and known[p].get("shard") not in skipped)
+    audited_unit = {u: known[unit_path[u]].get("shard") not in skipped
+                    and (level != "focused" or group_of.get(u) in full_groups) for u in units}
+    traced_only = sum(n for u, n in units.items()
+                      if known[unit_path[u]].get("shard") not in skipped and not audited_unit[u])
+    total_lines = sum(units.values()) or 1
+    audited_lines = sum(n for u, n in units.items() if audited_unit[u]) or 1
+    read_lines = sum(n for u, n in units.items() if ustat[u] == "read")
+    audited_read = sum(n for u, n in units.items() if ustat[u] == "read" and audited_unit[u])
+    first_lines = sum(units[u] for u in first_read if audited_unit[u])
+    backfill_only = sum(n for u, n in units.items() if ustat[u] == "read" and u not in first_read)
     pct = round(100 * read_lines / total_lines, 1)
     audited_pct = round(100 * audited_read / audited_lines, 1)
     missing_entries = [e for e in all_entries if e not in reviewed]
@@ -429,29 +654,55 @@ def cmd_report(a):
     # met is judged on the shards chosen for audit; unselected shards are reported apart
     met = audited_pct >= a.threshold and not missing_entries
     backfill = {}
-    for p, s in sorted(status.items()):
-        if s != "read" and known[p].get("shard") not in skipped:
+    for u in sorted(units):
+        p = unit_path[u]
+        if ustat[u] != "read" and audited_unit[u]:
             d = os.path.dirname(p) or "."
             b = backfill.setdefault(d, {"dir": d, "files": [], "lines": 0, "shard": known[p].get("shard")})
-            b["files"].append({"path": p, "status": s, "lines": known[p]["lines"]})
-            b["lines"] += known[p]["lines"]
+            b["files"].append({"path": u, "status": ustat[u], "lines": units[u]})
+            b["lines"] += units[u]
+    # Backfill sub-agents: units packed in directory order, at most --read-max lines each
+    groups, cur, n = [], [], 0
+    for b in sorted(backfill.values(), key=lambda b: (b["shard"] or "", b["dir"])):
+        for f in b["files"]:
+            if cur and (n + f["lines"] > a.read_max or cur[0]["shard"] != b["shard"]):
+                groups.append(cur)
+                cur, n = [], 0
+            cur.append({"unit": f["path"], "lines": f["lines"], "shard": b["shard"]})
+            n += f["lines"]
+    if cur:
+        groups.append(cur)
+    backfill_groups = [{"id": f"BF{i}-r{a.round + 1}", "shard": g[0]["shard"], "lines": sum(x["lines"] for x in g),
+                        "units": [x["unit"] for x in g]} for i, g in enumerate(groups, 1)]
     summary = {
+        "level": level,
         "threshold": a.threshold,
         "met": met,
         "backfillRounds": a.round,
         "files": {"total": len(known), "read": count["read"], "entryOnly": count["entry-only"],
                   "notRead": count["not-read"], "notSelected": count["notSelected"], "lines": total_lines, "readLines": read_lines,
-                  "lineWeightedPct": pct, "auditedLines": audited_lines, "auditedPct": audited_pct},
+                  "lineWeightedPct": pct, "auditedLines": audited_lines, "auditedPct": audited_pct,
+                  "firstPassPct": round(100 * first_lines / audited_lines, 1), "backfillOnlyLines": backfill_only,
+                  "tracedOnlyLines": traced_only},
         "entryPoints": {"total": len(all_entries), "reviewed": len(all_entries) - len(missing_entries),
                         "pct": entry_pct, "notReviewed": missing_entries, "unnumbered": unnumbered},
-        "shards": [{k: s[k] for k in ("id", "paths", "files", "lines", "riskRank", "selected")}
-                   for s in inv["shards"]],
+        "shards": [{**{k: s[k] for k in ("id", "paths", "files", "lines", "riskRank", "selected")},
+                    **({"key": s["key"]} if "key" in s else {})} for s in inv["shards"]],
         "sharded": inv["sharded"],
         "allShardsAudited": not skipped,
         "returns": len(returns),
-        "uncovered": [{"path": p, "status": status[p], "lines": known[p]["lines"]}
+        "uncovered": [{"path": p, "status": status[p], "lines": known[p]["lines"],
+                       "unreadLines": sum(n for u, n in units.items() if unit_path[u] == p and ustat[u] != "read"),
+                       # focused level: a traced shard's file, reviewed from entry points by design
+                       **({"traced": True} if known[p].get("shard") not in skipped
+                          and not any(audited_unit[u] for u in units if unit_path[u] == p) else {})}
                       for p in sorted(known) if status[p] != "read"],
         "backfill": sorted(backfill.values(), key=lambda b: -b["lines"]),
+        "backfillGroups": backfill_groups,
+        "ownership": {"recorded": recorded,
+                      "unowned": sorted(g for g, a in owners.items() if not a) if recorded else [],
+                      "shared": {g: a for g, a in sorted(owners.items()) if len(a) > 1},
+                      "outsideOwnedLines": outside},
         "fileTable": [{"path": p, "lines": known[p]["lines"], "shard": known[p].get("shard"),
                        "status": status[p], "by": sorted(set(by[p]))} for p in sorted(known)],
         "unknownPaths": sorted(unknown),
@@ -459,14 +710,18 @@ def cmd_report(a):
     dump(summary, os.path.join(cov, "summary.json"))
     if meta is not None:
         meta["coverage"] = {k: summary[k] for k in
-                            ("threshold", "met", "allShardsAudited", "backfillRounds", "files", "entryPoints", "shards",
-                             "uncovered")}
+                            ("level", "threshold", "met", "allShardsAudited", "backfillRounds", "files", "entryPoints", "shards",
+                             "uncovered", "ownership")}
         meta.setdefault("scope", {})["sharded"] = inv["sharded"]
         dump(meta, meta_path)
     print(f"files: {count['read']}/{len(known)} read, {count['entry-only']} entry-only, {count['not-read']} not read"
           + (f", {count['notSelected']} in shards not selected" if count["notSelected"] else "") + "; "
-          f"{audited_pct}% of {audited_lines} lines in audited shards read (threshold {a.threshold}%)"
+          f"{audited_pct}% of {audited_lines} lines "
+          f"{'in key shards' if level == 'focused' else 'in audited shards'} read (threshold {a.threshold}%)"
           + (f"; {pct}% of all {total_lines} lines in scope" if skipped else ""))
+    if a.round:
+        print(f"first pass read {round(100 * first_lines / audited_lines, 1)}% of audited lines; "
+              f"{backfill_only} lines were read in full only by backfill")
     if all_entries:
         print(f"entry points: {len(all_entries) - len(missing_entries)}/{len(all_entries)} reviewed"
               + (f"; not reviewed: {', '.join(missing_entries)}" if missing_entries else ""))
@@ -478,13 +733,27 @@ def cmd_report(a):
               + "; ".join(u[:60] for u in unnumbered[:5]))
     if extra:
         print(f"warning: returns name entry ids not in threatModel.entryPoints: {', '.join(extra[:10])}")
+    if units and not recorded:
+        print("warning: no perspective return carries \"owns\"; read-group ownership was not recorded "
+              "(sharding.md §3: each read group has exactly one owner)")
+    elif recorded:
+        own = summary["ownership"]
+        if own["unowned"]:
+            print(f"warning: read groups with no owner: {', '.join(own['unowned'])}")
+        if own["shared"]:
+            print("warning: read groups with more than one owner: "
+                  + "; ".join(f"{g} ({', '.join(a)})" for g, a in own["shared"].items()))
+        if outside:
+            print(f"warning: owners re-read {sum(outside.values())} lines outside their own groups: "
+                  + ", ".join(f"{a} {n}" for a, n in sorted(outside.items(), key=lambda x: -x[1])))
     print("coverage met" if met else "coverage NOT met")
     if skipped:
-        print(f"shards not audited (over the shard cap): {', '.join(sorted(skipped))}; report them under Limitations")
-    if not met and backfill:
-        print("backfill (largest first):")
-        for b in summary["backfill"][:30]:
-            print(f"  {b['dir']} [{b['shard']}]: {len(b['files'])} files, {b['lines']} lines")
+        print(f"shards not audited (not chosen at this level, or over the shard cap): {', '.join(sorted(skipped))}; report them under Limitations")
+    if not met and backfill_groups:
+        print(f"backfill: {len(backfill_groups)} sub-agents of at most {a.read_max} lines (backfillGroups):")
+        for g in backfill_groups[:30]:
+            print(f"  {g['id']} [{g['shard']}]: {len(g['units'])} files or slices, {g['lines']} lines, "
+                  f"from {g['units'][0]}")
     if unknown:
         print(f"warning: {len(unknown)} returned paths are not in the inventory: {', '.join(sorted(unknown)[:10])}")
     print(f"wrote {os.path.join(cov, 'summary.json')}" + (f" and coverage in {meta_path}" if meta is not None else ""))
@@ -503,13 +772,22 @@ def main():
     i.add_argument("--single-max", type=int, default=15000)
     i.add_argument("--shard-max", type=int, default=15000)
     i.add_argument("--max-shards", type=int, default=6)
+    i.add_argument("--read-max", type=int, default=6000,
+                   help="lines one sub-agent reads in full: the size of a read group")
+    i.add_argument("--file-max", type=int, default=3000, help="files above this are cut into slices")
     i.add_argument("--max-agents", type=int, default=24,
                    help="perspective sub-agents for the whole audit (thorough mode doubles it)")
     i.add_argument("--select", nargs="*", default=[], help="shard ids to audit, overriding the risk ranking")
+    i.add_argument("--level", choices=LEVELS, help="scan level to plan for; without it the levels are only compared")
+    i.add_argument("--focus", nargs="*", default=[], help="focused: the key shards to read in full, overriding the risk ranking")
+    i.add_argument("--focus-risk", type=float, default=70,
+                   help="focused: highest-risk shards until they hold this percent of the risk score")
     r = sub.add_parser("report")
     r.add_argument("dir", nargs="?", default="security-audit")
     r.add_argument("--threshold", type=float, default=95.0)
     r.add_argument("--round", type=int, default=0)
+    r.add_argument("--read-max", type=int, default=None,
+                   help="lines per backfill sub-agent (default: the inventory's --read-max)")
     a = ap.parse_args()
     cmd_inventory(a) if a.cmd == "inventory" else cmd_report(a)
 

@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.1-0ea5e9" alt="version 0.1.1">
+  <img src="https://img.shields.io/badge/version-0.1.2-0ea5e9" alt="version 0.1.2">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
   <img src="https://img.shields.io/badge/Codex-supported-34d399" alt="Codex">
   <img src="https://img.shields.io/badge/Cursor-supported-34d399" alt="Cursor">
@@ -138,7 +138,7 @@ Start by invoking `sec-init` once in each project; it writes the always-on rules
 |---|---|---|
 | `/security:sec-init [language=zh]` | Once per project; again when the project adds a domain or changes language | Always-on security rules for the project, and its output language (default English) |
 | `/security:sec-check` | Before a commit or PR | P0–P3 list for the current diff, with fixes (read-only) |
-| `/security:sec-audit [paths…]` | Before delivery or at a milestone | `security-audit/findings.json`, `report-internal.md`, `report-client.md`, `report-client.html`; file and entry-point coverage in both reports. Scopes above 15,000 lines are split into shards (`--max-shards`, `--max-agents`, `--coverage-threshold`) |
+| `/security:sec-audit [paths…]` | Before delivery or at a milestone | `security-audit/findings.json`, `report-internal.md` / `.html`, `report-client.md` / `.html` (rendered by script from `report-text.json`); file and entry-point coverage in both reports. Scopes above 15,000 lines are split into shards (`--max-shards`, `--max-agents`, `--coverage-threshold`) |
 | `/security:sec-fix SEC-001` | After an audit | Fix, verification, and updated report status |
 | `/security:sec-fix SEC-002 accept "reason" by <name>` | When a P0/P1 cannot be fixed before delivery | Risk acceptance recorded and listed in the client report |
 | `/security:sec-sync-upstream` | Maintainers, monthly | Suggested updates from upstream security sources |

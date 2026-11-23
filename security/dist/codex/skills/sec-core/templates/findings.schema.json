@@ -28,7 +28,8 @@
         "date": { "type": "string", "format": "date" },
         "paths": { "type": "array", "items": { "type": "string" } },
         "excluded": { "type": "array", "items": { "type": "string" } },
-        "sharded": { "type": "boolean", "description": "True when the scope was split into shards (sec-audit refs/sharding.md)" }
+        "sharded": { "type": "boolean", "description": "True when the scope was split into shards (sec-audit refs/sharding.md)" },
+        "level": { "enum": ["focused", "full"], "description": "Scan level chosen at Step 0.5 (sec-audit refs/sharding.md §1a)" }
       }
     },
     "coverage": {
@@ -36,6 +37,7 @@
       "description": "Written by sec-core/scripts/coverage.py report from the sub-agents' per-file and per-entry returns",
       "required": ["threshold", "met", "files", "entryPoints"],
       "properties": {
+        "level": { "enum": ["focused", "full"], "description": "Scan level the coverage was judged at; focused judges file coverage on the key shards only" },
         "threshold": { "type": "number", "description": "Percent of in-scope lines that must be read" },
         "met": { "type": "boolean", "description": "Read lines reach the threshold on the audited shards and every entry point was reviewed" },
         "allShardsAudited": { "type": "boolean", "description": "False when shards were left out over the shard cap" },
@@ -51,8 +53,11 @@
             "lines": { "type": "integer" },
             "readLines": { "type": "integer" },
             "lineWeightedPct": { "type": "number", "description": "Read lines over all lines in scope" },
-            "auditedLines": { "type": "integer" },
-            "auditedPct": { "type": "number", "description": "Read lines over lines in the audited shards; met is judged on this" }
+            "auditedLines": { "type": "integer", "description": "Lines in the audited shards (the denominator of auditedPct), not lines read" },
+            "auditedPct": { "type": "number", "description": "Read lines over lines in the audited shards; met is judged on this" },
+            "firstPassPct": { "type": "number", "description": "Lines read in full by first-pass returns (no round) over lines in the audited shards" },
+            "backfillOnlyLines": { "type": "integer", "description": "Lines read in full only by backfill returns" },
+            "tracedOnlyLines": { "type": "integer", "description": "Focused level: lines of the traced (non-key) shards, reviewed from entry points only" }
           }
         },
         "entryPoints": {

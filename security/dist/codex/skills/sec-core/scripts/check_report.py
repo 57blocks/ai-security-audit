@@ -35,10 +35,10 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from report_common import TEXT_FIELDS, norm_cid, outside_scope  # noqa: E402
+from report_common import C_REF, SEC_REF, TEXT_FIELDS, norm_cid, outside_scope  # noqa: E402
 
-SEC_ID = re.compile(r"\bSEC-\d{3,}\b")
-C_ID = re.compile(r"\bC-\d+\b")
+SEC_ID = SEC_REF  # ASCII-edged, so ids next to CJK text are found (report_common)
+C_ID = C_REF
 # Checklist item prefixes of the knowledge packs (sec-web, sec-web3-*, sec-ai-llm, sec-mobile, sec-wallet-dapp)
 ITEM_ID = re.compile(r"\b(?:WEB|W3|EVM|SOR|SOL|MOV|TON|AI|WAL|MOB|PHPX|NEXT|PY|JLEG|GO|NODE|RAILS|PHP|NET|"
                      r"JAVA|AND|RN|IOS|FLT)-\d{2,3}\b")

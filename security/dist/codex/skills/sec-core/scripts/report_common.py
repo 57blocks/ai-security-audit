@@ -11,6 +11,14 @@ TEXT_FIELDS = ("title", "description", "exploit", "impact", "recommendation", "s
                "verification", "poc")
 
 
+# Ids are matched with ASCII-only edges, not \b: in "另见C-2。" the CJK characters count as
+# word characters, so \b finds no boundary and the id would go unrewritten and unchecked.
+SEC_REF = re.compile(r"(?<![A-Za-z0-9_])SEC-\d{3,}(?![0-9])")
+C_REF = re.compile(r"(?<![A-Za-z0-9_])C-(\d+)(?![0-9])")
+# "C74": a temporary id written without the hyphen (or ordinary text such as "a C2 server")
+C_LOOSE = re.compile(r"(?<![A-Za-z0-9_-])C(\d+)(?![0-9])")
+
+
 def norm_cid(x):
     """C-74, C74 and C-074 are the same temporary id: C-74. Anything else is returned as is."""
     m = re.fullmatch(r"C-?(\d+)", str(x or "").strip())

@@ -44,15 +44,12 @@ import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from report_common import TEXT_FIELDS, norm_cid  # noqa: E402
+from report_common import C_LOOSE, C_REF, SEC_REF, TEXT_FIELDS, norm_cid  # noqa: E402
 
 ORDER = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 CLOSED = {"fixed", "accepted-risk", "false-positive"}
 CARRY = ("fixVerdict", "verification", "fixCommit")
-C_REF = re.compile(r"\bC-(\d+)\b")
-C_LOOSE = re.compile(r"\bC(\d+)\b")  # "C74": the same temporary id written without the hyphen
 FINDING_FILE = re.compile(r"C-?(\d+)\.json")
-SEC_REF = re.compile(r"\bSEC-\d{3,}\b")
 
 
 def fail(msg):
@@ -143,7 +140,7 @@ def main():
         if f["id"] not in mapping:
             used += 1
             mapping[f["id"]] = f"SEC-{used:03d}"
-    guessed = []
+    guessed, unmapped = [], []
     for f in new:
         for k in TEXT_FIELDS:
             if not isinstance(f.get(k), str):
@@ -156,6 +153,10 @@ def main():
                 fail(f"{f['id']}.{k} cites {', '.join(sorted(set(missing)))}, which is not a finding of this audit")
             f[k] = C_REF.sub(lambda m: mapping[norm_cid(m.group(0))], f[k])
             if loose:
+                # a bare "C99" that names no finding may be a typo or ordinary text ("a C2
+                # server"): keep it and report it, rather than stop on prose
+                unmapped.extend((f["id"], k, m.group(0)) for m in C_LOOSE.finditer(f[k])
+                                if norm_cid(m.group(0)) not in mapping)
                 f[k] = C_LOOSE.sub(lambda m: mapping.get(norm_cid(m.group(0)), m.group(0)), f[k])
     for f in new:
         f["id"] = mapping[f["id"]]
@@ -205,6 +206,11 @@ def main():
         print("WARNING: these findings cite a SEC id that the previous audit did not issue; "
               "cite the finding by its C id and assemble again:")
         for c, k, ref in guessed:
+            print(f"  {mapping[c]} ({c}).{k}: {ref}")
+    if unmapped:
+        print("WARNING: bare C ids that name no finding were left as written; if one is a citation, fix it "
+              "and assemble again:")
+        for c, k, ref in unmapped:
             print(f"  {mapping[c]} ({c}).{k}: {ref}")
     for c, i, st in dropped:
         print(f"{c} dropped: same root cause as {i}, which is {st}")

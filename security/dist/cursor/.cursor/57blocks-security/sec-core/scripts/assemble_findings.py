@@ -5,7 +5,9 @@ Usage: python3 assemble_findings.py [security-audit-dir]
 
 Inputs, all under <dir>/findings/:
   _meta.json        project, scope, tools, threatModel, dismissed
-  C-<n>.json        one finding each, with the temporary id "C-<n>"; variantOf and
+  C-<n>.json        one finding each, with the temporary id "C-<n>" ("C<n>" and "C-0<n>"
+                    are accepted and normalized; bare "C<n>" in text is read as an id
+                    only when the audit named its files that way); variantOf and
                     chain use C ids; previousId (optional) names the SEC id of the
                     same root cause in the previous audit
   _previous.json    the findings.json that existed before this audit; created from
@@ -24,7 +26,11 @@ Carry-over from the previous audit:
     otherwise (a location not read in full, outside the inventory, or in a shard left out
     over the cap) it is kept as it was, with notRevalidated set.
 New SEC ids continue after the highest id ever issued (findings.json keeps it as
-lastIssuedId), so old references never point at an unrelated new finding. Two
+lastIssuedId), so old references never point at an unrelated new finding. Text fields
+cite other findings of this audit by C id ("see C-12"); every C id in them is rewritten
+to its SEC id, and a C id with no finding stops the script. A SEC id in a new finding's
+text that names no record of the previous audit is reported: it was guessed before
+numbering and may point at the wrong finding. Two
 findings may not claim the same previousId. Prints the id mapping, and a warning
 listing any id that changed since the previous assembly of this audit
 (<dir>/findings/_mapping.json); run it once all levels are final.
@@ -37,9 +43,16 @@ import re
 import shutil
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from report_common import TEXT_FIELDS, norm_cid  # noqa: E402
+
 ORDER = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 CLOSED = {"fixed", "accepted-risk", "false-positive"}
 CARRY = ("fixVerdict", "verification", "fixCommit")
+C_REF = re.compile(r"\bC-(\d+)\b")
+C_LOOSE = re.compile(r"\bC(\d+)\b")  # "C74": the same temporary id written without the hyphen
+FINDING_FILE = re.compile(r"C-?(\d+)\.json")
+SEC_REF = re.compile(r"\bSEC-\d{3,}\b")
 
 
 def fail(msg):
@@ -79,8 +92,19 @@ def main():
 
     meta = load(os.path.join(parts, "_meta.json"))
     new, seen = [], set()
-    for path in sorted(glob.glob(os.path.join(parts, "C-*.json"))):
+    files = sorted(p for p in glob.glob(os.path.join(parts, "C*.json")) if FINDING_FILE.fullmatch(os.path.basename(p)))
+    # Bare "C74" in text is read as a finding id only when this audit wrote its ids that way;
+    # otherwise it is ordinary text ("a C2 server")
+    loose = False
+    for path in files:
         f = load(path)
+        if not str(f.get("id") or os.path.basename(path)).startswith("C-"):
+            loose = True
+        f["id"] = norm_cid(f.get("id") or "C-" + FINDING_FILE.fullmatch(os.path.basename(path)).group(1))
+        if f.get("variantOf"):
+            f["variantOf"] = norm_cid(f["variantOf"])
+        if f.get("chain"):
+            f["chain"] = [norm_cid(x) for x in f["chain"]]
         if f.get("severity") not in ORDER:
             fail(f"{path}: severity must be one of P0-P3, got {f.get('severity')!r}")
         if not re.fullmatch(r"C-\d+", str(f.get("id", ""))):
@@ -119,6 +143,20 @@ def main():
         if f["id"] not in mapping:
             used += 1
             mapping[f["id"]] = f"SEC-{used:03d}"
+    guessed = []
+    for f in new:
+        for k in TEXT_FIELDS:
+            if not isinstance(f.get(k), str):
+                continue
+            for ref in SEC_REF.findall(f[k]):
+                if ref not in old_by_id:
+                    guessed.append((f["id"], k, ref))
+            missing = [m.group(0) for m in C_REF.finditer(f[k]) if norm_cid(m.group(0)) not in mapping]
+            if missing:
+                fail(f"{f['id']}.{k} cites {', '.join(sorted(set(missing)))}, which is not a finding of this audit")
+            f[k] = C_REF.sub(lambda m: mapping[norm_cid(m.group(0))], f[k])
+            if loose:
+                f[k] = C_LOOSE.sub(lambda m: mapping.get(norm_cid(m.group(0)), m.group(0)), f[k])
     for f in new:
         f["id"] = mapping[f["id"]]
         f.pop("previousId", None)
@@ -163,6 +201,11 @@ def main():
         print("WARNING: ids changed since the last assembly; update every report, reply or file name that cites them:")
         for c in changed:
             print(f"  {c}")
+    if guessed:
+        print("WARNING: these findings cite a SEC id that the previous audit did not issue; "
+              "cite the finding by its C id and assemble again:")
+        for c, k, ref in guessed:
+            print(f"  {mapping[c]} ({c}).{k}: {ref}")
     for c, i, st in dropped:
         print(f"{c} dropped: same root cause as {i}, which is {st}")
     for f in not_rechecked:

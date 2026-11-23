@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.1-0ea5e9" alt="version 0.1.1">
+  <img src="https://img.shields.io/badge/version-0.1.2-0ea5e9" alt="version 0.1.2">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
   <img src="https://img.shields.io/badge/Codex-supported-34d399" alt="Codex">
   <img src="https://img.shields.io/badge/Cursor-supported-34d399" alt="Cursor">
@@ -138,7 +138,7 @@ sh ~/57blocks-skills/security/scripts/install-cursor.sh /path/to/your/project
 |---|---|---|
 | `/security:sec-init [language=zh]` | 每个项目一次；项目新增领域或要切换语言时再调用 | 项目的常驻安全规则及输出语言（默认英文） |
 | `/security:sec-check` | 提交或发 PR 前 | 当前改动的 P0–P3 列表和修复建议（只读） |
-| `/security:sec-audit [路径…]` | 交付前、里程碑结束时 | `security-audit/findings.json`、`report-internal.md`、`report-client.md`、`report-client.html`；两份报告都写文件和入口覆盖率。范围超过 15,000 行时自动分片（`--max-shards`、`--max-agents`、`--coverage-threshold`） |
+| `/security:sec-audit [路径…]` | 交付前、里程碑结束时 | `security-audit/findings.json`、`report-internal.md` / `.html`、`report-client.md` / `.html`（由脚本根据 `report-text.json` 渲染）；两份报告都写文件和入口覆盖率。范围超过 15,000 行时自动分片（`--max-shards`、`--max-agents`、`--coverage-threshold`） |
 | `/security:sec-fix SEC-001` | 审计之后 | 修复、验证，并更新报告状态 |
 | `/security:sec-fix SEC-002 accept "理由" by <姓名>` | 交付前无法修复的 P0/P1 | 记录风险接受，并列入客户版报告 |
 | `/security:sec-sync-upstream` | 维护者每月一次 | 上游安全来源的更新建议 |

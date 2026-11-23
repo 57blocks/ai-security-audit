@@ -1,13 +1,11 @@
 <!doctype html>
-<!-- Rendering: convert the content of report-client.md to HTML and put it inside <main>, keeping this file's styles.
-     Use <span class="sev p0">Critical</span> etc. for severity labels. Use the browser's "Print -> Save as PDF" to get a PDF.
-     Each P0–P2 finding and each P3 with an exploit path gets a <section class="finding">; P3 hardening items without an exploit path do not get their own section,
-     they go into one <table class="hardening"> (columns: ID / Title / Location / Recommendation / Status), one row per item. -->
-<html lang="en">
+<!-- Page shell for both reports. render_report.py fills {{LANG}}, {{TITLE}} and {{BODY}}; do not fill it by hand.
+     Use the browser's "Print -> Save as PDF" to get a PDF. -->
+<html lang="{{LANG}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Security Assessment — {{project.name}}</title>
+<title>{{TITLE}}</title>
 <style>
   :root { --fg:#1a1d23; --muted:#5b6270; --line:#e3e6eb; --bg:#ffffff; --accent:#1f4fd1;
           --p0:#b42318; --p1:#c4570a; --p2:#a07a00; --p3:#4b5563; }
@@ -27,7 +25,15 @@
   .sev { display:inline-block; padding:1px 8px; border-radius:10px; color:#fff; font-size:12px; font-weight:600; }
   .sev.p0 { background:var(--p0); } .sev.p1 { background:var(--p1); }
   .sev.p2 { background:var(--p2); } .sev.p3 { background:var(--p3); }
-  .finding { border:1px solid var(--line); border-radius:8px; padding:4px 16px 12px; margin:16px 0; }
+  .finding { border:1px solid var(--line); border-left-width:4px; border-radius:8px; padding:4px 16px 12px; margin:16px 0; }
+  .finding.p0 { border-left-color:var(--p0); } .finding.p1 { border-left-color:var(--p1); }
+  .finding.p2 { border-left-color:var(--p2); } .finding.p3 { border-left-color:var(--p3); }
+  .finding table { margin-top:4px; }
+  pre { background:#f6f7f9; border:1px solid var(--line); border-radius:6px; padding:12px; overflow-x:auto;
+        font:12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre code { background:none; padding:0; }
+  td code, li code, p code { word-break:break-word; }
+  .note { color:var(--muted); border-left:3px solid var(--line); padding-left:12px; }
   table.hardening td:nth-child(3) { word-break:break-all; }
   .disclaimer { color:var(--muted); font-size:13px; border-top:1px solid var(--line); margin-top:48px; padding-top:16px; }
   @media print { main { padding:0; } .finding { break-inside:avoid; } }
@@ -35,7 +41,7 @@
 </head>
 <body>
 <main>
-<!-- {{BODY}} -->
+{{BODY}}
 </main>
 </body>
 </html>

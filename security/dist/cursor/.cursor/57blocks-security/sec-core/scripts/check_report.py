@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Check the written audit reports against findings.json before delivery.
+
+Usage: python3 check_report.py [security-audit-dir]
+
+Reads <dir>/findings.json, <dir>/report-client.md and <dir>/report-internal.md (each
+report is checked when it exists). Errors, each with file and line:
+  assembly   finding files in findings/ that findings.json does not hold (the assembly
+             step did not run, failed, or missed them)
+  ids        a SEC id cited in findings.json or a report that names no finding; a
+             temporary C id left in either (the internal report may show one beside its
+             SEC id); a finding missing from the client report
+  internal   text in the client report that belongs to the audit process: checklist
+             item ids (WEB-12, EVM-07) and the NEW category, invariant tags such as
+             "(I6)", the "(a) ... (b) ..." description scaffold, sub-agent ids (S3-A,
+             BF2-r1), and review-history notes ("re-review adds", "本次复核补充")
+  location   a Location cell in a client-report table that holds more than one location
+  appendix   report-text.json lacks an internal appendix the audit must produce (by
+             kind, templates/report-text.md), names an unknown kind, or has one with
+             neither blocks nor a notApplicable reason
+  proof      a P0/P1 marked confirmed without a passing PoC test or live check
+             (pocKind unit-test or live), or with an empty poc field
+  scope      a finding located outside scope.paths, or under scope.excluded, that the
+             client report's Scope section (section 2, which holds Limitations) does
+             not name
+Then prints every place where one finding's text cites another, with the cited
+finding's title, so each reference can be read against what it points at; the
+script cannot judge whether the cited finding is the one meant.
+Exits 1 when there is any error.
+"""
+
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from report_common import TEXT_FIELDS, norm_cid, outside_scope  # noqa: E402
+
+SEC_ID = re.compile(r"\bSEC-\d{3,}\b")
+C_ID = re.compile(r"\bC-\d+\b")
+# Checklist item prefixes of the knowledge packs (sec-web, sec-web3-*, sec-ai-llm, sec-mobile, sec-wallet-dapp)
+ITEM_ID = re.compile(r"\b(?:WEB|W3|EVM|SOR|SOL|MOV|TON|AI|WAL|MOB|PHPX|NEXT|PY|JLEG|GO|NODE|RAILS|PHP|NET|"
+                     r"JAVA|AND|RN|IOS|FLT)-\d{2,3}\b")
+INTERNAL = [
+    (re.compile(r"[(（]I\d+[)）]"), "invariant tag; say the rule in words"),
+    (re.compile(r"[(（]a[)）].*[(（]b[)）]"), "(a)/(b)/(c) description scaffold; write it as plain prose"),
+    (re.compile(r"\b(?:S\d+[a-z]?-(?:[A-Z]+|tracer)|BF\d+-r\d+)\b"), "sub-agent id"),
+    (re.compile(r"re-?review(?:ed)? adds|review addendum|本次复核|复核补充|候选|台账|candidate ledger", re.I),
+     "review-history note; merge what it adds into the text"),
+    (re.compile(r"\|\s*NEW\s*\|"), "NEW category; give the category in words"),
+]
+LOCATION_HEAD = re.compile(r"^\s*(location|位置)\s*$", re.I)
+MANY_LOCATIONS = re.compile(r"等\s*\d+\s*处|\+\s*\d+|\d+\s+more\b|\band\s+\d+\s+other", re.I)
+PATH_LINE = re.compile(r"[\w./-]+\.\w+:\d")
+
+
+ALWAYS = ["authz-matrix", "sibling-diff", "write-table", "design-assumptions", "read-groups", "file-coverage",
+          "entry-coverage", "item-assignment", "candidate-ledger", "dismissal-review",
+          "lifecycle-walk", "coverage-critic", "wildcard-hunt", "medium-sweep", "chain-synthesis", "centralization"]
+OPTIONAL = ["page-patterns", "live-environment", "extra-hunt"]
+
+
+def required_appendices(doc):
+    domains = (doc.get("project") or {}).get("domains") or []
+    cov = doc.get("coverage") or {}
+    need = list(ALWAYS)
+    if "ai-llm" in domains:
+        need += ["ai-capability", "ai-sinks"]
+    if (doc.get("scope") or {}).get("sharded"):
+        need += ["shard-plan", "key-flow-tracer"]  # one shard: no tracer, the critic checks the key flows
+    if cov.get("backfillRounds"):
+        need.append("backfill")
+    if any(f.get("severity") in ("P0", "P1") for f in doc.get("findings") or []):
+        need += ["poc-review", "variant-search"]
+    if any(d.startswith("web3-") for d in domains):
+        need += ["guard-matrix", "invariants-fuzzing", "build-artifacts"]
+    return need
+
+
+def load(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        sys.exit(f"check_report: cannot read {path}: {e}")
+
+
+def scope_section(lines):
+    """Lines of the client report's section 2 (Scope and its Limitations)."""
+    start = next((i for i, l in enumerate(lines) if re.match(r"^##\s*2\b", l)), None)
+    if start is None:
+        return ""
+    end = next((i for i in range(start + 1, len(lines)) if re.match(r"^##\s", lines[i])), len(lines))
+    return "\n".join(lines[start:end])
+
+
+def table_cells(line):
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def main():
+    root = sys.argv[1] if len(sys.argv) > 1 else "security-audit"
+    doc = load(os.path.join(root, "findings.json"))
+    findings = doc.get("findings", [])
+    by_id = {f.get("id"): f for f in findings}
+    errors = []
+
+    def err(kind, where, msg):
+        errors.append(f"ERROR [{kind}] {where}: {msg}")
+
+    # ids inside findings.json
+    for f in findings:
+        for k in TEXT_FIELDS:
+            text = f.get(k)
+            if not isinstance(text, str):
+                continue
+            for ref in sorted(set(SEC_ID.findall(text)) - set(by_id)):
+                err("ids", f"findings.json {f['id']}.{k}", f"cites {ref}, which is not a finding")
+            for ref in sorted(set(C_ID.findall(text))):
+                err("ids", f"findings.json {f['id']}.{k}", f"temporary id {ref} left in text")
+
+    # Every per-finding file must have been assembled: _mapping.json lists the ids assembled
+    parts = os.path.join(root, "findings")
+    if os.path.isdir(parts):
+        files = [n for n in os.listdir(parts) if re.fullmatch(r"C-?\d+\.json", n)]
+        mapping = load(os.path.join(parts, "_mapping.json")) if os.path.exists(os.path.join(parts, "_mapping.json")) else {}
+        assembled = {norm_cid(k) for k in mapping}
+        missing = sorted(n for n in files if norm_cid(n[:-5]) not in assembled)
+        if missing:
+            err("assembly", "findings/", f"{len(missing)} of {len(files)} finding files are not in findings.json "
+                f"({', '.join(missing[:6])}{' ...' if len(missing) > 6 else ''}); run assemble_findings.py and render again")
+
+    # A P0/P1 is confirmed only by a PoC test or a live check, and always says what was tried
+    for f in findings:
+        if f.get("severity") not in ("P0", "P1") or f.get("status") in ("fixed", "false-positive"):
+            continue
+        if f.get("confidence") == "confirmed" and f.get("pocKind") not in ("unit-test", "live"):
+            err("proof", f"findings.json {f['id']}", f"confirmed with pocKind {f.get('pocKind')!r}; a P0/P1 without a "
+                "passing PoC test or live check is at most likely")
+        if not str(f.get("poc") or "").strip():
+            err("proof", f"findings.json {f['id']}", "no poc: name the PoC test and its result, or why none could be written")
+
+    text_path = os.path.join(root, "report-text.json")
+    if os.path.exists(text_path):
+        apps = ((load(text_path).get("internal") or {}).get("appendices")) or []
+        need = required_appendices(doc)
+        known_kinds = set(need) | set(ALWAYS) | set(OPTIONAL) | {
+            "ai-capability", "ai-sinks", "shard-plan", "key-flow-tracer", "backfill", "poc-review", "variant-search",
+            "guard-matrix", "invariants-fuzzing", "build-artifacts"}
+        have = set()
+        for i, a in enumerate(apps, 1):
+            kind = a.get("kind")
+            if kind not in known_kinds:
+                err("appendix", f"report-text.json internal.appendices[{i}]", f"unknown kind {kind!r} ({a.get('title', '')!r})")
+                continue
+            if not a.get("blocks") and not str(a.get("notApplicable") or "").strip():
+                err("appendix", f"report-text.json internal.appendices[{i}]", f"{kind} has neither blocks nor notApplicable")
+            have.add(kind)
+        for kind in need:
+            if kind not in have:
+                err("appendix", "report-text.json", f"missing appendix {kind}; write it, or list it with notApplicable and the reason")
+    else:
+        err("appendix", "report-text.json", "missing; the reports are rendered from it")
+
+    reports = {name: os.path.join(root, name) for name in ("report-client.md", "report-internal.md")}
+    client_lines = None
+    for name, path in reports.items():
+        if not os.path.exists(path):
+            continue
+        with open(path) as fh:
+            lines = fh.read().splitlines()
+        if name == "report-client.md":
+            client_lines = lines
+        for n, line in enumerate(lines, 1):
+            for ref in sorted(set(SEC_ID.findall(line)) - set(by_id)):
+                err("ids", f"{name}:{n}", f"cites {ref}, which is not a finding")
+            # The internal report may show C ids in table rows (the candidate ledger, where a
+            # dismissed candidate has no SEC id) and beside a SEC id; prose must cite SEC ids
+            if name == "report-client.md" or not (SEC_ID.search(line) or line.lstrip().startswith("|")):
+                for ref in sorted(set(C_ID.findall(line))):
+                    err("ids", f"{name}:{n}", f"temporary id {ref}; cite the SEC id")
+
+    if client_lines is not None:
+        name = "report-client.md"
+        text = "\n".join(client_lines)
+        for f in findings:  # false positives are left out of the client report
+            if f.get("status") != "false-positive" and f.get("id") not in text:
+                err("ids", name, f"{f['id']} ({f.get('severity')}) does not appear in the client report")
+        loc_col = None
+        for n, line in enumerate(client_lines, 1):
+            for m in ITEM_ID.finditer(line):
+                err("internal", f"{name}:{n}", f"checklist item id {m.group(0)}; give the category in words")
+            for rx, why in INTERNAL:
+                m = rx.search(line)
+                if m:
+                    err("internal", f"{name}:{n}", f"{why}: {m.group(0)[:40]!r}")
+            # Location cells: the header row sets the column, data rows below it are checked
+            if line.lstrip().startswith("|"):
+                cells = table_cells(line)
+                heads = [i for i, c in enumerate(cells) if LOCATION_HEAD.match(c)]
+                if heads:
+                    loc_col = heads[0]
+                elif loc_col is not None and loc_col < len(cells) and not set(cells[loc_col]) <= set("-: "):
+                    cell = cells[loc_col]
+                    if len(PATH_LINE.findall(cell)) > 1 or MANY_LOCATIONS.search(cell) or cell.count("`") > 2:
+                        err("location", f"{name}:{n}", f"more than one location in the cell: {cell[:80]!r}; "
+                            "keep the main one and list the rest under the description")
+            else:
+                loc_col = None
+
+        section = scope_section(client_lines)
+        for fid, outside in outside_scope(findings, doc.get("scope")).items():
+            if fid not in section:
+                err("scope", name, f"{fid} is located outside the stated scope ({', '.join(outside[:4])}"
+                    + (" ..." if len(outside) > 4 else "") + "); name it under Limitations or add the path to the scope")
+
+    refs = []
+    for f in findings:
+        for k in TEXT_FIELDS:
+            text = f.get(k)
+            if not isinstance(text, str):
+                continue
+            for m in SEC_ID.finditer(text):
+                ref = m.group(0)
+                if ref != f["id"] and ref in by_id:
+                    ctx = text[max(0, m.start() - 60):m.end() + 30].replace("\n", " ")
+                    refs.append(f"  {f['id']}.{k} -> {ref} «{by_id[ref].get('title', '')[:60]}»: …{ctx}…")
+
+    for e in errors:
+        print(e)
+    if refs:
+        print(f"{len(refs)} cross-references; read each against the cited title:")
+        print("\n".join(refs))
+    print(f"{len(errors)} errors" if errors else "no errors")
+    sys.exit(1 if errors else 0)
+
+
+if __name__ == "__main__":
+    main()

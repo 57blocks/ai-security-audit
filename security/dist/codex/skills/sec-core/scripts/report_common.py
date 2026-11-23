@@ -14,9 +14,11 @@ TEXT_FIELDS = ("title", "description", "exploit", "impact", "recommendation", "s
 # Ids are matched with ASCII-only edges, not \b: in "另见C-2。" the CJK characters count as
 # word characters, so \b finds no boundary and the id would go unrewritten and unchecked.
 SEC_REF = re.compile(r"(?<![A-Za-z0-9_])SEC-\d{3,}(?![0-9])")
-C_REF = re.compile(r"(?<![A-Za-z0-9_])C-(\d+)(?![0-9])")
+# A temporary id inside a path or file name ("poc/live-C-1.md", which live mode names by C id)
+# is not a citation: "/", ".", "-" before it, or "." / "-" plus a word after it, mark a path
+C_REF = re.compile(r"(?<![A-Za-z0-9_/.-])C-(\d+)(?![0-9])(?![.-][A-Za-z0-9])")
 # "C74": a temporary id written without the hyphen (or ordinary text such as "a C2 server")
-C_LOOSE = re.compile(r"(?<![A-Za-z0-9_-])C(\d+)(?![0-9])")
+C_LOOSE = re.compile(r"(?<![A-Za-z0-9_/.-])C(\d+)(?![0-9])(?![.-][A-Za-z0-9])")
 
 
 def norm_cid(x):
@@ -63,10 +65,9 @@ def out_of_scope(path, paths, excluded):
 
 def outside_scope(findings, scope):
     """{finding id: [paths outside the stated scope]} for the findings the client sees
-    (false positives are left out). No scope paths means the whole project: nothing is outside."""
-    paths = (scope or {}).get("paths") or []
-    if not paths:
-        return {}
+    (false positives are left out)."""
+    # No scope paths means the whole project; excluded paths still apply
+    paths = (scope or {}).get("paths") or ["."]
     excluded = excluded_roots((scope or {}).get("excluded"))
     out = {}
     for f in findings:

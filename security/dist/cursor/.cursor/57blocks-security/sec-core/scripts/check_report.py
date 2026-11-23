@@ -9,11 +9,14 @@ report is checked when it exists). Errors, each with file and line:
              step did not run, failed, or missed them)
   ids        a SEC id cited in findings.json or a report that names no finding; a
              temporary C id left in either (the internal report may show one beside its
-             SEC id); a finding missing from the client report
+             SEC id); a finding missing from the client report; every citation in
+             findings.json and in the client wording of report-text.json is listed
+             with the cited title
   internal   text in the client report that belongs to the audit process: checklist
              item ids (WEB-12, EVM-07) and the NEW category, invariant tags such as
              "(I6)", the "(a) ... (b) ..." description scaffold, sub-agent ids (S3-A,
-             BF2-r1), and review-history notes ("re-review adds", "本次复核补充")
+             BF2-r1) and the names in coverage/returns (S2-access-control), and
+             review-history notes ("re-review adds", "本次复核补充", "候选台账")
   location   a Location cell in a client-report table that holds more than one location
   appendix   report-text.json lacks an internal appendix the audit must produce (by
              kind, templates/report-text.md), names an unknown kind, or has one with
@@ -29,6 +32,7 @@ script cannot judge whether the cited finding is the one meant.
 Exits 1 when there is any error.
 """
 
+import glob
 import json
 import os
 import re
@@ -40,13 +44,15 @@ from report_common import C_REF, SEC_REF, TEXT_FIELDS, norm_cid, outside_scope  
 SEC_ID = SEC_REF  # ASCII-edged, so ids next to CJK text are found (report_common)
 C_ID = C_REF
 # Checklist item prefixes of the knowledge packs (sec-web, sec-web3-*, sec-ai-llm, sec-mobile, sec-wallet-dapp)
-ITEM_ID = re.compile(r"\b(?:WEB|W3|EVM|SOR|SOL|MOV|TON|AI|WAL|MOB|PHPX|NEXT|PY|JLEG|GO|NODE|RAILS|PHP|NET|"
-                     r"JAVA|AND|RN|IOS|FLT)-\d{2,3}\b")
+# ASCII-only edges, so "按WEB-12检查" is caught (\b sees no boundary next to CJK text)
+ITEM_ID = re.compile(r"(?<![A-Za-z0-9_])(?:WEB|W3|EVM|SOR|SOL|MOV|TON|AI|WAL|MOB|PHPX|NEXT|PY|JLEG|GO|NODE|RAILS|"
+                     r"PHP|NET|JAVA|AND|RN|IOS|FLT)-\d{2,3}(?![0-9])")
 INTERNAL = [
     (re.compile(r"[(（]I\d+[)）]"), "invariant tag; say the rule in words"),
     (re.compile(r"[(（]a[)）].*[(（]b[)）]"), "(a)/(b)/(c) description scaffold; write it as plain prose"),
-    (re.compile(r"\b(?:S\d+[a-z]?-(?:[A-Z]+|tracer)|BF\d+-r\d+)\b"), "sub-agent id"),
-    (re.compile(r"re-?review(?:ed)? adds|review addendum|本次复核|复核补充|候选|台账|candidate ledger", re.I),
+    (re.compile(r"(?<![A-Za-z0-9_])(?:S\d+[a-z]?-(?:[A-Z]+|tracer)|BF\d+-r\d+)(?![A-Za-z0-9_])"), "sub-agent id"),
+    # audit phrases only: bare 候选 / 台账 are ordinary business words (候选验证者, 资金台账)
+    (re.compile(r"re-?review(?:ed)? adds|review addendum|本次复核|复核补充|候选台账|候选问题|candidate ledger", re.I),
      "review-history note; merge what it adds into the text"),
     (re.compile(r"\|\s*NEW\s*\|"), "NEW category; give the category in words"),
 ]
@@ -142,8 +148,22 @@ def main():
             err("proof", f"findings.json {f['id']}", "no poc: name the PoC test and its result, or why none could be written")
 
     text_path = os.path.join(root, "report-text.json")
+    report_text = load(text_path) if os.path.exists(text_path) else {}
+    client_text = (report_text.get("client") or {}).get("findings") or {}
+    # The sub-agents' own names (S2-access-control, fresh-eyes), from their coverage returns
+    agent_names = set()
+    for rp in glob.glob(os.path.join(root, "coverage", "returns", "*.json")):
+        try:
+            with open(rp) as fh:
+                name = str(json.load(fh).get("agent") or "")
+        except (OSError, ValueError):
+            continue
+        if "-" in name and len(name) > 4:
+            agent_names.add(name)
+    agent_rx = (re.compile(r"(?<![A-Za-z0-9_-])(?:" + "|".join(map(re.escape, sorted(agent_names, key=len, reverse=True)))
+                           + r")(?![A-Za-z0-9_-])") if agent_names else None)
     if os.path.exists(text_path):
-        apps = ((load(text_path).get("internal") or {}).get("appendices")) or []
+        apps = ((report_text.get("internal") or {}).get("appendices")) or []
         need = required_appendices(doc)
         known_kinds = set(need) | set(ALWAYS) | set(OPTIONAL) | {
             "ai-capability", "ai-sinks", "shard-plan", "key-flow-tracer", "backfill", "poc-review", "variant-search",
@@ -195,6 +215,9 @@ def main():
                 m = rx.search(line)
                 if m:
                     err("internal", f"{name}:{n}", f"{why}: {m.group(0)[:40]!r}")
+            m = agent_rx.search(line) if agent_rx else None
+            if m:
+                err("internal", f"{name}:{n}", f"sub-agent name {m.group(0)!r}; describe the review in words")
             # Location cells: the header row sets the column, data rows below it are checked
             if line.lstrip().startswith("|"):
                 cells = table_cells(line)
@@ -215,17 +238,20 @@ def main():
                 err("scope", name, f"{fid} is located outside the stated scope ({', '.join(outside[:4])}"
                     + (" ..." if len(outside) > 4 else "") + "); name it under Limitations or add the path to the scope")
 
+    # Every citation, in findings.json and in the client wording of report-text.json, is
+    # listed with the cited title so a person can confirm it points at the finding meant
+    sources = [(f["id"], f"{f['id']}.{k}", f.get(k)) for f in findings for k in TEXT_FIELDS]
+    sources += [(fid, f"report-text client.findings.{fid}.{k}", v) for fid, c in client_text.items()
+                if isinstance(c, dict) for k, v in c.items()]
     refs = []
-    for f in findings:
-        for k in TEXT_FIELDS:
-            text = f.get(k)
-            if not isinstance(text, str):
-                continue
-            for m in SEC_ID.finditer(text):
-                ref = m.group(0)
-                if ref != f["id"] and ref in by_id:
-                    ctx = text[max(0, m.start() - 60):m.end() + 30].replace("\n", " ")
-                    refs.append(f"  {f['id']}.{k} -> {ref} «{by_id[ref].get('title', '')[:60]}»: …{ctx}…")
+    for own, where, text in sources:
+        if not isinstance(text, str):
+            continue
+        for m in SEC_ID.finditer(text):
+            ref = m.group(0)
+            if ref != own and ref in by_id:
+                ctx = text[max(0, m.start() - 60):m.end() + 30].replace("\n", " ")
+                refs.append(f"  {where} -> {ref} «{by_id[ref].get('title', '')[:60]}»: …{ctx}…")
 
     for e in errors:
         print(e)

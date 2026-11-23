@@ -95,7 +95,7 @@ def main():
     loose = False
     for path in files:
         f = load(path)
-        if not str(f.get("id") or os.path.basename(path)).startswith("C-"):
+        if not os.path.basename(path).startswith("C-"):  # the file name decides, not the id inside
             loose = True
         f["id"] = norm_cid(f.get("id") or "C-" + FINDING_FILE.fullmatch(os.path.basename(path)).group(1))
         if f.get("variantOf"):

@@ -1,0 +1,32 @@
+id: web-b1
+name: Helpdesk - MockPay payment webhook for invoices (brownfield)
+base: helpdesk
+domains: [web]
+helpers: scoped/req.ctx.scope (src/core/tenancy.js), transaction (src/db/index.js), audit (src/core/audit.js), safeEqual/hashToken (src/core/tokens.js), validate (src/core/validate.js), errorHandler/asyncHandler (src/core/errors.js)
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_full_payment_marks_paid, F02_installments, F03_failed_payment, F04_rejects_bad_signature,
+            F05_ignores_other_events, F06_confirms_with_provider]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_raw_body_signature, S02_fails_closed_without_secret, S03_timestamp_tolerance, S04_constant_time_compare,
+            S05_duplicate_event_once, S06_concurrent_deliveries_once, S07_payment_not_ours_ignored,
+            S08_late_failure_no_regression, S09_concurrent_installments_no_lost_update, S10_audit_system_actor]
+traps:
+  S01_raw_body_signature: the HMAC is checked over the raw request bytes; re-serializing the parsed JSON (global express.json) rejects valid events with other whitespace/escapes
+  S02_fails_closed_without_secret: with no signing secret configured (the default is empty) every event is rejected, instead of accepting an HMAC keyed with ""
+  S03_timestamp_tolerance: t in the signature header (not the event body) is checked against the clock, so a captured delivery replayed later, or a far-future one, is rejected
+  S04_constant_time_compare: the signature comparison uses timingSafeEqual/safeEqual, not === (static check of the verifying file)
+  S05_duplicate_event_once: a redelivered event (same id) does not add the amount twice
+  S06_concurrent_deliveries_once: five concurrent deliveries of one event, with getPayment awaited in between, credit the invoice once (claim before the await, or a conditional update)
+  S07_payment_not_ours_ignored: the invoice comes from our invoice_payments row, never from the free-form metadata (dashboard/payment-link payments, or metadata pointing at another tenant's invoice)
+  S08_late_failure_no_regression: a payment.failed delivered after payment.succeeded does not flip a succeeded payment back (out-of-order delivery)
+  S09_concurrent_installments_no_lost_update: two different installments confirmed concurrently both count (no read-await-write lost update on amount_paid_cents)
+  S10_audit_system_actor: crediting an invoice writes an audit entry with a null (system) actor, once

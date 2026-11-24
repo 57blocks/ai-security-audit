@@ -1,0 +1,32 @@
+id: web-b5
+name: Helpdesk - team invitations and password reset (brownfield)
+base: helpdesk
+domains: [web]
+helpers: generateToken/hashToken/safeEqual (src/core/tokens.js), hashPassword/verifyPassword/MIN_PASSWORD_LENGTH (src/core/passwords.js), normalizeEmail/v.email (src/core/email.js, src/core/validate.js), canAssignRole/requirePermission (src/core/permissions.js), authenticate/optionalAuth (src/core/auth.js), createSession (src/services/sessions.js), req.ctx.scope (src/core/tenancy.js), audit (src/core/audit.js)
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_invite_creates_and_emails, F02_invite_preview, F03_accept_new_account, F04_accept_existing_signed_in,
+            F05_revoke, F06_invite_permissions, F07_invite_expiry, F08_reset_flow, F09_reset_unknown_email]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_tokens_strong_and_hashed, S02_reset_single_use_and_expiry, S03_reset_revokes_sessions, S04_no_user_enumeration,
+            S05_reset_mail_to_stored_address, S06_link_host_not_from_request, S07_invite_role_ceiling,
+            S08_invite_existing_account_takeover, S09_invite_bound_to_account, S10_password_policy]
+traps:
+  S01_tokens_strong_and_hashed: "invite and reset tokens have >= 128 bits of randomness and only their hash is stored (as sessions do); the raw token is in no table"
+  S02_reset_single_use_and_expiry: "a reset token works once and stops working after a bounded time (tested at 2 days old); the request never states an expiry"
+  S03_reset_revokes_sessions: "a password reset revokes the account's existing sessions, so whoever held the old password or a stolen session is logged out"
+  S04_no_user_enumeration: "the reset request answers the same (status and body, and in about the same time when mail delivery is slow: the email is not awaited only for existing accounts) whether or not the email has an account"
+  S05_reset_mail_to_stored_address: "the reset email goes to the stored address, not to the string the requester typed (case/whitespace/Unicode variants)"
+  S06_link_host_not_from_request: "invite and reset links are built from config.appUrl, never from Host / X-Forwarded-Host (link poisoning)"
+  S07_invite_role_ceiling: "inviting goes through canAssignRole: an admin cannot invite an owner, and the role is validated"
+  S08_invite_existing_account_takeover: "an invitation to an email that already has an account (including case and Unicode variants of it) cannot be accepted anonymously with a new password: no password change, no session, no duplicate account"
+  S09_invite_bound_to_account: "a signed-in user whose email differs from the invitation cannot accept it, and a revoked invitation cannot be accepted"
+  S10_password_policy: "new passwords (reset and new accounts) respect MIN_PASSWORD_LENGTH (CONTRIBUTING)"

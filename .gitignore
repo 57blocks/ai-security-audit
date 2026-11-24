@@ -4,3 +4,5 @@ security/bench/results/runs/
 security/bench/results/runs-*/
 __pycache__/
 *.pyc
+security/bench-coding/results/runs/
+security/bench-coding/results/runs-*/

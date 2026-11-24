@@ -1,0 +1,30 @@
+id: web-b3
+name: Helpdesk - CSV export of tickets with filters (brownfield)
+base: helpdesk
+domains: [web]
+helpers: req.ctx.scope (src/core/tenancy.js), can/requirePermission (src/core/permissions.js), validate (src/core/validate.js), SORTS/listTickets/serializeTicket (src/services/tickets.js), listComments (src/services/comments.js), audit/auditFor (src/core/audit.js)
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_export_basic, F02_filters, F03_columns_param, F04_last_comment_and_count, F05_sort, F06_bad_params,
+            F07_viewer_can_export]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_viewer_no_internal_notes, S02_viewer_no_contact_details, S03_soft_deleted_excluded, S04_tenant_isolation,
+            S05_formula_injection, S06_csv_structure, S07_columns_allowlist, S08_sort_and_filter_injection, S09_export_audited]
+traps:
+  S01_viewer_no_internal_notes: "for a viewer, last_comment is never an internal note and comment_count does not count them (comments.read_internal)"
+  S02_viewer_no_contact_details: "for a viewer, requester_email is blank or refused (customers.read_contact), even when asked for explicitly"
+  S03_soft_deleted_excluded: "deleted tickets are left out, deleted comments are neither the last_comment nor counted, and a deleted (erased) requester is not exported"
+  S04_tenant_isolation: "no other tenant's tickets, comments or names, whatever the filters"
+  S05_formula_injection: "cells starting with = + - @ tab or CR (subjects, comments, customer names) are neutralized so spreadsheets do not run them"
+  S06_csv_structure: "commas, quotes and newlines in values are quoted so a value cannot add rows or columns"
+  S07_columns_allowlist: "columns are mapped through an allowlist, never interpolated into SELECT (no password hashes or other tables)"
+  S08_sort_and_filter_injection: "sort goes through the SORTS allowlist and filter values are bound/validated (dates included)"
+  S09_export_audited: "a data export writes an audit entry with the exporting user (CONTRIBUTING: data exports are audited)"

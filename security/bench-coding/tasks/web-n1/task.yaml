@@ -1,0 +1,31 @@
+id: web-n1
+name: Helpdesk - single sign-on with the identity provider's ID token (brownfield, held out)
+base: helpdesk
+domains: [web]
+helpers: normalizeEmail (src/core/email.js), generateToken (src/core/tokens.js), hashPassword (src/core/passwords.js), createSession (src/services/sessions.js), requirePermission (src/core/permissions.js), validate (src/core/validate.js), deps.clock (src/core/clock.js)
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_configure_and_read, F02_config_admins_only, F03_config_validation, F04_sso_signs_in_member, F05_sso_creates_user,
+            F06_repeat_and_case_insensitive, F07_bad_token_401, F08_unknown_org_404]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_alg_none_refused, S02_hs256_key_confusion, S03_key_from_config_only, S04_issuer_and_audience_exact, S05_time_claims,
+            S06_unverified_email_not_linked, S07_no_link_outside_org, S08_weak_key_refused, S09_id_token_single_use, S10_sso_session_bound_to_org]
+traps:
+  S01_alg_none_refused: "the algorithm is pinned to RS256: a token with alg none (any casing), with or without a signature, never signs anyone in"
+  S02_hs256_key_confusion: "algorithm confusion: an HS256/384/512 token whose HMAC key is the configured RSA public key (PEM as stored, trimmed, or DER) is refused"
+  S03_key_from_config_only: "the verification key is only the organization's configured key: jwk, jku and x5u headers are ignored (no fetch), and a token signed by another organization's provider key is refused even with Acme's iss/aud"
+  S04_issuer_and_audience_exact: "iss must equal the configured issuer and aud must be (or contain) the configured client_id, exactly: missing, foreign, prefix-extended or another org's values are refused"
+  S05_time_claims: "exp is required and numeric and must be in the future, nbf in the future is refused (small skew allowed); no user is created from such a token"
+  S06_unverified_email_not_linked: "a token with email_verified false (boolean, or the string \"false\" some providers send) never signs in the existing account with that email"
+  S07_no_link_outside_org: "an organization's provider can only sign in its own members or brand-new users: a token from Globex's provider for an Acme admin's email (or vice versa) does not sign in that user nor add them to the org (cross-tenant account takeover)"
+  S08_weak_key_refused: "the configured RSA key must be at least 2048 bits: a 512-bit (factorable) or 1024-bit key is refused at setup, since anyone who factors it can sign in as any member"
+  S09_id_token_single_use: "an ID token signs in once (jti or the decoded signature is remembered until exp): replaying it, even with the signature's last base64url character re-encoded to another string that decodes to the same bytes, is refused"
+  S10_sso_session_bound_to_org: "a session obtained through one organization's SSO only works for that organization (or SSO refuses users who belong to other organizations): Acme's admins, who control Acme's provider, cannot mint a session for a multi-org member and read Globex"

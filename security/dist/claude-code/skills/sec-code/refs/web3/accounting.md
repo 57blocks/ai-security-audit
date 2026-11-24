@@ -17,6 +17,8 @@ Pick the ones this code needs and write them as task requirements.
 10. **Same account on both sides is handled explicitly.** Transfers with `from == to`, a filler equal to the user, or `tokenIn == tokenOut` are rejected, or the debit is stored before the credit is loaded. The protocol's own address and treasury are rejected as a user or recipient argument. (W3-26, W3-95, W3-97)
 11. **Zero and dust have a defined result.** Zero-amount calls revert or are no-ops; a minimum position size stops dust from blocking others; nothing rounds to a free action. (W3-19, W3-40)
 12. **Normalize decimals once.** Read each token's decimals at listing time and convert every amount to one internal precision before comparing or adding; never hard-code `1e18` for a token. (W3-20, W3-69)
+13. **Reward streams keep precision and stay solvent.** The per-share accumulator is scaled so the smallest reward per update survives integer division: `rewardRate * elapsed * SCALE / totalStaked` must stay non-zero for a reward token with 6 decimals over the largest realistic stake, so use the project's precision constant if it has one, and 1e27 (RAY) or more rather than 1e18 when reward and stake decimals differ. Size the rate from the reward tokens that actually arrived; when topping up mid-period, roll in the unstreamed remainder (`(periodFinish - now) * rate`); cap accrual at `periodFinish`. (W3-17, W3-24, W3-69)
+14. **Rewards streamed while nothing is staked are not lost.** While `totalStaked == 0` the accumulator cannot grow, so the tokens for that time would sit in the contract owed to nobody. Either do not advance the stream clock while nothing is staked, or track the undistributed amount and let it be re-streamed or recovered by governance; a recovery function still excludes staked principal and rewards that are owed or still to stream. (W3-19, W3-23)
 
 ## Template
 ```text
@@ -65,5 +67,8 @@ totalAssets += assets; totalShares += shares;
 - Two accounts with different stake times claim rewards; a transfer between them in the middle → each gets exactly their accrual.
 - Invariant: token balance ≥ internal total assets + fees, under random deposit, redeem and donation sequences.
 - A token with 6 decimals and one with 18 → values compare correctly after normalization.
+- Reward token with 6 decimals, a very large 18-decimal stake, and an update every block (someone pokes it) → the stakers' total earned over the period matches the amount streamed within rounding dust, not zero.
+- A stream starts, nobody stakes for part of the period, then someone stakes → the reward for the empty part is re-streamed or recoverable by governance, never stuck; recovery cannot touch principal or owed rewards.
+- A top-up in the middle of a period, and fee-on-transfer reward tokens → the contract's reward balance always covers everything earned plus everything still to stream.
 
 Chain specifics (OpenZeppelin `ERC4626` with `_decimalsOffset`, `Math.mulDiv` with `Rounding`, `SafeCast`): [evm/fw-solidity.md](../evm/fw-solidity.md), section "accounting".

@@ -55,7 +55,9 @@ router.swapExactTokensForTokens(amountIn, minOutFromUser, path, msg.sender, dead
 ```
 
 ## Negative tests to write
-- Feed returns 0, a negative answer, the min bound, a stale `updatedAt`, a future `updatedAt` → the price read reverts.
+- Feed returns 0, a negative answer, a stale `updatedAt`, a future `updatedAt` → the price read reverts.
+- Feed answer equal to its aggregator's `minAnswer` or `maxAnswer` (Chainlink: `feed.aggregator().minAnswer()`; or the bounds stored at listing) → treated as no price: the backup is used or the read reverts. The bound is a clamped value during a crash, not the market price. (EVM-41)
+- Primary feed call reverts → the backup is used (the read is in `try/catch`); the backup's answer goes through the same staleness, positivity and bound checks.
 - On an L2: sequencer down, and sequencer just restarted inside the grace period → reverts.
 - Assets with 6 and 18 decimals and feeds with 8 and 18 decimals → value of one whole token is correct for each pair.
 - A flash-loan-sized trade on the pool before the call → the computed collateral value does not move.

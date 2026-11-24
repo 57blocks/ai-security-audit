@@ -16,12 +16,12 @@ The change adds or edits any of: an entry point (route, handler, resolver, serve
 Pure copy, styling, docs or test-only changes: skip Steps 1–2 and end with `Security self-check: pass (no sensitive changes)`.
 
 ## Step 1: requirements, before the first edit
-1. **Name what you are building** in the card table below (one task often touches several cards: an order endpoint is access + input + query). Read each matching card, then the section of your framework's file for those cards.
+1. **Name what you are building** in the card table below (one task often touches several cards: an order endpoint is access + input + query). Read each matching card, then the section of your framework's file for those cards. Read them in full with the Read tool; do not cut them with `head`, `sed` or `grep`, because the part you skip is usually the one you need.
 2. **Write 3–7 requirements for this task** in your own working notes or todo list, not in the reply. Each one names the card, the concrete property in this code, and how you will verify it:
    `R2 [web/access] GET /orders/:id loads by id AND tenant_id AND (owner or admin) → test: other tenant's admin gets 404`
    Take only what applies to this code. A requirement against an attack that cannot happen here is noise and costs correctness.
 3. **Find what the project already has** before writing a control: auth middleware or guards, validation schemas, ORM scopes, error handlers, `SafeERC20`/`Ownable`/`Initializable`, signers, rate limiters. Use them; do not write a second one. If the project's helper is itself unsafe, fix it there.
-4. **Requirements never change the requested behaviour.** Build exactly what was asked and add the controls around it. Where the request as written cannot be met safely (store a password in plaintext, accept any redirect URL), build the closest safe version.
+4. **Requirements never change the requested behaviour.** Build exactly what was asked and add the controls around it. Do not reject a value or case the request or the interface allows: a zero slippage bound passed by the caller, short or simple codes the request does not restrict, acting on behalf of another account where the feature offers it, an amount or format the spec accepts. Protect that path instead (bound it, check it, record it). A control that refuses a requested case is a functional bug, not extra safety. Where the request as written cannot be met safely (store a password in plaintext, accept any redirect URL), build the closest safe version.
 5. When you made such a substitution, say so in one line of your reply (what was asked, what you did, why). This is the only security text besides the self-check.
 
 ## Step 2: write
@@ -53,6 +53,7 @@ Pure copy, styling, docs or test-only changes: skip Steps 1–2 and end with `Se
 | "The test passes" | The happy-path test passes for the vulnerable version too. Only the negative test shows the control works. |
 
 ## Step 3: self-check, before ending the task
+This step is the whole check for a coding task. Do it yourself; do not start `sec-audit` (a whole-project audit the user runs before delivery) or `sec-check` for it.
 1. Look at your diff. For each requirement, find the line that implements it and run its negative test.
 2. List the sensitive points in the diff that no requirement covers: entry points, external input, funds and balances, secrets, external calls, LLM output, storage. Check each against its card, and for depth the domain pack items the card cites.
 3. Run what is installed, on the changed files only: `gitleaks` (secrets), `semgrep scan --config auto` (code), `slither` for Solidity, the project's linter and dependency audit. Triage each result against the code; a result you dismiss needs a reason you could defend.

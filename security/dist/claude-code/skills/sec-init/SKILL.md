@@ -45,6 +45,6 @@ Language: {{language_name}}. Reply to the user and write every security output (
 - Before writing or changing code, load the `sec-code` skill and do its Step 1: pick the cards for what you are building, write the task's security requirements in your working notes, and reuse the helpers above. Do not ask the user about it.
 - Before ending each task, do the sec-code self-check (Step 3); P0/P1 must be fixed on the spot; output `Security self-check: ...` on the last line, built from the facts you checked.
 - Never: hardcode secrets; concatenate SQL/commands/paths; trust identity, amounts or prices sent by the client; add entry points without permission checks; disable security checks to silence errors; execute LLM output directly without validation.
-- Optionally run `sec-check` before committing; `sec-audit` must be run before delivery.
+- If the task includes committing or opening a PR, run `sec-check` on the diff first. Never start `sec-audit` inside a coding task: it is the whole-project audit the user runs before delivery.
 <!-- 57blocks-security:end -->
 ```

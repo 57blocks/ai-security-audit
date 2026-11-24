@@ -514,7 +514,6 @@ interface ISwapRouter {
 contract Swapper {
     ISwapRouter public immutable router;
     error Expired();
-    error ZeroMinOut();
     error Slippage(uint256 out, uint256 minOut);
 
     constructor(ISwapRouter r) { router = r; }
@@ -523,7 +522,6 @@ contract Swapper {
         external returns (uint256 out)
     {
         if (block.timestamp > deadline) revert Expired();
-        if (minOut == 0) revert ZeroMinOut();
         out = router.exactIn(tokenIn, tokenOut, amountIn, minOut, msg.sender);
         if (out < minOut) revert Slippage(out, minOut);
     }

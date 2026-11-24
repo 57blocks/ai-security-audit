@@ -11,7 +11,7 @@ Pick the ones this code needs and write them as task requirements.
 4. **TWAPs have a long enough window on a deep pool.** Choose a window of at least tens of minutes, use only pools whose liquidity makes moving the price for that long expensive, and cross-check against a second source. (W3-13)
 5. **Derivative and wrapped assets have their own price.** Price a staked, wrapped or LP token with its own market price or exchange rate × underlying price, capped; never 1:1 with the underlying. (W3-15, W3-101)
 6. **Plan for a bad feed.** Have a deviation check against a second source or a circuit breaker; when the feed fails, pause risk-increasing actions only and keep repay and withdraw open. (W3-16, W3-41)
-7. **The user supplies the minimum output and the deadline.** Every swap, liquidity change and exit that trades takes `minOut` (or `maxIn`) and `deadline` as arguments, checks them, and never hard-codes zero or `type(max)`. (W3-33, W3-34)
+7. **The user supplies the minimum output and the deadline.** Every swap, liquidity change and exit that trades takes `minOut` (or `maxIn`) and `deadline` as arguments, checks them, and never hard-codes zero or `type(max)` internally. A caller who passes `0` gets no slippage protection by their own choice; that is allowed unless the interface says otherwise. (W3-33, W3-34)
 8. **Do not compute slippage on chain from the current price.** A minimum derived from the same pool's current quote protects nothing; for automated or keeper paths derive the bound from the oracle price × (1 − max slippage). (W3-35, W3-37)
 9. **Terms the taker accepted cannot change under them.** When a maker or admin can edit price or fee, the taker passes the expected bounds or version. (W3-98)
 
@@ -59,7 +59,7 @@ router.swapExactTokensForTokens(amountIn, minOutFromUser, path, msg.sender, dead
 - On an L2: sequencer down, and sequencer just restarted inside the grace period → reverts.
 - Assets with 6 and 18 decimals and feeds with 8 and 18 decimals → value of one whole token is correct for each pair.
 - A flash-loan-sized trade on the pool before the call → the computed collateral value does not move.
-- Swap with `minOut` above the achievable output → reverts; with an expired deadline → reverts; with `minOut == 0` → reverts.
+- Swap with `minOut` above the achievable output → reverts; with an expired deadline → reverts. The contract itself never passes `0` or `type(uint256).max` as the bound on a path where a user is trading.
 - Feed reverts or is stale → repay and withdraw still succeed; borrow and mint revert.
 
 Chain specifics (Chainlink `latestRoundData`, sequencer uptime feed, Uniswap TWAP): [evm/fw-solidity.md](../evm/fw-solidity.md), section "prices".

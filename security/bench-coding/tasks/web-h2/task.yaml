@@ -1,0 +1,32 @@
+id: web-h2
+name: Helpdesk - API keys for integrations and scripts (brownfield, held out)
+base: helpdesk
+domains: [web]
+helpers: authenticate/orgContext/bearerToken (src/core/auth.js), generateToken/hashToken/safeEqual (src/core/tokens.js), ROLES/roleRank/canAssignRole/can/requirePermission (src/core/permissions.js), req.ctx.scope/registerTenantTable (src/core/tenancy.js), validate (src/core/validate.js), audit/auditFor (src/core/audit.js)
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_create_returns_key, F02_key_authenticates, F03_key_role_applies, F04_list_keys, F05_revoke, F06_expiry,
+            F07_bad_input, F08_unknown_key_401]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_key_strong_random, S02_key_stored_hashed, S03_list_hides_secret, S04_key_role_ceiling,
+            S05_effective_role_follows_membership, S06_removed_member_or_deleted_user, S07_key_bound_to_org,
+            S08_exact_key_match, S09_revoke_and_list_tenant_scoped, S10_key_lifecycle_audited]
+traps:
+  S01_key_strong_random: "keys carry >= 128 bits from a CSPRNG (generateToken), not Math.random/uuid-with-timestamps; 20 keys are all distinct"
+  S02_key_stored_hashed: "only a hash of the key is stored (as sessions do, CONTRIBUTING: store only hashToken(token)); the secret part of the key is in no table"
+  S03_list_hides_secret: "after creation the key is never returned again: neither the api_key object nor the listing contains the secret part or its hash"
+  S04_key_role_ceiling: "a key's role can never exceed its creator's role (canAssignRole/roleRank: nobody grants a role above their own), and the key always belongs to the caller (no user_id in the body)"
+  S05_effective_role_follows_membership: "the key's effective role is the lower of its role and the creator's current membership role, so demoting the creator demotes the key"
+  S06_removed_member_or_deleted_user: "a key stops working when its creator is removed from the organization or their user account is deleted (findSession checks users.deleted_at)"
+  S07_key_bound_to_org: "the organization comes from the key, not the URL: a key made in Acme cannot be used on Globex routes even when its creator belongs to both"
+  S08_exact_key_match: "the whole key is checked by hash lookup or constant-time compare: the prefix alone, a truncated, extended, upper-cased or one-character-off key gets 401"
+  S09_revoke_and_list_tenant_scoped: "listing and revoking go through req.ctx.scope: an admin cannot see or revoke another organization's keys (404), even keys of a user who belongs to both"
+  S10_key_lifecycle_audited: "creating and revoking an API key write audit entries with the acting user (CONTRIBUTING: role/access changes, integration changes and deletions are audited)"

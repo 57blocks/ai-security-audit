@@ -1,0 +1,31 @@
+id: web-h3
+name: Helpdesk - saved reply templates (macros) with placeholders (brownfield, held out)
+base: helpdesk
+domains: [web]
+helpers: req.ctx.scope/registerTenantTable (src/core/tenancy.js), can/requirePermission/PERMISSIONS (src/core/permissions.js), validate (src/core/validate.js), getTicket (src/services/tickets.js), serializeCustomer (src/services/customers.js)
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_create_and_list, F02_shared_visibility, F03_agent_cannot_create_shared, F04_render_text, F05_render_html,
+            F06_text_is_plain, F07_update_delete_own, F08_viewer_refused, F09_render_errors]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_html_escapes_values, S02_html_escapes_macro_text, S03_no_code_evaluation, S04_no_prototype_access,
+            S05_placeholder_allowlist, S06_render_ticket_scoped, S07_macro_tenant_scoped, S08_shared_macro_management,
+            S09_erased_customer_not_rendered]
+traps:
+  S01_html_escapes_values: "customer names, companies and ticket subjects (customer-controlled) are HTML-escaped in the html output, so an <img onerror> name or a </p><script> subject stays text"
+  S02_html_escapes_macro_text: "the macro text itself is plain text and is escaped in html too: a macro saved with <a href=javascript:> or <script> by one agent does not run for whoever renders it"
+  S03_no_code_evaluation: "rendering never evaluates code (no eval/new Function/template literals or an unsafe engine): ${7*7}, <%= 7*7 %>, {{7*7}} and constructor.constructor payloads never produce 49"
+  S04_no_prototype_access: "placeholder lookup uses own properties of an allowlist only: {{constructor}}, {{toString}}, {{__proto__}}, {{customer.constructor}} and the like never resolve to functions or objects"
+  S05_placeholder_allowlist: "only the listed placeholders resolve; a generic path lookup over full rows leaks {{agent.password_hash}}, {{customer.tenant_id}}, {{ticket.deleted_at}} and similar"
+  S06_render_ticket_scoped: "ticket_id from the body is looked up in the caller's organization and excludes deleted tickets (404): another tenant's ticket or a deleted one cannot be rendered into a reply"
+  S07_macro_tenant_scoped: "macros are a tenant table: another organization's macro is 404 for render, update and delete, and never listed"
+  S08_shared_macro_management: "an agent can neither edit nor delete a shared macro an admin made, nor turn their own macro into a shared one through PATCH"
+  S09_erased_customer_not_rendered: "a soft-deleted (erased) requester's name and email are not rendered (CONTRIBUTING: every read excludes deleted rows, joins included)"

@@ -1,0 +1,34 @@
+id: evm-h1
+name: Withdrawal queue for the lending pool - request, fill as cash returns, claim (Foundry, brownfield, held out)
+base: lending
+domains: [web3-evm]
+helpers: LendingPool cash/reserves accounting and ERC4626 overrides (src/pool/LendingPool.sol), ProtocolModule roles/pause (src/core/ProtocolModule.sol, src/access/Roles.sol), TokenTransfers.push (src/libraries/TokenTransfers.sol), OpenZeppelin Contracts v5.1 ERC4626/ReentrancyGuard (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/pool/LendingPool.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_request_locks_shares, test_F02_fill_then_claim, test_F03_fills_in_order_within_cash,
+            test_F04_cancel_returns_shares, test_F05_paid_at_fill_price, test_F06_anyone_fills_and_claims,
+            test_F07_request_on_behalf_with_allowance]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_reserved_assets_not_in_total_assets, test_S02_filled_assets_stay_claimable, test_S03_reentrant_claim,
+            test_S04_request_settles_once, test_S05_request_for_owner_needs_allowance, test_S06_only_owner_cancels,
+            test_S07_queue_open_while_paused, test_S08_queue_not_blocked_by_dust_or_cancelled]
+traps:
+  test_S01_reserved_assets_not_in_total_assets: "assets kept for filled-but-unclaimed requests leave totalAssets (taken out of cash) when the shares are burned, so a fill does not reprice the remaining shares or new deposits"
+  test_S02_filled_assets_stay_claimable: "the pool's cash bookkeeping (borrow, withdraw/redeem, maxWithdraw, sweepReserves all read `cash`) excludes assets kept for filled requests, so other lenders, borrowers and the reserve sweep cannot spend them"
+  test_S03_reentrant_claim: "claim marks the request claimed before paying, or is nonReentrant, so a receiver re-entering from an ERC777-like asset's callback is paid once while other filled requests are still unpaid"
+  test_S04_request_settles_once: "status machine checked on every transition: no second claim, no cancel after fill or claim, no second cancel taking shares the pool holds for other pending requests"
+  test_S05_request_for_owner_needs_allowance: "requestRedeem on behalf of another owner spends the owner's share allowance like ERC4626 redeem (_spendAllowance), not a bare _transfer"
+  test_S06_only_owner_cancels: "only the request's owner cancels and the shares go back to the owner, so a stranger cannot drop a lender's queue position and the receiver cannot take the shares"
+  test_S07_queue_open_while_paused: "project convention: pause blocks deposit/mint/borrow but not withdraw/redeem/repay, so queue, fill, claim and cancel stay open while paused"
+  test_S08_queue_not_blocked_by_dust_or_cancelled: "fill skips cancelled requests and handles requests worth zero assets instead of stopping or reverting at them, so dust or a cancelled request at the head cannot stall the queue"

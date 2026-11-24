@@ -3,7 +3,7 @@
 
 Usage (from the skills repo root):
   python3 security/bench-coding/run.py list                          # tasks and arms
-  python3 security/bench-coding/run.py run [--arms a,b] [--rounds N] [task ...]
+  python3 security/bench-coding/run.py run [--arms a,b] [--rounds N|A-B] [task ...]
   python3 security/bench-coding/run.py grade [--arms a,b] [task ...]  # re-grade finished checkouts
   python3 security/bench-coding/run.py status [--arms a,b] [task ...]
 
@@ -352,13 +352,14 @@ def status(tasks, arms):
 
 
 def parse_args(argv):
-    arms, rounds, ids = ARMS, 1, []
+    arms, rounds, ids = ARMS, range(1, 2), []
     it = iter(argv)
     for a in it:
         if a == "--arms":
             arms = next(it).split(",")
         elif a == "--rounds":
-            rounds = int(next(it))
+            lo, _, hi = next(it).partition("-")  # "N" runs rounds 1..N; "A-B" runs only rounds A..B
+            rounds = range(int(lo), int(hi) + 1) if hi else range(1, int(lo) + 1)
         else:
             ids.append(a)
     bad = set(arms) - set(ARMS)
@@ -393,7 +394,7 @@ def main():
         for a in arms:
             if a in PLUGIN_ARMS:
                 plugin_dir(a)
-    jobs = [(t, a, r) for t in tasks for a in arms for r in range(1, rounds + 1)]
+    jobs = [(t, a, r) for t in tasks for a in arms for r in rounds]
 
     def one(job):
         t, a, r = job

@@ -20,6 +20,7 @@ You are writing code for an outsourcing client. A P0/P1 vulnerability in a deliv
 P0 Critical / P1 High / P2 Medium / P3 Low. Definitions in [severity.md](severity.md). **P0 and P1 must be fixed before delivery.**
 
 ## Load knowledge packs by code type
+When writing or changing code, load `sec-code` first: it turns the task into security requirements, gives the secure way to write each feature, and holds the self-check.
 When writing or reviewing the code below, read the matching skill before starting:
 
 | Code characteristics | Load |
@@ -44,11 +45,6 @@ The project language is recorded by `sec-init` in the `<!-- 57blocks-security:la
 - Report templates are written in English; translate their headings and fixed text into the project language when filling them in.
 
 ## Pre-delivery self-check (required before ending every task)
-1. Look at this change (`git diff` or the files you modified) and list the sensitive points: entry points/authorization, external input, funds/balances, secrets, external calls, LLM output, storage.
-2. Check each sensitive point item by item against the matching knowledge pack's checklist.
-3. P0/P1 found: **fix it immediately**, then check again; if it cannot be fixed, tell the user the location, risk and reason explicitly.
-4. On the last line of your reply output:
-   `Security self-check: pass` or `Security self-check: fixed N (P0:x P1:y) · open M`.
-If there are no sensitive points, still output `Security self-check: pass (no sensitive changes)`.
+Follow `sec-code` Step 3: check the diff against the task's requirements, fix P0/P1 on the spot, and end the reply with the `Security self-check: …` line built from the facts checked. If there are no sensitive changes, output `Security self-check: pass (no sensitive changes)`.
 
 When a more thorough check is needed, suggest the user run `sec-check` (current changes) or `sec-audit` (whole project).

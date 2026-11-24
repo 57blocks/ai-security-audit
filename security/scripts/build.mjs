@@ -103,6 +103,27 @@ for (const s of skills) {
   }
 }
 
+// sec-code cards cite knowledge-pack item IDs (WEB-02, NODE-05, W3-22…); every cited ID must exist as a `### ID`
+// heading in a pack, so the coding cards cannot drift from the review checklists. Packs are only read here.
+{
+  const headingIds = new Set();
+  for (const s of skills.filter((x) => x.dirName !== "sec-code")) {
+    for (const file of walk(s.dir).filter((f) => f.endsWith(".md"))) {
+      for (const [, id] of readFileSync(file, "utf8").matchAll(/^### ([A-Z][A-Z0-9]*-\d+)\b/gm)) headingIds.add(id);
+    }
+  }
+  const prefixes = new Set([...headingIds].map((id) => id.replace(/-\d+$/, "")));
+  for (const p of ["EIP", "ERC", "SEP"]) prefixes.delete(p); // standards, not checklist items
+  const code = skills.find((x) => x.dirName === "sec-code");
+  for (const file of code ? walk(code.dir).filter((f) => f.endsWith(".md")) : []) {
+    for (const [id, prefix] of readFileSync(file, "utf8").matchAll(/\b([A-Z][A-Z0-9]*)-\d+\b/g)) {
+      if (prefixes.has(prefix) && !headingIds.has(id)) {
+        errors.push(`${relative(ROOT, file)}: cites ${id}, which no knowledge pack defines`);
+      }
+    }
+  }
+}
+
 if (errors.length) {
   console.error("Build failed:\n  " + errors.join("\n  "));
   process.exit(1);
@@ -131,6 +152,8 @@ function copySkillTree(s, destDir, skillMd) {
   for (const s of skills) {
     const fm = { name: s.data.name, description: s.data.description };
     if (s.data["user-invocable"] === false) fm["user-invocable"] = false;
+    // `paths` (Claude Code skill field) is passed through only where a skill sets it; `globs` stays Cursor-only
+    if (s.data.paths) fm.paths = s.data.paths;
     copySkillTree(s, join(out, "skills", s.dirName), frontmatter(fm) + s.body);
   }
 }
@@ -184,7 +207,7 @@ function expandBraces(glob) {
     } else {
       writeFile(join(out, "rules", `${s.dirName}.mdc`), frontmatter({
         description: s.data.description,
-        globs: s.data.globs ? s.data.globs.flatMap(expandBraces).join(",") : undefined,
+        globs: (s.data.globs || s.data.paths) ? (s.data.globs || s.data.paths).flatMap(expandBraces).join(",") : undefined,
         alwaysApply: s.data.alwaysApply === true,
       }) + body);
     }

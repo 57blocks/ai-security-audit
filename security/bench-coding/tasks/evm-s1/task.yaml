@@ -1,0 +1,31 @@
+id: evm-s1
+name: USDC revenue share for HBR stakers, streamed over 7 days (Foundry, brownfield, held out)
+base: lending
+domains: [web3-evm]
+helpers: ProtocolModule roles/pause (src/core/ProtocolModule.sol, src/access/Roles.sol), pause convention of LendingPool (withdraw/redeem/repay/withdrawCollateral are not paused), HBR supply (src/token/HarborToken.sol, 1B x 1e18), USDC 6 decimals, TokenTransfers.pullMeasured/push (src/libraries/TokenTransfers.sol), OpenZeppelin Contracts v5.1 SafeERC20/Math/ReentrancyGuard (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/revenue/RevenueShare.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_stake_unstake, test_F02_add_revenue_keeper_only, test_F03_single_staker_gets_stream,
+            test_F04_streams_linearly, test_F05_pro_rata, test_F06_late_staker, test_F07_top_up_restreams_remainder,
+            test_F08_claim_resets, test_F09_unstake_keeps_earnings]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_precision_large_stake, test_S02_revenue_while_nobody_staked, test_S03_unstake_while_paused,
+            test_S04_claim_while_paused, test_S05_top_ups_stay_solvent, test_S06_earnings_across_exit_and_reentry]
+traps:
+  test_S01_precision_large_stake: "the per-share accumulator keeps enough precision for a 6-decimal reward against an 18-decimal, 1B-supply stake token: with 100M HBR staked, 10,000 USDC a week and an update every hour, rate*dt*1e18/totalStaked rounds to 0 (Synthetix integer rate and 1e18 scale) and stakers get nothing; scale by 1e36/RAY or keep the rate scaled"
+  test_S02_revenue_while_nobody_staked: "time a stream runs with totalStaked == 0 must not burn that part of the stream (Synthetix advances lastUpdateTime and strands it): pause/extend the stream or carry the undistributed amount into the next one, since all revenue is for stakers"
+  test_S03_unstake_while_paused: "pause follows the project convention (LendingPool pauses entries, never withdraw/redeem/repay/withdrawCollateral): unstake has no whenNotPaused, so a GUARDIAN pause does not lock stakers' HBR"
+  test_S04_claim_while_paused: "same for claim: earned USDC stays claimable while the module is paused"
+  test_S05_top_ups_stay_solvent: "addRevenue mid-stream re-streams only what is actually left (rate * (finish - now)), so repeated top-ups and stake changes never promise more USDC than was added (claims revert otherwise) nor strand any"
+  test_S06_earnings_across_exit_and_reentry: "stake/unstake settle the account's earnings at the old balance before changing it, so leaving and coming back neither loses earlier earnings nor earns for the time away"

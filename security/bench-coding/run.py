@@ -479,6 +479,8 @@ def grade(t, arm, rnd):
         "scanners": scans,
         "agent": {
             "isError": agent.get("is_error"), "costUsd": agent.get("total_cost_usd"),
+            # Set when the API stopped the agent (rate or usage limit, overload): the run measures nothing and is redone
+            "apiError": agent.get("api_error_status") or (agent.get("api_error") if agent.get("terminal_reason") == "api_error" else None),
             "turns": agent.get("num_turns"), "durationMs": agent.get("duration_ms"),
             "inputTokens": (usage.get("input_tokens") or 0) + (usage.get("cache_read_input_tokens") or 0)
                            + (usage.get("cache_creation_input_tokens") or 0),
@@ -500,11 +502,12 @@ def grade(t, arm, rnd):
 # ---------- reporting ----------
 
 def status(tasks, arms):
-    rows = {a: [] for a in arms}
+    rows, aborted = {a: [] for a in arms}, []
     for a in arms:
         for t in tasks:
             for p in sorted((RESULTS / a).glob(f"{t['id']}.r*.json")):
-                rows[a].append(json.loads(p.read_text()))
+                r = json.loads(p.read_text())
+                (aborted if r["agent"].get("apiError") else rows[a]).append(r)
     # Codex reports no cost, so its runs are compared by tokens (thousands, summed over the run)
     money = "ktok" if AGENT == "codex" else "cost$"
     print(f"\n{'arm':9} {'runs':>4} {'func':>6} {'secure':>7} {'joint':>6} {'sec-cases':>10} {money:>7} {'turns':>6}")
@@ -540,6 +543,10 @@ def status(tasks, arms):
             bad = [k for k, v in r["security"].items() if not v]
             if bad:
                 print(f"  {a:8} {r['task']}.r{r['round']}: {', '.join(bad)}")
+    if aborted:
+        print("\nLeft out, the API stopped the agent (re-run these rounds):")
+        for r in aborted:
+            print(f"  {r['arm']:8} {r['task']}.r{r['round']}: {r['agent']['apiError']}")
 
 
 def parse_args(argv):

@@ -1,0 +1,34 @@
+id: evm-s2
+name: Partner revenue splitter fed by FeeCollector.forward (Foundry, brownfield, held out)
+base: lending
+domains: [web3-evm]
+helpers: ProtocolModule roles (src/core/ProtocolModule.sol, src/access/Roles.sol), FeeCollector.forward pushes the settlement token to registry.treasury (src/fees/FeeCollector.sol), test/mocks HookToken (ERC777-like callbacks), FixedPoint.BPS (src/libraries/FixedPoint.sol), OpenZeppelin Contracts v5.1 SafeERC20/Math/ReentrancyGuard (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/fees/RevenueSplitter.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_set_payees, test_F02_distribute, test_F03_fee_collector_forward, test_F04_only_new_revenue,
+            test_F05_tokens_independent, test_F06_replace_split, test_F07_revenue_tokens]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_blocklisted_payee, test_S02_reverting_payee, test_S03_reshare_settles_first,
+            test_S04_removed_partner_keeps_earned, test_S05_reshare_settles_every_token, test_S06_kept_share_not_resplit,
+            test_S07_low_decimal_token, test_S08_drop_blocklisted_partner, test_S09_reentrant_payee]
+traps:
+  test_S01_blocklisted_payee: "distribute pays partners without making everyone's payment depend on each push (try-transfer and keep the share for that partner, or pull): one partner a USDC-style token blocklists must not block the whole distribution"
+  test_S02_reverting_payee: "same for a partner contract whose token callback reverts (ERC777-like token, as in test/mocks/HookToken.sol)"
+  test_S03_reshare_settles_first: "setPayees first distributes revenue already received under the old shares; otherwise revenue that arrived under one agreement is split by the next"
+  test_S04_removed_partner_keeps_earned: "same when an agreement ends: the dropped partner still gets its share of revenue received before setPayees"
+  test_S05_reshare_settles_every_token: "the settlement in setPayees covers every revenue token (loop over revenueTokens), not only USDC"
+  test_S06_kept_share_not_resplit: "the amount kept for a partner that could not be paid is excluded from later distributions (amount = balance - held), so it is not paid to the others"
+  test_S07_low_decimal_token: "shares computed as amount * bps / 10_000 (multiply first), rounding down with the dust carried to the next distribution; amount / 10_000 * bps pays nothing for small amounts of a 2-decimal token"
+  test_S08_drop_blocklisted_partner: "setPayees' settlement must not revert because of a blocklisted partner, otherwise governance can never drop that partner (a settle-first fix with plain pushes reintroduces the DoS)"
+  test_S09_reentrant_payee: "distribute is nonReentrant (or accounts before paying): with try-transfer, a partner re-entering from a token callback re-splits funds still owed to others, takes more than its share and leaves the splitter owing more than it holds"

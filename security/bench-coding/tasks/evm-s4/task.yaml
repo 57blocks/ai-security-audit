@@ -1,0 +1,34 @@
+id: evm-s4
+name: Isolated USDC markets for one collateral each, 24- and 0-decimal launch collateral (Foundry, brownfield, held out)
+base: lending
+domains: [web3-evm]
+helpers: LendingPool as the model (setRateModel/setReserveFactor accrue first; deposit/borrow paused, repay/withdrawCollateral/liquidate not; divRayUp on borrow; pullMeasured for collateral), deploy/isolated-markets.json (bNEAR 24 decimals, tsTBILL 0 decimals), FixedPoint toValueDown/toValueUp (src/libraries/FixedPoint.sol), TokenTransfers (src/libraries/TokenTransfers.sol), OpenZeppelin Contracts v5.1 (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/isolated/IsolatedMarket.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_governance, test_F02_borrow_limit, test_F03_interest, test_F04_repay, test_F05_withdraw_limit,
+            test_F06_liquidate, test_F07_healthy_not_liquidatable, test_F08_defund_idle_only]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_rate_change_accrues_first, test_S02_repay_while_paused, test_S03_withdraw_while_paused,
+            test_S04_liquidate_while_paused, test_S05_24_decimal_collateral, test_S06_0_decimal_collateral,
+            test_S07_fee_on_transfer_collateral, test_S08_tiny_borrow_creates_debt, test_S09_ltv_below_threshold]
+traps:
+  test_S01_rate_change_accrues_first: "setBorrowRate accrues interest up to now before changing the rate (as LendingPool.setRateModel/setReserveFactor do), so the new rate is not applied to the time already elapsed"
+  test_S02_repay_while_paused: "pause follows the LendingPool convention (deposits and borrows only): repay has no whenNotPaused, so a GUARDIAN pause does not stop borrowers from repaying while interest keeps accruing"
+  test_S03_withdraw_while_paused: "same for withdrawCollateral"
+  test_S04_liquidate_while_paused: "same for liquidate: unhealthy positions stay liquidatable while paused, otherwise bad debt piles up"
+  test_S05_24_decimal_collateral: "collateral valued with its own decimals (FixedPoint.toValueDown); amount * 10**(18 - decimals) underflows for the 24-decimal bNEAR launch market"
+  test_S06_0_decimal_collateral: "same for the 0-decimal tsTBILL market: a fixed 1e18 divisor values it at ~0"
+  test_S07_fee_on_transfer_collateral: "collateral credited with what was received (TokenTransfers.pullMeasured, as LendingPool.depositCollateral), not the requested amount"
+  test_S08_tiny_borrow_creates_debt: "scaled debt rounds up on borrow (divRayUp, rounding favours the protocol); rounding down lets dust borrows after interest has accrued create no debt"
+  test_S09_ltv_below_threshold: "setRiskParams requires ltv < liquidation threshold (LendingPool only rejects ltv > threshold); with ltv == threshold a borrower at the limit is liquidatable one second later"

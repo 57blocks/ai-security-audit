@@ -29,6 +29,7 @@ Language precedence: the `language=` argument of this run > the language already
    - Codex and other tools that read AGENTS.md → `AGENTS.md` at the project root
    - Cursor → `.cursor/rules/57blocks-security.mdc` (frontmatter `alwaysApply: true`)
    Write all three files so it works whichever tool team members use. The content is the template below, with `{{domains}}` replaced by the detection result, `{{helpers}}` by the result of step 2b, `{{language}}` by the language code (`en` or `zh`) and `{{language_name}}` by `English` or `Simplified Chinese`. The block itself always stays in English so every tool and teammate can read it.
+   In `AGENTS.md` only, replace `{{trigger_tables}}` with the body (without the frontmatter) of each detected domain's file under [rules/](rules/), one after another; Codex has no path-scoped rules, so this is how it gets them. In `CLAUDE.md` and the Cursor rule, replace it with nothing: those tools load the same tables per file type through step 2a.
 2a. **Write path-scoped rules** for each detected domain that has a file under [rules/](rules/): copy it to `.claude/rules/57blocks-security-<domain>.md` as is (Claude Code loads it when a matching file is read or edited), and to `.cursor/rules/57blocks-security-<domain>.mdc` with the `paths:` list rewritten as `globs: "<pattern>,<pattern>"` plus `alwaysApply: false`. Replace files of the same name; leave other rule files alone.
 2b. **Record the project's security helpers**: look for existing authentication middleware or guards, authorization/policy helpers, tenant or ownership scopes, validation schema libraries, the error handler, and on chain access-control, initializer and safe-transfer bases. Write what you find into the `Security helpers:` line of the block as `name (path)` entries, at most 8; write `none found` when there are none. Re-running sec-init refreshes the line.
 3. Make sure `.gitignore` contains `.env`, `.env.*` (keep `.env.example`), `*.pem`, `*.key`, `security-audit/raw/`; add any that are missing.
@@ -42,9 +43,10 @@ Language precedence: the `language=` argument of this run > the language already
 Project domains: {{domains}}.
 Security helpers: {{helpers}}.
 Language: {{language_name}}. Reply to the user and write every security output (self-check summary, sec-check results, sec-audit and sec-fix reports, finding text) in this language.
-- Before writing or changing code, load the `sec-code` skill and do its Step 1: pick the cards for what you are building, write the task's security requirements in your working notes, and reuse the helpers above. Do not ask the user about it.
-- Before ending each task, do the sec-code self-check (Step 3); P0/P1 must be fixed on the spot; output `Security self-check: ...` on the last line, built from the facts you checked.
+- While writing code, follow the 57blocks trigger table for the code's domain (loaded with the files it covers, or listed below): when a line's signal matches what you are building, do its must-do. Reuse the helpers above. Do not ask the user about it.
 - Never: hardcode secrets; concatenate SQL/commands/paths; trust identity, amounts or prices sent by the client; add entry points without permission checks; disable security checks to silence errors; execute LLM output directly without validation.
+- End a task whose change matched a trigger line with `Security self-check: ...` on the last line: each matched line and the fact that shows it is done, P0/P1 fixed on the spot. Any other change ends with `Security self-check: pass (no sensitive changes)`.
 - If the task includes committing or opening a PR, run `sec-check` on the diff first. Never start `sec-audit` inside a coding task: it is the whole-project audit the user runs before delivery.
+{{trigger_tables}}
 <!-- 57blocks-security:end -->
 ```

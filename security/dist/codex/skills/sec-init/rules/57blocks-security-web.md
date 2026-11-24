@@ -9,5 +9,16 @@ paths:
   - "**/*.cs"
   - "**/*.{sql,graphql,proto}"
 ---
-# Security: web code (57blocks security plugin)
-Before editing this code, load the `sec-code` skill if it is not loaded yet, and read the web cards for what you are building (access for any endpoint; input for request data; query for SQL/ORM/filters; auth, outbound, files, money, browser, interpreters, config as they apply) plus your framework's `fw-*` file. Write the task's security requirements in your working notes before the first edit, and end with the sec-code self-check.
+# 57blocks trigger table: web and API code
+When what you are building matches a signal, do the must-do.
+
+| Signal | Must-do | Ref |
+|---|---|---|
+| Users choose or change a unique identifier (handle, username, slug, org name, email) | NFKC-normalize and case-fold, reject control/format characters, then check uniqueness, reserved names and length on that canonical form; store it under a unique index | WEB-99, WEB-86 · web/input#10 |
+| An upload is limited to certain file types | Decide the type from the content (magic bytes) against an allowlist and serve with that type; never trust the extension or client Content-Type | WEB-39 · web/files#2 |
+| Server fetches a URL a user or tenant influences | Block every non-public address including IPv6 forms that embed IPv4 (`::ffff:0:0/96`, `::/96`, `64:ff9b::/96`, `2002::/16`); check the resolved IP inside the connect hook; re-check each redirect hop | WEB-37 · web/outbound#5 |
+| Webhook or callback grants value (payment, credit, fulfilment) | Verify the signature over the raw body with a timestamp tolerance, dedupe by event id in the same transaction, and reconcile status and amount with the stored order | WEB-50, WEB-51 · web/money#8 |
+| Code verifies JWTs (sessions, SSO, issuer with several audiences) | Pin the algorithm; require `exp`, `iss` and `aud` to be present and match this service | WEB-11 · web/auth#6 |
+| Login, reset, invite or signup responds about an account | Same status, body and timing whether or not the account exists | WEB-18 · web/auth#2 |
+
+Always: build what was asked; never reject a value or case the request or interface allows, protect that path instead. Read a cited card section (`sec-code`) or pack item only when you are unsure how to do the line.

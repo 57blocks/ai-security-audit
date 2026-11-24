@@ -115,11 +115,31 @@ for (const s of skills) {
   const prefixes = new Set([...headingIds].map((id) => id.replace(/-\d+$/, "")));
   for (const p of ["EIP", "ERC", "SEP"]) prefixes.delete(p); // standards, not checklist items
   const code = skills.find((x) => x.dirName === "sec-code");
-  for (const file of code ? walk(code.dir).filter((f) => f.endsWith(".md")) : []) {
+  const init = skills.find((x) => x.dirName === "sec-init");
+  const ruleFiles = init ? walk(join(init.dir, "rules")).filter((f) => f.endsWith(".md")) : [];
+  for (const file of [...(code ? walk(code.dir).filter((f) => f.endsWith(".md")) : []), ...ruleFiles]) {
     for (const [id, prefix] of readFileSync(file, "utf8").matchAll(/\b([A-Z][A-Z0-9]*)-\d+\b/g)) {
       if (prefixes.has(prefix) && !headingIds.has(id)) {
         errors.push(`${relative(ROOT, file)}: cites ${id}, which no knowledge pack defines`);
       }
+    }
+  }
+  // Trigger tables (sec-init/rules) point to card requirements as `web3/accounting#7`; the card must exist and have a
+  // numbered requirement 7. Each table stays short (≈1,000 tokens at 4 characters per token), since Codex loads every
+  // detected domain's table into AGENTS.md on every turn.
+  for (const file of ruleFiles) {
+    const text = readFileSync(file, "utf8");
+    for (const [ref, card, n] of text.matchAll(/\b((?:web|web3|evm)\/[a-z0-9-]+)#(\d+)\b/g)) {
+      const cardFile = code && join(code.dir, "refs", `${card}.md`);
+      if (!cardFile || !existsSync(cardFile)) {
+        errors.push(`${relative(ROOT, file)}: ${ref} points to a card that does not exist`);
+      } else if (!new RegExp(`^${n}\\. `, "m").test(readFileSync(cardFile, "utf8"))) {
+        errors.push(`${relative(ROOT, file)}: ${ref} points to requirement ${n}, which ${card}.md does not have`);
+      }
+    }
+    const body = text.replace(/^---\n[\s\S]*?\n---\n/, "");
+    if (body.length / 4 > 1000) {
+      errors.push(`${relative(ROOT, file)}: about ${Math.round(body.length / 4)} tokens; keep a trigger table under 1,000`);
     }
   }
 }

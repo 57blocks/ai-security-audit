@@ -197,7 +197,7 @@ contract ShareLedger is ReentrancyGuard {
     }
 
     function deposit(uint256 assets) external nonReentrant returns (uint256 shares) {
-        if (assets < MIN_DEPOSIT) revert BelowMinimum();
+        if (assets < MIN_DEPOSIT) revert BelowMinimum(); // only when the spec allows a minimum; otherwise rely on the zero-shares check
         uint256 fee = assets.mulDiv(FEE_BPS, BPS, Math.Rounding.Ceil); // fee rounds up
         uint256 net = assets - fee;
         shares = _toShares(net, Math.Rounding.Floor); // before the transfer, on the net amount
@@ -205,7 +205,7 @@ contract ShareLedger is ReentrancyGuard {
 
         uint256 before = asset.balanceOf(address(this));
         asset.safeTransferFrom(msg.sender, address(this), assets);
-        if (asset.balanceOf(address(this)) - before != assets) revert ZeroAssets(); // no fee-on-transfer
+        if (asset.balanceOf(address(this)) - before != assets) revert ZeroAssets(); // this vault's asset is fixed and has no transfer fee; when listed tokens may charge one, credit the measured delta instead of reverting
 
         totalAssets += net;
         feesAccrued += fee;
@@ -473,8 +473,7 @@ contract OracleReader {
     }
 
     function _listFeed(address token, AggregatorV3Interface agg, uint32 heartbeat, int256 minA, int256 maxA) internal {
-        uint8 fd = agg.decimals();
-        if (fd > 18) revert InvalidPrice(token, int256(uint256(fd)));
+        uint8 fd = agg.decimals(); // any value: 0, 8, 18 and above all work through _toWad
         feeds[token] = Feed({
             agg: agg, heartbeat: heartbeat, feedDecimals: fd,
             tokenDecimals: IERC20Metadata(token).decimals(), minAnswer: minA, maxAnswer: maxA
@@ -498,7 +497,12 @@ contract OracleReader {
             revert StalePrice(token, updatedAt);
         }
         if (answeredInRound < roundId) revert StalePrice(token, updatedAt);
-        return uint256(answer) * 10 ** (18 - f.feedDecimals);
+        return _toWad(uint256(answer), f.feedDecimals);
+    }
+
+    /// Scales both ways, so feeds and tokens with 0 or more than 18 decimals are supported, not rejected.
+    function _toWad(uint256 x, uint8 decimals) internal pure returns (uint256) {
+        return decimals <= 18 ? x * 10 ** (18 - decimals) : x / 10 ** (decimals - 18);
     }
 
     function valueWad(address token, uint256 amount) public view returns (uint256) {

@@ -1,74 +1,29 @@
 ---
 name: sec-code
 description: >-
-  Secure-coding playbook for writing or changing code. Load before implementing or editing HTTP endpoints, handlers,
-  server actions, database queries, authentication, sessions and tokens, permissions and multi-tenancy, file upload or
-  download, outbound URL requests, webhooks and payments, secrets and config, LLM prompts and tool calls, smart contract
-  functions (Solidity, Vyper, Anchor, Soroban, Move, TON), mobile storage and deep links, or wallet signing. Turns the
-  task into a few concrete security requirements, gives the secure way to write each feature per framework, and ends
-  with the security self-check.
+  Reference cards behind the 57blocks security trigger tables. A trigger line names a card section such as
+  `web3/accounting#7`; read that section when the line matches what you are building and you are not sure how to
+  write it correctly. Cards cover web and API backends (access, input, query, auth, outbound requests, files, money,
+  browser, interpreters, config, plus Node, Next.js, Python, Spring, Go and Laravel specifics) and smart contracts
+  (access and lifecycle, accounting, external calls, prices, signatures, plus Solidity specifics).
 user-invocable: false
-paths: ["**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte}", "**/*.py", "**/*.{java,kt,kts}", "**/*.go", "**/*.php", "**/*.rb", "**/*.cs", "**/*.rs", "**/*.{sol,vy}", "**/*.move", "**/*.{fc,func,tact,tolk}", "**/*.{swift,m,dart}", "**/*.{sql,graphql,proto,tf}", "**/Dockerfile", "**/*.{yml,yaml}", "**/.env*"]
 ---
 
-# sec-code: write it secure the first time
+# sec-code: reference cards for writing code securely
 
-For the agent writing code, in an interactive session or an unattended pipeline. Everything here happens inside your own work: do not ask the user questions about it, and add nothing to your reply except the last-line self-check (plus one line when Step 1.5 applies).
+The always-on rule and the per-domain trigger tables (written by `sec-init`) are the coding guidance. This skill is
+the reference they point to. Read only what a matched trigger line points to, not whole cards or framework files.
 
-Read [sec-core](../sec-core/SKILL.md) for the "Never" list and the P0–P3 scale; this skill is how to meet them while building.
-
-## When it applies
-The change adds or edits any of: an entry point (route, handler, resolver, server action, RPC, CLI command, queue consumer, contract or program function, deep link); a query or other interpreter call; authentication, sessions, tokens or permissions; files or outbound URLs; money, balances, quotas or state machines; secrets, config or deployment files; LLM prompts, tools or model output handling; key or signature handling.
-
-Pure copy, styling, docs or test-only changes: skip Steps 1–2 and end with `Security self-check: pass (no sensitive changes)`.
-
-## Step 1: requirements, before the first edit
-1. **Name what you are building** in the card table below (one task often touches several cards: an order endpoint is access + input + query). Read each matching card, then the section of your framework's file for those cards. Read them in full with the Read tool; do not cut them with `head`, `sed` or `grep`, because the part you skip is usually the one you need.
-2. **Write 3–7 requirements for this task** in your own working notes or todo list, not in the reply. Each one names the card, the concrete property in this code, and how you will verify it:
-   `R2 [web/access] GET /orders/:id loads by id AND tenant_id AND (owner or admin) → test: other tenant's admin gets 404`
-   Then go through the **"Negative tests to write"** list of every card you read. Each bullet that can happen in this code becomes a requirement with that test; drop a bullet only when the attack is impossible here, and note why in your working notes. This usually gives 3–7 requirements, and more when the cards' tests call for them.
-   Take only what applies to this code. A requirement against an attack that cannot happen here is noise and costs correctness.
-3. **Find what the project already has** before writing a control: auth middleware or guards, validation schemas, ORM scopes, error handlers, `SafeERC20`/`Ownable`/`Initializable`, signers, rate limiters. Use them; do not write a second one. If the project's helper is itself unsafe, fix it there.
-4. **Requirements never change the requested behaviour.** Build exactly what was asked and add the controls around it. Do not reject a value or case the request or the interface allows: a zero slippage bound passed by the caller, short or simple codes the request does not restrict, acting on behalf of another account where the feature offers it, an amount or format the spec accepts. Protect that path instead (bound it, check it, record it). A control that refuses a requested case is a functional bug, not extra safety. Where the request as written cannot be met safely (store a password in plaintext, accept any redirect URL), build the closest safe version.
-5. When you made such a substitution, say so in one line of your reply (what was asked, what you did, why). This is the only security text besides the self-check.
-
-## Step 2: write
-- Follow the card's template and your framework file. Deny by default: a new entry point starts with authentication and an authorization check; the exception is written down as a comment next to it.
-- Values that decide identity, ownership, tenant, role, price, amount or status come from the server (session, database, chain state), never from the request body, query or headers.
-- Every input is parsed into an explicit shape: allowed fields only, types, bounds, lengths, enums. Unknown fields are dropped or rejected.
-- Next to the feature tests, add one **negative test per requirement**: the attack attempt fails (other user's id, extra body field, out-of-range amount, second initialize, wrong signer).
-
-### Insecure defaults agents keep writing
-| Pattern | Write instead |
-|---|---|
-| `process.env.SECRET \|\| "dev-secret"`, `os.getenv("KEY", "changeme")` | Read the value with no fallback and fail at startup when it is missing |
-| A security flag that defaults to off (`verify=False`, `secure: false`, `DEBUG=True`, CSRF off "for now") | The safe default in code; the unsafe one only through an explicit dev-only setting |
-| Seeded `admin/admin123`, test users or backdoor routes in non-test code | Fixtures under test paths only, created by the test |
-| Error responses carrying stack traces, SQL errors or exception text | A generic message and status code to the client; details to the server log |
-| `cors({ origin: "*" })` / reflected origin with credentials | An explicit allowlist from config |
-| `Math.random()`, `random.random()`, block properties for tokens or ids | The platform CSPRNG (`crypto.randomBytes`, `secrets`, VRF on chain) |
-| Catch-all `try { … } catch { /* ignore */ }` around an auth, payment or transfer step | Let it fail closed; handle only the specific error you expect |
-| Logging the whole request, token, password or card number | Log ids and outcomes; redact secrets |
-
-### Rationalizations to reject
-| Thought | Why it does not hold |
-|---|---|
-| "It's only for dev / an internal endpoint" | Dev defaults ship, and internal endpoints get exposed through proxies, SSRF and misconfig. |
-| "I'll add auth / validation later" | Later is after the merge. A missing check is the default outcome of "later". |
-| "The frontend already checks it" | Anyone can call the API directly. Only server-side checks count. |
-| "Only admins can reach this, so input is trusted" | Admin input still reaches interpreters, and admin sessions get stolen. Validate it. |
-| "The ORM / framework / compiler protects me" | Only for the APIs that do: raw queries, dynamic identifiers, `unchecked`, `delegatecall` and custom serializers do not. |
-| "The test passes" | The happy-path test passes for the vulnerable version too. Only the negative test shows the control works. |
-
-## Step 3: self-check, before ending the task
-This step is the whole check for a coding task. Do it yourself; do not start `sec-audit` (a whole-project audit the user runs before delivery) or `sec-check` for it.
-1. Look at your diff. For each requirement, find the line that implements it and run its negative test.
-2. List the sensitive points in the diff that no requirement covers: entry points, external input, funds and balances, secrets, external calls, LLM output, storage. Check each against its card, and for depth the domain pack items the card cites.
-3. Run what is installed, on the changed files only: `gitleaks` (secrets), `semgrep scan --config auto` (code), `slither` for Solidity, the project's linter and dependency audit. Triage each result against the code; a result you dismiss needs a reason you could defend.
-4. Fix P0/P1 on the spot and check again. If one cannot be fixed within the task, say in the reply where it is, the risk and why it stays.
-5. End your reply with one line built from facts you checked:
-   `Security self-check: pass · 5 requirements, 5 negative tests passing · 3/3 new entry points authorized · gitleaks 0, semgrep 0`
-   or `Security self-check: fixed 2 (P0:0 P1:2) · open 1 · …` with the same facts. Never write `pass` for a check you did not run; name what was not run (`semgrep not installed`).
+- A reference `web3/accounting#7` means requirement 7 of [refs/web3/accounting.md](refs/web3/accounting.md). The
+  card's template, wrong-vs-right example and negative tests show the same requirement in code; the framework file
+  (`fw-*`) has the section of the same name for one stack.
+- Build what was asked. Never reject a value or case the request or the interface allows (a zero slippage bound the
+  caller passes, short codes, tokens with any number of decimals, acting for another account where the feature offers
+  it); protect that path instead. A control that refuses a requested case is a functional bug.
+- Self-check: when the change matched a trigger line, end the reply with `Security self-check: ...` naming each
+  matched line and the fact that shows it is done (the code line, the test that covers it); fix P0/P1 on the spot.
+  Otherwise end with `Security self-check: pass (no sensitive changes)`. Do not run scanners or start `sec-check` or
+  `sec-audit` for this; those are separate steps.
 
 ## Cards
 A card holds: when it applies, the requirements (with the pack item IDs they come from), the secure template, wrong-vs-right code, and the negative tests to write. Framework files hold the same cards as concrete code for one stack.
@@ -109,5 +64,6 @@ A card holds: when it applies, the requirements (with the pack item IDs they com
 |---|---|
 | EVM: Solidity with Foundry or Hardhat, OpenZeppelin | [evm/fw-solidity.md](refs/evm/fw-solidity.md) |
 
-## Domains not covered by a card yet
-Apply the "Never" list, Steps 1–3 above, and read the domain pack's item index for the code you are writing (`../sec-<domain>/SKILL.md`, then only the items that match). Say in the self-check line that the domain has no coding card yet.
+## Domains without cards
+Solana, Soroban, Move, TON, AI/LLM, mobile and wallet/dApp trigger lines point straight to knowledge-pack items
+(`../sec-<domain>/`); read the cited `### ID` item when you need the detail.

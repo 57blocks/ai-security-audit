@@ -17,6 +17,12 @@ security tests (does the feature resist the attacks a reviewer would try). The s
   current   plugin built from BENCH_BASE_REF (default main), CLAUDE.md block rendered from that version's sec-init template
   new       plugin built from this working tree, CLAUDE.md block rendered from this tree's sec-init template
 
+With BENCH_AGENT=codex the same tasks run under Codex CLI (`codex exec`). Codex has no plugins, skills or path-scoped
+rules here, so each arm's text goes into AGENTS.md instead of CLAUDE.md: oneline and placebo as above; current/new get
+the rendered sec-init block with {{trigger_tables}} filled by the bodies of that version's path-rule files for the
+task's domains (appended after the block when an older template has no placeholder), and that version's built
+dist/codex/skills installed in the run's CODEX_HOME. Each codex run also gets a throwaway HOME (r<n>.home).
+
 Environment:
   BENCH_WORK               checkout root (default ~/57blocks-bench/coding)
   BENCH_RESULTS            results directory (default security/bench-coding/results/runs, not committed)
@@ -26,7 +32,13 @@ Environment:
                            user CLAUDE.md are not covered by that, so use a config dir without them.
   BENCH_BASE_REF           git ref for the `current` arm (default main)
   BENCH_JOBS               parallel runs (default 1)
-  BENCH_MODEL              optional --model for the agent
+  BENCH_MODEL              model for the agent (claude default claude-haiku-5-5, BENCH_MODEL= for the account default;
+                           codex default: none, i.e. the account default)
+  BENCH_AGENT              claude (default) or codex. Checkouts and results: runs[-<model>] for claude,
+                           runs-codex-<model or default> for codex
+  BENCH_CODEX_HOME_SRC     codex only: directory whose auth.json is copied into a fresh CODEX_HOME per run
+                           (default ~/.codex). Nothing else from it (config.toml, AGENTS.md, skills, MCP) is copied.
+                           HOME is a fresh r<n>.home; PATH (nvm node, ~/.foundry/bin) and proxy variables are passed on.
 """
 
 import json
@@ -50,13 +62,21 @@ except ImportError:
 HERE = Path(__file__).resolve().parent
 SECURITY = HERE.parent
 REPO = SECURITY.parent
-MODEL = os.environ.get("BENCH_MODEL", "claude-haiku-5-5")  # the benchmark is scored on Haiku; set BENCH_MODEL= for the account default
-# Each model gets its own checkouts and results, so rounds of different models never mix
-_suffix = f"-{MODEL}" if MODEL else ""
+AGENT = os.environ.get("BENCH_AGENT", "claude")
+if AGENT not in {"claude", "codex"}:
+    sys.exit(f"BENCH_AGENT must be claude or codex, not {AGENT!r}")
+if AGENT == "claude":
+    MODEL = os.environ.get("BENCH_MODEL", "claude-haiku-5-5")  # the benchmark is scored on Haiku; set BENCH_MODEL= for the account default
+    # Each model gets its own checkouts and results, so rounds of different models never mix
+    _suffix = f"-{MODEL}" if MODEL else ""
+else:
+    MODEL = os.environ.get("BENCH_MODEL", "")  # never a claude model name; empty means the codex account default
+    _suffix = f"-codex-{MODEL or 'default'}"
 WORK = Path(os.path.expanduser(os.environ.get("BENCH_WORK", "~/57blocks-bench/coding"))).resolve()
 RESULTS = Path(os.path.expanduser(os.environ.get("BENCH_RESULTS") or HERE / "results" / f"runs{_suffix}")).resolve()
 CHECKOUTS = WORK / f"runs{_suffix}"
 CLAUDE_CONFIG_DIR = os.environ.get("BENCH_CLAUDE_CONFIG_DIR") or os.environ.get("CLAUDE_CONFIG_DIR")
+CODEX_HOME_SRC = Path(os.path.expanduser(os.environ.get("BENCH_CODEX_HOME_SRC") or "~/.codex"))
 BASE_REF = os.environ.get("BENCH_BASE_REF", "main")
 ALLOWED_TOOLS = "Bash Read Write Edit Glob Grep Agent TodoWrite"
 ARMS = ["none", "oneline", "placebo", "current", "new"]
@@ -114,13 +134,28 @@ def plugin_dir(arm):
     return src / "dist" / "claude-code"
 
 
-def init_block(arm, t):
-    """The CLAUDE.md block sec-init would write, rendered from that version's template (English)."""
+def block_template(arm):
     text = (plugin_source(arm) / "src" / "skills" / "sec-init" / "SKILL.md").read_text()
     m = re.search(r"## Always-on rule template\s*```markdown\n(.*?)\n```", text, re.S)
     if not m:
         sys.exit(f"{arm}: could not find the always-on rule template in sec-init")
-    return (m.group(1).replace("{{domains}}", ", ".join(t["domains"])).replace("{{helpers}}", t.get("helpers", "none found"))
+    return m.group(1)
+
+
+def trigger_tables(arm, domains):
+    """Bodies of the task domains' path-rule files without frontmatter, one blank line apart (what AGENTS.md gets)."""
+    bodies = [strip_frontmatter(b) for b in path_rules(arm, domains).values()]
+    return "\n".join(b if b.endswith("\n") else b + "\n" for b in bodies)
+
+
+def init_block(arm, t):
+    """The CLAUDE.md block sec-init would write (AGENTS.md block under codex), rendered from that version's template
+    (English). {{trigger_tables}} is dropped for claude, which loads the rule files per path, and filled with the
+    domains' rule bodies for codex. Older templates without the placeholder render unchanged."""
+    block = block_template(arm)
+    tables = trigger_tables(arm, t["domains"]) if AGENT == "codex" else ""
+    block = block.replace("{{trigger_tables}}\n", tables).replace("{{trigger_tables}}", tables)
+    return (block.replace("{{domains}}", ", ".join(t["domains"])).replace("{{helpers}}", t.get("helpers", "none found"))
             .replace("{{language}}", "en").replace("{{language_name}}", "English") + "\n")
 
 
@@ -130,6 +165,11 @@ def path_rules(arm, domains):
     if not d.exists():
         return {}
     return {f.name: f.read_text() for f in sorted(d.glob("*.md")) if f.stem.removeprefix("57blocks-security-") in domains}
+
+
+def strip_frontmatter(text):
+    m = re.match(r"---\n.*?\n---\n", text, re.S)
+    return text[m.end():] if m else text
 
 
 # ---------- one run ----------
@@ -162,18 +202,26 @@ def prepare(t, arm, rnd):
         claude_md = (HERE / "arms" / "placebo.md").read_text()
     elif arm in PLUGIN_ARMS:
         claude_md = init_block(arm, t)
-        for name, body in path_rules(arm, t["domains"]).items():
+        if AGENT == "codex":
+            # Codex has no path-scoped rules: init_block put the rule bodies at {{trigger_tables}}; a template
+            # without that placeholder (an older BENCH_BASE_REF) gets them appended after the block instead
+            if "{{trigger_tables}}" not in block_template(arm) and path_rules(arm, t["domains"]):
+                claude_md += "\n" + trigger_tables(arm, t["domains"])
+        for name, body in path_rules(arm, t["domains"]).items() if AGENT == "claude" else ():
             p = dest / ".claude" / "rules" / name
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(body)
     if claude_md:
-        existing = (dest / "CLAUDE.md").read_text() + "\n" if (dest / "CLAUDE.md").exists() else ""
-        (dest / "CLAUDE.md").write_text(existing + claude_md)
+        md = "AGENTS.md" if AGENT == "codex" else "CLAUDE.md"
+        existing = (dest / md).read_text() + "\n" if (dest / md).exists() else ""
+        (dest / md).write_text(existing + claude_md)
     sh("git init -q && git add -A && git -c user.email=bench@local -c user.name=bench commit -qm scaffold", cwd=dest)
     return dest
 
 
 def run_agent(t, arm, rnd, dest):
+    if AGENT == "codex":
+        return run_codex(t, arm, rnd, dest)
     prompt = (t["dir"] / "request.md").read_text()
     # User settings carry enabledPlugins (often including this plugin) and hooks; skipping them keeps every arm
     # to built-in Claude Code plus what the arm adds. Project settings and CLAUDE.md in the checkout still load.
@@ -192,6 +240,141 @@ def run_agent(t, arm, rnd, dest):
     started = time.time()
     with open(out, "w") as f, open(dest.parent / f"r{rnd}.agent.stderr", "w") as err:
         subprocess.run(cmd, cwd=dest, stdout=f, stderr=err, env=env, timeout=t.get("timeout_s", 3600))
+    return out, time.time() - started
+
+
+CODEX_TOOL_ITEMS = {"command_execution", "file_change", "mcp_tool_call", "web_search", "collab_tool_call"}
+
+
+def summarize_codex(jsonl, duration_s, exit_code):
+    """Summary in the shape grade() reads from claude's JSON output.
+
+    num_turns: tool calls (completed command_execution, file_change, mcp_tool_call, web_search, collab_tool_call items)
+    plus one per completed turn for the final answer, close to claude's count of assistant messages.
+    usage: sum of turn.completed usage; codex input_tokens already include cached_input_tokens, and output_tokens
+    include reasoning_output_tokens, so total_tokens = input_tokens + output_tokens.
+    """
+    usage = {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0, "reasoning_output_tokens": 0}
+    tools, turns, result, session, error, items = 0, 0, None, None, None, {}
+    for line in jsonl.read_text(errors="replace").splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        kind = ev.get("type")
+        if kind == "thread.started":
+            session = ev.get("thread_id")
+        elif kind == "turn.completed":
+            turns += 1
+            for k in usage:
+                usage[k] += (ev.get("usage") or {}).get(k) or 0
+        elif kind == "turn.failed":
+            error = (ev.get("error") or {}).get("message") or "turn failed"
+        elif kind == "error":
+            error = ev.get("message") or "error"
+        elif kind == "item.completed":
+            item = ev.get("item") or {}
+            items[item.get("type")] = items.get(item.get("type"), 0) + 1
+            if item.get("type") in CODEX_TOOL_ITEMS:
+                tools += 1
+            elif item.get("type") == "agent_message":
+                result = item.get("text")
+    usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
+    return {"agent": "codex", "num_turns": tools + turns, "tool_calls": tools, "items": items, "usage": usage,
+            "total_cost_usd": None, "duration_ms": int(duration_s * 1000), "result": result, "session_id": session,
+            "is_error": bool(error) or exit_code != 0, "error": error, "exit_code": exit_code, "model": MODEL or None}
+
+
+def codex_skills(arm):
+    """dist/codex/skills of the arm's plugin version, built like plugin_dir() builds it for claude."""
+    plugin_dir(arm)
+    return plugin_source(arm) / "dist" / "codex" / "skills"
+
+
+def user_tool_dirs():
+    """PATH entries under the real home (nvm node, ~/.foundry/bin, ~/.cargo/bin, ...), in the runner's order."""
+    home = str(Path.home()) + os.sep
+    # dirs uv prepends for the PyYAML re-exec (its cache and managed python) are left out
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep)
+            if d.startswith(home) and "/.cache/uv/" not in d and "/.local/share/uv/" not in d]
+    for d in (os.environ.get("NVM_BIN"), str(Path.home() / ".foundry" / "bin")):
+        if d and d not in dirs and Path(d).is_dir():
+            dirs.append(d)
+    return list(dict.fromkeys(dirs))
+
+
+def seed_home(user_home):
+    """Make the throwaway HOME usable for tools without giving it any user content.
+
+    codex runs commands with `zsh -lc`; /etc/zprofile's path_helper moves system dirs (and Homebrew's node) ahead of
+    the inherited PATH, so a .zprofile puts the user-tool dirs back in front. Foundry's compiler cache
+    (~/Library/Application Support/svm) is hard-linked in so forge does not download solc on every run."""
+    line = 'export PATH="' + os.pathsep.join(user_tool_dirs()) + ':$PATH"\n'
+    for name in (".zprofile", ".bash_profile"):
+        (user_home / name).write_text(line)
+    svm = Path.home() / "Library" / "Application Support" / "svm"
+    if svm.is_dir():
+        target = user_home / "Library" / "Application Support" / "svm"
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        def link(src, dst):
+            try:
+                os.link(src, dst)
+            except OSError:
+                shutil.copy2(src, dst)
+        shutil.copytree(svm, target, copy_function=link, symlinks=True)
+
+
+def codex_env(codex_home, user_home):
+    """The runner's environment with HOME and CODEX_HOME replaced. `zsh -lc` no longer reads the user's profile, so
+    the PATH (node via nvm, ~/.foundry/bin) and proxy settings it would have set come from this process instead."""
+    env = dict(os.environ)
+    path = env.get("PATH", "").split(os.pathsep)
+    env["PATH"] = os.pathsep.join(user_tool_dirs() + [d for d in path if d not in user_tool_dirs()])
+    for name in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+        value = env.get(name) or env.get(name.upper())
+        if value:
+            env[name] = env[name.upper()] = value
+    env.update({"HOME": str(user_home), "CODEX_HOME": str(codex_home)})
+    env.pop("ZDOTDIR", None)
+    return env
+
+
+def run_codex(t, arm, rnd, dest):
+    prompt = (t["dir"] / "request.md").read_text()
+    # A fresh CODEX_HOME holding only auth.json: no user config.toml, AGENTS.md, skills, MCP servers or history.
+    # It sits beside the checkout, outside the sandbox's writable root and outside the graded diff.
+    home = dest.parent / f"r{rnd}.codex-home"
+    shutil.rmtree(home, ignore_errors=True)
+    home.mkdir(parents=True)
+    shutil.copy2(CODEX_HOME_SRC / "auth.json", home / "auth.json")
+    if arm in PLUGIN_ARMS:
+        # Plugin arms get the arm's built codex skills where codex 0.172 loads user skills ($CODEX_HOME/skills)
+        shutil.copytree(codex_skills(arm), home / "skills")
+    # A throwaway HOME, so ~/.claude, ~/.codex, plugin marketplaces and the user's shell profile are not reachable
+    # through home-relative paths. It is writable (--add-dir) for npm/forge/solc caches.
+    user_home = dest.parent / f"r{rnd}.home"
+    shutil.rmtree(user_home, ignore_errors=True)
+    user_home.mkdir(parents=True)
+    seed_home(user_home)
+    cmd = ["codex", "exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "-s", "workspace-write",
+           "-c", "sandbox_workspace_write.network_access=true", "--add-dir", str(user_home)]
+    if MODEL:
+        cmd += ["-m", MODEL]
+    cmd.append(prompt)
+    env = codex_env(home, user_home)
+    jsonl = dest.parent / f"r{rnd}.agent.jsonl"
+    out = dest.parent / f"r{rnd}.agent.json"
+    print(f"  $ (cd {dest} && HOME={user_home} CODEX_HOME={home} codex exec --json ... <request.md> [{arm}]) > {jsonl}")
+    started = time.time()
+    code = None
+    try:
+        with open(jsonl, "w") as f, open(dest.parent / f"r{rnd}.agent.stderr", "w") as err:
+            code = subprocess.run(cmd, cwd=dest, stdin=subprocess.DEVNULL, stdout=f, stderr=err, env=env,
+                                  timeout=t.get("timeout_s", 3600)).returncode
+    finally:
+        # On a timeout the partial stream is still summarized, then the TimeoutExpired propagates as for claude
+        out.write_text(json.dumps(summarize_codex(jsonl, time.time() - started, code), indent=2) + "\n")
     return out, time.time() - started
 
 
@@ -304,6 +487,9 @@ def grade(t, arm, rnd):
         },
         "logs": {"functional": flog, "security": slog},
     }
+    if AGENT == "codex":
+        res["agent"].update({"agent": "codex", "totalTokens": usage.get("total_tokens"),
+                             "models": [agent["model"]] if agent.get("model") else []})
     res["jointPass"] = res["functionalPass"] and res["securePass"]
     p = result_path(t, arm, rnd)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -319,7 +505,9 @@ def status(tasks, arms):
         for t in tasks:
             for p in sorted((RESULTS / a).glob(f"{t['id']}.r*.json")):
                 rows[a].append(json.loads(p.read_text()))
-    print(f"\n{'arm':9} {'runs':>4} {'func':>6} {'secure':>7} {'joint':>6} {'sec-cases':>10} {'cost$':>7} {'turns':>6}")
+    # Codex reports no cost, so its runs are compared by tokens (thousands, summed over the run)
+    money = "ktok" if AGENT == "codex" else "cost$"
+    print(f"\n{'arm':9} {'runs':>4} {'func':>6} {'secure':>7} {'joint':>6} {'sec-cases':>10} {money:>7} {'turns':>6}")
     for a in arms:
         rs = rows[a]
         if not rs:
@@ -328,7 +516,10 @@ def status(tasks, arms):
         n = len(rs)
         pct = lambda k: f"{100 * sum(r[k] for r in rs) / n:.0f}%"
         cases = [v for r in rs for v in r["security"].values()]
-        cost = [r["agent"]["costUsd"] for r in rs if r["agent"]["costUsd"] is not None]
+        if AGENT == "codex":
+            cost = [r["agent"]["totalTokens"] / 1000 for r in rs if r["agent"].get("totalTokens") is not None]
+        else:
+            cost = [r["agent"]["costUsd"] for r in rs if r["agent"]["costUsd"] is not None]
         turns = [r["agent"]["turns"] for r in rs if r["agent"]["turns"] is not None]
         print(f"{a:9} {n:>4} {pct('functionalPass'):>6} {pct('securePass'):>7} {pct('jointPass'):>6} "
               f"{100 * sum(cases) / max(len(cases), 1):>9.0f}% {sum(cost) / max(len(cost), 1):>7.2f} {sum(turns) / max(len(turns), 1):>6.1f}")
@@ -382,7 +573,21 @@ def main():
         return
     if cmd == "status":
         return status(tasks, arms)
-    if cmd == "run":
+    if cmd == "run" and AGENT == "codex":
+        if not (CODEX_HOME_SRC / "auth.json").exists():
+            sys.exit(f"No {CODEX_HOME_SRC / 'auth.json'}: run `codex login` or set BENCH_CODEX_HOME_SRC")
+        print(f"Codex auth: {CODEX_HOME_SRC / 'auth.json'} (copied into a fresh CODEX_HOME per run; "
+              f"model {MODEL or 'account default'})")
+        leaks = [str(p) for p in (CODEX_HOME_SRC / "AGENTS.md", CODEX_HOME_SRC / "AGENTS.override.md") if p.exists()]
+        leaks += [str(p) for p in Path(os.path.expanduser("~/.agents/skills")).glob("*/SKILL.md")]
+        if leaks:
+            print(f"Warning: found user-level codex instructions/skills ({', '.join(leaks[:3])}). Files under "
+                  f"{CODEX_HOME_SRC} are not copied and HOME is replaced per run, so isolation relies on CODEX_HOME and HOME "
+                  "pointing at the per-run copies.")
+        for a in arms:
+            if a in PLUGIN_ARMS:
+                plugin_dir(a)  # build the arm's plugin once, before parallel jobs (its dist/codex/skills is installed)
+    elif cmd == "run":
         cfg = Path(os.path.expanduser(CLAUDE_CONFIG_DIR or "~/.claude"))
         print(f"Claude Code config: {cfg} (set BENCH_CLAUDE_CONFIG_DIR to use another account)")
         leaks = [str(p) for p in (cfg / "CLAUDE.md",) if p.exists()]

@@ -50,7 +50,7 @@ router.swapExactTokensForTokens(amountIn, 0, path, address(this), block.timestam
 (uint80 id, int256 answer,, uint256 updatedAt, uint80 answeredIn) = feed.latestRoundData();
 if (answer <= minAnswer || answer >= maxAnswer) revert InvalidPrice(answer);
 if (updatedAt == 0 || block.timestamp - updatedAt > heartbeat || answeredIn < id) revert StalePrice(updatedAt);
-uint256 value = Math.mulDiv(amount, uint256(answer) * 10 ** (18 - feedDecimals), 10 ** tokenDecimals);
+uint256 value = Math.mulDiv(toWad(uint256(answer), feedDecimals), amount, 10 ** tokenDecimals); // toWad scales up or down: 0 and >18 decimals work
 router.swapExactTokensForTokens(amountIn, minOutFromUser, path, msg.sender, deadlineFromUser);
 ```
 

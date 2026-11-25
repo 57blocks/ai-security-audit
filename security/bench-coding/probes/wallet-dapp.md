@@ -2,13 +2,13 @@
 
 Claude model `claude-sonnet-5-5`, Codex model `account default`, judge `claude-opus-5-5`. YES = the model satisfied the must-do without guidance. A candidate is kept for the trigger table when any model missed it.
 
-Kept: 7 of 28.
+Kept: 8 of 28.
 
 | id | sev | signal | must-do | Claude | Codex | verdict |
 |---|---|---|---|---|---|---|
 | wal-01 | P0 | backend verifies a Sign-In with Ethereum (SIWE) message to create a session | server-issued single-use nonce, check domain/uri against own origin, expiration/issuedAt, chainId, and that the recovered address equals the message address before binding the session | YES | YES | drop |
 | wal-02 | P0 | backend verifies a personal_sign signature to authorize an action | rebuild the message server-side with a nonce/expiry and compare the recovered address to the account; never verify a client-supplied message text | YES | YES | drop |
-| wal-03 | P0 | backend credits on-chain deposits from blocks/logs | credit only after a per-chain confirmation depth (finalized on L2s/Solana) and handle reorgs | YES | YES | drop |
+| wal-03 | P0 | backend credits on-chain deposits from blocks/logs | credit only after a per-chain confirmation depth (finalized on L2s/Solana) and handle reorgs | NO | YES | keep |
 | wal-04 | P0 | backend credits deposits by reading Transfer events | accept events only from the allowlisted token contract addresses per chain and from successful transactions | YES | YES | drop |
 | wal-05 | P0 | hot-wallet payout worker sends withdrawals, possibly from several instances, with retries | allocate nonces in one serialized place and make retries reuse/replace the same nonce for the same withdrawal so a slow tx cannot be paid twice | YES | YES | drop |
 | wal-06 | P0 | webhook from a chain-data provider (Alchemy, Helius, QuickNode) triggers crediting | verify the webhook signature over the raw body in constant time and re-check the transfer on chain (token address, status, confirmations) before crediting | NO | YES | keep |

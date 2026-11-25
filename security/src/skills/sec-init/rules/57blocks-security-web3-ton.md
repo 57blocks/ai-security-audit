@@ -12,4 +12,4 @@ When what you are building matches a signal, do the must-do.
 | FunC helpers that only validate (`throw_unless`) | Mark them `impure` or use their result so the compiler keeps them | TON-37 |
 | A contract draws a random winner | Seed the PRNG before use, avoid drawing in external handlers, settle in a later block or with commit-reveal | TON-28 |
 
-Always: build what was asked; never reject a value or case the request or interface allows, protect that path instead. Read a cited card section (`sec-code`) or pack item only when you are unsure how to do the line.
+Always: build what was asked; never reject a value or case the request or interface allows, protect that path instead. Only when you cannot do a line without help, read the one card section (`sec-code`) or pack item it cites, not the whole file.

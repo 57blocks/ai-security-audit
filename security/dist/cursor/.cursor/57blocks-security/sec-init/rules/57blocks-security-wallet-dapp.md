@@ -15,4 +15,4 @@ When what you are building matches a signal, do the must-do.
 | Recent recipients or history offered for reuse | Hide zero-value and unverified-token transfers and show enough of the address to spot look-alikes | WAL-40 |
 | Wallet handles WalletConnect / Reown proposals | Act on the Verify API result, show the verified origin, approve only supported chains and methods | WAL-27 |
 
-Always: build what was asked; never reject a value or case the request or interface allows, protect that path instead. Read a cited card section (`sec-code`) or pack item only when you are unsure how to do the line.
+Always: build what was asked; never reject a value or case the request or interface allows, protect that path instead. Only when you cannot do a line without help, read the one card section (`sec-code`) or pack item it cites, not the whole file.

@@ -14,4 +14,4 @@ When what you are building matches a signal, do the must-do.
 | An admin can set fees or economic parameters | Enforce a hard-coded on-chain maximum | SOL-66, W3-46 |
 | A program draws a random winner | VRF or commit-reveal, never slot, timestamp, recent blockhash or SlotHashes | SOL-44 |
 
-Always: build what was asked; never reject a value or case the request or interface allows, protect that path instead. Read a cited card section (`sec-code`) or pack item only when you are unsure how to do the line.
+Always: build what was asked; never reject a value or case the request or interface allows, protect that path instead. Only when you cannot do a line without help, read the one card section (`sec-code`) or pack item it cites, not the whole file.

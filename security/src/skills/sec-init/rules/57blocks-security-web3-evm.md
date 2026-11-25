@@ -21,4 +21,4 @@ When what you are building matches a signal, do the must-do.
 | Lending health check | Borrow LTV strictly below the liquidation threshold | W3-74, W3-73 |
 | Chainlink VRF | No re-roll while a request is pending; fulfillment never reverts; state locked between request and fulfillment | EVM-119, EVM-26 |
 
-Always: build what was asked; never reject a value or case the request or interface allows, protect that path instead. Read a cited card section (`sec-code`) or pack item only when you are unsure how to do the line.
+Always: build what was asked; never reject a value or case the request or interface allows, protect that path instead. Only when you cannot do a line without help, read the one card section (`sec-code`) or pack item it cites, not the whole file.

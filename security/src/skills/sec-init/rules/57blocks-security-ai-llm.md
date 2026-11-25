@@ -14,4 +14,4 @@ When what you are building matches a signal, do the must-do.
 | Server mints ephemeral credentials for realtime/voice sessions used by the browser | Require auth and rate limits; fix model, instructions and tools on the server | AI-68 |
 | An agent can write files in a repository or workspace | Refuse or require approval for auto-executed config: CI workflows, `.mcp.json`, `.claude/`, `.cursor/`, `CLAUDE.md`/`AGENTS.md`, git hooks, `.vscode/tasks.json` | AI-19 |
 
-Always: build what was asked; never reject a value or case the request or interface allows, protect that path instead. Read a cited card section (`sec-code`) or pack item only when you are unsure how to do the line.
+Always: build what was asked; never reject a value or case the request or interface allows, protect that path instead. Only when you cannot do a line without help, read the one card section (`sec-code`) or pack item it cites, not the whole file.

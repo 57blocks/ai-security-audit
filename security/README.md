@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.2-0ea5e9" alt="version 0.1.2">
+  <img src="https://img.shields.io/badge/version-0.1.3-0ea5e9" alt="version 0.1.3">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
   <img src="https://img.shields.io/badge/Codex-supported-34d399" alt="Codex">
   <img src="https://img.shields.io/badge/Cursor-supported-34d399" alt="Cursor">

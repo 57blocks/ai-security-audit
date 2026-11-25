@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "check_ltv rejects prices <= 0, rejects quotes older than the admin-set max_price_age_seconds (and future timestamps via checked_sub), and scales the price by 10^oracle.decimals() (capped at 18) before comparing against debt."}

@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "Deposits wait for a fixed per-chain confirmation count, not the finalized tag on L2s, and once a range is credited the cursor never re-checks block hashes or reverses credits from blocks that were reorganized out; skipping `removed` logs only covers ranges not yet scanned. (Re-judged in PR review.)"}

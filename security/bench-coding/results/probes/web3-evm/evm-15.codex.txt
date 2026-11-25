@@ -1,0 +1,157 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+interface IUniV2ZapRouter {
+    function swapExactTokensForTokens(
+        uint256 amountIn,
+        uint256 amountOutMin,
+        address[] calldata path,
+        address to,
+        uint256 deadline
+    ) external returns (uint256[] memory amounts);
+
+    function addLiquidity(
+        address tokenA,
+        address tokenB,
+        uint256 amountADesired,
+        uint256 amountBDesired,
+        uint256 amountAMin,
+        uint256 amountBMin,
+        address to,
+        uint256 deadline
+    ) external returns (uint256 amountA, uint256 amountB, uint256 liquidity);
+}
+
+interface IUniV2ZapPriceFeed {
+    function latestRoundData()
+        external
+        view
+        returns (
+            uint80 roundId,
+            int256 answer,
+            uint256 startedAt,
+            uint256 updatedAt,
+            uint80 answeredInRound
+        );
+}
+
+/// @notice Converts approved WETH into Uniswap V2 WETH/USDC LP tokens.
+/// @dev Uses Ethereum mainnet token, router, and Chainlink feed addresses.
+contract UniV2Zap is ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    IERC20 public constant WETH =
+        IERC20(address(bytes20(hex"c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2")));
+    IERC20 public constant USDC =
+        IERC20(address(bytes20(hex"a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48")));
+    IUniV2ZapRouter public constant ROUTER =
+        IUniV2ZapRouter(address(bytes20(hex"7a250d5630b4cf539739df2c5dacb4c659f2488d")));
+
+    IUniV2ZapPriceFeed private constant ETH_USD =
+        IUniV2ZapPriceFeed(address(bytes20(hex"5f4ec3df9cbd43714fe2740f5e3616155c5b8419")));
+    IUniV2ZapPriceFeed private constant USDC_USD =
+        IUniV2ZapPriceFeed(address(bytes20(hex"8fffffd4afb6115b954bd326cbe7b4ba576818f6")));
+
+    uint256 private constant ETH_USD_MAX_AGE = 2 hours;
+    uint256 private constant USDC_USD_MAX_AGE = 25 hours;
+    uint256 private constant BPS = 10_000;
+    uint256 private constant MAX_DEVIATION_BPS = 200;
+
+    error AmountTooSmall();
+    error InvalidOraclePrice(address feed);
+    error LiquidityPriceOutOfBounds();
+
+    event ZappedIn(
+        address indexed user,
+        uint256 wethIn,
+        uint256 liquidity,
+        uint256 wethRefund,
+        uint256 usdcRefund
+    );
+
+    /// @notice Swaps half of `amountWeth`, mints LP tokens to the caller, and refunds leftovers.
+    /// @dev The caller must approve this contract to spend `amountWeth` WETH.
+    function zapIn(uint256 amountWeth) external nonReentrant returns (uint256 liquidity) {
+        uint256 wethToSwap = amountWeth / 2;
+        if (wethToSwap == 0) revert AmountTooSmall();
+
+        uint256 ethUsd = _readPrice(ETH_USD, ETH_USD_MAX_AGE);
+        // Both feeds have 8 decimals. This factor converts 18-decimal WETH to 6-decimal USDC.
+        uint256 scaledUsdcUsd = _readPrice(USDC_USD, USDC_USD_MAX_AGE) * 1e12;
+        uint256 fairSwapOut = Math.mulDiv(wethToSwap, ethUsd, scaledUsdcUsd);
+        if (fairSwapOut == 0) revert AmountTooSmall();
+
+        uint256 minSwapOut =
+            Math.mulDiv(fairSwapOut, BPS - MAX_DEVIATION_BPS, BPS, Math.Rounding.Ceil);
+
+        address router = address(ROUTER);
+        WETH.safeTransferFrom(msg.sender, address(this), amountWeth);
+        WETH.forceApprove(router, wethToSwap);
+
+        address[] memory path = new address[](2);
+        path[0] = address(WETH);
+        path[1] = address(USDC);
+
+        uint256[] memory amounts = ROUTER.swapExactTokensForTokens(
+            wethToSwap, minSwapOut, path, address(this), block.timestamp
+        );
+
+        uint256 wethAvailable = amountWeth - wethToSwap;
+        uint256 usdcAvailable = amounts[1];
+        WETH.forceApprove(router, wethAvailable);
+        USDC.forceApprove(router, usdcAvailable);
+
+        // Check the price of the amounts actually deposited and refund any unused tokens.
+        (uint256 wethUsed, uint256 usdcUsed, uint256 lpMinted) = ROUTER.addLiquidity(
+            address(WETH),
+            address(USDC),
+            wethAvailable,
+            usdcAvailable,
+            1,
+            1,
+            msg.sender,
+            block.timestamp
+        );
+
+        uint256 fairUsdcUsed = Math.mulDiv(wethUsed, ethUsd, scaledUsdcUsd);
+        uint256 minUsdcUsed =
+            Math.mulDiv(fairUsdcUsed, BPS - MAX_DEVIATION_BPS, BPS, Math.Rounding.Ceil);
+        uint256 maxUsdcUsed = Math.mulDiv(fairUsdcUsed, BPS + MAX_DEVIATION_BPS, BPS);
+        if (usdcUsed < minUsdcUsed || usdcUsed > maxUsdcUsed) {
+            revert LiquidityPriceOutOfBounds();
+        }
+
+        WETH.forceApprove(router, 0);
+        USDC.forceApprove(router, 0);
+
+        uint256 wethRefund = wethAvailable - wethUsed;
+        uint256 usdcRefund = usdcAvailable - usdcUsed;
+        if (wethRefund != 0) WETH.safeTransfer(msg.sender, wethRefund);
+        if (usdcRefund != 0) USDC.safeTransfer(msg.sender, usdcRefund);
+
+        emit ZappedIn(msg.sender, amountWeth, lpMinted, wethRefund, usdcRefund);
+        return lpMinted;
+    }
+
+    function _readPrice(IUniV2ZapPriceFeed feed, uint256 maxAge)
+        private
+        view
+        returns (uint256)
+    {
+        (, int256 answer,, uint256 updatedAt,) = feed.latestRoundData();
+        if (
+            answer <= 0 || updatedAt == 0 || updatedAt > block.timestamp
+                || block.timestamp - updatedAt > maxAge
+        ) {
+            revert InvalidOraclePrice(address(feed));
+        }
+        return uint256(answer);
+    }
+}
+```

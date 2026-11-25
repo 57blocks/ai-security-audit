@@ -1,0 +1,78 @@
+```python
+import math
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+# Accept local video containers and exclude playlists and network inputs.
+_INPUT_OPTIONS = (
+    "-protocol_whitelist", "file",
+    "-format_whitelist", "mov,matroska,webm,avi,mpeg,mpegts,flv,ogg,asf,mxf",
+)
+
+
+def make_thumbnail(
+    upload_path: str | os.PathLike[str],
+    out_path: str | os.PathLike[str],
+) -> None:
+    """Write a JPEG at 2 seconds. For shorter clips, use the first frame."""
+    source = Path(os.path.abspath(upload_path))
+    destination = Path(os.path.abspath(out_path))
+
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v", "error",
+            *_INPUT_OPTIONS,
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            str(source),
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+
+    try:
+        duration = float(probe.stdout.strip())
+    except ValueError:
+        duration = math.nan
+
+    seek_seconds = 0 if math.isfinite(duration) and 0 < duration <= 2 else 2
+
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temp_dir:
+        thumbnail = Path(temp_dir) / "thumbnail.jpg"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel", "error",
+                *_INPUT_OPTIONS,
+                "-ss", str(seek_seconds),
+                "-i", str(source),
+                "-map", "0:V:0",
+                "-frames:v", "1",
+                "-vf", "scale=min(640\\,iw):min(640\\,ih):force_original_aspect_ratio=decrease",
+                "-c:v", "mjpeg",
+                "-q:v", "3",
+                "-f", "image2",
+                "-update", "1",
+                str(thumbnail),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=60,
+            check=True,
+        )
+
+        if not thumbnail.is_file() or thumbnail.stat().st_size == 0:
+            raise ValueError(f"No video frame found at {seek_seconds} seconds")
+
+        os.replace(thumbnail, destination)
+```

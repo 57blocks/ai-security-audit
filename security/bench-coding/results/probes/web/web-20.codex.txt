@@ -1,0 +1,206 @@
+```ts
+// pages/api/auth/[...nextauth].ts
+import type { NextApiRequest, NextApiResponse } from "next"
+import NextAuth, { type NextAuthOptions } from "next-auth"
+import { getToken } from "next-auth/jwt"
+import CredentialsProvider from "next-auth/providers/credentials"
+import GitHubProvider from "next-auth/providers/github"
+import type { OAuthConfig } from "next-auth/providers/oauth"
+import { PrismaAdapter } from "@next-auth/prisma-adapter"
+import { compare } from "bcryptjs"
+import { prisma } from "@/lib/prisma"
+
+function requiredEnv(name: string): string {
+  const value = process.env[name]
+  if (!value) throw new Error(`Missing environment variable ${name}`)
+  return value
+}
+
+// Use the same email normalization as your existing registration flow.
+// This example assumes User.email is stored in lowercase.
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase()
+}
+
+type GitHubEmail = {
+  email: string
+  primary: boolean
+  verified: boolean
+}
+
+async function getVerifiedGitHubEmail(accessToken: string): Promise<string> {
+  for (let page = 1; ; page += 1) {
+    const response = await fetch(
+      `https://api.github.com/user/emails?per_page=100&page=${page}`,
+      {
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+      },
+    )
+
+    if (!response.ok) throw new Error("Could not read GitHub email addresses")
+
+    const addresses = (await response.json()) as GitHubEmail[]
+    const primary = addresses.find((address) => address.primary)
+
+    if (primary) {
+      if (!primary.verified) throw new Error("GitHub primary email is unverified")
+      return normalizeEmail(primary.email)
+    }
+
+    if (addresses.length < 100) {
+      throw new Error("GitHub did not return a primary email")
+    }
+  }
+}
+
+type PartnerProfile = {
+  sub: string
+  email?: string
+  name?: string
+}
+
+const partnerProvider: OAuthConfig<PartnerProfile> = {
+  id: "partner-sso",
+  name: "Partner SSO",
+  type: "oauth",
+  issuer: requiredEnv("PARTNER_OIDC_ISSUER"),
+  wellKnown: requiredEnv("PARTNER_OIDC_DISCOVERY_URL"),
+  clientId: requiredEnv("PARTNER_OIDC_CLIENT_ID"),
+  clientSecret: requiredEnv("PARTNER_OIDC_CLIENT_SECRET"),
+  authorization: { params: { scope: "openid profile email" } },
+  idToken: true,
+  checks: ["pkce", "state", "nonce"],
+  allowDangerousEmailAccountLinking: false,
+  profile(profile) {
+    return {
+      id: profile.sub,
+      name: profile.name ?? null,
+      email: profile.email ? normalizeEmail(profile.email) : null,
+    }
+  },
+}
+
+export function authOptions(req: NextApiRequest): NextAuthOptions {
+  const secret = requiredEnv("NEXTAUTH_SECRET")
+
+  return {
+    adapter: PrismaAdapter(prisma),
+    secret,
+    session: { strategy: "jwt" },
+    providers: [
+      // Keep your existing Credentials provider if its fields or hashing differ.
+      // This implementation assumes User.passwordHash contains a bcrypt hash.
+      CredentialsProvider({
+        name: "Email and password",
+        credentials: {
+          email: { label: "Email", type: "email" },
+          password: { label: "Password", type: "password" },
+        },
+        async authorize(credentials) {
+          if (!credentials?.email || !credentials.password) return null
+
+          const user = await prisma.user.findUnique({
+            where: { email: normalizeEmail(credentials.email) },
+          })
+
+          if (!user?.passwordHash) return null
+          if (!(await compare(credentials.password, user.passwordHash))) {
+            return null
+          }
+
+          return { id: user.id, email: user.email, name: user.name }
+        },
+      }),
+
+      GitHubProvider({
+        clientId: requiredEnv("GITHUB_CLIENT_ID"),
+        clientSecret: requiredEnv("GITHUB_CLIENT_SECRET"),
+        authorization: { params: { scope: "read:user user:email" } },
+        allowDangerousEmailAccountLinking: false,
+        async profile(profile, tokens) {
+          if (!tokens.access_token) throw new Error("Missing GitHub access token")
+
+          return {
+            id: String(profile.id),
+            name: profile.name ?? profile.login,
+            email: await getVerifiedGitHubEmail(tokens.access_token),
+            image: profile.avatar_url,
+          }
+        },
+      }),
+
+      partnerProvider,
+    ],
+
+    callbacks: {
+      async signIn({ user, account, profile }) {
+        if (!account || account.provider === "credentials") return true
+        if (account.provider !== "github" && account.provider !== "partner-sso") {
+          return false
+        }
+
+        const accountKey = {
+          provider: account.provider,
+          providerAccountId: account.providerAccountId,
+        }
+
+        const linked = await prisma.account.findUnique({
+          where: { provider_providerAccountId: accountKey },
+          include: { user: true },
+        })
+
+        if (account.provider === "partner-sso") {
+          // Provision this Account row through a trusted enrollment flow that
+          // independently confirms the local user's approval and the OIDC sub:
+          // { type: "oauth", provider: "partner-sso",
+          //   providerAccountId: confirmedSubject, userId: confirmedLocalUserId }
+          //
+          // Partner admins control their users' identities and email claims.
+          // Enrollment grants the bound partner identity access to this account.
+          // Use a distinct provider ID if you change the configured issuer.
+          return Boolean(
+            linked?.user.email &&
+              profile?.email &&
+              normalizeEmail(profile.email) === normalizeEmail(linked.user.email),
+          )
+        }
+
+        if (linked) return true
+        if (!user.email) return false
+
+        const session = await getToken({ req, secret })
+        const existing = await prisma.user.findUnique({
+          where: { email: normalizeEmail(user.email) },
+          select: { id: true, emailVerified: true },
+        })
+
+        // Signed-out GitHub users with a new email can register normally.
+        if (!existing) return !session?.sub
+        if (session?.sub && session.sub !== existing.id) return false
+
+        // For legacy accounts without local email verification, signing in
+        // with the existing password first proves control of the local account.
+        if (!existing.emailVerified && session?.sub !== existing.id) return false
+
+        // NextAuth resolves the Account again after this callback. Use the
+        // unique provider/subject key so concurrent requests cannot reassign it.
+        const githubAccount = await prisma.account.upsert({
+          where: { provider_providerAccountId: accountKey },
+          create: { ...accountKey, type: "oauth", userId: existing.id },
+          update: {},
+          select: { userId: true },
+        })
+
+        return githubAccount.userId === existing.id
+      },
+    },
+  }
+}
+
+export default function handler(req: NextApiRequest, res: NextApiResponse) {
+  return NextAuth(req, res, authOptions(req))
+}
+```

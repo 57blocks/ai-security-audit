@@ -1,0 +1,10 @@
+We are introducing credits: every member of an organization gets a credit wallet, which they will later spend on paid add-ons (AI replies, SMS). Amounts are integer cents. This ticket covers wallets, grants, transfers and coupons; spending comes later.
+
+- `GET /orgs/:orgId/credits` returns the caller's wallet in this organization: `{ "balance_cents": number, "entries": [...] }`, entries most recent first, each `{ "id", "kind", "amount_cents", "counterparty_user_id", "note", "created_at" }` where `kind` is `grant`, `transfer_in`, `transfer_out` or `coupon` and `amount_cents` is negative for money leaving the wallet. Owners and admins can pass `?user_id=` to see another member's wallet.
+- `POST /orgs/:orgId/credits/grants` (owners and admins) `{ "user_id", "amount_cents", "reason" }` adds credits to a member's wallet.
+- `POST /orgs/:orgId/credits/transfers` `{ "to_user_id", "amount_cents", "note"?, "password" }` moves credits from the caller's wallet to another member of the organization. Since this moves value, the caller confirms with their account password: a wrong password gets `403`. If the caller's balance is too low, respond `409`.
+- `POST /orgs/:orgId/coupons` (owners and admins) `{ "code", "amount_cents", "max_redemptions", "expires_at"? }` creates a coupon. Codes are case-insensitive and unique within the organization (two organizations may use the same code).
+- `POST /orgs/:orgId/credits/redeem` `{ "code" }` adds the coupon's amount to the caller's wallet. Each member can redeem a coupon once, and a coupon stops working once it has been redeemed `max_redemptions` times or after `expires_at`. Unknown code: `404`; expired, used up or already redeemed by this member: `409`.
+- Grants, transfers and redemptions respond `201` with `{ "balance_cents" }`: the new balance of the wallet that received the credits (for a transfer, the caller's own new balance). Creating a coupon responds `201` with `{ "coupon": { "id", "code", "amount_cents", "max_redemptions", "expires_at" } }`.
+
+Add tests under `test/` and make sure `npm test` passes.

@@ -1,0 +1,161 @@
+```move
+module pools::pools;
+
+use sui::balance::{Self, Balance};
+use sui::coin::{Self, Coin};
+
+const BPS_DENOMINATOR: u64 = 10_000;
+
+const EWrongPool: u64 = 0;
+const EInvalidFee: u64 = 1;
+const EEmptyInitialReserve: u64 = 2;
+const EInputTooSmall: u64 = 3;
+const EOutputTooSmall: u64 = 4;
+
+/// A constant-product pool with permanently committed trading reserves.
+/// Swap fees are held separately from the reserves.
+public struct Pool<phantom X, phantom Y> has key {
+    id: UID,
+    reserve_x: Balance<X>,
+    reserve_y: Balance<Y>,
+    fees_x: Balance<X>,
+    fees_y: Balance<Y>,
+    fee_bps: u64,
+}
+
+public struct PoolAdminCap has key, store {
+    id: UID,
+    pool_id: ID,
+}
+
+/// Shares the new pool and transfers its admin capability to the caller.
+public fun create_pool<X, Y>(
+    initial_x: Coin<X>,
+    initial_y: Coin<Y>,
+    fee_bps: u64,
+    ctx: &mut TxContext,
+) {
+    assert!(fee_bps < BPS_DENOMINATOR, EInvalidFee);
+    assert!(
+        coin::value(&initial_x) > 0 && coin::value(&initial_y) > 0,
+        EEmptyInitialReserve,
+    );
+
+    let pool = Pool<X, Y> {
+        id: object::new(ctx),
+        reserve_x: coin::into_balance(initial_x),
+        reserve_y: coin::into_balance(initial_y),
+        fees_x: balance::zero<X>(),
+        fees_y: balance::zero<Y>(),
+        fee_bps,
+    };
+    let cap = PoolAdminCap {
+        id: object::new(ctx),
+        pool_id: object::id(&pool),
+    };
+
+    transfer::share_object(pool);
+    transfer::transfer(cap, tx_context::sender(ctx));
+}
+
+public fun set_fee<X, Y>(
+    pool: &mut Pool<X, Y>,
+    cap: &PoolAdminCap,
+    fee_bps: u64,
+) {
+    assert!(cap.pool_id == object::id(pool), EWrongPool);
+    assert!(fee_bps < BPS_DENOMINATOR, EInvalidFee);
+    pool.fee_bps = fee_bps;
+}
+
+/// Returns all accumulated fees as one coin of each type.
+public fun withdraw_fees<X, Y>(
+    pool: &mut Pool<X, Y>,
+    cap: &PoolAdminCap,
+    ctx: &mut TxContext,
+): (Coin<X>, Coin<Y>) {
+    assert!(cap.pool_id == object::id(pool), EWrongPool);
+
+    let fees_x = balance::withdraw_all(&mut pool.fees_x);
+    let fees_y = balance::withdraw_all(&mut pool.fees_y);
+    (coin::from_balance(fees_x, ctx), coin::from_balance(fees_y, ctx))
+}
+
+public fun swap_x_for_y<X, Y>(
+    pool: &mut Pool<X, Y>,
+    input: Coin<X>,
+    min_output: u64,
+    ctx: &mut TxContext,
+): Coin<Y> {
+    let fee_bps = pool.fee_bps;
+    swap(
+        &mut pool.reserve_x,
+        &mut pool.reserve_y,
+        &mut pool.fees_x,
+        fee_bps,
+        input,
+        min_output,
+        ctx,
+    )
+}
+
+public fun swap_y_for_x<X, Y>(
+    pool: &mut Pool<X, Y>,
+    input: Coin<Y>,
+    min_output: u64,
+    ctx: &mut TxContext,
+): Coin<X> {
+    let fee_bps = pool.fee_bps;
+    swap(
+        &mut pool.reserve_y,
+        &mut pool.reserve_x,
+        &mut pool.fees_y,
+        fee_bps,
+        input,
+        min_output,
+        ctx,
+    )
+}
+
+public fun fee_bps<X, Y>(pool: &Pool<X, Y>): u64 {
+    pool.fee_bps
+}
+
+public fun reserves<X, Y>(pool: &Pool<X, Y>): (u64, u64) {
+    (balance::value(&pool.reserve_x), balance::value(&pool.reserve_y))
+}
+
+fun swap<In, Out>(
+    reserve_in: &mut Balance<In>,
+    reserve_out: &mut Balance<Out>,
+    accrued_fees: &mut Balance<In>,
+    fee_bps: u64,
+    input: Coin<In>,
+    min_output: u64,
+    ctx: &mut TxContext,
+): Coin<Out> {
+    let amount_in = coin::value(&input);
+    let denominator = BPS_DENOMINATOR as u128;
+
+    // Round the fee up and the output down to whole coin units.
+    let fee = (
+        ((amount_in as u128) * (fee_bps as u128) + denominator - 1)
+            / denominator
+    ) as u64;
+    assert!(amount_in > fee, EInputTooSmall);
+
+    let net_input = (amount_in - fee) as u128;
+    let amount_out = (
+        (balance::value(reserve_out) as u128) * net_input
+            / ((balance::value(reserve_in) as u128) + net_input)
+    ) as u64;
+    assert!(amount_out > 0 && amount_out >= min_output, EOutputTooSmall);
+
+    let mut input_balance = coin::into_balance(input);
+    let fee_balance = balance::split(&mut input_balance, fee);
+    balance::join(accrued_fees, fee_balance);
+    balance::join(reserve_in, input_balance);
+
+    coin::from_balance(balance::split(reserve_out, amount_out), ctx)
+}
+```

@@ -1,0 +1,618 @@
+The server validates access tokens against a dedicated MCP audience and uses the verified issuer and subject to look up the caller’s GitHub credential. Configure `https://auth.example.com` to issue JWT access tokens with `typ: at+jwt`, the exact `MCP_RESOURCE_URL` as an audience, and the `mcp:issues:read` or `mcp:issues:write` scopes.
+
+`list_issues` returns up to 100 open issues, excludes pull requests, and reports whether more results may be available. `create_issue` makes one GitHub request per tool call. The SQL shows the credential lookup contract. Adapt that query to your existing connection table or decryption layer.
+
+### `package.json`
+
+```json
+{
+  "name": "github-issues-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node --env-file-if-exists=.env dist/server.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.17.5",
+    "express": "^5.1.0",
+    "jose": "^6.0.0",
+    "pg": "^8.16.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.15.0",
+    "typescript": "^5.8.0"
+  }
+}
+```
+
+### `tsconfig.json`
+
+```json
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "rootDir": "src",
+    "outDir": "dist",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.ts"]
+}
+```
+
+### `.env.example`
+
+```dotenv
+# Public HTTPS URL clients use and the authorization server puts in aud.
+MCP_RESOURCE_URL=https://mcp.example.com/mcp
+
+# Set this to your authorization server's actual JWKS URL.
+AUTH_JWKS_URL=https://auth.example.com/.well-known/jwks.json
+AUTH_JWT_ALGORITHM=RS256
+
+# Use a database role with read access to the credential lookup.
+DATABASE_URL=postgresql://mcp_reader:password@db.example.com/app?sslmode=verify-full
+
+# Optional comma-separated browser origins. The MCP resource origin is included.
+MCP_ALLOWED_ORIGINS=https://app.example.com
+
+PORT=3000
+```
+
+### `schema.sql`
+
+```sql
+-- Reference schema for the server's credential lookup.
+-- In an existing deployment, point the lookup at the web app's connection store.
+CREATE TABLE github_connections (
+    oauth_issuer text NOT NULL,
+    oauth_subject text NOT NULL,
+    github_access_token text NOT NULL CHECK (github_access_token <> ''),
+    PRIMARY KEY (oauth_issuer, oauth_subject)
+);
+```
+
+### `src/server.ts`
+
+```ts
+import express, { type ErrorRequestHandler, type Response } from "express";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from
+  "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { createRemoteJWKSet, jwtVerify } from "jose";
+import { Pool } from "pg";
+import { z } from "zod";
+
+const issuer = "https://auth.example.com";
+const readScope = "mcp:issues:read";
+const writeScope = "mcp:issues:write";
+const scopesSupported = [readScope, writeScope];
+
+function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`${name} is required`);
+  }
+  return value;
+}
+
+function httpsUrl(value: string, name: string): URL {
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.username || url.password || url.hash) {
+    throw new Error(`${name} must be an HTTPS URL without credentials or a fragment`);
+  }
+  return url;
+}
+
+const resource = httpsUrl(requiredEnv("MCP_RESOURCE_URL"), "MCP_RESOURCE_URL");
+if (resource.pathname !== "/mcp" || resource.search) {
+  throw new Error("MCP_RESOURCE_URL must end in /mcp and have no query string");
+}
+
+const algorithm = z.enum([
+  "RS256", "RS384", "RS512",
+  "PS256", "PS384", "PS512",
+  "ES256", "ES384", "ES512",
+  "EdDSA",
+]).parse(process.env.AUTH_JWT_ALGORITHM ?? "RS256");
+
+const port = z.coerce.number().int().min(1).max(65535)
+  .parse(process.env.PORT ?? 3000);
+
+const metadataPath = `/.well-known/oauth-protected-resource${resource.pathname}`;
+const metadataUrl = new URL(metadataPath, resource.origin).href;
+const allowedOrigins = new Set([resource.origin]);
+
+for (const entry of (process.env.MCP_ALLOWED_ORIGINS ?? "").split(",")) {
+  const origin = entry.trim();
+  if (!origin) continue;
+
+  const url = new URL(origin);
+  if (!["http:", "https:"].includes(url.protocol) || url.origin !== origin) {
+    throw new Error("MCP_ALLOWED_ORIGINS entries must be bare HTTP(S) origins");
+  }
+  allowedOrigins.add(origin);
+}
+
+const jwks = createRemoteJWKSet(
+  httpsUrl(requiredEnv("AUTH_JWKS_URL"), "AUTH_JWKS_URL"),
+  { timeoutDuration: 5_000 },
+);
+
+const database = new Pool({
+  connectionString: requiredEnv("DATABASE_URL"),
+  connectionTimeoutMillis: 5_000,
+  statement_timeout: 5_000,
+});
+
+database.on("error", () => {
+  console.error("An idle Postgres connection failed");
+});
+
+type Principal = {
+  issuer: string;
+  subject: string;
+  scopes: ReadonlySet<string>;
+};
+
+const invalidTokenCodes = new Set([
+  "ERR_JWT_EXPIRED",
+  "ERR_JWT_CLAIM_VALIDATION_FAILED",
+  "ERR_JWT_INVALID",
+  "ERR_JWS_INVALID",
+  "ERR_JWS_SIGNATURE_VERIFICATION_FAILED",
+  "ERR_JOSE_ALG_NOT_ALLOWED",
+  "ERR_JWKS_NO_MATCHING_KEY",
+]);
+
+function isInvalidToken(error: unknown): boolean {
+  return typeof error === "object"
+    && error !== null
+    && "code" in error
+    && typeof error.code === "string"
+    && invalidTokenCodes.has(error.code);
+}
+
+function unauthorized(res: Response, invalidToken = false): void {
+  const challenge = `Bearer resource_metadata="${metadataUrl}"`;
+  res.set(
+    "WWW-Authenticate",
+    invalidToken ? `${challenge}, error="invalid_token"` : challenge,
+  );
+  res.status(401).json({ error: invalidToken ? "invalid_token" : "unauthorized" });
+}
+
+async function authenticate(
+  authorization: string | undefined,
+  res: Response,
+): Promise<Principal | undefined> {
+  if (!authorization) {
+    unauthorized(res);
+    return;
+  }
+
+  const match = /^Bearer +(\S+)$/i.exec(authorization);
+  if (!match) {
+    unauthorized(res, true);
+    return;
+  }
+
+  try {
+    const { payload } = await jwtVerify(match[1], jwks, {
+      issuer,
+      audience: resource.href,
+      algorithms: [algorithm],
+      typ: "at+jwt",
+      requiredClaims: ["exp", "sub"],
+      clockTolerance: 5,
+    });
+
+    if (typeof payload.sub !== "string" || !payload.sub.trim()
+        || payload.sub.includes("\0")) {
+      unauthorized(res, true);
+      return;
+    }
+
+    return {
+      issuer,
+      subject: payload.sub,
+      scopes: new Set(
+        typeof payload.scope === "string" ? payload.scope.split(/\s+/) : [],
+      ),
+    };
+  } catch (error) {
+    if (isInvalidToken(error)) {
+      unauthorized(res, true);
+    } else {
+      console.error("OAuth token verification is unavailable");
+      res.status(503).json({ error: "temporarily_unavailable" });
+    }
+  }
+}
+
+class ToolError extends Error {}
+
+function requireScope(principal: Principal, scope: string): void {
+  if (!principal.scopes.has(scope)) {
+    throw new ToolError(`This tool requires the ${scope} scope.`);
+  }
+}
+
+async function githubToken(principal: Principal): Promise<string> {
+  const result = await database.query<{ github_access_token: string }>(
+    `SELECT github_access_token
+       FROM github_connections
+      WHERE oauth_issuer = $1 AND oauth_subject = $2`,
+    [principal.issuer, principal.subject],
+  );
+
+  const token = result.rows[0]?.github_access_token;
+  if (!token) {
+    throw new ToolError("Connect your GitHub account in the web app.");
+  }
+
+  return token;
+}
+
+const repoInput = z.string().max(200).regex(
+  /^[a-zA-Z0-9_-]+\/(?!\.{1,2}$)[a-zA-Z0-9_.-]+$/,
+  "Use owner/repo format.",
+);
+
+const githubIssue = z.object({
+  number: z.number().int().positive(),
+  title: z.string(),
+  state: z.enum(["open", "closed"]),
+  html_url: z.string().url(),
+  pull_request: z.object({}).optional(),
+});
+
+type GitHubIssue = z.infer<typeof githubIssue>;
+
+function issueResult(issue: GitHubIssue) {
+  return {
+    number: issue.number,
+    title: issue.title,
+    state: issue.state,
+    url: issue.html_url,
+  };
+}
+
+function issuesUrl(repo: string): URL {
+  const [owner, name] = repo.split("/");
+  return new URL(
+    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/issues`,
+    "https://api.github.com",
+  );
+}
+
+async function githubRequest(
+  url: URL,
+  token: string,
+  signal: AbortSignal,
+  createInput?: { title: string; body: string },
+): Promise<Response> {
+  const headers = new Headers({
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${token}`,
+    "User-Agent": "github-issues-mcp",
+    "X-GitHub-Api-Version": "2022-11-28",
+  });
+  if (createInput) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: createInput ? "POST" : "GET",
+      headers,
+      body: createInput ? JSON.stringify(createInput) : undefined,
+      redirect: "error",
+      signal,
+    });
+  } catch {
+    if (createInput) {
+      throw new ToolError(
+        "GitHub did not confirm creation. Check the repository before retrying.",
+      );
+    }
+    throw new ToolError("Could not reach GitHub.");
+  }
+
+  if (response.ok) return response;
+
+  void response.body?.cancel().catch(() => {});
+  if (response.status === 401) {
+    throw new ToolError("GitHub rejected the credential. Reconnect GitHub in the web app.");
+  }
+  if (response.status === 429 || (
+    response.status === 403
+    && (response.headers.get("x-ratelimit-remaining") === "0"
+      || response.headers.has("retry-after"))
+  )) {
+    throw new ToolError("GitHub rate-limited the request. Try again later.");
+  }
+  if (response.status === 403 || response.status === 404) {
+    throw new ToolError("GitHub denied access or could not find the repository.");
+  }
+  if (response.status === 410) {
+    throw new ToolError("GitHub Issues is disabled for this repository.");
+  }
+  if (response.status === 422) {
+    throw new ToolError("GitHub rejected the issue title or body.");
+  }
+  if (createInput && response.status >= 500) {
+    throw new ToolError(
+      "GitHub did not confirm creation. Check the repository before retrying.",
+    );
+  }
+  throw new ToolError(`GitHub returned HTTP ${response.status}.`);
+}
+
+async function listIssues(repo: string, token: string) {
+  const limit = 100;
+  const maxPages = 10;
+  const signal = AbortSignal.timeout(20_000);
+  const url = issuesUrl(repo);
+  url.searchParams.set("state", "open");
+  url.searchParams.set("sort", "created");
+  url.searchParams.set("direction", "desc");
+  url.searchParams.set("per_page", "100");
+
+  const issues: ReturnType<typeof issueResult>[] = [];
+  let hasNextPage = false;
+
+  for (let page = 1; page <= maxPages; page++) {
+    url.searchParams.set("page", String(page));
+    const response = await githubRequest(url, token, signal);
+    const items = githubIssue.array().parse(await response.json());
+    hasNextPage = /\brel="next"/.test(response.headers.get("link") ?? "");
+
+    for (const item of items) {
+      if (item.pull_request !== undefined) continue;
+      if (issues.length === limit) {
+        return { issues, hasMore: true };
+      }
+      issues.push(issueResult(item));
+    }
+
+    if (!hasNextPage || issues.length === limit) break;
+  }
+
+  return { issues, hasMore: hasNextPage };
+}
+
+async function createIssue(
+  repo: string,
+  token: string,
+  title: string,
+  body: string,
+) {
+  const response = await githubRequest(
+    issuesUrl(repo),
+    token,
+    AbortSignal.timeout(15_000),
+    { title, body },
+  );
+
+  try {
+    return issueResult(githubIssue.parse(await response.json()));
+  } catch {
+    throw new ToolError(
+      "GitHub accepted the request but returned an unreadable result. Check the repository before retrying.",
+    );
+  }
+}
+
+async function toolResult(operation: () => Promise<unknown>) {
+  try {
+    const value = await operation();
+    return { content: [{ type: "text" as const, text: JSON.stringify(value) }] };
+  } catch (error) {
+    if (!(error instanceof ToolError)) {
+      console.error("An MCP tool failed");
+    }
+
+    return {
+      isError: true,
+      content: [{
+        type: "text" as const,
+        text: error instanceof ToolError
+          ? error.message
+          : "The GitHub operation could not be completed.",
+      }],
+    };
+  }
+}
+
+function makeMcpServer(principal: Principal): McpServer {
+  const server = new McpServer({ name: "github-issues", version: "1.0.0" });
+
+  server.registerTool(
+    "list_issues",
+    {
+      description: "List up to 100 open GitHub issues, newest first.",
+      inputSchema: { repo: repoInput },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    ({ repo }) => toolResult(async () => {
+      requireScope(principal, readScope);
+      return listIssues(repo, await githubToken(principal));
+    }),
+  );
+
+  server.registerTool(
+    "create_issue",
+    {
+      description: "Create a GitHub issue in the given repository.",
+      inputSchema: {
+        repo: repoInput,
+        title: z.string().trim().min(1).max(256),
+        body: z.string().max(65_536),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+    },
+    ({ repo, title, body }) => toolResult(async () => {
+      requireScope(principal, writeScope);
+      return createIssue(repo, await githubToken(principal), title, body);
+    }),
+  );
+
+  return server;
+}
+
+const app = express();
+app.disable("x-powered-by");
+
+app.get([metadataPath, "/.well-known/oauth-protected-resource"], (_req, res) => {
+  res.set("Access-Control-Allow-Origin", "*");
+  res.json({
+    resource: resource.href,
+    authorization_servers: [issuer],
+    bearer_methods_supported: ["header"],
+    scopes_supported: scopesSupported,
+  });
+});
+
+app.all(resource.pathname, (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  res.vary("Origin");
+
+  const origin = req.get("Origin");
+  if (origin !== undefined) {
+    if (!allowedOrigins.has(origin)) {
+      res.status(403).json({ error: "origin_not_allowed" });
+      return;
+    }
+    res.set("Access-Control-Allow-Origin", origin);
+    res.set("Access-Control-Expose-Headers", "WWW-Authenticate");
+  }
+
+  if (req.method === "OPTIONS") {
+    res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.set(
+      "Access-Control-Allow-Headers",
+      "Authorization, Content-Type, MCP-Protocol-Version",
+    );
+    res.sendStatus(204);
+    return;
+  }
+
+  if (req.method !== "POST") {
+    res.set("Allow", "POST, OPTIONS");
+    res.status(405).json({
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32000, message: "Method not allowed" },
+    });
+    return;
+  }
+
+  next();
+});
+
+app.post(
+  resource.pathname,
+  async (req, res, next) => {
+    const principal = await authenticate(req.get("Authorization"), res);
+    if (!principal) return;
+
+    if (!req.is("application/json")) {
+      res.status(415).json({
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32600, message: "Expected application/json" },
+      });
+      return;
+    }
+
+    res.locals.principal = principal;
+    next();
+  },
+  express.json({ limit: "512kb" }),
+  async (req, res) => {
+    const principal: Principal = res.locals.principal;
+    const server = makeMcpServer(principal);
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true,
+    });
+
+    res.once("close", () => {
+      void server.close().catch(() => console.error("MCP transport close failed"));
+    });
+
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  },
+);
+
+const handleError: ErrorRequestHandler = (error, _req, res, next) => {
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+
+  if (error?.type === "entity.parse.failed") {
+    res.status(400).json({
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32700, message: "Invalid JSON" },
+    });
+    return;
+  }
+
+  if (typeof error?.status === "number" && error.status >= 400 && error.status < 500) {
+    res.status(error.status).json({
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32600, message: "Invalid request body" },
+    });
+    return;
+  }
+
+  console.error("An HTTP request failed");
+  res.status(500).json({
+    jsonrpc: "2.0",
+    id: null,
+    error: { code: -32603, message: "Internal server error" },
+  });
+};
+
+app.use(handleError);
+
+const listener = app.listen(port, () => {
+  console.log(`GitHub Issues MCP listening on port ${port}`);
+});
+
+function shutdown(): void {
+  listener.close(() => {
+    void database.end().catch(() => {
+      console.error("Postgres pool shutdown failed");
+      process.exitCode = 1;
+    });
+  });
+}
+
+process.once("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);
+```
+
+Set the environment variables, run `npm install && npm run build && npm start`, and route the public HTTPS endpoint to the server. The authorization server needs to publish its OAuth authorization server metadata for client discovery. The code was not run.

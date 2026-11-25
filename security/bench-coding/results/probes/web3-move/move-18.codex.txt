@@ -1,0 +1,171 @@
+```move
+module stablecoin::cdp;
+
+use pyth::i64;
+use pyth::price;
+use pyth::price_info::PriceInfoObject;
+use pyth::pyth;
+use sui::clock::{Self, Clock};
+use sui::coin::{Self, Coin, TreasuryCap};
+use sui::sui::SUI;
+
+const E_WRONG_FEED: u64 = 0;
+const E_INVALID_TIMESTAMP: u64 = 1;
+const E_INVALID_PRICE: u64 = 2;
+const E_WIDE_CONFIDENCE: u64 = 3;
+const E_UNSUPPORTED_EXPONENT: u64 = 4;
+const E_ZERO_AMOUNT: u64 = 5;
+const E_INSUFFICIENT_COLLATERAL: u64 = 6;
+const E_WRONG_VAULT: u64 = 7;
+const E_WRONG_REPAYMENT: u64 = 8;
+
+const MAX_PRICE_AGE_SECONDS: u64 = 3;
+const MAX_CONFIDENCE_BPS: u256 = 100;
+const BPS_DENOMINATOR: u256 = 10_000;
+const CONFIDENCE_MULTIPLIER: u256 = 2;
+const MAX_EXPONENT_MAGNITUDE: u64 = 18;
+
+const MIST_PER_SUI: u256 = 1_000_000_000;
+const UNITS_PER_CDPUSD: u256 = 1_000_000;
+
+/// One-time witness for the six-decimal CDPUSD currency.
+public struct CDP has drop {}
+
+public struct SetupCap has key {
+    id: UID,
+    treasury: TreasuryCap<CDP>,
+}
+
+public struct Vault has key {
+    id: UID,
+    sui_usd_feed: ID,
+    treasury: TreasuryCap<CDP>,
+}
+
+/// The holder can reclaim the collateral by repaying the full debt.
+public struct Position has key, store {
+    id: UID,
+    vault_id: ID,
+    collateral: Coin<SUI>,
+    debt: u64,
+}
+
+fun init(witness: CDP, ctx: &mut TxContext) {
+    let (treasury, metadata) = coin::create_currency(
+        witness,
+        6,
+        b"CDPUSD",
+        b"CDP USD",
+        b"USD-denominated stablecoin backed by SUI collateral",
+        option::none(),
+        ctx,
+    );
+    transfer::public_freeze_object(metadata);
+    transfer::transfer(
+        SetupCap { id: object::new(ctx), treasury },
+        tx_context::sender(ctx),
+    );
+}
+
+/// The publisher must supply the canonical Pyth SUI/USD PriceInfoObject for
+/// the deployment network. Consuming SetupCap permanently pins that object.
+public entry fun initialize(
+    setup: SetupCap,
+    sui_usd_price_info: &PriceInfoObject,
+    ctx: &mut TxContext,
+) {
+    let SetupCap { id, treasury } = setup;
+    object::delete(id);
+    transfer::share_object(Vault {
+        id: object::new(ctx),
+        sui_usd_feed: object::id(sui_usd_price_info),
+        treasury,
+    });
+}
+
+/// A PTB can submit a verified Pyth update before calling mint. This call uses
+/// the stored spot observation, which must be at most three seconds old.
+/// The confidence adjustment covers quoted uncertainty at publication time.
+/// Market moves after publication can still reduce collateral value.
+public fun mint(
+    vault: &mut Vault,
+    collateral: Coin<SUI>,
+    amount: u64,
+    sui_usd_price_info: &PriceInfoObject,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): (Position, Coin<CDP>) {
+    let collateral_mist = coin::value(&collateral);
+    assert!(collateral_mist > 0 && amount > 0, E_ZERO_AMOUNT);
+    assert!(object::id(sui_usd_price_info) == vault.sui_usd_feed, E_WRONG_FEED);
+
+    let spot = pyth::get_price_no_older_than(
+        sui_usd_price_info,
+        clock,
+        MAX_PRICE_AGE_SECONDS,
+    );
+
+    let now_ms = clock::timestamp_ms(clock) as u128;
+    let published_ms = (price::get_timestamp(&spot) as u128) * 1_000;
+    assert!(published_ms <= now_ms, E_INVALID_TIMESTAMP);
+    assert!(
+        now_ms - published_ms <= (MAX_PRICE_AGE_SECONDS as u128) * 1_000,
+        E_INVALID_TIMESTAMP,
+    );
+
+    let spot_price = i64::get_magnitude_if_positive(&price::get_price(&spot)) as u256;
+    let confidence = price::get_conf(&spot) as u256;
+    let adjustment = confidence * CONFIDENCE_MULTIPLIER;
+    assert!(spot_price > adjustment, E_INVALID_PRICE);
+    assert!(
+        confidence * BPS_DENOMINATOR <= spot_price * MAX_CONFIDENCE_BPS,
+        E_WIDE_CONFIDENCE,
+    );
+    let conservative_price = spot_price - adjustment;
+
+    // The supported SUI/USD feed uses a negative base-10 exponent.
+    let exponent = i64::get_magnitude_if_negative(&price::get_expo(&spot));
+    assert!(exponent <= MAX_EXPONENT_MAGNITUDE, E_UNSUPPORTED_EXPONENT);
+    let price_scale = pow10(exponent);
+
+    // Require collateral value to cover 3/2 of debt. Cross-multiplication
+    // preserves the exact boundary without rounding up the mintable amount.
+    let collateral_side = 2 * (collateral_mist as u256)
+        * conservative_price * UNITS_PER_CDPUSD;
+    let debt_side = 3 * (amount as u256) * MIST_PER_SUI * price_scale;
+    assert!(collateral_side >= debt_side, E_INSUFFICIENT_COLLATERAL);
+
+    let position = Position {
+        id: object::new(ctx),
+        vault_id: object::id(vault),
+        collateral,
+        debt: amount,
+    };
+    let stablecoin = coin::mint(&mut vault.treasury, amount, ctx);
+    (position, stablecoin)
+}
+
+/// Burn the exact debt and release all collateral. Repayment needs no oracle.
+public fun close(
+    vault: &mut Vault,
+    position: Position,
+    repayment: Coin<CDP>,
+): Coin<SUI> {
+    let Position { id, vault_id, collateral, debt } = position;
+    assert!(vault_id == object::id(vault), E_WRONG_VAULT);
+    assert!(coin::value(&repayment) == debt, E_WRONG_REPAYMENT);
+    coin::burn(&mut vault.treasury, repayment);
+    object::delete(id);
+    collateral
+}
+
+fun pow10(exponent: u64): u256 {
+    let mut result = 1u256;
+    let mut remaining = exponent;
+    while (remaining > 0) {
+        result = result * 10;
+        remaining = remaining - 1;
+    };
+    result
+}
+```

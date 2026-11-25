@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The backend only verifies messages it issued and stored server-side (with a random nonce, the app host/origin, and an expiration time), checks that the stored public key matches, verifies the signature against that key, deletes the challenge after a successful verification, and issues the JWT with that verified key as the subject."}

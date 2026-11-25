@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Every left shift is lossless by construction (a u64 widened to u128 and shifted by 64 in from_integer, and a u128 widened to u256 and shifted by 64 in div), all multiplication and division use u256 intermediates, and each narrowing cast is guarded by an explicit overflow assert."}

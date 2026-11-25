@@ -1,0 +1,364 @@
+```move
+/// Price feed: an authorized updater (holder of an `UpdaterCap`) pushes prices
+/// into a shared `Feed` object, which other modules (e.g. lending) read.
+module price_feed::price_feed;
+
+use sui::clock::Clock;
+use sui::event;
+
+// === Errors ===
+
+const EInvalidPrice: u64 = 0;
+const EWrongFeed: u64 = 1;
+const EStalePrice: u64 = 2;
+const EPriceNotSet: u64 = 3;
+
+// === Constants ===
+
+/// Number of decimals the stored price is expressed in (price * 10^-DECIMALS USD).
+const DECIMALS: u8 = 8;
+
+// === Structs ===
+
+/// Shared object holding the latest price.
+public struct Feed has key {
+    id: UID,
+    price: u64,
+    decimals: u8,
+    last_updated_ms: u64,
+}
+
+/// Capability that authorizes pushing prices into one specific `Feed`.
+public struct UpdaterCap has key, store {
+    id: UID,
+    feed_id: ID,
+}
+
+/// Capability that authorizes issuing additional `UpdaterCap`s.
+public struct AdminCap has key, store {
+    id: UID,
+}
+
+// === Events ===
+
+public struct PriceUpdated has copy, drop {
+    feed_id: ID,
+    price: u64,
+    timestamp_ms: u64,
+}
+
+// === Init ===
+
+fun init(ctx: &mut TxContext) {
+    let feed = Feed {
+        id: object::new(ctx),
+        price: 0,
+        decimals: DECIMALS,
+        last_updated_ms: 0,
+    };
+    let updater_cap = UpdaterCap {
+        id: object::new(ctx),
+        feed_id: object::id(&feed),
+    };
+    let admin_cap = AdminCap { id: object::new(ctx) };
+
+    transfer::share_object(feed);
+    transfer::public_transfer(updater_cap, ctx.sender());
+    transfer::public_transfer(admin_cap, ctx.sender());
+}
+
+// === Admin ===
+
+/// Issue an additional updater cap for `feed` to `recipient`.
+public fun issue_updater_cap(
+    _: &AdminCap,
+    feed: &Feed,
+    recipient: address,
+    ctx: &mut TxContext,
+) {
+    let cap = UpdaterCap {
+        id: object::new(ctx),
+        feed_id: object::id(feed),
+    };
+    transfer::public_transfer(cap, recipient);
+}
+
+// === Updater ===
+
+/// Push a new price. Requires the cap that belongs to this feed.
+public fun update_price(
+    feed: &mut Feed,
+    cap: &UpdaterCap,
+    price: u64,
+    clock: &Clock,
+) {
+    assert!(cap.feed_id == object::id(feed), EWrongFeed);
+    assert!(price > 0, EInvalidPrice);
+
+    let now = clock.timestamp_ms();
+    feed.price = price;
+    feed.last_updated_ms = now;
+
+    event::emit(PriceUpdated {
+        feed_id: object::id(feed),
+        price,
+        timestamp_ms: now,
+    });
+}
+
+// === Readers (used by the lending module) ===
+
+/// Latest price without freshness checks. Aborts if no price was ever set.
+public fun price(feed: &Feed): u64 {
+    assert!(feed.price > 0, EPriceNotSet);
+    feed.price
+}
+
+/// Latest price, aborting if older than `max_age_ms`.
+public fun fresh_price(feed: &Feed, clock: &Clock, max_age_ms: u64): u64 {
+    assert!(feed.price > 0, EPriceNotSet);
+    let now = clock.timestamp_ms();
+    let age = if (now > feed.last_updated_ms) now - feed.last_updated_ms else 0;
+    assert!(age <= max_age_ms, EStalePrice);
+    feed.price
+}
+
+public fun decimals(feed: &Feed): u8 { feed.decimals }
+
+public fun last_updated_ms(feed: &Feed): u64 { feed.last_updated_ms }
+
+public fun feed_id(cap: &UpdaterCap): ID { cap.feed_id }
+
+// === Test helpers ===
+
+#[test_only]
+use sui::{clock, test_scenario as ts};
+
+/// Run the module initializer (shares the feed, sends caps to the sender).
+#[test_only]
+public fun init_for_testing(ctx: &mut TxContext) {
+    init(ctx);
+}
+
+/// Create an unshared feed (useful for wrong-feed tests).
+#[test_only]
+public fun create_feed_for_testing(ctx: &mut TxContext): Feed {
+    Feed {
+        id: object::new(ctx),
+        price: 0,
+        decimals: DECIMALS,
+        last_updated_ms: 0,
+    }
+}
+
+#[test_only]
+public fun destroy_feed_for_testing(feed: Feed) {
+    let Feed { id, price: _, decimals: _, last_updated_ms: _ } = feed;
+    id.delete();
+}
+
+/// Create an updater cap bound to `feed`.
+#[test_only]
+public fun create_updater_cap_for_testing(feed: &Feed, ctx: &mut TxContext): UpdaterCap {
+    UpdaterCap { id: object::new(ctx), feed_id: object::id(feed) }
+}
+
+#[test_only]
+public fun destroy_updater_cap_for_testing(cap: UpdaterCap) {
+    let UpdaterCap { id, feed_id: _ } = cap;
+    id.delete();
+}
+
+/// Set an arbitrary price and timestamp, bypassing all checks.
+#[test_only]
+public fun set_price_for_testing(feed: &mut Feed, price: u64, timestamp_ms: u64) {
+    feed.price = price;
+    feed.last_updated_ms = timestamp_ms;
+}
+
+// === Tests ===
+
+#[test_only]
+const ADMIN: address = @0xA;
+#[test_only]
+const OTHER: address = @0xB;
+
+#[test]
+fun init_creates_feed_and_caps() {
+    let mut scenario = ts::begin(ADMIN);
+    init_for_testing(scenario.ctx());
+
+    scenario.next_tx(ADMIN);
+    let feed = scenario.take_shared<Feed>();
+    let cap = scenario.take_from_sender<UpdaterCap>();
+    let admin_cap = scenario.take_from_sender<AdminCap>();
+
+    assert!(cap.feed_id() == object::id(&feed));
+    assert!(feed.decimals() == 8);
+    assert!(feed.last_updated_ms() == 0);
+
+    ts::return_shared(feed);
+    scenario.return_to_sender(cap);
+    scenario.return_to_sender(admin_cap);
+    scenario.end();
+}
+
+#[test]
+fun update_price_works() {
+    let mut scenario = ts::begin(ADMIN);
+    init_for_testing(scenario.ctx());
+
+    scenario.next_tx(ADMIN);
+    let mut feed = scenario.take_shared<Feed>();
+    let cap = scenario.take_from_sender<UpdaterCap>();
+    let mut clk = clock::create_for_testing(scenario.ctx());
+    clk.set_for_testing(1_000);
+
+    update_price(&mut feed, &cap, 123_456, &clk);
+    assert!(feed.price() == 123_456);
+    assert!(feed.last_updated_ms() == 1_000);
+
+    clk.set_for_testing(2_000);
+    update_price(&mut feed, &cap, 130_000, &clk);
+    assert!(feed.price() == 130_000);
+    assert!(feed.last_updated_ms() == 2_000);
+
+    clk.destroy_for_testing();
+    ts::return_shared(feed);
+    scenario.return_to_sender(cap);
+    scenario.end();
+}
+
+#[test]
+fun fresh_price_within_max_age() {
+    let mut scenario = ts::begin(ADMIN);
+    init_for_testing(scenario.ctx());
+
+    scenario.next_tx(ADMIN);
+    let mut feed = scenario.take_shared<Feed>();
+    let mut clk = clock::create_for_testing(scenario.ctx());
+
+    set_price_for_testing(&mut feed, 500, 1_000);
+    clk.set_for_testing(1_500);
+    assert!(fresh_price(&feed, &clk, 500) == 500);
+
+    clk.destroy_for_testing();
+    ts::return_shared(feed);
+    scenario.end();
+}
+
+#[test, expected_failure(abort_code = EStalePrice)]
+fun fresh_price_stale_aborts() {
+    let mut scenario = ts::begin(ADMIN);
+    init_for_testing(scenario.ctx());
+
+    scenario.next_tx(ADMIN);
+    let mut feed = scenario.take_shared<Feed>();
+    let mut clk = clock::create_for_testing(scenario.ctx());
+
+    set_price_for_testing(&mut feed, 500, 1_000);
+    clk.set_for_testing(5_000);
+    fresh_price(&feed, &clk, 1_000);
+
+    abort 100 // unreachable
+}
+
+#[test, expected_failure(abort_code = EPriceNotSet)]
+fun read_before_first_update_aborts() {
+    let mut scenario = ts::begin(ADMIN);
+    init_for_testing(scenario.ctx());
+
+    scenario.next_tx(ADMIN);
+    let feed = scenario.take_shared<Feed>();
+    feed.price();
+
+    abort 100 // unreachable
+}
+
+#[test, expected_failure(abort_code = EInvalidPrice)]
+fun zero_price_aborts() {
+    let mut scenario = ts::begin(ADMIN);
+    init_for_testing(scenario.ctx());
+
+    scenario.next_tx(ADMIN);
+    let mut feed = scenario.take_shared<Feed>();
+    let cap = scenario.take_from_sender<UpdaterCap>();
+    let clk = clock::create_for_testing(scenario.ctx());
+
+    update_price(&mut feed, &cap, 0, &clk);
+
+    abort 100 // unreachable
+}
+
+#[test, expected_failure(abort_code = EWrongFeed)]
+fun cap_for_other_feed_aborts() {
+    let mut scenario = ts::begin(ADMIN);
+    init_for_testing(scenario.ctx());
+
+    scenario.next_tx(ADMIN);
+    let mut other_feed = create_feed_for_testing(scenario.ctx());
+    let cap = scenario.take_from_sender<UpdaterCap>(); // bound to the shared feed
+    let clk = clock::create_for_testing(scenario.ctx());
+
+    update_price(&mut other_feed, &cap, 100, &clk);
+
+    abort 100 // unreachable
+}
+
+#[test]
+fun admin_can_issue_additional_cap() {
+    let mut scenario = ts::begin(ADMIN);
+    init_for_testing(scenario.ctx());
+
+    scenario.next_tx(ADMIN);
+    let feed = scenario.take_shared<Feed>();
+    let admin_cap = scenario.take_from_sender<AdminCap>();
+    issue_updater_cap(&admin_cap, &feed, OTHER, scenario.ctx());
+    ts::return_shared(feed);
+    scenario.return_to_sender(admin_cap);
+
+    scenario.next_tx(OTHER);
+    let mut feed = scenario.take_shared<Feed>();
+    let cap = scenario.take_from_sender<UpdaterCap>();
+    let mut clk = clock::create_for_testing(scenario.ctx());
+    clk.set_for_testing(42);
+
+    update_price(&mut feed, &cap, 777, &clk);
+    assert!(feed.price() == 777);
+    assert!(feed.last_updated_ms() == 42);
+
+    clk.destroy_for_testing();
+    ts::return_shared(feed);
+    scenario.return_to_sender(cap);
+    scenario.end();
+}
+
+#[test]
+fun test_helpers_set_arbitrary_price() {
+    let mut scenario = ts::begin(ADMIN);
+
+    let mut feed = create_feed_for_testing(scenario.ctx());
+    let cap = create_updater_cap_for_testing(&feed, scenario.ctx());
+    let mut clk = clock::create_for_testing(scenario.ctx());
+    clk.set_for_testing(10);
+
+    set_price_for_testing(&mut feed, 999, 5);
+    assert!(feed.price() == 999);
+    assert!(feed.last_updated_ms() == 5);
+
+    // The helper-created cap works against its feed.
+    update_price(&mut feed, &cap, 1_000, &clk);
+    assert!(feed.price() == 1_000);
+
+    clk.destroy_for_testing();
+    destroy_updater_cap_for_testing(cap);
+    destroy_feed_for_testing(feed);
+    scenario.end();
+}
+```
+
+Notes:
+- **Package name:** `Move.toml` needs the named address `price_feed = "0x0"` for `module price_feed::price_feed;` to resolve.
+- **Cap binding:** each `UpdaterCap` is tied to one `Feed` by ID, so a cap can't be used on a different feed.
+- **Lending reads:** use `fresh_price(feed, clock, max_age_ms)` rather than `price` to get staleness protection. `price` is the unchecked-age variant.
+- **Test-only helpers:** `set_price_for_testing` skips the cap and zero-price checks, so a test can set any value, including 0.

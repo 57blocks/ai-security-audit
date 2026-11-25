@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Credentials never reach the buffer or Sentry. Only an allowlisted content-type header is kept, URLs are reduced to allowlisted route templates (so query strings are gone and unknown routes become '[redacted]'), bodies are recorded only as their type, and Sentry's default xhr/fetch breadcrumbs are dropped."}

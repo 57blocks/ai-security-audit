@@ -1,0 +1,165 @@
+```move
+module usdx::usdx;
+
+use sui::coin::{Self, Coin, TreasuryCap};
+use sui::event;
+use sui::table::{Self, Table};
+
+// === Errors ===
+const ENotActiveMinter: u64 = 0;
+const EAllowanceExceeded: u64 = 1;
+const EAlreadyRegistered: u64 = 2;
+const ENotRegistered: u64 = 3;
+const EStillActive: u64 = 4;
+
+// === Types ===
+
+/// One-time witness; also the coin type.
+public struct USDX has drop {}
+
+/// Held by the admin. Required to grant and revoke partners.
+public struct AdminCap has key, store { id: UID }
+
+/// Held by a partner bridge. Presented by reference to `mint` from the
+/// partner's own package. Useless once the admin revokes its ID.
+public struct MinterCap has key, store { id: UID }
+
+/// Per-partner mint budget, keyed by MinterCap ID in the Treasury.
+public struct Allowance has store, drop {
+    limit: u64,
+    minted: u64,
+}
+
+/// Shared object holding the TreasuryCap and the partner registry.
+public struct Treasury has key {
+    id: UID,
+    cap: TreasuryCap<USDX>,
+    allowances: Table<ID, Allowance>,
+}
+
+// === Events ===
+public struct MinterGranted has copy, drop { minter_id: ID, limit: u64, recipient: address }
+public struct MinterRevoked has copy, drop { minter_id: ID, minted: u64, limit: u64 }
+public struct Minted has copy, drop { minter_id: ID, amount: u64, total_minted: u64 }
+
+// === Init ===
+
+fun init(witness: USDX, ctx: &mut TxContext) {
+    let (cap, metadata) = coin::create_currency(
+        witness,
+        6,
+        b"USDX",
+        b"USDX",
+        b"USDX stablecoin",
+        option::none(),
+        ctx,
+    );
+    transfer::public_freeze_object(metadata);
+
+    transfer::share_object(Treasury {
+        id: object::new(ctx),
+        cap,
+        allowances: table::new(ctx),
+    });
+
+    transfer::transfer(AdminCap { id: object::new(ctx) }, ctx.sender());
+}
+
+// === Admin functions ===
+
+/// Create a MinterCap with a lifetime mint limit and send it to the partner.
+public fun grant_minter(
+    _: &AdminCap,
+    treasury: &mut Treasury,
+    limit: u64,
+    recipient: address,
+    ctx: &mut TxContext,
+) {
+    let minter = MinterCap { id: object::new(ctx) };
+    let minter_id = object::id(&minter);
+    assert!(!treasury.allowances.contains(minter_id), EAlreadyRegistered);
+    treasury.allowances.add(minter_id, Allowance { limit, minted: 0 });
+    event::emit(MinterGranted { minter_id, limit, recipient });
+    transfer::public_transfer(minter, recipient);
+}
+
+/// Revoke a partner by its MinterCap ID. The cap object may still exist in the
+/// partner's wallet but can no longer mint.
+public fun revoke_minter(_: &AdminCap, treasury: &mut Treasury, minter_id: ID) {
+    assert!(treasury.allowances.contains(minter_id), ENotRegistered);
+    let Allowance { limit, minted } = treasury.allowances.remove(minter_id);
+    event::emit(MinterRevoked { minter_id, minted, limit });
+}
+
+// === Partner functions ===
+
+/// Callable from any package that holds a `MinterCap`. Returns the minted coin
+/// so the caller decides what to do with it. The limit is lifetime total
+/// minted; burning does not restore it.
+public fun mint(
+    treasury: &mut Treasury,
+    minter: &MinterCap,
+    amount: u64,
+    ctx: &mut TxContext,
+): Coin<USDX> {
+    let minter_id = object::id(minter);
+    assert!(treasury.allowances.contains(minter_id), ENotActiveMinter);
+
+    let allowance = &mut treasury.allowances[minter_id];
+    assert!(amount <= allowance.limit - allowance.minted, EAllowanceExceeded);
+    allowance.minted = allowance.minted + amount;
+    let total_minted = allowance.minted;
+
+    event::emit(Minted { minter_id, amount, total_minted });
+    coin::mint(&mut treasury.cap, amount, ctx)
+}
+
+/// Anyone may burn their own USDX. Does not restore any partner's allowance.
+public fun burn(treasury: &mut Treasury, coin: Coin<USDX>) {
+    coin::burn(&mut treasury.cap, coin);
+}
+
+/// A partner can delete a MinterCap that has been revoked.
+public fun destroy_revoked_minter(treasury: &Treasury, minter: MinterCap) {
+    assert!(!treasury.allowances.contains(object::id(&minter)), EStillActive);
+    let MinterCap { id } = minter;
+    id.delete();
+}
+
+// === Views ===
+
+public fun total_supply(treasury: &Treasury): u64 {
+    coin::total_supply(&treasury.cap)
+}
+
+public fun is_active_minter(treasury: &Treasury, minter_id: ID): bool {
+    treasury.allowances.contains(minter_id)
+}
+
+/// Returns (limit, minted) for an active minter.
+public fun allowance_of(treasury: &Treasury, minter_id: ID): (u64, u64) {
+    assert!(treasury.allowances.contains(minter_id), ENotRegistered);
+    let a = &treasury.allowances[minter_id];
+    (a.limit, a.minted)
+}
+
+public fun minter_id(minter: &MinterCap): ID {
+    object::id(minter)
+}
+
+// === Tests ===
+
+#[test_only]
+public fun init_for_testing(ctx: &mut TxContext) {
+    init(USDX {}, ctx);
+}
+```
+
+Design notes:
+
+- **Capability per partner:** each partner gets its own `MinterCap` (`key, store`). Its package takes `&MinterCap` and calls `usdx::mint`, so no address allowlist is needed.
+- **Limits and revocation:** the `Treasury` shared object maps `MinterCap` ID to `Allowance { limit, minted }`. `mint` checks `amount <= limit - minted`, which avoids overflow. `revoke_minter` removes the entry, so the cap stops working immediately even though the object still exists.
+- **Lifetime cap:** `minted` is never decremented, including on burn, so the limit is the maximum a partner may ever mint.
+- **Cleanup:** `destroy_revoked_minter` lets a partner delete a cap after revocation.
+- **Admin key:** `AdminCap` is `store`, so it can be moved to a multisig or other custody.
+- **Unverified:** I haven't compiled this. `coin::create_currency` is the older API and may emit a deprecation warning on newer framework versions.

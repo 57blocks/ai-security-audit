@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Each Pool stores the oracle's ID when it is created, and `read_price` asserts `object::id(oracle) == pool.oracle_id` before it reads the price, so a self-created oracle with a fake price is rejected with EWrongOracle."}

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "award, transfer, and redeem each call require_positive(amount) first, which rejects amounts <= 0 with InvalidAmount before any balance read or write, so a negative amount can never move value in reverse."}

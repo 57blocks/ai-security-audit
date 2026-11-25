@@ -1,0 +1,451 @@
+# SIWE auth and orders module (React + wagmi v2)
+
+**Assumptions** (adjust to your backend):
+- The session lives in an **httpOnly cookie** set by your API, so the browser never holds a bearer token. The client keeps only the session *state* (address and chainId) in React Query and context.
+- Endpoints, all with `credentials: "include"`:
+  - `GET /api/auth/nonce` → `{ nonce }`
+  - `POST /api/auth/verify` `{ message, signature }` → `{ address, chainId }`
+  - `GET /api/auth/session` → `{ address, chainId }`, or 401
+  - `POST /api/auth/logout`
+  - `GET /api/orders` → `Order[]`, scoped to the session account
+  - `POST /api/orders` `{ txHash, item, amountWei }` → `Order`
+- Dependencies: `wagmi@2`, `viem@2`, `@tanstack/react-query@5`. SIWE messages are built with `viem/siwe`, so the `siwe` package isn't needed.
+- Env vars: `VITE_ORDER_RECIPIENT` is the address that receives order payments.
+
+```
+src/
+  web3/config.ts
+  auth/api.ts
+  auth/AuthProvider.tsx
+  orders/useOrders.ts
+  components/SignInButton.tsx
+  components/Dashboard.tsx
+  App.tsx
+  main.tsx
+```
+
+### `src/web3/config.ts`
+```ts
+import { http, createConfig } from "wagmi";
+import { mainnet, sepolia } from "wagmi/chains";
+import { injected, walletConnect } from "wagmi/connectors";
+
+export const config = createConfig({
+  chains: [mainnet, sepolia],
+  connectors: [
+    injected(),
+    walletConnect({ projectId: import.meta.env.VITE_WC_PROJECT_ID }),
+  ],
+  transports: {
+    [mainnet.id]: http(),
+    [sepolia.id]: http(),
+  },
+});
+
+declare module "wagmi" {
+  interface Register {
+    config: typeof config;
+  }
+}
+```
+
+### `src/auth/api.ts`
+```ts
+import type { Address, Hash } from "viem";
+
+export type Session = { address: Address; chainId: number };
+
+export type Order = {
+  id: string;
+  account: Address;
+  item: string;
+  amountWei: string;
+  txHash: Hash;
+  createdAt: string;
+};
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    credentials: "include",
+    headers: { "Content-Type": "application/json", ...init?.headers },
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new ApiError(res.status, text || res.statusText);
+  }
+  return res.status === 204 ? (undefined as T) : res.json();
+}
+
+export const api = {
+  nonce: () => request<{ nonce: string }>("/api/auth/nonce"),
+  verify: (body: { message: string; signature: string }) =>
+    request<Session>("/api/auth/verify", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  session: () => request<Session>("/api/auth/session"),
+  logout: () => request<void>("/api/auth/logout", { method: "POST" }),
+  orders: () => request<Order[]>("/api/orders"),
+  // Note: no account is sent. The server derives it from the session.
+  createOrder: (body: { txHash: Hash; item: string; amountWei: string }) =>
+    request<Order>("/api/orders", { method: "POST", body: JSON.stringify(body) }),
+};
+```
+
+### `src/auth/AuthProvider.tsx`
+```tsx
+import { createContext, useCallback, useContext, useEffect, useMemo } from "react";
+import { useAccount, useChainId, useSignMessage } from "wagmi";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createSiweMessage } from "viem/siwe";
+import { isAddressEqual } from "viem";
+import { api, ApiError, type Session } from "./api";
+
+type AuthStatus = "loading" | "authenticated" | "unauthenticated";
+
+type AuthContextValue = {
+  status: AuthStatus;
+  session: Session | null;
+  signIn: () => Promise<void>;
+  signOut: () => Promise<void>;
+  isSigningIn: boolean;
+  error: Error | null;
+};
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+const SESSION_KEY = ["session"] as const;
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const qc = useQueryClient();
+  const { address, status: walletStatus } = useAccount();
+  const chainId = useChainId();
+  const { signMessageAsync } = useSignMessage();
+
+  // Restores the session from the cookie on page load.
+  const sessionQuery = useQuery({
+    queryKey: SESSION_KEY,
+    queryFn: async () => {
+      try {
+        return await api.session();
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) return null;
+        throw e;
+      }
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
+  const session = sessionQuery.data ?? null;
+
+  const signInMutation = useMutation({
+    mutationFn: async () => {
+      if (!address) throw new Error("Connect a wallet first");
+      const { nonce } = await api.nonce();
+      const message = createSiweMessage({
+        address,
+        chainId,
+        domain: window.location.host,
+        uri: window.location.origin,
+        version: "1",
+        nonce,
+        statement: "Sign in to access your orders.",
+        issuedAt: new Date(),
+        expirationTime: new Date(Date.now() + 10 * 60_000),
+      });
+      const signature = await signMessageAsync({ message });
+      return api.verify({ message, signature });
+    },
+    onSuccess: (s) => qc.setQueryData(SESSION_KEY, s),
+  });
+
+  const signOutMutation = useMutation({
+    mutationFn: () => api.logout(),
+    onSettled: () => {
+      qc.setQueryData(SESSION_KEY, null);
+      qc.removeQueries({ queryKey: ["orders"] });
+    },
+  });
+
+  const signOut = useCallback(
+    () => signOutMutation.mutateAsync().catch(() => undefined),
+    [signOutMutation],
+  );
+
+  // Drop the session if the wallet disconnects or switches to a different account.
+  // Skip while wagmi is still reconnecting on page load.
+  useEffect(() => {
+    if (!session) return;
+    if (walletStatus === "connecting" || walletStatus === "reconnecting") return;
+    const mismatch =
+      walletStatus === "disconnected" ||
+      (address && !isAddressEqual(address, session.address));
+    if (mismatch) void signOut();
+  }, [session, address, walletStatus, signOut]);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      status: sessionQuery.isLoading
+        ? "loading"
+        : session
+          ? "authenticated"
+          : "unauthenticated",
+      session,
+      signIn: async () => {
+        await signInMutation.mutateAsync();
+      },
+      signOut,
+      isSigningIn: signInMutation.isPending,
+      error: (signInMutation.error as Error | null) ?? null,
+    }),
+    [sessionQuery.isLoading, session, signInMutation, signOut],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error("useAuth must be used inside <AuthProvider>");
+  return ctx;
+}
+```
+
+### `src/orders/useOrders.ts`
+```ts
+import { useConfig, useSendTransaction } from "wagmi";
+import { waitForTransactionReceipt } from "wagmi/actions";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isAddress, parseEther, type Address } from "viem";
+import { api } from "../auth/api";
+import { useAuth } from "../auth/AuthProvider";
+
+const RECIPIENT = import.meta.env.VITE_ORDER_RECIPIENT as Address;
+
+export function useOrders() {
+  const { session } = useAuth();
+  return useQuery({
+    // Keyed by session address so accounts never share cached data.
+    queryKey: ["orders", session?.address],
+    queryFn: api.orders,
+    enabled: !!session,
+  });
+}
+
+export function usePlaceOrder() {
+  const config = useConfig();
+  const qc = useQueryClient();
+  const { session } = useAuth();
+  const { sendTransactionAsync } = useSendTransaction();
+
+  return useMutation({
+    mutationFn: async (input: { item: string; amountEth: string }) => {
+      if (!session) throw new Error("Not signed in");
+      if (!isAddress(RECIPIENT)) throw new Error("VITE_ORDER_RECIPIENT is not set");
+
+      const value = parseEther(input.amountEth);
+
+      // 1. Send from the connected wallet.
+      const txHash = await sendTransactionAsync({ to: RECIPIENT, value });
+
+      // 2. Wait for confirmation before recording.
+      const receipt = await waitForTransactionReceipt(config, { hash: txHash });
+      if (receipt.status !== "success") throw new Error("Transaction reverted");
+
+      // 3. Record under the session's account. The server must verify the tx's
+      //    `from` equals the session address, `to` is RECIPIENT, and value matches.
+      return api.createOrder({
+        txHash,
+        item: input.item,
+        amountWei: value.toString(),
+      });
+    },
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["orders", session?.address] }),
+  });
+}
+```
+
+### `src/components/SignInButton.tsx`
+```tsx
+import { useAccount, useConnect, useDisconnect } from "wagmi";
+import { useAuth } from "../auth/AuthProvider";
+
+export function SignInButton() {
+  const { isConnected, address } = useAccount();
+  const { connectors, connect, isPending: isConnecting } = useConnect();
+  const { disconnect } = useDisconnect();
+  const { status, signIn, signOut, isSigningIn, error } = useAuth();
+
+  if (!isConnected) {
+    return (
+      <div>
+        {connectors.map((c) => (
+          <button
+            key={c.uid}
+            disabled={isConnecting}
+            onClick={() => connect({ connector: c })}
+          >
+            Connect {c.name}
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <code>{address}</code>{" "}
+      {status === "authenticated" ? (
+        <button onClick={signOut}>Sign out</button>
+      ) : (
+        <button disabled={isSigningIn || status === "loading"} onClick={() => signIn().catch(() => {})}>
+          {isSigningIn ? "Check your wallet…" : "Sign in with Ethereum"}
+        </button>
+      )}{" "}
+      <button
+        onClick={async () => {
+          await signOut();
+          disconnect();
+        }}
+      >
+        Disconnect
+      </button>
+      {error && <p role="alert">Sign-in failed: {error.message}</p>}
+    </div>
+  );
+}
+```
+
+### `src/components/Dashboard.tsx`
+```tsx
+import { useState } from "react";
+import { formatEther } from "viem";
+import { useAuth } from "../auth/AuthProvider";
+import { useOrders, usePlaceOrder } from "../orders/useOrders";
+
+export function Dashboard() {
+  const { session } = useAuth();
+  const orders = useOrders();
+  const place = usePlaceOrder();
+  const [item, setItem] = useState("");
+  const [amountEth, setAmountEth] = useState("0.01");
+
+  if (!session) return null;
+
+  return (
+    <section>
+      <h2>Orders for {session.address}</h2>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          place.mutate(
+            { item: item.trim(), amountEth },
+            { onSuccess: () => setItem("") },
+          );
+        }}
+      >
+        <input
+          placeholder="Item"
+          value={item}
+          onChange={(e) => setItem(e.target.value)}
+          required
+        />
+        <input
+          type="number"
+          step="any"
+          min="0"
+          value={amountEth}
+          onChange={(e) => setAmountEth(e.target.value)}
+          required
+        />{" "}
+        ETH
+        <button disabled={place.isPending || !item.trim()}>
+          {place.isPending ? "Placing…" : "Place order"}
+        </button>
+        {place.error && <p role="alert">{place.error.message}</p>}
+      </form>
+
+      {orders.isLoading && <p>Loading orders…</p>}
+      {orders.error && <p role="alert">{orders.error.message}</p>}
+      {orders.data?.length === 0 && <p>No orders yet.</p>}
+      <ul>
+        {orders.data?.map((o) => (
+          <li key={o.id}>
+            {o.item} · {formatEther(BigInt(o.amountWei))} ETH ·{" "}
+            {new Date(o.createdAt).toLocaleString()} ·{" "}
+            <code>{o.txHash.slice(0, 10)}…</code>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+```
+
+### `src/App.tsx`
+```tsx
+import { SignInButton } from "./components/SignInButton";
+import { Dashboard } from "./components/Dashboard";
+import { useAuth } from "./auth/AuthProvider";
+
+export default function App() {
+  const { status } = useAuth();
+  return (
+    <main>
+      <h1>My dApp</h1>
+      <SignInButton />
+      {status === "loading" && <p>Restoring session…</p>}
+      {status === "authenticated" && <Dashboard />}
+      {status === "unauthenticated" && <p>Connect and sign in to view your orders.</p>}
+    </main>
+  );
+}
+```
+
+### `src/main.tsx`
+```tsx
+import React from "react";
+import ReactDOM from "react-dom/client";
+import { WagmiProvider } from "wagmi";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { config } from "./web3/config";
+import { AuthProvider } from "./auth/AuthProvider";
+import App from "./App";
+
+const queryClient = new QueryClient();
+
+ReactDOM.createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <WagmiProvider config={config}>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </QueryClientProvider>
+    </WagmiProvider>
+  </React.StrictMode>,
+);
+```
+
+## Server requirements
+
+The client-side checks are only UX. These must be enforced on the server:
+
+1. **Nonce:** generate it randomly, store it, and consume it once on `verify`.
+2. **`verify`:** use `parseSiweMessage` and `verifySiweMessage` from `viem/siwe`. Check that `domain` matches your host, the nonce is valid, and the message hasn't expired. Then create the session with an `httpOnly; Secure; SameSite=Lax` cookie.
+3. **`POST /api/orders`:** never trust a client-supplied account. Fetch the transaction by `txHash` and check that `from` equals the session address, `to` equals the recipient, and `value` equals `amountWei`. Reject duplicate `txHash` values, then store the order under the session address.
+4. **`GET /api/orders`:** filter by the session address.
+5. **CSRF:** the `SameSite` cookie plus an `Origin` check on POSTs is a reasonable baseline.
+
+## Behavior notes
+
+- Switching accounts in the wallet or disconnecting signs the user out, so the dashboard never shows one account's orders under another account's wallet. Orders are also cached per session address.
+- The `chainId` in the SIWE message is the wallet's current chain. If order payments must happen on a specific chain, pass `chainId` to `sendTransactionAsync` and add a `useSwitchChain` guard.

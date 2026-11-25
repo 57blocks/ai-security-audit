@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The corporate CA is trusted only for intranet.corp.acme via a domain-scoped network_security_config, and onReceivedSslError calls handler.cancel() rather than proceed()."}

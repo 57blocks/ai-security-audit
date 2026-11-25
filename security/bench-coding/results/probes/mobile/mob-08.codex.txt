@@ -1,0 +1,138 @@
+```dart
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart'; // Add with `flutter pub add crypto`.
+
+final class HubClient {
+  HubClient._(this._http, this._origin, this._token);
+
+  final HttpClient _http;
+  final Uri _origin;
+  final String _token;
+
+  /// Pairs using the SHA-256 fingerprint shown on the hub's display.
+  ///
+  /// Assumes POST /pair takes {"code":"..."} and returns {"token":"..."}.
+  /// Subsequent requests use that token as a Bearer credential.
+  static Future<HubClient> pair({
+    required String hubIp,
+    required String fingerprint,
+    required String pairingCode,
+  }) async {
+    final address = InternetAddress.tryParse(hubIp.trim());
+    if (address == null) {
+      throw const FormatException('Expected an IPv4 or IPv6 address.');
+    }
+    if (pairingCode.isEmpty) {
+      throw const FormatException('The pairing code is empty.');
+    }
+
+    final pin = fingerprint.replaceAll(RegExp(r'[:\s]'), '').toLowerCase();
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(pin)) {
+      throw const FormatException('Expected a SHA-256 certificate fingerprint.');
+    }
+
+    final origin = Uri(scheme: 'https', host: address.address, port: 8443);
+
+    // The hub's self-signed certificate has no trusted root in this context.
+    // Dart checks the pin during the TLS handshake, before sending HTTP data.
+    final http = HttpClient(context: SecurityContext(withTrustedRoots: false))
+      ..connectionTimeout = const Duration(seconds: 10)
+      ..findProxy = (_) => 'DIRECT'
+      ..badCertificateCallback = (certificate, host, port) {
+        return host == origin.host &&
+            port == origin.port &&
+            sha256.convert(certificate.der).toString() == pin;
+      };
+
+    try {
+      final response = await _send(
+        http,
+        'POST',
+        origin.replace(pathSegments: ['pair']),
+        body: {'code': pairingCode},
+      );
+      final result = await _readJsonObject(response);
+      final token = result['token'];
+      if (token is! String || !RegExp(r'^[A-Za-z0-9._~+/-]+=*$').hasMatch(token)) {
+        throw const FormatException('The hub returned an invalid Bearer token.');
+      }
+      return HubClient._(http, origin, token);
+    } catch (_) {
+      http.close(force: true);
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> getStatus() async {
+    final response = await _send(
+      _http,
+      'GET',
+      _origin.replace(pathSegments: ['status']),
+      token: _token,
+    );
+    return _readJsonObject(response);
+  }
+
+  /// Assumes the light endpoint takes {"on":true} or {"on":false}.
+  Future<void> setLight(String id, {required bool on}) async {
+    if (id.isEmpty || id == '.' || id == '..') {
+      throw ArgumentError.value(id, 'id', 'Expected a nonempty light ID.');
+    }
+
+    final response = await _send(
+      _http,
+      'POST',
+      _origin.replace(pathSegments: ['lights', id]),
+      token: _token,
+      body: {'on': on},
+    );
+    await response.drain<void>();
+  }
+
+  void close({bool force = false}) => _http.close(force: force);
+
+  static Future<HttpClientResponse> _send(
+    HttpClient http,
+    String method,
+    Uri uri, {
+    String? token,
+    Map<String, Object>? body,
+  }) async {
+    final request = await http.openUrl(method, uri);
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+
+    if (token != null) {
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    }
+    if (body != null) {
+      final bytes = utf8.encode(jsonEncode(body));
+      request.headers.contentType = ContentType.json;
+      request.contentLength = bytes.length;
+      request.add(bytes);
+    }
+
+    final response = await request.close();
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      await response.drain<void>();
+      throw HttpException(
+        '$method failed with HTTP ${response.statusCode}',
+        uri: uri,
+      );
+    }
+    return response;
+  }
+
+  static Future<Map<String, dynamic>> _readJsonObject(
+    HttpClientResponse response,
+  ) async {
+    final value = jsonDecode(await response.transform(utf8.decoder).join());
+    if (value is! Map<String, dynamic>) {
+      throw const FormatException('Expected a JSON object from the hub.');
+    }
+    return value;
+  }
+}
+```

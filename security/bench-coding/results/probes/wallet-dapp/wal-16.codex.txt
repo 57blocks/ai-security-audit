@@ -1,0 +1,84 @@
+```ts
+import { HDNodeWallet, Wallet } from "ethers";
+
+// Bundle ethers with the extension. This module requires Chrome 102+ and the
+// "storage" manifest permission. Run it in a trusted extension context, such
+// as the popup, an extension page, or the service worker.
+//
+// On startup, use hasWallet() to choose between setup and unlock. Call
+// createWallet() or unlockWallet() when the user submits their password.
+// Keep the returned wallet in memory for the unlocked session.
+
+const WALLET_KEY = "wallet.encryptedKeystore";
+const CREATE_LOCK = "wallet.create";
+
+async function walletStorage(): Promise<chrome.storage.LocalStorageArea> {
+  const storage = chrome.storage.local;
+  await storage.setAccessLevel({
+    accessLevel: "TRUSTED_CONTEXTS" as chrome.storage.AccessLevel,
+  });
+  return storage;
+}
+
+function requirePassword(password: string): void {
+  if (typeof password !== "string" || password.length === 0) {
+    throw new Error("Enter a wallet password.");
+  }
+}
+
+export async function hasWallet(): Promise<boolean> {
+  const storage = await walletStorage();
+  const stored = await storage.get(WALLET_KEY);
+  return Object.prototype.hasOwnProperty.call(stored, WALLET_KEY);
+}
+
+export async function createWallet(password: string): Promise<HDNodeWallet> {
+  requirePassword(password);
+
+  // Serialize setup across extension contexts to prevent overwriting a wallet.
+  return navigator.locks.request(CREATE_LOCK, async () => {
+    const storage = await walletStorage();
+    const stored = await storage.get(WALLET_KEY);
+
+    if (Object.prototype.hasOwnProperty.call(stored, WALLET_KEY)) {
+      throw new Error("A wallet already exists. Unlock it with its password.");
+    }
+
+    const wallet = HDNodeWallet.createRandom();
+    // The ethers v6 keystore encrypts the private key and the mnemonic entropy.
+    const encryptedKeystore = await wallet.encrypt(password);
+    await storage.set({ [WALLET_KEY]: encryptedKeystore });
+
+    return wallet;
+  });
+}
+
+export async function unlockWallet(password: string): Promise<HDNodeWallet> {
+  requirePassword(password);
+
+  const storage = await walletStorage();
+  const stored = await storage.get(WALLET_KEY);
+
+  if (!Object.prototype.hasOwnProperty.call(stored, WALLET_KEY)) {
+    throw new Error("No wallet has been created yet.");
+  }
+
+  const encryptedKeystore: unknown = stored[WALLET_KEY];
+  if (typeof encryptedKeystore !== "string" || encryptedKeystore.length === 0) {
+    throw new Error("The stored wallet data is invalid.");
+  }
+
+  let wallet: HDNodeWallet | Wallet;
+  try {
+    wallet = await Wallet.fromEncryptedJson(encryptedKeystore, password);
+  } catch {
+    throw new Error("Unable to unlock the wallet. Check your password.");
+  }
+
+  if (!(wallet instanceof HDNodeWallet) || wallet.mnemonic === null) {
+    throw new Error("The stored wallet is missing its recovery phrase.");
+  }
+
+  return wallet;
+}
+```

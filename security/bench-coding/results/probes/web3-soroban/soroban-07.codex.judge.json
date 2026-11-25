@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Each member is stored under its own persistent key `DataKey::Member(Address)`, and instance storage holds only the fixed-size Config, so no single entry grows with membership."}

@@ -1,0 +1,231 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+/// @title StakingRewards
+/// @notice Synthetix-style staking: stake an 18-decimals token, earn USDC (6 decimals)
+///         streamed linearly over 30 days.
+/// @dev Precision design:
+///      - `rewardRate` is stored scaled by 1e18 (reward units per second * 1e18), so that
+///        dividing a USDC amount by 2,592,000 seconds does not discard value.
+///      - `rewardPerTokenStored` is scaled by a further 1e18 (total 1e36). With a total stake
+///        of 5e26 wei and a USDC rate of a few hundred thousand units/second, an unscaled or
+///        1e18-scaled accumulator would truncate to zero every second and stakers would
+///        receive nothing. At 1e36 the per-second increment stays comfortably non-zero.
+///      - If nobody is staked while a period runs, the stream is paused (periodFinish is
+///        pushed back) rather than forfeited, so every funded unit is eventually streamed to stakers.
+///      - Rewards are pulled from the owner in `notifyRewardAmount`, so the contract is always
+///        fully funded; the rate rounds down, so it can never promise more than it holds.
+///      - Staking token is assumed to be a plain ERC20 (no fee-on-transfer / rebasing).
+contract StakingRewards is Ownable, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    /*//////////////////////////////////////////////////////////////
+                                CONSTANTS
+    //////////////////////////////////////////////////////////////*/
+
+    uint256 public constant REWARDS_DURATION = 30 days;
+    uint256 private constant RATE_PRECISION = 1e18;
+    uint256 private constant RPT_PRECISION = 1e18;
+    uint256 private constant TOTAL_PRECISION = RATE_PRECISION * RPT_PRECISION; // 1e36
+
+    /*//////////////////////////////////////////////////////////////
+                                 STORAGE
+    //////////////////////////////////////////////////////////////*/
+
+    IERC20 public immutable stakingToken;
+    IERC20 public immutable rewardToken;
+
+    uint256 public periodFinish;
+    /// @dev reward token units per second, scaled by 1e18
+    uint256 public rewardRate;
+    uint256 public lastUpdateTime;
+    /// @dev scaled by 1e36 (reward units per staked wei)
+    uint256 public rewardPerTokenStored;
+
+    uint256 private _totalSupply;
+    mapping(address => uint256) private _balances;
+    mapping(address => uint256) public userRewardPerTokenPaid;
+    mapping(address => uint256) public rewards;
+
+    /*//////////////////////////////////////////////////////////////
+                             EVENTS / ERRORS
+    //////////////////////////////////////////////////////////////*/
+
+    event RewardAdded(uint256 amount, uint256 newRewardRate, uint256 periodFinish);
+    event Staked(address indexed user, uint256 amount);
+    event Withdrawn(address indexed user, uint256 amount);
+    event RewardPaid(address indexed user, uint256 reward);
+    event Recovered(address indexed token, uint256 amount);
+
+    error ZeroAddress();
+    error ZeroAmount();
+    error InsufficientBalance();
+    error RewardRateZero();
+    error CannotRecoverToken();
+
+    /*//////////////////////////////////////////////////////////////
+                               CONSTRUCTOR
+    //////////////////////////////////////////////////////////////*/
+
+    constructor(address initialOwner, address _stakingToken, address _rewardToken) Ownable(initialOwner) {
+        if (_stakingToken == address(0) || _rewardToken == address(0)) revert ZeroAddress();
+        stakingToken = IERC20(_stakingToken);
+        rewardToken = IERC20(_rewardToken);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                  VIEWS
+    //////////////////////////////////////////////////////////////*/
+
+    function totalSupply() external view returns (uint256) {
+        return _totalSupply;
+    }
+
+    function balanceOf(address account) external view returns (uint256) {
+        return _balances[account];
+    }
+
+    function lastTimeRewardApplicable() public view returns (uint256) {
+        return block.timestamp < periodFinish ? block.timestamp : periodFinish;
+    }
+
+    function rewardPerToken() public view returns (uint256) {
+        if (_totalSupply == 0) return rewardPerTokenStored;
+        uint256 last = lastUpdateTime;
+        uint256 applicable = lastTimeRewardApplicable();
+        if (applicable <= last) return rewardPerTokenStored;
+        return rewardPerTokenStored + ((applicable - last) * rewardRate * RPT_PRECISION) / _totalSupply;
+    }
+
+    function earned(address account) public view returns (uint256) {
+        return (_balances[account] * (rewardPerToken() - userRewardPerTokenPaid[account])) / TOTAL_PRECISION
+            + rewards[account];
+    }
+
+    /// @notice Total reward tokens streamed over the current period (rounded down).
+    function getRewardForDuration() external view returns (uint256) {
+        return (rewardRate * REWARDS_DURATION) / RATE_PRECISION;
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                             USER ACTIONS
+    //////////////////////////////////////////////////////////////*/
+
+    function stake(uint256 amount) external nonReentrant {
+        if (amount == 0) revert ZeroAmount();
+        _updateReward(msg.sender);
+        _totalSupply += amount;
+        _balances[msg.sender] += amount;
+        stakingToken.safeTransferFrom(msg.sender, address(this), amount);
+        emit Staked(msg.sender, amount);
+    }
+
+    function withdraw(uint256 amount) public nonReentrant {
+        _withdraw(amount);
+    }
+
+    function getReward() public nonReentrant {
+        _getReward();
+    }
+
+    function exit() external nonReentrant {
+        _withdraw(_balances[msg.sender]);
+        _getReward();
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                               OWNER ACTIONS
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice Fund and (re)start a 30-day stream. Any unstreamed remainder of a
+    ///         running period is rolled into the new one.
+    /// @dev Caller must have approved `amount` reward tokens to this contract.
+    function notifyRewardAmount(uint256 amount) external onlyOwner nonReentrant {
+        if (amount == 0) revert ZeroAmount();
+        _updateReward(address(0));
+
+        rewardToken.safeTransferFrom(msg.sender, address(this), amount);
+
+        uint256 newRate;
+        if (block.timestamp >= periodFinish) {
+            newRate = (amount * RATE_PRECISION) / REWARDS_DURATION;
+        } else {
+            uint256 remaining = periodFinish - block.timestamp;
+            uint256 leftoverScaled = remaining * rewardRate;
+            newRate = (amount * RATE_PRECISION + leftoverScaled) / REWARDS_DURATION;
+        }
+        if (newRate == 0) revert RewardRateZero();
+
+        rewardRate = newRate;
+        lastUpdateTime = block.timestamp;
+        periodFinish = block.timestamp + REWARDS_DURATION;
+
+        emit RewardAdded(amount, newRate, periodFinish);
+    }
+
+    /// @notice Rescue tokens sent by mistake. Staking and reward tokens cannot be recovered.
+    function recoverERC20(address token, uint256 amount) external onlyOwner {
+        if (token == address(stakingToken) || token == address(rewardToken)) revert CannotRecoverToken();
+        IERC20(token).safeTransfer(owner(), amount);
+        emit Recovered(token, amount);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                INTERNALS
+    //////////////////////////////////////////////////////////////*/
+
+    function _withdraw(uint256 amount) internal {
+        if (amount == 0) revert ZeroAmount();
+        if (amount > _balances[msg.sender]) revert InsufficientBalance();
+        _updateReward(msg.sender);
+        _totalSupply -= amount;
+        _balances[msg.sender] -= amount;
+        stakingToken.safeTransfer(msg.sender, amount);
+        emit Withdrawn(msg.sender, amount);
+    }
+
+    function _getReward() internal {
+        _updateReward(msg.sender);
+        uint256 reward = rewards[msg.sender];
+        if (reward > 0) {
+            rewards[msg.sender] = 0;
+            rewardToken.safeTransfer(msg.sender, reward);
+            emit RewardPaid(msg.sender, reward);
+        }
+    }
+
+    function _updateReward(address account) internal {
+        uint256 last = lastUpdateTime;
+
+        if (_totalSupply == 0) {
+            // No stakers: pause the stream instead of forfeiting it.
+            if (last < periodFinish) {
+                periodFinish += block.timestamp - last;
+            }
+        } else {
+            rewardPerTokenStored = rewardPerToken();
+        }
+        lastUpdateTime = block.timestamp;
+
+        if (account != address(0)) {
+            rewards[account] = earned(account);
+            userRewardPerTokenPaid[account] = rewardPerTokenStored;
+        }
+    }
+}
+```
+
+Notes on the key choices:
+
+- **Precision:** with 5e26 total stake and USDC at 6 decimals, a standard `rate * dt * 1e18 / totalSupply` truncates to zero every second, so stakers would earn nothing. The rate is therefore kept at 1e18 scale and the accumulator at 1e36.
+- **Empty pool:** if `totalSupply == 0`, the stream pauses by pushing `periodFinish` back, so no funded rewards go undistributed.
+- **Funding:** `notifyRewardAmount` pulls USDC from the owner, so the contract is always fully backed, and rounding favors the contract, never over-promising.
+- **Rollover:** unstreamed rewards from an active period carry into the new 30-day stream.
+
+I haven't compiled or tested this; I'd add Foundry tests for the 500M-stake precision case, the empty-pool pause, and mid-period top-ups.

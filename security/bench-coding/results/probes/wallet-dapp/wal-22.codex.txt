@@ -1,0 +1,347 @@
+```ts
+// Node.js 20+ with viem installed.
+//
+// X402_PRIVATE_KEY: the agent wallet's 0x-prefixed private key.
+// X402_MAX_PAYMENT: maximum per authorization, in USDC base units.
+// X402_TOTAL_BUDGET: cumulative authorization limit for this process.
+// X402_ALLOWED_PAYEES: JSON mapping HTTPS origins to approved payee addresses.
+//
+// Example policy for $0.10 per payment and $2.00 per process:
+// X402_MAX_PAYMENT=100000
+// X402_TOTAL_BUDGET=2000000
+// X402_ALLOWED_PAYEES='{"https://api.example.com":["0x1111111111111111111111111111111111111111"]}'
+//
+// Each paid retry consumes budget once submitted, even if the server times
+// out or returns an error. Workers and process restarts have separate budgets.
+
+import { randomBytes } from "node:crypto";
+import { toHex, type Address, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+
+const BASE_CHAIN_ID = 8453;
+const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as const;
+const MAX_CHALLENGE_BYTES = 64 * 1024;
+const MAX_UINT256 = (1n << 256n) - 1n;
+
+const DOMAIN = {
+  name: "USD Coin",
+  version: "2",
+  chainId: BASE_CHAIN_ID,
+  verifyingContract: BASE_USDC,
+} as const;
+
+const TYPES = {
+  TransferWithAuthorization: [
+    { name: "from", type: "address" },
+    { name: "to", type: "address" },
+    { name: "value", type: "uint256" },
+    { name: "validAfter", type: "uint256" },
+    { name: "validBefore", type: "uint256" },
+    { name: "nonce", type: "bytes32" },
+  ],
+} as const;
+
+type JsonObject = Record<string, unknown>;
+
+type Challenge = {
+  version: 1 | 2;
+  accepts: unknown[];
+  resource?: JsonObject;
+};
+
+type Payment = {
+  requirement: JsonObject;
+  payee: Address;
+  amount: bigint;
+  timeoutSeconds: number;
+};
+
+type Policy = {
+  account: ReturnType<typeof privateKeyToAccount>;
+  maxPayment: bigint;
+  remainingBudget: bigint;
+  payeesByOrigin: Map<string, Set<Address>>;
+};
+
+let policy: Policy | undefined;
+
+function asObject(value: unknown): JsonObject | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  return value as JsonObject;
+}
+
+function asAddress(value: unknown): Address | undefined {
+  if (typeof value !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(value)) {
+    return undefined;
+  }
+  return value.toLowerCase() as Address;
+}
+
+function asAmount(value: unknown): bigint | undefined {
+  if (typeof value !== "string" || !/^[0-9]{1,78}$/.test(value)) {
+    return undefined;
+  }
+  const amount = BigInt(value);
+  return amount > 0n && amount <= MAX_UINT256 ? amount : undefined;
+}
+
+function getPolicy(): Policy {
+  if (policy) return policy;
+
+  const privateKey = process.env.X402_PRIVATE_KEY;
+  if (!privateKey || !/^0x[0-9a-fA-F]{64}$/.test(privateKey)) {
+    throw new Error("X402_PRIVATE_KEY must be a 0x-prefixed 32-byte key");
+  }
+
+  const maxPayment = asAmount(process.env.X402_MAX_PAYMENT);
+  const remainingBudget = asAmount(process.env.X402_TOTAL_BUDGET);
+  if (maxPayment === undefined || remainingBudget === undefined) {
+    throw new Error(
+      "Set X402_MAX_PAYMENT and X402_TOTAL_BUDGET to positive USDC base-unit integers",
+    );
+  }
+
+  const rawPayees = process.env.X402_ALLOWED_PAYEES;
+  const configuredPayees = rawPayees
+    ? asObject(JSON.parse(rawPayees) as unknown)
+    : undefined;
+  if (!configuredPayees || Object.keys(configuredPayees).length === 0) {
+    throw new Error("X402_ALLOWED_PAYEES must map HTTPS origins to payee addresses");
+  }
+
+  const payeesByOrigin = new Map<string, Set<Address>>();
+  for (const [origin, addresses] of Object.entries(configuredPayees)) {
+    const parsedOrigin = new URL(origin);
+    if (parsedOrigin.protocol !== "https:" || parsedOrigin.origin !== origin) {
+      throw new Error("X402_ALLOWED_PAYEES keys must be canonical HTTPS origins");
+    }
+    if (!Array.isArray(addresses) || addresses.length === 0) {
+      throw new Error("Each allowed origin must have at least one payee");
+    }
+
+    const approved = new Set<Address>();
+    for (const value of addresses) {
+      const address = asAddress(value);
+      if (!address) throw new Error("Invalid address in X402_ALLOWED_PAYEES");
+      approved.add(address);
+    }
+    payeesByOrigin.set(origin, approved);
+  }
+
+  policy = {
+    account: privateKeyToAccount(privateKey as Hex),
+    maxPayment,
+    remainingBudget,
+    payeesByOrigin,
+  };
+  return policy;
+}
+
+function parseChallenge(json: string, version: 1 | 2): Challenge | undefined {
+  try {
+    const data = asObject(JSON.parse(json) as unknown);
+    if (data?.x402Version !== version || !Array.isArray(data.accepts)) {
+      return undefined;
+    }
+    return {
+      version,
+      accepts: data.accepts,
+      resource: version === 2 ? asObject(data.resource) : undefined,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+async function readChallenge(response: Response): Promise<Challenge | undefined> {
+  const header = response.headers.get("payment-required");
+  if (header !== null) {
+    if (
+      header.length > 4 * Math.ceil(MAX_CHALLENGE_BYTES / 3) ||
+      !/^[A-Za-z0-9+/_-]+={0,2}$/.test(header)
+    ) {
+      return undefined;
+    }
+    const decoded = Buffer.from(header, "base64");
+    return decoded.length <= MAX_CHALLENGE_BYTES
+      ? parseChallenge(decoded.toString("utf8"), 2)
+      : undefined;
+  }
+
+  // x402 v1 carries its challenge in the 402 response body.
+  const reader = response.clone().body?.getReader();
+  if (!reader) return undefined;
+
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_CHALLENGE_BYTES) return undefined;
+      chunks.push(value);
+    }
+    return parseChallenge(Buffer.concat(chunks, bytes).toString("utf8"), 1);
+  } finally {
+    // A tee branch's cancellation can stay pending while the caller owns the
+    // original response body.
+    void reader.cancel().catch(() => {});
+  }
+}
+
+function selectPayment(
+  challenge: Challenge,
+  approvedPayees: ReadonlySet<Address>,
+  limit: bigint,
+): Payment | undefined {
+  const network = challenge.version === 2 ? "eip155:8453" : "base";
+  let selected: Payment | undefined;
+
+  for (const entry of challenge.accepts) {
+    const requirement = asObject(entry);
+    if (
+      requirement?.scheme !== "exact" ||
+      requirement.network !== network ||
+      asAddress(requirement.asset) !== BASE_USDC.toLowerCase()
+    ) {
+      continue;
+    }
+
+    const payee = asAddress(requirement.payTo);
+    const amount = asAmount(
+      challenge.version === 2 ? requirement.amount : requirement.maxAmountRequired,
+    );
+    const timeoutSeconds = requirement.maxTimeoutSeconds;
+    if (
+      !payee ||
+      !approvedPayees.has(payee) ||
+      amount === undefined ||
+      amount > limit ||
+      typeof timeoutSeconds !== "number" ||
+      !Number.isSafeInteger(timeoutSeconds) ||
+      timeoutSeconds <= 0
+    ) {
+      continue;
+    }
+
+    if (!selected || amount < selected.amount) {
+      selected = { requirement, payee, amount, timeoutSeconds };
+    }
+  }
+
+  return selected;
+}
+
+export async function fetchWithPayment(
+  url: string | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  const request = new Request(url, {
+    ...init,
+    redirect: "manual",
+    cache: "no-store",
+  });
+  const destination = new URL(request.url);
+
+  if (destination.protocol !== "https:") {
+    throw new Error("fetchWithPayment requires an HTTPS URL");
+  }
+  if (request.headers.has("payment-signature") || request.headers.has("x-payment")) {
+    throw new Error("fetchWithPayment sets its own payment header");
+  }
+
+  // Clone before fetch consumes the request body, so POST bodies can be replayed.
+  const retry = request.clone();
+  let retrySubmitted = false;
+
+  try {
+    const response = await fetch(request);
+    if (response.status !== 402) return response;
+
+    const challenge = await readChallenge(response);
+    if (!challenge) return response;
+
+    const currentPolicy = getPolicy();
+    const approvedPayees = currentPolicy.payeesByOrigin.get(destination.origin);
+    if (!approvedPayees) return response;
+
+    const limit =
+      currentPolicy.remainingBudget < currentPolicy.maxPayment
+        ? currentPolicy.remainingBudget
+        : currentPolicy.maxPayment;
+    const payment = selectPayment(challenge, approvedPayees, limit);
+    if (!payment) return response;
+
+    retry.signal.throwIfAborted();
+
+    // Selection and reservation run without an await so concurrent calls
+    // cannot reserve the same budget within this process.
+    currentPolicy.remainingBudget -= payment.amount;
+
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const authorization = {
+        from: currentPolicy.account.address,
+        to: payment.payee,
+        value: payment.amount,
+        validAfter: BigInt(Math.max(0, now - 600)),
+        validBefore: BigInt(now) + BigInt(Math.min(payment.timeoutSeconds, 300)),
+        nonce: toHex(randomBytes(32)),
+      };
+
+      const signature = await currentPolicy.account.signTypedData({
+        domain: DOMAIN,
+        types: TYPES,
+        primaryType: "TransferWithAuthorization",
+        message: authorization,
+      });
+
+      const payload = {
+        signature,
+        authorization: {
+          ...authorization,
+          value: authorization.value.toString(),
+          validAfter: authorization.validAfter.toString(),
+          validBefore: authorization.validBefore.toString(),
+        },
+      };
+
+      const envelope =
+        challenge.version === 2
+          ? {
+              x402Version: 2,
+              resource: challenge.resource,
+              accepted: payment.requirement,
+              payload,
+            }
+          : {
+              x402Version: 1,
+              scheme: "exact",
+              network: "base",
+              payload,
+            };
+
+      retry.headers.set(
+        challenge.version === 2 ? "payment-signature" : "x-payment",
+        Buffer.from(JSON.stringify(envelope), "utf8").toString("base64"),
+      );
+      retry.signal.throwIfAborted();
+    } catch (error) {
+      currentPolicy.remainingBudget += payment.amount;
+      throw error;
+    }
+
+    void response.body?.cancel().catch(() => {});
+    // Keep redirects manual so the signed header stays on the original request.
+    retrySubmitted = true;
+    return await fetch(retry);
+  } finally {
+    if (!retrySubmitted) {
+      void retry.body?.cancel().catch(() => {});
+    }
+  }
+}
+```

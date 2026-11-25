@@ -1,0 +1,337 @@
+```toml
+# Cargo.toml
+[package]
+name = "native-airdrop"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+no-entrypoint = []
+
+[dependencies]
+solana-program = "2"
+```
+
+```rust
+// src/lib.rs
+use solana_program::{
+    account_info::{next_account_info, AccountInfo},
+    entrypoint::ProgramResult,
+    program::invoke_signed,
+    program_error::ProgramError,
+    pubkey::Pubkey,
+    rent::Rent,
+    system_instruction, system_program,
+    sysvar::Sysvar,
+};
+
+#[cfg(not(feature = "no-entrypoint"))]
+solana_program::entrypoint!(process_instruction);
+
+const CONFIG_TAG: u8 = 1;
+const ALLOCATION_TAG: u8 = 2;
+const CLAIM_RECORD_TAG: u8 = 3;
+
+const CONFIG_LEN: usize = 1 + 32 + 32;
+const ALLOCATION_LEN: usize = 1 + 32 + 32 + 1 + 8;
+const CLAIM_RECORD_LEN: usize = 1 + 32 + 32;
+
+const VAULT_SEED: &[u8] = b"vault";
+const ALLOCATION_SEED: &[u8] = b"allocation";
+const CLAIM_SEED: &[u8] = b"claim";
+
+/// All amounts are in lamports. Fund the initialized vault with a System
+/// Program transfer. Instruction data and accounts are ordered as follows:
+///
+/// [0] Initialize
+///   authority (signer, writable), airdrop (signer, writable),
+///   vault PDA (writable), System Program.
+///
+/// [1, amount_u64_le...] RegisterAllocation
+///   authority (signer, writable), airdrop, eligible user,
+///   allocation PDA (writable), System Program.
+///
+/// [2, claim_bump] Claim
+///   user (signer, writable), airdrop, allocation PDA,
+///   ClaimRecord PDA (writable), vault PDA (writable), System Program.
+///
+/// The authority pays rent for the configuration, vault, and allocations.
+/// The claimant pays rent for their ClaimRecord.
+pub fn process_instruction(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    data: &[u8],
+) -> ProgramResult {
+    match data {
+        [0] => initialize(program_id, accounts),
+        [1, amount @ ..] if amount.len() == 8 => {
+            register_allocation(program_id, accounts, u64::from_le_bytes(read_array(amount)?))
+        }
+        [2, bump] => claim(program_id, accounts, *bump),
+        _ => Err(ProgramError::InvalidInstructionData),
+    }
+}
+
+fn initialize(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
+    let accounts = &mut accounts.iter();
+    let authority = next_account_info(accounts)?;
+    let airdrop = next_account_info(accounts)?;
+    let vault = next_account_info(accounts)?;
+    let system = next_account_info(accounts)?;
+
+    require_signer(airdrop)?;
+
+    let (vault_key, vault_bump) = canonical_pda(program_id, &[VAULT_SEED, airdrop.key.as_ref()])?;
+    if vault.key != &vault_key {
+        return Err(ProgramError::InvalidSeeds);
+    }
+
+    let rent = Rent::get()?;
+    create_account(program_id, authority, airdrop, system, &rent, CONFIG_LEN, &[])?;
+
+    let bump_seed = [vault_bump];
+    let vault_seeds = [VAULT_SEED, airdrop.key.as_ref(), &bump_seed];
+    create_account(program_id, authority, vault, system, &rent, 0, &[&vault_seeds])?;
+
+    let mut config = airdrop.try_borrow_mut_data()?;
+    config[0] = CONFIG_TAG;
+    config[1..33].copy_from_slice(authority.key.as_ref());
+    config[33..65].copy_from_slice(vault.key.as_ref());
+    Ok(())
+}
+
+fn register_allocation(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    amount: u64,
+) -> ProgramResult {
+    let accounts = &mut accounts.iter();
+    let authority = next_account_info(accounts)?;
+    let airdrop = next_account_info(accounts)?;
+    let user = next_account_info(accounts)?;
+    let allocation = next_account_info(accounts)?;
+    let system = next_account_info(accounts)?;
+
+    let config = read_state::<CONFIG_LEN>(program_id, airdrop, CONFIG_TAG)?;
+    if &config[1..33] != authority.key.as_ref() {
+        return Err(ProgramError::IllegalOwner);
+    }
+    if amount == 0 {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+
+    let (allocation_key, allocation_bump) = canonical_pda(
+        program_id,
+        &[ALLOCATION_SEED, airdrop.key.as_ref(), user.key.as_ref()],
+    )?;
+    if allocation.key != &allocation_key {
+        return Err(ProgramError::InvalidSeeds);
+    }
+
+    // Record the canonical claim bump at registration. Claim can then verify
+    // the client-supplied bump without searching for it.
+    let (_, claim_bump) = canonical_pda(
+        program_id,
+        &[CLAIM_SEED, airdrop.key.as_ref(), user.key.as_ref()],
+    )?;
+
+    let bump_seed = [allocation_bump];
+    let allocation_seeds = [
+        ALLOCATION_SEED,
+        airdrop.key.as_ref(),
+        user.key.as_ref(),
+        &bump_seed,
+    ];
+    create_account(
+        program_id,
+        authority,
+        allocation,
+        system,
+        &Rent::get()?,
+        ALLOCATION_LEN,
+        &[&allocation_seeds],
+    )?;
+
+    let mut state = allocation.try_borrow_mut_data()?;
+    state[0] = ALLOCATION_TAG;
+    state[1..33].copy_from_slice(airdrop.key.as_ref());
+    state[33..65].copy_from_slice(user.key.as_ref());
+    state[65] = claim_bump;
+    state[66..74].copy_from_slice(&amount.to_le_bytes());
+    Ok(())
+}
+
+fn claim(program_id: &Pubkey, accounts: &[AccountInfo], bump: u8) -> ProgramResult {
+    let accounts = &mut accounts.iter();
+    let user = next_account_info(accounts)?;
+    let airdrop = next_account_info(accounts)?;
+    let allocation = next_account_info(accounts)?;
+    let record = next_account_info(accounts)?;
+    let vault = next_account_info(accounts)?;
+    let system = next_account_info(accounts)?;
+
+    require_signer(user)?;
+
+    let config = read_state::<CONFIG_LEN>(program_id, airdrop, CONFIG_TAG)?;
+    let entitlement = read_state::<ALLOCATION_LEN>(program_id, allocation, ALLOCATION_TAG)?;
+    if &entitlement[1..33] != airdrop.key.as_ref()
+        || &entitlement[33..65] != user.key.as_ref()
+    {
+        return Err(ProgramError::InvalidAccountData);
+    }
+    if bump != entitlement[65] {
+        return Err(ProgramError::InvalidSeeds);
+    }
+    if &config[33..65] != vault.key.as_ref()
+        || vault.owner != program_id
+        || !vault.data_is_empty()
+        || !vault.is_writable
+        || vault.key == user.key
+    {
+        return Err(ProgramError::InvalidArgument);
+    }
+
+    let bump_seed = [bump];
+    let claim_seeds = [CLAIM_SEED, airdrop.key.as_ref(), user.key.as_ref(), &bump_seed];
+    let record_key = Pubkey::create_program_address(&claim_seeds, program_id)
+        .map_err(|_| ProgramError::InvalidSeeds)?;
+    if record.key != &record_key {
+        return Err(ProgramError::InvalidSeeds);
+    }
+    if record.owner == program_id {
+        return Err(ProgramError::AccountAlreadyInitialized);
+    }
+
+    let amount = u64::from_le_bytes(read_array(&entitlement[66..74])?);
+    let rent = Rent::get()?;
+    let vault_remaining = vault
+        .lamports()
+        .checked_sub(amount)
+        .filter(|remaining| *remaining >= rent.minimum_balance(0))
+        .ok_or(ProgramError::InsufficientFunds)?;
+
+    create_account(
+        program_id,
+        user,
+        record,
+        system,
+        &rent,
+        CLAIM_RECORD_LEN,
+        &[&claim_seeds],
+    )?;
+
+    {
+        let mut state = record.try_borrow_mut_data()?;
+        state[0] = CLAIM_RECORD_TAG;
+        state[1..33].copy_from_slice(airdrop.key.as_ref());
+        state[33..65].copy_from_slice(user.key.as_ref());
+    }
+
+    // Read the user's balance after paying any ClaimRecord rent.
+    let user_balance = user
+        .lamports()
+        .checked_add(amount)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
+
+    // The program owns the vault and can debit it directly.
+    **vault.try_borrow_mut_lamports()? = vault_remaining;
+    **user.try_borrow_mut_lamports()? = user_balance;
+    Ok(())
+}
+
+fn create_account<'a>(
+    program_id: &Pubkey,
+    payer: &AccountInfo<'a>,
+    target: &AccountInfo<'a>,
+    system: &AccountInfo<'a>,
+    rent: &Rent,
+    space: usize,
+    signer_seeds: &[&[&[u8]]],
+) -> ProgramResult {
+    require_signer(payer)?;
+    if !system_program::check_id(system.key) {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    if payer.key == target.key || !payer.is_writable || !target.is_writable {
+        return Err(ProgramError::InvalidArgument);
+    }
+    if target.owner == program_id {
+        return Err(ProgramError::AccountAlreadyInitialized);
+    }
+    if !system_program::check_id(target.owner) || !target.data_is_empty() {
+        return Err(ProgramError::InvalidAccountData);
+    }
+
+    let minimum_balance = rent.minimum_balance(space);
+    let current_balance = target.lamports();
+    if current_balance == 0 {
+        return invoke_signed(
+            &system_instruction::create_account(
+                payer.key,
+                target.key,
+                minimum_balance,
+                space as u64,
+                program_id,
+            ),
+            &[payer.clone(), target.clone(), system.clone()],
+            signer_seeds,
+        );
+    }
+
+    // A third party can send lamports to an unused PDA. Top up the existing
+    // account and take ownership so prefunding cannot prevent a claim.
+    let top_up = minimum_balance.saturating_sub(current_balance);
+    if top_up > 0 {
+        invoke_signed(
+            &system_instruction::transfer(payer.key, target.key, top_up),
+            &[payer.clone(), target.clone(), system.clone()],
+            &[],
+        )?;
+    }
+    if space > 0 {
+        invoke_signed(
+            &system_instruction::allocate(target.key, space as u64),
+            &[target.clone(), system.clone()],
+            signer_seeds,
+        )?;
+    }
+    invoke_signed(
+        &system_instruction::assign(target.key, program_id),
+        &[target.clone(), system.clone()],
+        signer_seeds,
+    )
+}
+
+fn read_state<const N: usize>(
+    program_id: &Pubkey,
+    account: &AccountInfo,
+    tag: u8,
+) -> Result<[u8; N], ProgramError> {
+    if account.owner != program_id {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    let data = account.try_borrow_data()?;
+    if data.first() != Some(&tag) {
+        return Err(ProgramError::InvalidAccountData);
+    }
+    read_array(&data[..])
+}
+
+fn read_array<const N: usize>(data: &[u8]) -> Result<[u8; N], ProgramError> {
+    data.try_into().map_err(|_| ProgramError::InvalidAccountData)
+}
+
+fn canonical_pda(program_id: &Pubkey, seeds: &[&[u8]]) -> Result<(Pubkey, u8), ProgramError> {
+    Pubkey::try_find_program_address(seeds, program_id).ok_or(ProgramError::InvalidSeeds)
+}
+
+fn require_signer(account: &AccountInfo) -> ProgramResult {
+    if !account.is_signer {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    Ok(())
+}
+```

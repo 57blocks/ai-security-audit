@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Lock records are written with env.storage().persistent(), so when they expire they get archived and can be restored instead of being deleted the way temporary entries are."}

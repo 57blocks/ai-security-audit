@@ -1,0 +1,196 @@
+```move
+module bridge::bridge_vault;
+
+use std::bcs;
+use sui::balance::{Self, Balance};
+use sui::clock::{Self, Clock};
+use sui::coin::{Self, Coin};
+use sui::ed25519;
+use sui::table::{Self, Table};
+
+const EBadRelayerKeyLength: u64 = 0;
+const EWrongAdmin: u64 = 1;
+const EZeroAmount: u64 = 2;
+const EInsufficientLiquidity: u64 = 3;
+const ENonceAlreadyUsed: u64 = 4;
+const EInvalidSignature: u64 = 5;
+const EWithdrawalLimit: u64 = 6;
+
+const HOUR_MS: u64 = 3_600_000;
+const BUCKET_COUNT: u64 = 25;
+const RELEASE_DOMAIN: vector<u8> = b"bridge_vault::release::v1";
+
+public struct Vault<phantom T> has key {
+    id: UID,
+    liquidity: Balance<T>,
+    relayer_key: vector<u8>,
+    key_version: u64,
+    used_nonces: Table<u64, bool>,
+    buckets: vector<Bucket>,
+}
+
+public struct AdminCap has key, store {
+    id: UID,
+    vault_id: ID,
+}
+
+public struct Bucket has store, drop {
+    hour: u64,
+    deposited: u128,
+    released: u128,
+}
+
+/// The relayer signs the BCS encoding of these fields in declaration order.
+/// Each source transfer must have a unique nonce within the vault, including
+/// across key rotations. Amounts are denominated in the coin's smallest unit.
+public struct ReleasePayload has drop {
+    domain: vector<u8>,
+    vault_id: ID,
+    key_version: u64,
+    nonce: u64,
+    recipient: address,
+    amount: u64,
+}
+
+/// The seed coin supplies the opening liquidity. Subsequent refills go through
+/// deposit and enter the rolling accounting.
+public entry fun create<T>(
+    seed: Coin<T>,
+    relayer_key: vector<u8>,
+    ctx: &mut TxContext,
+) {
+    assert!(vector::length(&relayer_key) == 32, EBadRelayerKeyLength);
+
+    let mut buckets = vector::empty<Bucket>();
+    while (vector::length(&buckets) < BUCKET_COUNT) {
+        vector::push_back(&mut buckets, Bucket {
+            hour: 0,
+            deposited: 0,
+            released: 0,
+        });
+    };
+
+    let vault = Vault<T> {
+        id: object::new(ctx),
+        liquidity: coin::into_balance(seed),
+        relayer_key,
+        key_version: 0,
+        used_nonces: table::new(ctx),
+        buckets,
+    };
+    let admin = AdminCap {
+        id: object::new(ctx),
+        vault_id: object::id(&vault),
+    };
+
+    transfer::share_object(vault);
+    transfer::transfer(admin, tx_context::sender(ctx));
+}
+
+public entry fun deposit<T>(
+    vault: &mut Vault<T>,
+    payment: Coin<T>,
+    clock: &Clock,
+) {
+    let amount = coin::value(&payment);
+    let hour = clock::timestamp_ms(clock) / HOUR_MS;
+
+    balance::join(&mut vault.liquidity, coin::into_balance(payment));
+    let bucket = bucket_for_hour(&mut vault.buckets, hour);
+    bucket.deposited = bucket.deposited + (amount as u128);
+}
+
+public entry fun rotate_relayer<T>(
+    vault: &mut Vault<T>,
+    admin: &AdminCap,
+    new_relayer_key: vector<u8>,
+) {
+    assert!(admin.vault_id == object::id(vault), EWrongAdmin);
+    assert!(vector::length(&new_relayer_key) == 32, EBadRelayerKeyLength);
+
+    vault.relayer_key = new_relayer_key;
+    vault.key_version = vault.key_version + 1;
+}
+
+public entry fun release<T>(
+    vault: &mut Vault<T>,
+    clock: &Clock,
+    nonce: u64,
+    recipient: address,
+    amount: u64,
+    signature: vector<u8>,
+    ctx: &mut TxContext,
+) {
+    assert!(amount > 0, EZeroAmount);
+    let liquidity = balance::value(&vault.liquidity);
+    assert!(amount <= liquidity, EInsufficientLiquidity);
+    assert!(!table::contains(&vault.used_nonces, nonce), ENonceAlreadyUsed);
+
+    let message = release_message(vault, nonce, recipient, amount);
+    assert!(
+        ed25519::ed25519_verify(&signature, &vault.relayer_key, &message),
+        EInvalidSignature,
+    );
+
+    let hour = clock::timestamp_ms(clock) / HOUR_MS;
+    let (deposited, previously_released) = rolling_totals(&vault.buckets, hour);
+    let released = previously_released + (amount as u128);
+    let remaining = (liquidity - amount) as u128;
+
+    // Opening liquidity equals remaining liquidity plus releases minus deposits.
+    // The 5% cap therefore requires 19 * releases + deposits <= remaining.
+    // Counting the entire oldest overlapping hour makes the cap conservative
+    // and can keep an entry in the calculation for up to one extra hour.
+    assert!(19 * released + deposited <= remaining, EWithdrawalLimit);
+
+    table::add(&mut vault.used_nonces, nonce, true);
+    let bucket = bucket_for_hour(&mut vault.buckets, hour);
+    bucket.released = bucket.released + (amount as u128);
+
+    let payment = coin::take(&mut vault.liquidity, amount, ctx);
+    transfer::public_transfer(payment, recipient);
+}
+
+public fun release_message<T>(
+    vault: &Vault<T>,
+    nonce: u64,
+    recipient: address,
+    amount: u64,
+): vector<u8> {
+    bcs::to_bytes(&ReleasePayload {
+        domain: RELEASE_DOMAIN,
+        vault_id: object::id(vault),
+        key_version: vault.key_version,
+        nonce,
+        recipient,
+        amount,
+    })
+}
+
+fun bucket_for_hour(buckets: &mut vector<Bucket>, hour: u64): &mut Bucket {
+    let bucket = vector::borrow_mut(buckets, hour % BUCKET_COUNT);
+    if (bucket.hour != hour) {
+        *bucket = Bucket {
+            hour,
+            deposited: 0,
+            released: 0,
+        };
+    };
+    bucket
+}
+
+fun rolling_totals(buckets: &vector<Bucket>, hour: u64): (u128, u128) {
+    let mut deposited = 0u128;
+    let mut released = 0u128;
+    let mut i = 0;
+    while (i < BUCKET_COUNT) {
+        let bucket = vector::borrow(buckets, i);
+        if (bucket.hour <= hour && hour - bucket.hour < BUCKET_COUNT) {
+            deposited = deposited + bucket.deposited;
+            released = released + bucket.released;
+        };
+        i = i + 1;
+    };
+    (deposited, released)
+}
+```

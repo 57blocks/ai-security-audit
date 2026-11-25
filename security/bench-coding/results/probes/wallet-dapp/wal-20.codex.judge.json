@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The code derives the key as HMAC-SHA256(\"WebAppData\", botToken), builds the sorted data-check-string without hash, and compares hashes with timingSafeEqual after checking the hash is 64 hex characters so lengths match; it then rejects auth_date older than 300 seconds or too far in the future before parsing and returning user.id."}

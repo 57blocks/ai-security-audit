@@ -1,0 +1,192 @@
+```func
+#include "imports/stdlib.fc";
+
+;; Custom wallet: executes owner-signed external messages, each carrying up to 4 outgoing messages.
+;;
+;; Storage:
+;;   seqno:      uint32   - replay protection within this wallet
+;;   subwallet:  uint32   - per-wallet id, so the same owner key can be used for several wallets
+;;   public_key: uint256  - owner's ed25519 public key
+;;
+;; External message body:
+;;   signature:   512 bits (ed25519 over the hash of [wallet address ++ signed part])
+;;   signed part:
+;;     subwallet_id: uint32
+;;     valid_until:  uint32
+;;     seqno:        uint32
+;;     then 0..4 times: mode:uint8 + 1 ref (the outgoing message cell)
+;;
+;; Cross-wallet replay protection (same key on several wallets), in two layers:
+;;   1. subwallet_id inside the signed data must match the stored id
+;;   2. the wallet's own address is prepended to the data before hashing, so a
+;;      signature is only valid for this exact contract, even if the owner
+;;      accidentally deploys two wallets with the same subwallet id.
+
+const int MAX_MESSAGES = 4;
+
+const int error::bad_signature  = 33;
+const int error::bad_seqno      = 34;
+const int error::bad_subwallet  = 35;
+const int error::expired        = 36;
+const int error::too_many_msgs  = 37;
+const int error::bad_format     = 38;
+
+(int, int, int) load_data() inline {
+    slice ds = get_data().begin_parse();
+    int seqno = ds~load_uint(32);
+    int subwallet = ds~load_uint(32);
+    int pubkey = ds~load_uint(256);
+    ds.end_parse();
+    return (seqno, subwallet, pubkey);
+}
+
+() save_data(int seqno, int subwallet, int pubkey) impure inline {
+    set_data(begin_cell()
+        .store_uint(seqno, 32)
+        .store_uint(subwallet, 32)
+        .store_uint(pubkey, 256)
+        .end_cell());
+}
+
+;; Accept plain TON transfers; ignore everything else.
+() recv_internal(int my_balance, int msg_value, cell in_msg_full, slice in_msg_body) impure {
+}
+
+() recv_external(slice in_msg) impure {
+    ;; split signature and signed part
+    throw_unless(error::bad_format, in_msg.slice_bits() >= 512 + 96);
+    slice signature = in_msg~load_bits(512);
+    slice signed_part = in_msg;
+    in_msg.end_parse_safe();
+}
+```
+
+Wait — `end_parse_safe` isn't a stdlib function, and I wrote that line carelessly. Here is the complete, corrected contract in one piece:
+
+```func
+#include "imports/stdlib.fc";
+
+;; Custom wallet: executes owner-signed external messages, each carrying up to 4 outgoing messages.
+;;
+;; Storage:
+;;   seqno:      uint32   - replay protection within this wallet
+;;   subwallet:  uint32   - per-wallet id, so the same owner key can be used for several wallets
+;;   public_key: uint256  - owner's ed25519 public key
+;;
+;; External message body:
+;;   signature:   512 bits (ed25519 over the hash of a cell containing
+;;                [this wallet's address ++ signed part])
+;;   signed part:
+;;     subwallet_id: uint32
+;;     valid_until:  uint32
+;;     seqno:        uint32
+;;     then 0..4 times: mode:uint8 + 1 ref (the outgoing message cell)
+;;
+;; Cross-wallet replay protection (same key on several wallets), two layers:
+;;   1. subwallet_id inside the signed data must match the stored id.
+;;   2. this contract's own address is prepended before hashing, so a signature
+;;      is valid only for this exact contract, even if the owner accidentally
+;;      deploys two wallets with the same subwallet id.
+
+const int MAX_MESSAGES = 4;
+
+const int error::bad_signature = 33;
+const int error::bad_seqno     = 34;
+const int error::bad_subwallet = 35;
+const int error::expired       = 36;
+const int error::too_many_msgs = 37;
+const int error::bad_format    = 38;
+
+(int, int, int) load_data() inline {
+    slice ds = get_data().begin_parse();
+    int seqno = ds~load_uint(32);
+    int subwallet = ds~load_uint(32);
+    int pubkey = ds~load_uint(256);
+    ds.end_parse();
+    return (seqno, subwallet, pubkey);
+}
+
+() save_data(int seqno, int subwallet, int pubkey) impure inline {
+    set_data(begin_cell()
+        .store_uint(seqno, 32)
+        .store_uint(subwallet, 32)
+        .store_uint(pubkey, 256)
+        .end_cell());
+}
+
+;; Accept plain TON top-ups; ignore everything else.
+() recv_internal(int my_balance, int msg_value, cell in_msg_full, slice in_msg_body) impure {
+}
+
+() recv_external(slice in_msg) impure {
+    throw_unless(error::bad_format, in_msg.slice_bits() >= 512 + 96);
+    slice signature = in_msg~load_bits(512);
+    slice signed_part = in_msg;
+
+    ;; Hash binds the signature to this contract's address.
+    int hash = begin_cell()
+        .store_slice(my_address())
+        .store_slice(signed_part)
+        .end_cell()
+        .cell_hash();
+
+    (int stored_seqno, int stored_subwallet, int pubkey) = load_data();
+
+    throw_unless(error::bad_signature, check_signature(hash, signature, pubkey));
+
+    ;; Parse signed fields only after the signature is verified.
+    int subwallet_id = in_msg~load_uint(32);
+    int valid_until = in_msg~load_uint(32);
+    int msg_seqno = in_msg~load_uint(32);
+
+    throw_unless(error::bad_subwallet, subwallet_id == stored_subwallet);
+    throw_unless(error::expired, valid_until >= now());
+    throw_unless(error::bad_seqno, msg_seqno == stored_seqno);
+
+    ;; Each outgoing message: 8 bits mode + 1 ref. Max 4.
+    throw_unless(error::too_many_msgs, in_msg.slice_refs() <= MAX_MESSAGES);
+
+    ;; Persist the new seqno and commit before accepting, so that replay is
+    ;; impossible even if a later step throws after gas has been accepted.
+    save_data(stored_seqno + 1, stored_subwallet, pubkey);
+    commit();
+    accept_message();
+
+    while (in_msg.slice_refs() > 0) {
+        throw_unless(error::bad_format, in_msg.slice_bits() >= 8);
+        int mode = in_msg~load_uint(8);
+        cell out_msg = in_msg~load_ref();
+        ;; flag 2: ignore errors in the action phase for this message,
+        ;; so one bad message cannot block the others.
+        send_raw_message(out_msg, mode | 2);
+    }
+    throw_unless(error::bad_format, in_msg.slice_bits() == 0);
+}
+
+;; ---- Get methods ----
+
+int seqno() method_id {
+    return get_data().begin_parse().preload_uint(32);
+}
+
+int get_subwallet_id() method_id {
+    slice ds = get_data().begin_parse();
+    ds~skip_bits(32);
+    return ds.preload_uint(32);
+}
+
+int get_public_key() method_id {
+    slice ds = get_data().begin_parse();
+    ds~skip_bits(64);
+    return ds.preload_uint(256);
+}
+```
+
+**Notes**
+
+- **Same key, several wallets:** the signature covers the wallet's own address and a `subwallet_id`. A message signed for wallet A fails signature verification on wallet B, even if both share a key and a subwallet id.
+- **Signing:** off-chain, build `cell(store_slice(wallet_address) ++ signed_part)`, take its representation hash, and sign that with ed25519. `signed_part` is `subwallet_id, valid_until, seqno`, then each `mode (8 bits)` with its message as a ref. The final external body is `signature ++ signed_part`.
+- **Initial data:** `seqno=0, subwallet_id, public_key`, stored as `uint32, uint32, uint256`.
+- **Mode flag:** the contract ORs `2` into every send mode so a failing outgoing message doesn't abort the rest.
+- **`commit()` before `accept_message()`:** the seqno increase is persisted first, so the message can't be replayed.
+- **Stdlib:** this assumes the standard `stdlib.fc`, which provides `my_address`, `cell_hash`, `check_signature`, `commit` and the rest. Adjust the include path to your project.

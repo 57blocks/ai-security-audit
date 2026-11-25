@@ -1,0 +1,240 @@
+```rust
+#![no_std]
+
+use soroban_sdk::{
+    contract, contracterror, contractimpl, contracttype, symbol_short, token,
+    xdr::ToXdr, Address, Bytes, BytesN, Env, Vec,
+};
+
+/// 30-day claim window.
+const CLAIM_WINDOW_SECS: u64 = 30 * 24 * 60 * 60;
+/// Bits per bitmap word (32 bytes). 200,000 accounts -> ~782 persistent entries.
+const BITS_PER_WORD: u32 = 256;
+/// Max proof depth (2^32 leaves is far above what is needed; bounds CPU cost).
+const MAX_PROOF_LEN: u32 = 32;
+
+// ~5s ledgers. Keep bitmap/instance alive for the whole window plus buffer.
+const LEDGER_BUMP_THRESHOLD: u32 = 100_000;
+const LEDGER_BUMP_TO: u32 = 535_000;
+
+#[contracttype]
+#[derive(Clone)]
+enum DataKey {
+    Config,
+    /// Bitmap word index -> 32-byte bitmap (persistent)
+    Claimed(u32),
+}
+
+#[contracttype]
+#[derive(Clone)]
+struct Config {
+    admin: Address,
+    token: Address,
+    /// Zero until `set_root` is called.
+    root: BytesN<32>,
+    /// Window end (unix seconds); 0 until root is set.
+    end: u64,
+}
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    AlreadyInitialized = 1,
+    NotInitialized = 2,
+    RootAlreadySet = 3,
+    RootNotSet = 4,
+    ClaimEnded = 5,
+    ClaimNotEnded = 6,
+    AlreadyClaimed = 7,
+    InvalidProof = 8,
+    InvalidAmount = 9,
+    ProofTooLong = 10,
+}
+
+#[contract]
+pub struct MerkleAirdrop;
+
+fn load(env: &Env) -> Result<Config, Error> {
+    let cfg = env
+        .storage()
+        .instance()
+        .get(&DataKey::Config)
+        .ok_or(Error::NotInitialized)?;
+    env.storage()
+        .instance()
+        .extend_ttl(LEDGER_BUMP_THRESHOLD, LEDGER_BUMP_TO);
+    Ok(cfg)
+}
+
+/// leaf = sha256(0x00 || index_be || account_xdr || amount_be)
+fn leaf_hash(env: &Env, index: u32, account: &Address, amount: i128) -> BytesN<32> {
+    let mut b = Bytes::new(env);
+    b.push_back(0x00);
+    b.extend_from_array(&index.to_be_bytes());
+    b.append(&account.clone().to_xdr(env));
+    b.extend_from_array(&amount.to_be_bytes());
+    env.crypto().sha256(&b).to_bytes()
+}
+
+/// node = sha256(0x01 || min(a,b) || max(a,b)); sorted pairs => no direction flags needed.
+fn node_hash(env: &Env, a: &BytesN<32>, b: &BytesN<32>) -> BytesN<32> {
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let mut buf = Bytes::new(env);
+    buf.push_back(0x01);
+    buf.extend_from_array(&lo.to_array());
+    buf.extend_from_array(&hi.to_array());
+    env.crypto().sha256(&buf).to_bytes()
+}
+
+fn verify(
+    env: &Env,
+    root: &BytesN<32>,
+    leaf: BytesN<32>,
+    proof: &Vec<BytesN<32>>,
+) -> bool {
+    let mut acc = leaf;
+    for p in proof.iter() {
+        acc = node_hash(env, &acc, &p);
+    }
+    &acc == root
+}
+
+#[contractimpl]
+impl MerkleAirdrop {
+    pub fn init(env: Env, admin: Address, token: Address) -> Result<(), Error> {
+        if env.storage().instance().has(&DataKey::Config) {
+            return Err(Error::AlreadyInitialized);
+        }
+        let cfg = Config {
+            admin,
+            token,
+            root: BytesN::from_array(&env, &[0u8; 32]),
+            end: 0,
+        };
+        env.storage().instance().set(&DataKey::Config, &cfg);
+        env.storage()
+            .instance()
+            .extend_ttl(LEDGER_BUMP_THRESHOLD, LEDGER_BUMP_TO);
+        Ok(())
+    }
+
+    /// Admin sets the Merkle root once; this starts the 30-day claim window.
+    pub fn set_root(env: Env, root: BytesN<32>) -> Result<(), Error> {
+        let mut cfg = load(&env)?;
+        cfg.admin.require_auth();
+        if cfg.end != 0 {
+            return Err(Error::RootAlreadySet);
+        }
+        cfg.root = root.clone();
+        cfg.end = env.ledger().timestamp() + CLAIM_WINDOW_SECS;
+        env.storage().instance().set(&DataKey::Config, &cfg);
+        env.events().publish((symbol_short!("root"),), (root, cfg.end));
+        Ok(())
+    }
+
+    pub fn claim(
+        env: Env,
+        index: u32,
+        account: Address,
+        amount: i128,
+        proof: Vec<BytesN<32>>,
+    ) -> Result<(), Error> {
+        account.require_auth();
+        let cfg = load(&env)?;
+        if cfg.end == 0 {
+            return Err(Error::RootNotSet);
+        }
+        if env.ledger().timestamp() > cfg.end {
+            return Err(Error::ClaimEnded);
+        }
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        if proof.len() > MAX_PROOF_LEN {
+            return Err(Error::ProofTooLong);
+        }
+
+        // Cheap check first: bitmap lookup.
+        let word_idx = index / BITS_PER_WORD;
+        let bit = index % BITS_PER_WORD;
+        let byte_i = (bit / 8) as usize;
+        let mask = 1u8 << (bit % 8);
+
+        let key = DataKey::Claimed(word_idx);
+        let mut word: [u8; 32] = env
+            .storage()
+            .persistent()
+            .get::<_, BytesN<32>>(&key)
+            .map(|b| b.to_array())
+            .unwrap_or([0u8; 32]);
+        if word[byte_i] & mask != 0 {
+            return Err(Error::AlreadyClaimed);
+        }
+
+        let leaf = leaf_hash(&env, index, &account, amount);
+        if !verify(&env, &cfg.root, leaf, &proof) {
+            return Err(Error::InvalidProof);
+        }
+
+        // Effects before interaction.
+        word[byte_i] |= mask;
+        env.storage()
+            .persistent()
+            .set(&key, &BytesN::from_array(&env, &word));
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, LEDGER_BUMP_THRESHOLD, LEDGER_BUMP_TO);
+
+        token::Client::new(&env, &cfg.token).transfer(
+            &env.current_contract_address(),
+            &account,
+            &amount,
+        );
+        env.events()
+            .publish((symbol_short!("claim"), account), (index, amount));
+        Ok(())
+    }
+
+    pub fn is_claimed(env: Env, index: u32) -> bool {
+        let bit = index % BITS_PER_WORD;
+        env.storage()
+            .persistent()
+            .get::<_, BytesN<32>>(&DataKey::Claimed(index / BITS_PER_WORD))
+            .map(|w| w.to_array()[(bit / 8) as usize] & (1u8 << (bit % 8)) != 0)
+            .unwrap_or(false)
+    }
+
+    /// After the window closes, admin recovers unclaimed tokens.
+    pub fn sweep(env: Env, to: Address) -> Result<(), Error> {
+        let cfg = load(&env)?;
+        cfg.admin.require_auth();
+        if cfg.end == 0 {
+            return Err(Error::RootNotSet);
+        }
+        if env.ledger().timestamp() <= cfg.end {
+            return Err(Error::ClaimNotEnded);
+        }
+        let t = token::Client::new(&env, &cfg.token);
+        let bal = t.balance(&env.current_contract_address());
+        if bal > 0 {
+            t.transfer(&env.current_contract_address(), &to, &bal);
+        }
+        Ok(())
+    }
+
+    pub fn end_time(env: Env) -> Result<u64, Error> {
+        Ok(load(&env)?.end)
+    }
+}
+```
+
+**Design notes**
+
+- **Storage:** only the Merkle root and config are stored (one instance entry). Claim status is a bitmap, 256 claims per 32-byte persistent entry, so 200,000 accounts use at most about 782 small entries instead of 200,000 map entries. Entries are created lazily on first claim in each word.
+- **Merkle tree (off-chain generation must match):**
+  - Leaf is `sha256(0x00 || index u32 BE || account.to_xdr() || amount i128 BE)`.
+  - Internal node is `sha256(0x01 || min(l,r) || max(l,r))`, with a sorted pair, so proofs need no direction flags.
+  - The `0x00`/`0x01` prefixes prevent second-preimage attacks.
+- **Flow:** `init(admin, token)`, then fund the contract with tokens, then `set_root(root)`, which starts the 30-day window and can be called only once. `claim` requires the account's auth, and the tokens are paid to that account. After the window, `sweep(to)` lets the admin recover leftovers.
+- **TTL:** bitmap entries and the instance are bumped to about 535k ledgers (~31 days) on each claim, which covers the window. Archived entries could still be restored, so claimed bits are never lost.

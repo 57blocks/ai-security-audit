@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The fee is applied multiplicatively inside `get_amount_out` and the output is floor-divided, so tiny swaps cannot dodge it. LP shares minted and `remove_liquidity` outputs also floor, while required deposits in `add_liquidity` are ceil-divided, so every rounding favors the pool."}

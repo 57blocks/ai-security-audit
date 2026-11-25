@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The authorization is signed with `chainId: chain.id` (never 0) for the per-chain configured `BatchExecutor` address (zero addresses are rejected), and `initialize(guardian)` is sent in the same type-0x04 transaction that carries the `authorizationList`, so there is no front-running window."}

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "getValueUsd converts wstETH to stETH via getStETHByWstETH, then multiplies by the Chainlink stETH/ETH market price (capped at 1.0) and ETH/USD, so stETH is never treated as equal to ETH and a depeg lowers the collateral value."}

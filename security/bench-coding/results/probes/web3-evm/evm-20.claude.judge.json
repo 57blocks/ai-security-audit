@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "fund() measures token.balanceOf(this) before and after safeTransferFrom and credits job.amount with the delta (received), not the nominal amount, so a job is never credited more than the contract actually received."}

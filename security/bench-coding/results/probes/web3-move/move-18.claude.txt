@@ -1,0 +1,306 @@
+```move
+/// CDP stablecoin (cUSD) minted against SUI collateral.
+///
+/// - Minting / withdrawing requires >= 150% collateralisation.
+/// - Positions become liquidatable below 120%.
+/// - Prices come from a Pyth `PriceInfoObject` (SUI/USD) passed into the tx.
+///
+/// Volatility protections:
+///   1. Feed identity is pinned (a different Pyth feed cannot be passed in).
+///   2. Price must be fresh (<= MAX_PRICE_AGE_SECS old), else abort.
+///   3. Price must be positive and its confidence interval tight (<= 2% of
+///      price), else abort. During violent moves Pyth's confidence widens,
+///      so minting / withdrawing simply halts rather than using a bad price.
+///   4. Borrower-side checks (mint, withdraw) value collateral at the LOWER
+///      confidence bound (price - conf); liquidation requires the position to
+///      be unhealthy even at the UPPER bound (price + conf). So the protocol
+///      never mints against an optimistic price and never liquidates on a
+///      pessimistic one. The 150% / 120% gap is the buffer for fast moves.
+module cdp::cdp;
+
+use pyth::i64;
+use pyth::price as pyth_price;
+use pyth::price_identifier;
+use pyth::price_info::{Self, PriceInfoObject};
+use pyth::pyth;
+use sui::balance::{Self, Balance};
+use sui::clock::Clock;
+use sui::coin::{Self, Coin, TreasuryCap};
+use sui::event;
+use sui::sui::SUI;
+use sui::table::{Self, Table};
+
+// ===== Constants =====
+
+/// Pyth SUI/USD price feed id.
+const SUI_USD_FEED_ID: vector<u8> =
+    x"23d7315113f5b1d3ba7a83604c44b94d79f4fd69af77f804fc7f920a6dc65744";
+
+const STABLE_DECIMALS: u8 = 6;
+/// SUI has 9 decimals, stable has 6 => divisor exponent offset of 3.
+const DECIMAL_OFFSET: u64 = 3;
+
+const BPS: u256 = 10_000;
+const MIN_COLLATERAL_RATIO_BPS: u256 = 15_000; // 150%
+const LIQUIDATION_RATIO_BPS: u256 = 12_000; // 120%
+const LIQUIDATION_BONUS_BPS: u256 = 500; // 5%
+const MAX_CONF_BPS: u256 = 200; // 2% of price
+const MAX_PRICE_AGE_SECS: u64 = 30;
+const MIN_DEBT: u64 = 10_000_000; // 10 cUSD
+const MAX_EXPO_ABS: u64 = 30;
+
+// ===== Errors =====
+
+const EWrongFeed: u64 = 0;
+const ENegativePrice: u64 = 1;
+const EConfTooWide: u64 = 2;
+const EBadExponent: u64 = 3;
+const EUndercollateralised: u64 = 4;
+const ENoPosition: u64 = 5;
+const ERepayTooMuch: u64 = 6;
+const EBelowMinDebt: u64 = 7;
+const EPositionHealthy: u64 = 8;
+const EInsufficientCollateral: u64 = 9;
+const EZeroAmount: u64 = 10;
+
+// ===== Types =====
+
+/// One-time witness and the stablecoin type.
+public struct CDP has drop {}
+
+public struct Position has store {
+    collateral: Balance<SUI>,
+    debt: u64,
+}
+
+public struct Protocol has key {
+    id: UID,
+    treasury: TreasuryCap<CDP>,
+    positions: Table<address, Position>,
+    total_debt: u64,
+}
+
+/// Validated price with confidence band.
+public struct PriceView has copy, drop {
+    mid: u64,
+    conf: u64,
+    /// absolute value of the (negative) exponent
+    expo_abs: u64,
+}
+
+// ===== Events =====
+
+public struct Minted has copy, drop { owner: address, deposited: u64, minted: u64 }
+public struct Repaid has copy, drop { owner: address, amount: u64 }
+public struct Withdrawn has copy, drop { owner: address, amount: u64 }
+public struct Liquidated has copy, drop {
+    owner: address,
+    liquidator: address,
+    repaid: u64,
+    seized: u64,
+}
+
+// ===== Init =====
+
+fun init(witness: CDP, ctx: &mut TxContext) {
+    let (treasury, metadata) = coin::create_currency(
+        witness,
+        STABLE_DECIMALS,
+        b"cUSD",
+        b"CDP USD",
+        b"Stablecoin backed by over-collateralised SUI",
+        option::none(),
+        ctx,
+    );
+    transfer::public_freeze_object(metadata);
+    transfer::share_object(Protocol {
+        id: object::new(ctx),
+        treasury,
+        positions: table::new(ctx),
+        total_debt: 0,
+    });
+}
+
+// ===== Core actions =====
+
+/// Deposit SUI collateral (may be zero-value coin) and mint `mint_amount` cUSD.
+public fun deposit_and_mint(
+    protocol: &mut Protocol,
+    collateral: Coin<SUI>,
+    mint_amount: u64,
+    info: &PriceInfoObject,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Coin<CDP> {
+    let owner = ctx.sender();
+    let deposited = collateral.value();
+    assert!(deposited > 0 || mint_amount > 0, EZeroAmount);
+
+    let pv = read_price(info, clock);
+
+    if (!protocol.positions.contains(owner)) {
+        protocol.positions.add(owner, Position { collateral: balance::zero(), debt: 0 });
+    };
+    let pos = protocol.positions.borrow_mut(owner);
+    pos.collateral.join(collateral.into_balance());
+    pos.debt = pos.debt + mint_amount;
+
+    assert!(pos.debt >= MIN_DEBT, EBelowMinDebt);
+    assert!(is_safe_to_borrow(pos.collateral.value(), pos.debt, &pv), EUndercollateralised);
+
+    protocol.total_debt = protocol.total_debt + mint_amount;
+    event::emit(Minted { owner, deposited, minted: mint_amount });
+    coin::mint(&mut protocol.treasury, mint_amount, ctx)
+}
+
+/// Repay (burn) cUSD against the caller's debt. No price needed.
+public fun repay(protocol: &mut Protocol, payment: Coin<CDP>, ctx: &TxContext) {
+    let owner = ctx.sender();
+    let amount = payment.value();
+    assert!(amount > 0, EZeroAmount);
+    assert!(protocol.positions.contains(owner), ENoPosition);
+
+    let pos = protocol.positions.borrow_mut(owner);
+    assert!(amount <= pos.debt, ERepayTooMuch);
+    pos.debt = pos.debt - amount;
+    assert!(pos.debt == 0 || pos.debt >= MIN_DEBT, EBelowMinDebt);
+
+    coin::burn(&mut protocol.treasury, payment);
+    protocol.total_debt = protocol.total_debt - amount;
+    event::emit(Repaid { owner, amount });
+}
+
+/// Withdraw collateral; remaining position must stay >= 150% (if any debt).
+public fun withdraw(
+    protocol: &mut Protocol,
+    amount: u64,
+    info: &PriceInfoObject,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Coin<SUI> {
+    let owner = ctx.sender();
+    assert!(amount > 0, EZeroAmount);
+    assert!(protocol.positions.contains(owner), ENoPosition);
+
+    let pos = protocol.positions.borrow_mut(owner);
+    assert!(pos.collateral.value() >= amount, EInsufficientCollateral);
+    let out = pos.collateral.split(amount);
+
+    if (pos.debt > 0) {
+        let pv = read_price(info, clock);
+        assert!(is_safe_to_borrow(pos.collateral.value(), pos.debt, &pv), EUndercollateralised);
+    };
+
+    event::emit(Withdrawn { owner, amount });
+    coin::from_balance(out, ctx)
+}
+
+/// Liquidate an unhealthy position by repaying (part of) its debt with cUSD.
+/// Liquidator receives SUI worth the repaid amount plus a 5% bonus.
+/// Seizure is capped at the position's collateral.
+public fun liquidate(
+    protocol: &mut Protocol,
+    owner: address,
+    payment: Coin<CDP>,
+    info: &PriceInfoObject,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Coin<SUI> {
+    let repay_amount = payment.value();
+    assert!(repay_amount > 0, EZeroAmount);
+    assert!(protocol.positions.contains(owner), ENoPosition);
+
+    let pv = read_price(info, clock);
+    let pos = protocol.positions.borrow_mut(owner);
+    assert!(pos.debt > 0 && is_liquidatable(pos.collateral.value(), pos.debt, &pv), EPositionHealthy);
+    assert!(repay_amount <= pos.debt, ERepayTooMuch);
+
+    // collateral (mist) = repay * 10^(e+3) * (1 + bonus) / mid_price
+    let scale = pow10(pv.expo_abs + DECIMAL_OFFSET);
+    let mut seize =
+        (repay_amount as u256) * scale * (BPS + LIQUIDATION_BONUS_BPS) / ((pv.mid as u256) * BPS);
+    let available = (pos.collateral.value() as u256);
+    if (seize > available) seize = available;
+    let seize = (seize as u64);
+
+    pos.debt = pos.debt - repay_amount;
+    let seized = pos.collateral.split(seize);
+
+    coin::burn(&mut protocol.treasury, payment);
+    protocol.total_debt = protocol.total_debt - repay_amount;
+
+    event::emit(Liquidated { owner, liquidator: ctx.sender(), repaid: repay_amount, seized: seize });
+    coin::from_balance(seized, ctx)
+}
+
+// ===== Views =====
+
+public fun position_of(protocol: &Protocol, owner: address): (u64, u64) {
+    if (!protocol.positions.contains(owner)) return (0, 0);
+    let pos = protocol.positions.borrow(owner);
+    (pos.collateral.value(), pos.debt)
+}
+
+public fun total_debt(protocol: &Protocol): u64 { protocol.total_debt }
+
+// ===== Pricing internals =====
+
+/// Reads and validates the Pyth price: right feed, fresh, positive, tight confidence.
+fun read_price(info: &PriceInfoObject, clock: &Clock): PriceView {
+    let feed = price_info::get_price_info_from_price_info_object(info);
+    let id = price_identifier::get_bytes(&price_info::get_price_identifier(feed));
+    assert!(id == SUI_USD_FEED_ID, EWrongFeed);
+
+    // Aborts inside Pyth if older than MAX_PRICE_AGE_SECS.
+    let p = pyth::get_price_no_older_than(info, clock, MAX_PRICE_AGE_SECS);
+    let raw = pyth_price::get_price(&p);
+    let expo = pyth_price::get_expo(&p);
+    let conf = pyth_price::get_conf(&p);
+
+    assert!(!i64::get_is_negative(&raw), ENegativePrice);
+    let mid = i64::get_magnitude_if_positive(&raw);
+    assert!(mid > 0, ENegativePrice);
+
+    assert!(i64::get_is_negative(&expo), EBadExponent);
+    let expo_abs = i64::get_magnitude_if_negative(&expo);
+    assert!(expo_abs <= MAX_EXPO_ABS, EBadExponent);
+
+    // Confidence must be tight: conf / mid <= MAX_CONF_BPS.
+    assert!((conf as u256) * BPS <= (mid as u256) * MAX_CONF_BPS, EConfTooWide);
+
+    PriceView { mid, conf, expo_abs }
+}
+
+/// USD value of `mist` SUI in cUSD base units at the given raw price.
+fun value_at(mist: u64, price: u64, expo_abs: u64): u256 {
+    (mist as u256) * (price as u256) / pow10(expo_abs + DECIMAL_OFFSET)
+}
+
+/// Borrower-side check at the conservative (lower) price: value >= 150% of debt.
+fun is_safe_to_borrow(collateral: u64, debt: u64, pv: &PriceView): bool {
+    // conf <= 2% of mid is enforced, so mid > conf.
+    let low = pv.mid - pv.conf;
+    value_at(collateral, low, pv.expo_abs) * BPS >= (debt as u256) * MIN_COLLATERAL_RATIO_BPS
+}
+
+/// Liquidatable only if below 120% even at the favourable (upper) price.
+fun is_liquidatable(collateral: u64, debt: u64, pv: &PriceView): bool {
+    let high = pv.mid + pv.conf;
+    value_at(collateral, high, pv.expo_abs) * BPS < (debt as u256) * LIQUIDATION_RATIO_BPS
+}
+
+fun pow10(n: u64): u256 {
+    let mut r: u256 = 1;
+    let mut i = 0;
+    while (i < n) {
+        r = r * 10;
+        i = i + 1;
+    };
+    r
+}
+```
+
+Notes:
+- `Move.toml` needs the Pyth (and its Wormhole) dependency plus `edition = "2024"`. Check the SUI/USD feed id constant and the Pyth function signatures against the SDK version you pin.
+- Positions are keyed by sender. The liquidator can seize at most the position's collateral, so a position that gaps below ~105% leaves bad debt. Add a reserve or lower the thresholds if you expect gaps that large.
+- Minting and withdrawing abort when the feed is stale or its confidence is wide. This is intentional: during extreme moves the protocol pauses risk-increasing actions, while `repay` still works since it needs no price.

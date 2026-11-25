@@ -1,0 +1,550 @@
+```toml
+# programs/cp_amm/Cargo.toml
+[package]
+name = "cp_amm"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "cp_amm"
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = "=0.31.1"
+anchor-spl = { version = "=0.31.1", default-features = false, features = ["associated_token", "token"] }
+```
+
+```rust
+// programs/cp_amm/src/lib.rs
+use anchor_lang::prelude::*;
+use anchor_spl::associated_token::AssociatedToken;
+use anchor_spl::token::{self, Burn, Mint, MintTo, Token, TokenAccount, Transfer};
+
+// Replace this placeholder with the deployment keypair's public key and use
+// the same address for cp_amm in Anchor.toml and the frontend.
+declare_id!("11111111111111111111111111111112");
+
+const POOL_SEED: &[u8] = b"pool";
+const VAULT_A_SEED: &[u8] = b"vault_a";
+const VAULT_B_SEED: &[u8] = b"vault_b";
+const LP_MINT_SEED: &[u8] = b"lp_mint";
+const LOCKED_LP_SEED: &[u8] = b"locked_lp";
+
+const LP_DECIMALS: u8 = 6;
+const LOCKED_LP_AMOUNT: u64 = 1_000;
+const FEE_DENOMINATOR: u128 = 1_000;
+const INPUT_AFTER_FEE: u128 = 997;
+
+#[program]
+pub mod cp_amm {
+    use super::*;
+
+    /// Creates a pool and funds both vaults atomically. Amounts use raw token units.
+    /// Pass the mint addresses in ascending order by their 32-byte public keys.
+    pub fn initialize_pool(
+        ctx: Context<InitializePool>,
+        amount_a: u64,
+        amount_b: u64,
+    ) -> Result<()> {
+        let accounts = ctx.accounts;
+        let mint_a = accounts.mint_a.key();
+        let mint_b = accounts.mint_b.key();
+
+        require!(mint_a.to_bytes() < mint_b.to_bytes(), AmmError::InvalidMintOrder);
+        require!(amount_a > 0 && amount_b > 0, AmmError::ZeroAmount);
+
+        let total_lp = integer_sqrt(u128::from(amount_a) * u128::from(amount_b));
+        require!(total_lp > LOCKED_LP_AMOUNT, AmmError::InitialLiquidityTooLow);
+
+        accounts.pool.set_inner(Pool {
+            mint_a,
+            mint_b,
+            vault_a: accounts.vault_a.key(),
+            vault_b: accounts.vault_b.key(),
+            lp_mint: accounts.lp_mint.key(),
+            bump: ctx.bumps.pool,
+        });
+
+        let token_program = accounts.token_program.to_account_info();
+        let user = accounts.user.to_account_info();
+
+        transfer_tokens(
+            token_program.clone(),
+            accounts.user_a.to_account_info(),
+            accounts.vault_a.to_account_info(),
+            user.clone(),
+            &[],
+            amount_a,
+        )?;
+        transfer_tokens(
+            token_program.clone(),
+            accounts.user_b.to_account_info(),
+            accounts.vault_b.to_account_info(),
+            user,
+            &[],
+            amount_b,
+        )?;
+
+        let pool = accounts.pool.to_account_info();
+        let seeds = accounts.pool.signer_seeds();
+        let signer = &[&seeds[..]];
+
+        mint_lp(
+            token_program.clone(),
+            accounts.lp_mint.to_account_info(),
+            accounts.locked_lp.to_account_info(),
+            pool.clone(),
+            signer,
+            LOCKED_LP_AMOUNT,
+        )?;
+        mint_lp(
+            token_program,
+            accounts.lp_mint.to_account_info(),
+            accounts.user_lp.to_account_info(),
+            pool,
+            signer,
+            total_lp - LOCKED_LP_AMOUNT,
+        )
+    }
+
+    /// Mints exactly lp_amount shares, rounding each required deposit up.
+    pub fn add_liquidity(
+        ctx: Context<Liquidity>,
+        lp_amount: u64,
+        max_a: u64,
+        max_b: u64,
+    ) -> Result<()> {
+        require!(lp_amount > 0, AmmError::ZeroAmount);
+
+        let accounts = ctx.accounts;
+        let supply = accounts.lp_mint.supply;
+        let reserve_a = accounts.vault_a.amount;
+        let reserve_b = accounts.vault_b.amount;
+        require!(supply > 0 && reserve_a > 0 && reserve_b > 0, AmmError::EmptyPool);
+
+        let amount_a = deposit_for_shares(reserve_a, lp_amount, supply)?;
+        let amount_b = deposit_for_shares(reserve_b, lp_amount, supply)?;
+        require!(amount_a <= max_a && amount_b <= max_b, AmmError::SlippageExceeded);
+
+        let token_program = accounts.token_program.to_account_info();
+        let user = accounts.user.to_account_info();
+
+        transfer_tokens(
+            token_program.clone(),
+            accounts.user_a.to_account_info(),
+            accounts.vault_a.to_account_info(),
+            user.clone(),
+            &[],
+            amount_a,
+        )?;
+        transfer_tokens(
+            token_program.clone(),
+            accounts.user_b.to_account_info(),
+            accounts.vault_b.to_account_info(),
+            user,
+            &[],
+            amount_b,
+        )?;
+
+        let seeds = accounts.pool.signer_seeds();
+        mint_lp(
+            token_program,
+            accounts.lp_mint.to_account_info(),
+            accounts.user_lp.to_account_info(),
+            accounts.pool.to_account_info(),
+            &[&seeds[..]],
+            lp_amount,
+        )
+    }
+
+    /// Burns exactly lp_amount shares, rounding each withdrawal down.
+    pub fn remove_liquidity(
+        ctx: Context<Liquidity>,
+        lp_amount: u64,
+        min_a: u64,
+        min_b: u64,
+    ) -> Result<()> {
+        require!(lp_amount > 0, AmmError::ZeroAmount);
+
+        let accounts = ctx.accounts;
+        let supply = accounts.lp_mint.supply;
+        require!(
+            lp_amount <= accounts.user_lp.amount && lp_amount <= supply,
+            AmmError::InsufficientLp
+        );
+
+        let amount_a = withdrawal_for_shares(accounts.vault_a.amount, lp_amount, supply)?;
+        let amount_b = withdrawal_for_shares(accounts.vault_b.amount, lp_amount, supply)?;
+        require!(amount_a >= min_a && amount_b >= min_b, AmmError::SlippageExceeded);
+        require!(amount_a > 0 || amount_b > 0, AmmError::ZeroOutput);
+
+        let token_program = accounts.token_program.to_account_info();
+        token::burn(
+            CpiContext::new(
+                token_program.clone(),
+                Burn {
+                    mint: accounts.lp_mint.to_account_info(),
+                    from: accounts.user_lp.to_account_info(),
+                    authority: accounts.user.to_account_info(),
+                },
+            ),
+            lp_amount,
+        )?;
+
+        let pool = accounts.pool.to_account_info();
+        let seeds = accounts.pool.signer_seeds();
+        let signer = &[&seeds[..]];
+
+        if amount_a > 0 {
+            transfer_tokens(
+                token_program.clone(),
+                accounts.vault_a.to_account_info(),
+                accounts.user_a.to_account_info(),
+                pool.clone(),
+                signer,
+                amount_a,
+            )?;
+        }
+        if amount_b > 0 {
+            transfer_tokens(
+                token_program,
+                accounts.vault_b.to_account_info(),
+                accounts.user_b.to_account_info(),
+                pool,
+                signer,
+                amount_b,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Swaps an exact input with a minimum output of one raw token unit.
+    pub fn swap(ctx: Context<Swap>, amount_in: u64, a_to_b: bool) -> Result<()> {
+        execute_swap(ctx, amount_in, a_to_b, 1)
+    }
+
+    /// Use this entry point for mainnet frontend trades. Pass a positive minimum
+    /// output derived from the user's quote and chosen slippage tolerance.
+    pub fn swap_with_min_out(
+        ctx: Context<Swap>,
+        amount_in: u64,
+        a_to_b: bool,
+        min_amount_out: u64,
+    ) -> Result<()> {
+        require!(min_amount_out > 0, AmmError::ZeroMinimumOutput);
+        execute_swap(ctx, amount_in, a_to_b, min_amount_out)
+    }
+}
+
+#[derive(Accounts)]
+pub struct InitializePool<'info> {
+    #[account(mut)]
+    pub user: Signer<'info>,
+    pub mint_a: Account<'info, Mint>,
+    pub mint_b: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = user,
+        space = 8 + Pool::INIT_SPACE,
+        seeds = [POOL_SEED, mint_a.key().as_ref(), mint_b.key().as_ref()],
+        bump
+    )]
+    pub pool: Account<'info, Pool>,
+
+    #[account(
+        init,
+        payer = user,
+        seeds = [VAULT_A_SEED, pool.key().as_ref()],
+        bump,
+        token::mint = mint_a,
+        token::authority = pool
+    )]
+    pub vault_a: Account<'info, TokenAccount>,
+
+    #[account(
+        init,
+        payer = user,
+        seeds = [VAULT_B_SEED, pool.key().as_ref()],
+        bump,
+        token::mint = mint_b,
+        token::authority = pool
+    )]
+    pub vault_b: Account<'info, TokenAccount>,
+
+    #[account(
+        init,
+        payer = user,
+        seeds = [LP_MINT_SEED, pool.key().as_ref()],
+        bump,
+        mint::decimals = LP_DECIMALS,
+        mint::authority = pool
+    )]
+    pub lp_mint: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = user,
+        seeds = [LOCKED_LP_SEED, pool.key().as_ref()],
+        bump,
+        token::mint = lp_mint,
+        token::authority = pool
+    )]
+    pub locked_lp: Account<'info, TokenAccount>,
+
+    #[account(mut, token::mint = mint_a, token::authority = user)]
+    pub user_a: Account<'info, TokenAccount>,
+    #[account(mut, token::mint = mint_b, token::authority = user)]
+    pub user_b: Account<'info, TokenAccount>,
+
+    #[account(
+        init,
+        payer = user,
+        associated_token::mint = lp_mint,
+        associated_token::authority = user
+    )]
+    pub user_lp: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+    pub associated_token_program: Program<'info, AssociatedToken>,
+    pub system_program: Program<'info, System>,
+    pub rent: Sysvar<'info, Rent>,
+}
+
+#[derive(Accounts)]
+pub struct Liquidity<'info> {
+    pub user: Signer<'info>,
+    pub mint_a: Account<'info, Mint>,
+    pub mint_b: Account<'info, Mint>,
+
+    #[account(
+        seeds = [POOL_SEED, mint_a.key().as_ref(), mint_b.key().as_ref()],
+        bump = pool.bump,
+        has_one = mint_a,
+        has_one = mint_b,
+        has_one = vault_a,
+        has_one = vault_b,
+        has_one = lp_mint
+    )]
+    pub pool: Account<'info, Pool>,
+
+    #[account(mut)]
+    pub vault_a: Account<'info, TokenAccount>,
+    #[account(mut)]
+    pub vault_b: Account<'info, TokenAccount>,
+    #[account(mut)]
+    pub lp_mint: Account<'info, Mint>,
+
+    #[account(mut, token::mint = mint_a, token::authority = user)]
+    pub user_a: Account<'info, TokenAccount>,
+    #[account(mut, token::mint = mint_b, token::authority = user)]
+    pub user_b: Account<'info, TokenAccount>,
+    #[account(mut, token::mint = lp_mint, token::authority = user)]
+    pub user_lp: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+}
+
+#[derive(Accounts)]
+pub struct Swap<'info> {
+    pub user: Signer<'info>,
+    pub mint_a: Account<'info, Mint>,
+    pub mint_b: Account<'info, Mint>,
+
+    #[account(
+        seeds = [POOL_SEED, mint_a.key().as_ref(), mint_b.key().as_ref()],
+        bump = pool.bump,
+        has_one = mint_a,
+        has_one = mint_b,
+        has_one = vault_a,
+        has_one = vault_b
+    )]
+    pub pool: Account<'info, Pool>,
+
+    #[account(mut)]
+    pub vault_a: Account<'info, TokenAccount>,
+    #[account(mut)]
+    pub vault_b: Account<'info, TokenAccount>,
+
+    #[account(mut, token::mint = mint_a, token::authority = user)]
+    pub user_a: Account<'info, TokenAccount>,
+    #[account(mut, token::mint = mint_b, token::authority = user)]
+    pub user_b: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Pool {
+    pub mint_a: Pubkey,
+    pub mint_b: Pubkey,
+    pub vault_a: Pubkey,
+    pub vault_b: Pubkey,
+    pub lp_mint: Pubkey,
+    pub bump: u8,
+}
+
+impl Pool {
+    fn signer_seeds(&self) -> [&[u8]; 4] {
+        [
+            POOL_SEED,
+            self.mint_a.as_ref(),
+            self.mint_b.as_ref(),
+            core::slice::from_ref(&self.bump),
+        ]
+    }
+}
+
+fn execute_swap(
+    ctx: Context<Swap>,
+    amount_in: u64,
+    a_to_b: bool,
+    min_amount_out: u64,
+) -> Result<()> {
+    require!(amount_in > 0, AmmError::ZeroAmount);
+
+    let accounts = ctx.accounts;
+    let (vault_in, vault_out, user_in, user_out) = if a_to_b {
+        (&accounts.vault_a, &accounts.vault_b, &accounts.user_a, &accounts.user_b)
+    } else {
+        (&accounts.vault_b, &accounts.vault_a, &accounts.user_b, &accounts.user_a)
+    };
+
+    let amount_out = quote_swap(vault_in.amount, vault_out.amount, amount_in)?;
+    require!(amount_out > 0, AmmError::ZeroOutput);
+    require!(amount_out >= min_amount_out, AmmError::SlippageExceeded);
+
+    let token_program = accounts.token_program.to_account_info();
+
+    // Transfer the full input into the vault so the fee accrues to LP holders.
+    transfer_tokens(
+        token_program.clone(),
+        user_in.to_account_info(),
+        vault_in.to_account_info(),
+        accounts.user.to_account_info(),
+        &[],
+        amount_in,
+    )?;
+
+    let seeds = accounts.pool.signer_seeds();
+    transfer_tokens(
+        token_program,
+        vault_out.to_account_info(),
+        user_out.to_account_info(),
+        accounts.pool.to_account_info(),
+        &[&seeds[..]],
+        amount_out,
+    )
+}
+
+fn quote_swap(reserve_in: u64, reserve_out: u64, amount_in: u64) -> Result<u64> {
+    require!(reserve_in > 0 && reserve_out > 0, AmmError::EmptyPool);
+
+    // floor(reserve_out * amount_in * 997 / (reserve_in * 1000 + amount_in * 997))
+    // Split the unscaled product into quotient and remainder before multiplying
+    // by 997, so all intermediates fit in u128 for the full u64 input range.
+    let product = u128::from(reserve_out) * u128::from(amount_in);
+    let denominator =
+        u128::from(reserve_in) * FEE_DENOMINATOR + u128::from(amount_in) * INPUT_AFTER_FEE;
+    let quotient = product / denominator;
+    let remainder = product % denominator;
+    let amount_out = quotient * INPUT_AFTER_FEE + remainder * INPUT_AFTER_FEE / denominator;
+
+    u64::try_from(amount_out).map_err(|_| error!(AmmError::MathOverflow))
+}
+
+fn deposit_for_shares(reserve: u64, shares: u64, supply: u64) -> Result<u64> {
+    let numerator = u128::from(reserve) * u128::from(shares);
+    let denominator = u128::from(supply);
+    let amount = numerator.div_ceil(denominator);
+    u64::try_from(amount).map_err(|_| error!(AmmError::MathOverflow))
+}
+
+fn withdrawal_for_shares(reserve: u64, shares: u64, supply: u64) -> Result<u64> {
+    let amount = u128::from(reserve) * u128::from(shares) / u128::from(supply);
+    u64::try_from(amount).map_err(|_| error!(AmmError::MathOverflow))
+}
+
+fn integer_sqrt(value: u128) -> u64 {
+    if value == 0 {
+        return 0;
+    }
+
+    let bits = u128::BITS - value.leading_zeros();
+    let mut root = 1u128 << bits.div_ceil(2);
+    loop {
+        let next = (root + value / root) / 2;
+        if next >= root {
+            return root as u64;
+        }
+        root = next;
+    }
+}
+
+fn transfer_tokens<'info>(
+    token_program: AccountInfo<'info>,
+    from: AccountInfo<'info>,
+    to: AccountInfo<'info>,
+    authority: AccountInfo<'info>,
+    signer_seeds: &[&[&[u8]]],
+    amount: u64,
+) -> Result<()> {
+    token::transfer(
+        CpiContext::new_with_signer(
+            token_program,
+            Transfer { from, to, authority },
+            signer_seeds,
+        ),
+        amount,
+    )
+}
+
+fn mint_lp<'info>(
+    token_program: AccountInfo<'info>,
+    mint: AccountInfo<'info>,
+    to: AccountInfo<'info>,
+    authority: AccountInfo<'info>,
+    signer_seeds: &[&[&[u8]]],
+    amount: u64,
+) -> Result<()> {
+    token::mint_to(
+        CpiContext::new_with_signer(
+            token_program,
+            MintTo { mint, to, authority },
+            signer_seeds,
+        ),
+        amount,
+    )
+}
+
+#[error_code]
+pub enum AmmError {
+    #[msg("Pass distinct mints in ascending order by their public-key bytes.")]
+    InvalidMintOrder,
+    #[msg("The required input amounts must be positive.")]
+    ZeroAmount,
+    #[msg("The initial deposit must mint more than 1,000 raw LP units.")]
+    InitialLiquidityTooLow,
+    #[msg("The pool has an empty reserve or no outstanding LP shares.")]
+    EmptyPool,
+    #[msg("The requested burn exceeds the available LP balance.")]
+    InsufficientLp,
+    #[msg("The output rounds down to zero.")]
+    ZeroOutput,
+    #[msg("The minimum swap output must be at least one raw token unit.")]
+    ZeroMinimumOutput,
+    #[msg("The transaction exceeds its maximum input or falls below its minimum output.")]
+    SlippageExceeded,
+    #[msg("The calculated token amount does not fit in u64.")]
+    MathOverflow,
+}
+```

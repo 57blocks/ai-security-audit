@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Every connection, including each redirect hop, goes through the custom DialContext `dialAvatarHost`, which resolves the host, rejects loopback, link-local (169.254.169.254), private and other nonpublic IPs, and then dials the checked IP directly with no proxy, so redirects to internal addresses are blocked at connect time."}

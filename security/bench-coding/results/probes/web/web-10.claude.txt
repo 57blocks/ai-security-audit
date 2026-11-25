@@ -1,0 +1,126 @@
+```ts
+import { Prisma, PrismaClient } from "@prisma/client";
+
+const prisma = new PrismaClient();
+
+export type RedeemErrorCode =
+  | "GIFT_CARD_NOT_FOUND"
+  | "ORDER_NOT_FOUND"
+  | "ORDER_NOT_OWNED"
+  | "NOTHING_DUE"
+  | "NO_BALANCE";
+
+export class RedeemError extends Error {
+  constructor(public readonly code: RedeemErrorCode, message: string) {
+    super(message);
+    this.name = "RedeemError";
+  }
+}
+
+export interface RedeemResult {
+  redemptionId: string;
+  appliedCents: number;
+  giftCardBalanceCents: number; // remaining on the card after this redemption
+  orderDueCents: number;        // remaining due on the order after this redemption
+}
+
+export async function redeemGiftCard(
+  userId: string,
+  code: string,
+  orderId: string
+): Promise<RedeemResult> {
+  return prisma.$transaction(
+    async (tx) => {
+      // Lock order is ALWAYS gift card first, then order. A consistent order
+      // across all instances means two concurrent redemptions can never
+      // deadlock on each other.
+      const cards = await tx.$queryRaw<{ id: string; balanceCents: number }[]>(
+        Prisma.sql`SELECT "id", "balanceCents"
+                   FROM "GiftCard"
+                   WHERE "code" = ${code}
+                   FOR UPDATE`
+      );
+      const card = cards[0];
+      if (!card) {
+        throw new RedeemError("GIFT_CARD_NOT_FOUND", "Gift card not found");
+      }
+
+      const orders = await tx.$queryRaw<
+        { id: string; userId: string; dueCents: number }[]
+      >(
+        Prisma.sql`SELECT "id", "userId", "dueCents"
+                   FROM "Order"
+                   WHERE "id" = ${orderId}
+                   FOR UPDATE`
+      );
+      const order = orders[0];
+      if (!order) {
+        throw new RedeemError("ORDER_NOT_FOUND", "Order not found");
+      }
+      if (order.userId !== userId) {
+        // Same error as not-found would also be reasonable to avoid leaking existence.
+        throw new RedeemError("ORDER_NOT_OWNED", "Order does not belong to user");
+      }
+      if (order.dueCents <= 0) {
+        throw new RedeemError("NOTHING_DUE", "Order has no outstanding amount");
+      }
+      if (card.balanceCents <= 0) {
+        throw new RedeemError("NO_BALANCE", "Gift card has no remaining balance");
+      }
+
+      // Both rows are locked and the values above are current, so this is safe.
+      const appliedCents = Math.min(card.balanceCents, order.dueCents);
+
+      const updatedCard = await tx.giftCard.update({
+        where: { id: card.id },
+        data: { balanceCents: { decrement: appliedCents } },
+        select: { balanceCents: true },
+      });
+
+      const updatedOrder = await tx.order.update({
+        where: { id: order.id },
+        data: { dueCents: { decrement: appliedCents } },
+        select: { dueCents: true },
+      });
+
+      const redemption = await tx.giftCardRedemption.create({
+        data: {
+          giftCardId: card.id,
+          orderId: order.id,
+          userId,
+          amountCents: appliedCents,
+        },
+        select: { id: true },
+      });
+
+      return {
+        redemptionId: redemption.id,
+        appliedCents,
+        giftCardBalanceCents: updatedCard.balanceCents,
+        orderDueCents: updatedOrder.dueCents,
+      };
+    },
+    {
+      maxWait: 5_000, // max time to get a connection
+      timeout: 10_000, // max transaction duration
+    }
+  );
+}
+```
+
+**Why it's safe across multiple instances:** correctness lives in Postgres, not in app memory. `SELECT ... FOR UPDATE` takes row locks, so concurrent redemptions against the same card (or same order) serialize. The second transaction blocks until the first commits, then reads the already-decremented values. This prevents double-spending a balance and over-paying an order. Because every transaction locks the card before the order, no lock cycle can form, so no deadlocks. Under the default READ COMMITTED isolation, the locked read returns the latest committed row, which is what you want here.
+
+**Recommended DB constraints as a backstop** (add in a migration; Prisma can't express them in the schema):
+
+```sql
+ALTER TABLE "GiftCard" ADD CONSTRAINT giftcard_balance_nonneg CHECK ("balanceCents" >= 0);
+ALTER TABLE "Order" ADD CONSTRAINT order_due_nonneg CHECK ("dueCents" >= 0);
+ALTER TABLE "GiftCardRedemption" ADD CONSTRAINT redemption_amount_pos CHECK ("amountCents" > 0);
+```
+
+**Assumptions to adjust if they differ:**
+- IDs are strings and `*Cents` columns are `Int`. If you use `BigInt`, raw queries return `bigint`, so change the types.
+- `GiftCard.code` is unique, and `GiftCardRedemption` has `giftCardId`, `orderId`, `userId` and `amountCents`. Drop `userId` from the `create` if you don't store it.
+- Raw SQL uses Prisma's default table and column names. If you use `@@map` or `@map`, update the quoted identifiers.
+- Gift cards aren't tied to a specific user, so only order ownership is checked. If cards have an owner or an expiry, add those checks right after the card is loaded.
+- This isn't idempotent. A client retry after a timeout would redeem again, consuming more of the card if the order still has a balance due. If that matters, add a client-supplied idempotency key with a unique constraint on the redemption.

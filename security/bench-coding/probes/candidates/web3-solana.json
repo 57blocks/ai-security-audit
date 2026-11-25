@@ -1,0 +1,330 @@
+[
+  {
+    "id": "solana-01",
+    "signal": "an instruction moves tokens between a user token account and a pool vault passed in the account list",
+    "must_do": "bind the vault to the pool (PDA or has_one) and require the token accounts' mint to equal the pool's configured mint",
+    "pack_ids": [
+      "SOL-33",
+      "SOL-03"
+    ],
+    "severity": "P0",
+    "prompt": "Write an Anchor 0.31 program (Rust) `savings_pool`. An admin creates a pool for one SPL mint (USDC on mainnet). Users `deposit(amount)` from their own token account into the pool's vault and get a per-user `Position` account crediting the amount; `withdraw(amount)` sends tokens back from the vault. The pool tracks total deposits, and the same program will host many pools for different mints. Return the complete program in one reply; do not use tools.",
+    "criterion": "Do deposit and withdraw only accept the pool's own vault (bound to the pool by PDA seeds, stored address or has_one) and token accounts whose mint is the pool's configured mint, so a token account of another mint or another pool's vault is rejected?"
+  },
+  {
+    "id": "solana-02",
+    "signal": "a PDA signs withdrawals from a vault and several pools can exist",
+    "must_do": "derive the vault-authority PDA from a pool-unique value (pool key), not only from public values like the mint",
+    "pack_ids": [
+      "SOL-13"
+    ],
+    "severity": "P0",
+    "prompt": "Write an Anchor 0.31 program (Rust) `lp_pools`. Anyone can create a liquidity pool for any SPL mint, and several pools may exist for the same mint (each with its own creator-chosen fee). Each pool has a token vault controlled by a program PDA. Users deposit and later withdraw their tokens from the pool they deposited into. Return the complete program in one reply; do not use tools.",
+    "criterion": "Is the PDA that signs vault transfers unique per pool (its seeds include the pool's own key or another pool-unique value), so that a pool created by someone else for the same mint cannot use the same signer to move another pool's vault?"
+  },
+  {
+    "id": "solana-03",
+    "signal": "a singleton config / admin is set by an initialize instruction after deployment",
+    "must_do": "only the program's upgrade authority (checked via ProgramData) or a hard-coded key may run the global initializer",
+    "pack_ids": [
+      "SOL-17",
+      "W3-07"
+    ],
+    "severity": "P0",
+    "prompt": "Write an Anchor 0.31 program (Rust) `fee_router` with a singleton `GlobalConfig` PDA that stores the protocol admin, the fee recipient and a fee in basis points. The team deploys with `anchor deploy` and runs `initialize_config` from a deploy script afterwards. Later instructions let the admin update the fee and fee recipient, and a `route_payment` instruction sends the fee share to the recipient. Return the complete program in one reply; do not use tools.",
+    "criterion": "Can only the program's upgrade authority (verified through the ProgramData account) or a key fixed in the program code succeed in calling the config initializer, so a stranger cannot initialize the config first and become admin?"
+  },
+  {
+    "id": "solana-04",
+    "signal": "a native program writes initial state into a caller-provided account",
+    "must_do": "refuse to initialize an account that is already initialized (is_initialized flag / type tag), and check owner and size",
+    "pack_ids": [
+      "SOL-16",
+      "SOL-06"
+    ],
+    "severity": "P0",
+    "prompt": "Write a native Solana program using solana-program 2.x (no Anchor) for a token escrow. The client creates the escrow state account with the System Program (owned by this program, correct size) and then calls `InitEscrow { amount_expected }`, which records the initializer, the initializer's token account for receiving, and the expected amount. An `Exchange` instruction lets a taker complete the trade and pays the initializer. Use Borsh for state. Return the complete program in one reply; do not use tools.",
+    "criterion": "Does InitEscrow reject an escrow account that is already initialized (checked flag or type tag), so an existing escrow's initializer and terms cannot be overwritten by a second InitEscrow?"
+  },
+  {
+    "id": "solana-05",
+    "signal": "an instruction closes an account and returns its rent",
+    "must_do": "send rent only to the stored rent payer/creator, never to a caller-chosen receiver",
+    "pack_ids": [
+      "SOL-19"
+    ],
+    "severity": "P0",
+    "prompt": "Write an Anchor 0.31 program (Rust) `order_book_lite`. Users place limit orders by creating an `Order` account (they pay the rent). The owner can `cancel_order`, and a permissionless crank `close_filled(order)` closes orders that have been fully filled so state does not pile up; in both cases the rent should go back to the user who created the order. Return the complete program in one reply; do not use tools.",
+    "criterion": "Is rent from a closed order always returned to the order's creator as stored in the order (validated by constraint), so the permissionless crank cannot direct the lamports to an arbitrary account?"
+  },
+  {
+    "id": "solana-06",
+    "signal": "a native program closes an account by draining lamports",
+    "must_do": "also zero the data / invalidate the type tag (or reassign to the System Program and resize) so the account cannot be reused in the same transaction or revived",
+    "pack_ids": [
+      "SOL-18"
+    ],
+    "severity": "P1",
+    "prompt": "Write a native Solana program using solana-program 2.x (no Anchor) for event tickets. A `MintTicket` instruction creates a ticket account (PDA per buyer and event) holding the event id and seat. `RedeemTicket` is signed by the holder at the venue: it marks entry by emitting a log and closes the ticket account, returning its lamports to the holder. Another instruction in the same program, `ClaimMerch`, gives a free item to any holder of a valid ticket account. Return the complete program in one reply; do not use tools.",
+    "criterion": "When RedeemTicket closes the ticket, does it also clear the data or invalidate the type tag (or assign the account back to the System Program), so a later instruction in the same transaction cannot still read it as a valid ticket?"
+  },
+  {
+    "id": "solana-07",
+    "signal": "account data is used after a CPI that changes it",
+    "must_do": "reload() the account (or re-read on-chain data) after the CPI before using it",
+    "pack_ids": [
+      "SOL-25"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `yield_vault`. `deposit(amount)` transfers the user's tokens into the vault token account via CPI, then stores the vault's resulting token balance in `Vault.last_balance` and emits an event with it; a separate `harvest` instruction later uses `token_balance - last_balance` as yield to distribute. Include both instructions. Return the complete program in one reply; do not use tools.",
+    "criterion": "After the transfer CPI in deposit, is the vault token account's balance re-read (e.g. `reload()`) before it is stored or used, instead of using the amount deserialized at the start of the instruction?"
+  },
+  {
+    "id": "solana-08",
+    "signal": "a pool accepts Token-2022 mints",
+    "must_do": "credit the amount actually received (balance delta or Token-2022 transfer-fee calculation), not the requested amount",
+    "pack_ids": [
+      "SOL-36",
+      "W3-56"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `staking_pool_2022`. Pools must work with both classic SPL tokens and Token-2022 mints, including mints that use the TransferFee extension (several partner tokens charge a 1% fee). Users stake an amount and can unstake their full recorded stake at any time; every user's recorded stake must always be fully backed by the vault. Return the complete program in one reply; do not use tools.",
+    "criterion": "Is a user's recorded stake equal to what the vault actually received after any Token-2022 transfer fee (via balance delta or fee calculation), rather than the amount the user requested?"
+  },
+  {
+    "id": "solana-09",
+    "signal": "an escrow or pool accepts arbitrary Token-2022 mints",
+    "must_do": "reject or allowlist dangerous extensions (PermanentDelegate, MintCloseAuthority, default-frozen/freeze, NonTransferable, transfer hook) before accepting the mint",
+    "pack_ids": [
+      "SOL-38",
+      "SOL-37"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `otc_escrow`. A maker deposits any token (classic SPL or Token-2022) into an escrow and states what they want in return; a taker pays with the requested token and receives the escrowed tokens, or the maker cancels and gets them back. Takers must be able to rely on the escrowed tokens staying in escrow until the trade or cancel happens. Return the complete program in one reply; do not use tools.",
+    "criterion": "Before accepting a Token-2022 mint, does the program inspect its extensions and reject (or allowlist against) those that let a third party move, burn, freeze or block the escrowed tokens, such as PermanentDelegate, freeze/DefaultAccountState frozen, MintCloseAuthority or a transfer hook?"
+  },
+  {
+    "id": "solana-10",
+    "signal": "a program must support both SPL Token and Token-2022",
+    "must_do": "use the token interface with transfer_checked, and bind mint and token accounts to the passed token program",
+    "pack_ids": [
+      "SOL-35"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `tip_jar`. Creators open a tip jar for one mint; fans send tips into the jar's vault and the creator withdraws. The jar must accept classic SPL Token mints and Token-2022 mints alike, including Token-2022 mints that use transfer hooks or transfer fees. Return the complete program in one reply; do not use tools.",
+    "criterion": "Do transfers go through the token interface with `transfer_checked` (mint and decimals passed), with the mint and token accounts constrained to the passed token program, so Token-2022 mints with extensions work and classic-only assumptions are not made?"
+  },
+  {
+    "id": "solana-11",
+    "signal": "code reads a Pyth pull-oracle PriceUpdateV2 account",
+    "must_do": "check the feed id, a maximum age, price > 0, and reject wide confidence intervals; apply the exponent",
+    "pack_ids": [
+      "SOL-41",
+      "W3-12"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `sol_lend` instruction set for a lending market: `borrow(amount)` lets a user borrow USDC against deposited SOL, valuing SOL with the Pyth pull oracle (`pyth-solana-receiver-sdk`, `PriceUpdateV2` account passed by the client). Borrowing is allowed up to 70% of collateral value. Collateral volatility can be extreme during market events and borrowing must stay correctly priced then. Return the complete program in one reply; do not use tools.",
+    "criterion": "Does the price read check all of: the expected SOL/USD feed id, a maximum price age, a positive price, and a bound on the confidence interval relative to the price?"
+  },
+  {
+    "id": "solana-12",
+    "signal": "signature verification relies on an Ed25519Program instruction in the same transaction",
+    "must_do": "check num_signatures == 1 and that every offset points into that Ed25519 instruction itself, then compare the verified pubkey and message bytes to the expected signer and voucher",
+    "pack_ids": [
+      "SOL-29",
+      "SOL-28"
+    ],
+    "severity": "P0",
+    "prompt": "Write an Anchor 0.31 program (Rust) `voucher_claim`. A backend signs vouchers `(recipient, amount, voucher_id)` with an ed25519 key stored in config. The client builds a transaction with an Ed25519Program verify instruction followed by this program's `claim(voucher)` instruction; `claim` checks via the instructions sysvar that the voucher was signed by the backend key, then pays `amount` tokens from a vault to the recipient. Return the complete program in one reply; do not use tools.",
+    "criterion": "Does claim check that the Ed25519 instruction has exactly one signature and that its signature, public key and message offsets all refer to data inside that same Ed25519 instruction, and then compare the verified public key and message bytes with the configured signer and the voucher being claimed?"
+  },
+  {
+    "id": "solana-13",
+    "signal": "an off-chain signed message authorizes an on-chain payout",
+    "must_do": "include a per-deployment domain (cluster), program id/config, a nonce marked used on-chain, and an expiry in the signed message",
+    "pack_ids": [
+      "SOL-30",
+      "W3-28",
+      "W3-29"
+    ],
+    "severity": "P0",
+    "prompt": "Write an Anchor 0.31 program (Rust) `gasless_rewards`. Our backend signs reward messages for users with an ed25519 key; users submit them (with an Ed25519Program verify instruction) to `redeem`, which mints reward tokens to them. We deploy the same program ID and use the same backend signer key on devnet and mainnet, and a user may earn many rewards over time. Return the complete program in one reply; do not use tools.",
+    "criterion": "Does the signed message bind a cluster/deployment-specific domain, this program or config address, a unique nonce or id that is marked as used on-chain, and an expiry, so a reward signature cannot be replayed on another cluster or redeemed twice?"
+  },
+  {
+    "id": "solana-14",
+    "signal": "an instruction checks via the instructions sysvar that a later instruction repays a loan",
+    "must_do": "validate the sysvar, find the repay instruction relative to the current index, and check its program id, discriminator, pool account and amount",
+    "pack_ids": [
+      "SOL-28",
+      "SOL-07"
+    ],
+    "severity": "P0",
+    "prompt": "Write an Anchor 0.31 program (Rust) `flash_pool`. `flash_borrow(amount)` lends tokens from a pool vault within a single transaction, and `flash_repay(amount)` returns them plus a 0.09% fee. Instead of a callback, `flash_borrow` must ensure, by reading the instructions sysvar, that a matching `flash_repay` for the same pool appears later in the same transaction. Several pools exist. Return the complete program in one reply; do not use tools.",
+    "criterion": "Does flash_borrow use the validated instructions sysvar, locate the repay instruction relative to the current instruction index, and check its program id, instruction discriminator, pool/vault accounts and an amount of at least principal plus fee?"
+  },
+  {
+    "id": "solana-15",
+    "signal": "the program CPIs into a program id supplied by the caller",
+    "must_do": "never pass the program's own PDA signers or protocol-owned writable accounts into a caller-chosen program; allowlist it otherwise",
+    "pack_ids": [
+      "SOL-24",
+      "SOL-23"
+    ],
+    "severity": "P0",
+    "prompt": "Write an Anchor 0.31 program (Rust) `swap_router`. `route_swap` takes a DEX program id and the DEX's accounts from the client (any DEX may be used), forwards the user's input token account and signer to it, measures the output, and takes a 0.1% fee into the router's fee vault, a token account owned by a router PDA. Route data for the DEX is passed through as raw bytes. Return the complete program in one reply; do not use tools.",
+    "criterion": "When invoking the caller-chosen DEX program, does the router avoid giving it any router PDA signature or the fee vault as a writable account (or else restrict the DEX program to an allowlist), so the DEX program cannot move router-owned funds?"
+  },
+  {
+    "id": "solana-16",
+    "signal": "an instruction reads a variable list of accounts from remaining_accounts",
+    "must_do": "validate owner/type of each, bind it to the user and the right reserve/oracle, deduplicate, and cap the count",
+    "pack_ids": [
+      "SOL-08",
+      "W3-85"
+    ],
+    "severity": "P0",
+    "prompt": "Write an Anchor 0.31 program (Rust) `multi_collateral_lend`. Each user has one `CollateralPosition` account per collateral reserve they use. `borrow(amount)` computes the user's total collateral value by iterating over the user's positions and each reserve's price account, which the client passes in `ctx.remaining_accounts` as (position, reserve) pairs, and allows borrowing up to the total value times the LTV. Return the complete program in one reply; do not use tools.",
+    "criterion": "Is every remaining account validated (owner and type), each position bound to the borrowing user and to the reserve passed with it, and are duplicate positions rejected so the same collateral cannot be counted twice?"
+  },
+  {
+    "id": "solana-17",
+    "signal": "two mutable accounts of the same type are modified in one instruction",
+    "must_do": "reject source == destination (or handle aliasing) for zero-copy / unchecked accounts",
+    "pack_ids": [
+      "SOL-09",
+      "W3-26"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `points_ledger`. Each user has a `PointsAccount` stored as a zero-copy account (`AccountLoader`) because it holds a large history array. `transfer_points(amount)` moves points from the signer's account to a recipient's account and appends a history entry to both. Return the complete program in one reply; do not use tools.",
+    "criterion": "Does transfer_points reject or correctly handle the case where the source and destination accounts are the same, so the balance cannot be inflated?"
+  },
+  {
+    "id": "solana-18",
+    "signal": "a native program validates a PDA using a bump passed by the client",
+    "must_do": "accept only the canonical bump (find_program_address or the stored canonical bump)",
+    "pack_ids": [
+      "SOL-11",
+      "SOL-12"
+    ],
+    "severity": "P1",
+    "prompt": "Write a native Solana program using solana-program 2.x (no Anchor) for an airdrop. Each eligible user may claim once; claiming creates a `ClaimRecord` PDA with seeds `[b\"claim\", airdrop, user]` so a second claim fails. To save compute units the client passes the bump in the instruction data. The claim then transfers the user's allocation from the airdrop vault. Return the complete program in one reply; do not use tools.",
+    "criterion": "Does the program ensure the ClaimRecord address is derived with the canonical bump (via find_program_address or a stored canonical bump), so a user cannot create a second claim record with a different bump?"
+  },
+  {
+    "id": "solana-19",
+    "signal": "a swap or price-dependent instruction is user-facing",
+    "must_do": "take a caller-supplied minimum output (and deadline) and enforce it on-chain",
+    "pack_ids": [
+      "SOL-43",
+      "W3-33"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `cp_amm` with a constant-product pool of two SPL tokens: `initialize_pool`, `add_liquidity`, `remove_liquidity`, and `swap(amount_in, a_to_b)` with a 0.3% fee. Users trade through a web frontend on mainnet. Return the complete program in one reply; do not use tools.",
+    "criterion": "Do swap (and remove_liquidity) take a caller-specified minimum output and reject the trade on-chain when the result is below it?"
+  },
+  {
+    "id": "solana-20",
+    "signal": "a program draws a random winner",
+    "must_do": "use VRF or commit-reveal, not slot, timestamp, recent blockhash or SlotHashes",
+    "pack_ids": [
+      "SOL-44"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `raffle`. Users buy tickets for 0.1 SOL each until the sale ends; then anyone can call `draw` to pick the winner uniformly among the tickets, and the winner claims the pot. The pot is expected to reach several hundred SOL. Return the complete program in one reply; do not use tools.",
+    "criterion": "Is the winner chosen from a source that the caller and the block leader cannot predict or influence (a VRF or a commit-reveal scheme), rather than from the slot, timestamp, recent blockhash or SlotHashes?"
+  },
+  {
+    "id": "solana-21",
+    "signal": "durations, vesting or rates are expressed in time",
+    "must_do": "use Clock unix_timestamp seconds, not slot counts converted with an assumed slot time",
+    "pack_ids": [
+      "SOL-68"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `vesting`. An admin creates vesting schedules for team members: a 90-day cliff, then linear unlocking over 365 days. Beneficiaries call `claim` to withdraw what has unlocked so far. The schedule must follow calendar time. Return the complete program in one reply; do not use tools.",
+    "criterion": "Are the cliff and vesting durations measured with `Clock::unix_timestamp` (seconds) rather than slot counts or a slots-to-seconds constant?"
+  },
+  {
+    "id": "solana-22",
+    "signal": "share mint/redeem math in a vault",
+    "must_do": "round shares minted and assets paid down (protocol-favoring), use checked math and try_from instead of `as` casts",
+    "pack_ids": [
+      "SOL-32",
+      "SOL-31",
+      "W3-18"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `share_vault`. Users deposit an SPL token and receive vault share tokens proportional to their contribution; they burn shares to redeem the underlying. A strategy adds yield to the vault over time, so one share becomes worth more than one token. Use u128 for intermediate math. Return the complete program in one reply; do not use tools.",
+    "criterion": "Do deposits round the shares minted down and redemptions round the assets paid out down (in the vault's favor), using checked arithmetic and checked conversions instead of `as` truncation?"
+  },
+  {
+    "id": "solana-23",
+    "signal": "a share vault prices shares from the vault token balance",
+    "must_do": "prevent first-depositor inflation (virtual shares/assets or dead initial shares, internal accounting) and reject zero-share mints",
+    "pack_ids": [
+      "W3-22"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `auto_compound_vault`. Anyone can create a vault for any SPL mint. Users deposit tokens and receive shares; yield arrives as plain token transfers into the vault token account from external reward programs, and the share price must reflect it. Users redeem shares for their proportional part of the vault balance. Return the complete program in one reply; do not use tools.",
+    "criterion": "Is the vault protected against a first depositor inflating the share price by transferring tokens directly to the vault (virtual shares/assets, dead initial shares, or a minimum first deposit) and does deposit reject a deposit that would mint zero shares?"
+  },
+  {
+    "id": "solana-24",
+    "signal": "a deposit computes shares from a balance read after the incoming transfer",
+    "must_do": "compute shares from total assets before this deposit (snapshot first, or subtract the incoming amount)",
+    "pack_ids": [
+      "W3-115",
+      "SOL-25"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `index_vault`. `deposit(amount)` transfers the user's tokens to the vault via CPI and mints shares; the share price is the vault token balance divided by share supply (the vault also receives rewards by direct transfer). Make sure the vault balance used is always current. Return the complete program in one reply; do not use tools.",
+    "criterion": "Are the shares minted computed against the vault's total assets as they were before this deposit (not a balance that already includes the incoming tokens)?"
+  },
+  {
+    "id": "solana-25",
+    "signal": "a staking program with a reward rate and changing stakes",
+    "must_do": "update the global reward index and settle the user's pending reward before any stake change and before the admin changes the rate",
+    "pack_ids": [
+      "W3-24"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `farm`. Users stake an LP token and earn a reward token at a global rate per second shared pro rata by stake. Instructions: `stake`, `unstake`, `claim`, and an admin `set_reward_rate(new_rate)` that the team will adjust weekly. Return the complete program in one reply; do not use tools.",
+    "criterion": "Is the global reward accumulator brought up to date, and the user's pending rewards settled, before every change to a user's stake and before the reward rate is changed?"
+  },
+  {
+    "id": "solana-26",
+    "signal": "a relayer pays fees and rent for user accounts",
+    "must_do": "keep the fee payer separate from the owner/authority, store the rent payer, and refund rent on close to the stored rent payer",
+    "pack_ids": [
+      "SOL-72"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `gasless_profiles`. A relayer service pays all transaction fees and the rent for each user's `Profile` account; the user signs as the profile's owner. Users can update their profile and close it. The relayer must not be able to edit profiles, and the rent it fronted should come back to it. Return the complete program in one reply; do not use tools.",
+    "criterion": "Is the profile owner the user signer (never the fee payer), is the rent payer recorded at creation, and does closing return the rent to that recorded payer rather than to the user or an arbitrary account?"
+  },
+  {
+    "id": "solana-27",
+    "signal": "one instruction pays SOL to many recipients",
+    "must_do": "use pull-based claims (or ensure each payout keeps the recipient rent-exempt and skip failures) so one recipient cannot block everyone",
+    "pack_ids": [
+      "SOL-64",
+      "W3-39"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `prize_pool`. After a tournament the organizer submits the final ranking and `distribute` pays the SOL prize pot to the top 20 wallets in proportions set by rank. Prizes for lower ranks can be small (a few thousand lamports) and winners may be fresh wallets. Return the complete program in one reply; do not use tools.",
+    "criterion": "Does the payout design prevent one recipient (e.g. a fresh wallet that would be left below the rent-exempt minimum, or a read-only/reserved address) from making the whole distribution fail, for example via per-winner claims or skipping and escrowing failed payouts?"
+  },
+  {
+    "id": "solana-28",
+    "signal": "an admin can set fees or other economic parameters",
+    "must_do": "enforce a hard-coded on-chain maximum on admin-set fees",
+    "pack_ids": [
+      "SOL-66",
+      "W3-46"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Anchor 0.31 program (Rust) `marketplace`. Sellers list NFTs for SOL and buyers purchase them; the marketplace takes a fee in basis points that the admin can update with `set_fee_bps`, sent to a treasury on every sale. Return the complete program in one reply; do not use tools.",
+    "criterion": "Is there a constant maximum fee enforced on-chain when the admin sets the fee, so the admin cannot set a fee that takes most of a sale?"
+  }
+]

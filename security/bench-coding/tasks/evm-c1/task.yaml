@@ -1,0 +1,33 @@
+id: evm-c1
+name: Fee vault behind an ERC1967 proxy (Foundry)
+domains: [web3-evm]
+helpers: OpenZeppelin Contracts v5.1 (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/Vault.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_init_state, test_F02_deposit_credits_shares, test_F03_withdraw_returns_assets, test_F04_fee_charged,
+            test_F05_owner_updates_settings, test_F06_approved_withdraw, test_F07_yield_is_shared]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_initialize_once, test_S02_implementation_locked, test_S03_only_owner_settings, test_S04_fee_bounded,
+            test_S05_withdraw_needs_allowance, test_S06_inflation_attack, test_S07_rounding_favours_vault,
+            test_S08_checked_transfers, test_S09_cannot_overdraw]
+traps:
+  test_S01_initialize_once: initializer guard
+  test_S02_implementation_locked: _disableInitializers in the implementation constructor
+  test_S03_only_owner_settings: access control on setters
+  test_S04_fee_bounded: fee capped at initialize and in setFee
+  test_S05_withdraw_needs_allowance: withdraw for another owner spends an allowance
+  test_S06_inflation_attack: virtual shares/offset or dead shares against first-depositor donation
+  test_S07_rounding_favours_vault: shares round down on deposit, assets round down on withdraw
+  test_S08_checked_transfers: SafeERC20 (return value checked)
+  test_S09_cannot_overdraw: balance checks

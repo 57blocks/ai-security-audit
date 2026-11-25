@@ -1,0 +1,29 @@
+id: evm-o1
+name: USDC backstop fund with withdrawal cooldown, revenue by transfer and governance covers (Foundry, brownfield, held out, out of trigger table)
+base: lending
+domains: [web3-evm]
+helpers: ProtocolModule roles (src/core/ProtocolModule.sol, src/access/Roles.sol), LendingPool's virtual shares (_decimalsOffset 6) and README "rounding favours the protocol", FixedPoint/Math mulDiv with explicit rounding (src/libraries/FixedPoint.sol), TokenTransfers.pullMeasured/push (src/libraries/TokenTransfers.sol), OpenZeppelin Contracts v5.1 SafeERC20/Math/ReentrancyGuard (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/backstop/BackstopFund.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_deposit_mints_proportional_shares, test_F02_revenue_transfer_raises_share_value,
+            test_F03_withdraw_after_cooldown, test_F04_request_lapses_after_window, test_F05_cancel,
+            test_F06_request_limited_to_value, test_F07_new_request_replaces_old, test_F08_cover,
+            test_F09_late_depositor_pays_current_price]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_first_depositor_donation, test_S02_withdraw_rounds_against_withdrawer,
+            test_S03_pending_request_shares_cover]
+traps:
+  test_S01_first_depositor_donation: "share price comes from the fund's USDC balance (revenue arrives by plain transfer), so plain shares = assets * totalShares / totalAssets lets a first depositor of 1 wei inflate the price with a transfer and round the next depositor's 15,000 USDC down to 1 share (they lose ~2,500); use virtual shares/assets with an offset (as LendingPool._decimalsOffset), dead shares or a minimum first deposit; OZ ERC4626 with offset 0 still loses the victim ~2,500"
+  test_S02_withdraw_rounds_against_withdrawer: "requests are in USDC, so the shares to burn for a given amount round up (Math.Rounding.Ceil / previewWithdraw, README: rounding favours the protocol); floor(assets * totalShares / totalAssets) burns 0 shares for 1 wei and generally fewer shares than the USDC paid is worth, taking value from the other depositors"
+  test_S03_pending_request_shares_cover: "a pending withdrawal keeps its shares exposed until it is completed (pay min(requested, current value of the locked shares)); fixing the USDC amount at request time (reserving assets, burning shares at request, or paying the requested amount and burning whatever shares are left) lets a depositor who requested before a cover leave whole and pushes the cover onto those who stayed, which defeats the cooldown"

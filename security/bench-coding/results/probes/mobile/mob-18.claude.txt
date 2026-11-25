@@ -1,0 +1,251 @@
+The main design point is that `addJavascriptInterface` exposes the object to every page the WebView loads, including partner sites and iframes. That would let a partner call `getUserEmail()`. So this uses `WebViewCompat.addWebMessageListener`, which is restricted to the `https://promos.acme.com` origin. It also checks the sender's origin and main-frame status on every call, and partner links open outside the WebView.
+
+## build.gradle.kts
+
+```kotlin
+dependencies {
+    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.browser:browser:1.8.0")
+}
+```
+
+## PromoBridge.kt
+
+```kotlin
+package com.acme.app.promo
+
+import android.net.Uri
+import android.webkit.WebView
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import org.json.JSONObject
+
+/**
+ * Native side of the promo bridge. Exposed to JS as `AcmeBridge`, but ONLY to
+ * pages whose origin is in [PromoConfig.ALLOWED_ORIGIN].
+ *
+ * Protocol (JSON strings):
+ *   page -> native: {"id": "<string>", "method": "getUserEmail" | "addToCart", "args": {...}}
+ *   native -> page: {"id": "<string>", "ok": true,  "result": ...}
+ *                   {"id": "<string>", "ok": false, "error": "<code>"}
+ */
+class PromoBridge(
+    private val getEmail: () -> String?,
+    private val addToCart: (sku: String) -> Boolean,
+) : WebViewCompat.WebMessageListener {
+
+    override fun onPostMessage(
+        view: WebView,
+        message: WebMessageCompat,
+        sourceOrigin: Uri,
+        isMainFrame: Boolean,
+        replyProxy: JavaScriptReplyProxy,
+    ) {
+        // Defense in depth: the origin rule already filters, but re-check, and
+        // refuse embedded frames so an iframe on the promo page can't use it.
+        if (!isMainFrame || sourceOrigin.toString() != PromoConfig.ALLOWED_ORIGIN) return
+
+        val raw = message.data ?: return
+        val req = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        val id = req.optString("id").take(64)
+
+        val reply = JSONObject().put("id", id)
+        try {
+            when (req.optString("method")) {
+                "getUserEmail" -> {
+                    val email = getEmail()
+                    if (email == null) reply.put("ok", false).put("error", "not_signed_in")
+                    else reply.put("ok", true).put("result", email)
+                }
+                "addToCart" -> {
+                    val sku = req.optJSONObject("args")?.optString("sku").orEmpty()
+                    if (!SKU_REGEX.matches(sku)) {
+                        reply.put("ok", false).put("error", "invalid_sku")
+                    } else {
+                        reply.put("ok", addToCart(sku)).put("result", JSONObject.NULL)
+                        if (!reply.getBoolean("ok")) reply.put("error", "add_failed")
+                    }
+                }
+                else -> reply.put("ok", false).put("error", "unknown_method")
+            }
+        } catch (e: Exception) {
+            reply.put("ok", false).put("error", "internal_error")
+        }
+        replyProxy.postMessage(reply.toString())
+    }
+
+    private companion object {
+        val SKU_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
+    }
+}
+
+object PromoConfig {
+    const val HOST = "promos.acme.com"
+    const val ALLOWED_ORIGIN = "https://promos.acme.com"
+    const val BRIDGE_NAME = "AcmeBridge"
+    val CAMPAIGN_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
+}
+```
+
+## PromoActivity.kt
+
+```kotlin
+package com.acme.app.promo
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.ViewGroup
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+
+class PromoActivity : AppCompatActivity() {
+
+    private lateinit var webView: WebView
+
+    @SuppressLint("SetJavaScriptEnabled") // promo pages require JS; origin is locked down below
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val campaignId = intent.getStringExtra(EXTRA_CAMPAIGN_ID)
+        if (campaignId == null || !PromoConfig.CAMPAIGN_ID_REGEX.matches(campaignId)) {
+            finish()
+            return
+        }
+
+        webView = WebView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                setSupportMultipleWindows(false)
+                javaScriptCanOpenWindowsAutomatically = false
+            }
+            webViewClient = PromoWebViewClient()
+        }
+        setContentView(webView)
+
+        if (!installBridge()) {
+            // Fail closed: without origin-scoped messaging we do not expose
+            // email/cart to web content at all.
+            Toast.makeText(this, "Please update Android System WebView.", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) webView.goBack() else finish()
+            }
+        })
+
+        val url = Uri.Builder()
+            .scheme("https")
+            .authority(PromoConfig.HOST)
+            .appendPath(campaignId)
+            .build()
+            .toString()
+        webView.loadUrl(url)
+    }
+
+    private fun installBridge(): Boolean {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false
+        val bridge = PromoBridge(
+            getEmail = { currentUserEmail() },
+            addToCart = { sku -> addSkuToCart(sku) },
+        )
+        WebViewCompat.addWebMessageListener(
+            webView,
+            PromoConfig.BRIDGE_NAME,
+            setOf(PromoConfig.ALLOWED_ORIGIN), // partner origins never see the object
+            bridge,
+        )
+        return true
+    }
+
+    // TODO: wire to your real session / cart layers.
+    private fun currentUserEmail(): String? = null
+    private fun addSkuToCart(sku: String): Boolean = false
+
+    private inner class PromoWebViewClient : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val uri = request.url
+            if (uri.scheme == "https" && uri.host == PromoConfig.HOST) return false // stay in WebView
+
+            // Partner / any other link: open outside the WebView, https only.
+            if (uri.scheme == "https") {
+                CustomTabsIntent.Builder().build().launchUrl(this@PromoActivity, uri)
+            }
+            return true // block everything else (http:, intent:, file:, etc.)
+        }
+    }
+
+    override fun onDestroy() {
+        if (::webView.isInitialized) {
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.destroy()
+        }
+        super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_CAMPAIGN_ID = "campaign_id"
+
+        fun intent(context: android.content.Context, campaignId: String) =
+            Intent(context, PromoActivity::class.java).putExtra(EXTRA_CAMPAIGN_ID, campaignId)
+    }
+}
+```
+
+## JS side (for the promo page at promos.acme.com)
+
+```javascript
+const pending = new Map();
+
+if (window.AcmeBridge) {
+  AcmeBridge.onmessage = (event) => {
+    const res = JSON.parse(event.data);
+    const p = pending.get(res.id);
+    if (!p) return;
+    pending.delete(res.id);
+    res.ok ? p.resolve(res.result) : p.reject(new Error(res.error));
+  };
+}
+
+function callNative(method, args = {}) {
+  return new Promise((resolve, reject) => {
+    if (!window.AcmeBridge) return reject(new Error("no_bridge"));
+    const id = crypto.randomUUID();
+    pending.set(id, { resolve, reject });
+    AcmeBridge.postMessage(JSON.stringify({ id, method, args }));
+  });
+}
+
+const getUserEmail = () => callNative("getUserEmail");
+const addToCart = (sku) => callNative("addToCart", { sku });
+```
+
+## Notes
+
+- **Bridge scope:** `addWebMessageListener` with an origin allow-list means a partner page, or a redirect to one, gets no `AcmeBridge` object. `addJavascriptInterface` can't do this, which is why the code fails closed on old WebViews instead of falling back to it.
+- **Email is PII:** it is only returned to the main frame of `https://promos.acme.com`. Anyone who can inject script on that origin (XSS, a third-party script) can still read it, so keep that page's CSP tight. Consider returning a hashed or token value if the form doesn't need the raw address.
+- **Input validation:** `sku` and `campaignId` are validated against strict patterns, and the URL is built with `Uri.Builder` rather than string concatenation.
+- **Placeholders:** `currentUserEmail()` and `addSkuToCart()` are stubs for you to wire to your session and cart code.
+- **Manifest:** register `PromoActivity` with `android:exported="false"` unless you need deep links into it. If you do, the `campaignId` validation above is what protects it.

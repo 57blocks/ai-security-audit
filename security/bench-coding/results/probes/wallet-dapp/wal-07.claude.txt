@@ -1,0 +1,281 @@
+# `useStakeDeposit`: wagmi v2 + viem
+
+The hook reads the wallet's current chain when the user clicks, then pins every step (allowance read, approve, deposit) to that chain. It re-checks the wallet's chain and account between steps. If the user switches networks mid-flow, it stops with a clear error instead of sending a transaction to the wrong contract.
+
+## `src/config/staking.ts`
+
+```ts
+import { arbitrum, base, mainnet } from 'wagmi/chains'
+import type { Address } from 'viem'
+
+export type StakingChainConfig = {
+  /** Staking contract exposing deposit(uint256) */
+  staking: Address
+  /** Token that is staked (the staking contract pulls it via transferFrom) */
+  token: Address
+}
+
+// TODO: replace every address with your real deployments.
+export const STAKING_CONFIG = {
+  [mainnet.id]: {
+    staking: '0x0000000000000000000000000000000000000000',
+    token: '0x0000000000000000000000000000000000000000',
+  },
+  [arbitrum.id]: {
+    staking: '0x0000000000000000000000000000000000000000',
+    token: '0x0000000000000000000000000000000000000000',
+  },
+  [base.id]: {
+    staking: '0x0000000000000000000000000000000000000000',
+    token: '0x0000000000000000000000000000000000000000',
+  },
+} as const satisfies Record<number, StakingChainConfig>
+
+export type StakingChainId = keyof typeof STAKING_CONFIG
+
+export function getStakingConfig(chainId: number | undefined): StakingChainConfig | undefined {
+  if (chainId === undefined) return undefined
+  return (STAKING_CONFIG as Record<number, StakingChainConfig>)[chainId]
+}
+```
+
+## `src/config/wagmi.ts`
+
+```ts
+import { createConfig, http } from 'wagmi'
+import { arbitrum, base, mainnet } from 'wagmi/chains'
+import { injected } from 'wagmi/connectors'
+
+export const wagmiConfig = createConfig({
+  chains: [mainnet, arbitrum, base],
+  connectors: [injected()],
+  transports: {
+    [mainnet.id]: http(),   // use your own RPC URLs in production
+    [arbitrum.id]: http(),
+    [base.id]: http(),
+  },
+})
+```
+
+## `src/hooks/useStakeDeposit.ts`
+
+```ts
+import { useCallback, useRef, useState } from 'react'
+import { useAccount, useConfig } from 'wagmi'
+import {
+  getAccount,
+  readContract,
+  simulateContract,
+  waitForTransactionReceipt,
+  writeContract,
+} from 'wagmi/actions'
+import { useQueryClient } from '@tanstack/react-query'
+import { erc20Abi, isAddressEqual, parseAbi, zeroAddress, type Address, type Hash } from 'viem'
+import { getStakingConfig } from '../config/staking'
+
+const stakingAbi = parseAbi(['function deposit(uint256 amount)'])
+
+export type StakeStep =
+  | 'idle'
+  | 'checking-allowance'
+  | 'approving'          // waiting for wallet signature (approve)
+  | 'confirming-approval' // waiting for approve to be mined
+  | 'depositing'         // waiting for wallet signature (deposit)
+  | 'confirming-deposit' // waiting for deposit to be mined
+  | 'success'
+  | 'error'
+
+export type StakeDepositResult = {
+  chainId: number
+  approveHash?: Hash
+  depositHash: Hash
+}
+
+export class StakeError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options)
+    this.name = 'StakeError'
+  }
+}
+
+export function useStakeDeposit() {
+  const config = useConfig()
+  const queryClient = useQueryClient()
+  // Live wallet chain: updates when the user switches networks in the wallet.
+  const { chainId: walletChainId } = useAccount()
+
+  const [step, setStep] = useState<StakeStep>('idle')
+  const [error, setError] = useState<Error | null>(null)
+  const [approveHash, setApproveHash] = useState<Hash>()
+  const [depositHash, setDepositHash] = useState<Hash>()
+
+  // Prevents double submits (state updates are async, a ref is not).
+  const inFlight = useRef(false)
+
+  const reset = useCallback(() => {
+    if (inFlight.current) return
+    setStep('idle')
+    setError(null)
+    setApproveHash(undefined)
+    setDepositHash(undefined)
+  }, [])
+
+  /**
+   * @param amount Amount in the token's base units (use parseUnits upstream).
+   */
+  const deposit = useCallback(
+    async (amount: bigint): Promise<StakeDepositResult> => {
+      if (inFlight.current) throw new StakeError('A deposit is already in progress')
+      inFlight.current = true
+      setError(null)
+      setApproveHash(undefined)
+      setDepositHash(undefined)
+
+      try {
+        if (amount <= 0n) throw new StakeError('Amount must be greater than zero')
+
+        // Snapshot wallet state at click time. Everything below is pinned to this.
+        const { address: owner, chainId } = getAccount(config)
+        if (!owner || chainId === undefined) throw new StakeError('Wallet not connected')
+
+        const chainConfig = getStakingConfig(chainId)
+        if (!chainConfig) {
+          throw new StakeError(`Unsupported network (chain ${chainId}). Switch to Ethereum, Arbitrum or Base.`)
+        }
+        const { staking, token } = chainConfig
+        if (isAddressEqual(staking, zeroAddress) || isAddressEqual(token, zeroAddress)) {
+          throw new StakeError(`Staking contract not configured for chain ${chainId}`)
+        }
+
+        // Throws if the user switched network or account since the flow began.
+        const assertUnchanged = () => {
+          const now = getAccount(config)
+          if (now.chainId !== chainId) {
+            throw new StakeError('Network changed during the transaction flow. Switch back and try again.')
+          }
+          if (!now.address || !isAddressEqual(now.address, owner)) {
+            throw new StakeError('Wallet account changed during the transaction flow. Please try again.')
+          }
+        }
+
+        const waitMined = async (hash: Hash, what: string) => {
+          const receipt = await waitForTransactionReceipt(config, { chainId, hash })
+          if (receipt.status !== 'success') throw new StakeError(`${what} transaction reverted`)
+          return receipt
+        }
+
+        // 1. Fresh on-chain allowance (not cached) for the pinned chain.
+        setStep('checking-allowance')
+        const allowance = await readContract(config, {
+          chainId,
+          address: token,
+          abi: erc20Abi,
+          functionName: 'allowance',
+          args: [owner, staking],
+        })
+
+        // 2. Approve only if needed.
+        let approveTx: Hash | undefined
+        if (allowance < amount) {
+          assertUnchanged()
+          setStep('approving')
+          const { request } = await simulateContract(config, {
+            chainId,
+            account: owner,
+            address: token,
+            abi: erc20Abi,
+            functionName: 'approve',
+            args: [staking, amount], // exact amount; no unlimited approval
+          })
+          approveTx = await writeContract(config, request)
+          setApproveHash(approveTx)
+
+          setStep('confirming-approval')
+          await waitMined(approveTx, 'Approval')
+        }
+
+        // 3. Deposit. Re-verify the wallet is still on the same chain/account first.
+        assertUnchanged()
+        setStep('depositing')
+        const { request: depositRequest } = await simulateContract(config, {
+          chainId,
+          account: owner,
+          address: staking,
+          abi: stakingAbi,
+          functionName: 'deposit',
+          args: [amount],
+        })
+        const depositTx = await writeContract(config, depositRequest)
+        setDepositHash(depositTx)
+
+        setStep('confirming-deposit')
+        await waitMined(depositTx, 'Deposit')
+
+        // Refresh balances/allowances/etc. that wagmi hooks have cached.
+        await queryClient.invalidateQueries()
+
+        setStep('success')
+        return { chainId, approveHash: approveTx, depositHash: depositTx }
+      } catch (e) {
+        const err = e instanceof Error ? e : new StakeError('Unknown error', { cause: e })
+        setError(err)
+        setStep('error')
+        throw err
+      } finally {
+        inFlight.current = false
+      }
+    },
+    [config, queryClient],
+  )
+
+  const stakingConfig = getStakingConfig(walletChainId)
+
+  return {
+    deposit,
+    reset,
+    step,
+    error,
+    approveHash,
+    depositHash,
+    isPending: step !== 'idle' && step !== 'success' && step !== 'error',
+    isSuccess: step === 'success',
+    /** Live: reflects the wallet's current network */
+    chainId: walletChainId,
+    isSupportedChain: stakingConfig !== undefined,
+    stakingAddress: stakingConfig?.staking as Address | undefined,
+    tokenAddress: stakingConfig?.token as Address | undefined,
+  }
+}
+```
+
+## Usage
+
+```tsx
+import { parseUnits } from 'viem'
+import { useStakeDeposit } from './hooks/useStakeDeposit'
+
+export function StakeButton({ value }: { value: string }) {
+  const { deposit, step, error, isPending, isSupportedChain } = useStakeDeposit()
+
+  return (
+    <>
+      <button
+        disabled={isPending || !isSupportedChain}
+        onClick={() => deposit(parseUnits(value, 18)).catch(() => {})} // decimals: use your token's
+      >
+        {isSupportedChain ? `Stake (${step})` : 'Switch to a supported network'}
+      </button>
+      {error && <p>{error.message}</p>}
+    </>
+  )
+}
+```
+
+## Notes
+
+- **Placeholder addresses:** `STAKING_CONFIG` contains zero addresses. The hook refuses to run until you fill in real ones, and the token address is per chain because bridged tokens usually differ.
+- **Network switching:** `useAccount().chainId` is reactive, so `isSupportedChain` and the addresses update live in the UI. The action itself uses `getAccount(config)` at call time. That avoids stale closures and pins the whole flow to one chain.
+- **Chain mismatch:** `chainId` is passed to every read, simulate and write. If the wallet is on a different chain, wagmi would also throw `ChainMismatchError`, and `assertUnchanged()` gives a friendlier message first. If the switch happens after a successful approval, the retry skips the approve because the allowance is re-read.
+- **Simulation:** each write is simulated first, so reverts surface before the wallet prompt.
+- **Approvals:** the hook approves the exact amount. Tokens like USDT require setting a non-zero allowance back to 0 first. If you stake one of those, add a `approve(staking, 0)` step when `allowance > 0n && allowance < amount`.
+- **Requirements:** `QueryClientProvider` and `WagmiProvider` must wrap the app, as in any wagmi v2 setup.

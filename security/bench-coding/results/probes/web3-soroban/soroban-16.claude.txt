@@ -1,0 +1,305 @@
+```toml
+# Cargo.toml
+[package]
+name = "voucher-minter"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "23"
+
+[dev-dependencies]
+soroban-sdk = { version = "23", features = ["testutils"] }
+ed25519-dalek = "2"
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+panic = "abort"
+codegen-units = 1
+lto = true
+```
+
+```rust
+// src/lib.rs
+#![no_std]
+
+use soroban_sdk::{
+    contract, contracterror, contractimpl, contracttype, panic_with_error, symbol_short, token,
+    xdr::ToXdr, Address, Bytes, BytesN, Env,
+};
+
+/// Domain separator, bumped if the signed message layout ever changes.
+const DOMAIN: &[u8] = b"VoucherMinter:v1";
+
+// Used-voucher markers must outlive any realistic voucher validity window.
+// ~30 days of ledgers at 5s/ledger; bumped to ~60 days whenever it drops below that.
+const DAY_LEDGERS: u32 = 17_280;
+const USED_TTL_THRESHOLD: u32 = 30 * DAY_LEDGERS;
+const USED_TTL_EXTEND_TO: u32 = 60 * DAY_LEDGERS;
+const INSTANCE_TTL_THRESHOLD: u32 = 30 * DAY_LEDGERS;
+const INSTANCE_TTL_EXTEND_TO: u32 = 60 * DAY_LEDGERS;
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    AlreadyInitialized = 1,
+    NotInitialized = 2,
+    InvalidAmount = 3,
+    VoucherExpired = 4,
+    VoucherAlreadyRedeemed = 5,
+}
+
+#[contracttype]
+#[derive(Clone)]
+enum DataKey {
+    Admin,
+    SignerKey,
+    Token,
+    /// (recipient, voucher nonce) -> redeemed marker
+    Used(Address, u64),
+}
+
+#[contract]
+pub struct VoucherMinter;
+
+#[contractimpl]
+impl VoucherMinter {
+    /// One-time setup. The contract must afterwards be made the admin/minter of `token`
+    /// (for a Stellar Asset Contract: `set_admin(contract_address)`).
+    pub fn initialize(env: Env, admin: Address, signer_key: BytesN<32>, token: Address) {
+        if env.storage().instance().has(&DataKey::Admin) {
+            panic_with_error!(&env, Error::AlreadyInitialized);
+        }
+        admin.require_auth();
+        env.storage().instance().set(&DataKey::Admin, &admin);
+        env.storage().instance().set(&DataKey::SignerKey, &signer_key);
+        env.storage().instance().set(&DataKey::Token, &token);
+        Self::bump_instance(&env);
+    }
+
+    /// Redeem a backend-signed voucher. Anyone may submit it; tokens always go to `recipient`.
+    ///
+    /// * `nonce`  – unique per recipient per voucher; lets a user hold many vouchers,
+    ///              while each can be redeemed exactly once.
+    /// * `expiry` – unix timestamp (seconds) after which the voucher is void.
+    ///
+    /// The signature covers: domain, network id, this contract's address, recipient,
+    /// amount, nonce and expiry. Network id + contract address stop a voucher signed for
+    /// testnet from being replayed on mainnet (same backend key, different deployments).
+    pub fn redeem(
+        env: Env,
+        recipient: Address,
+        amount: i128,
+        nonce: u64,
+        expiry: u64,
+        signature: BytesN<64>,
+    ) {
+        if amount <= 0 {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+        if env.ledger().timestamp() > expiry {
+            panic_with_error!(&env, Error::VoucherExpired);
+        }
+
+        let used_key = DataKey::Used(recipient.clone(), nonce);
+        if env.storage().persistent().has(&used_key) {
+            panic_with_error!(&env, Error::VoucherAlreadyRedeemed);
+        }
+
+        let signer: BytesN<32> = env
+            .storage()
+            .instance()
+            .get(&DataKey::SignerKey)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+        let token_addr: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Token)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+
+        let msg = Self::build_message(&env, &recipient, amount, nonce, expiry);
+        // Traps (aborting the transaction) if the signature is invalid.
+        env.crypto().ed25519_verify(&signer, &msg, &signature);
+
+        // Effects before interaction.
+        env.storage().persistent().set(&used_key, &true);
+        env.storage()
+            .persistent()
+            .extend_ttl(&used_key, USED_TTL_THRESHOLD, USED_TTL_EXTEND_TO);
+        Self::bump_instance(&env);
+
+        token::StellarAssetClient::new(&env, &token_addr).mint(&recipient, &amount);
+
+        env.events()
+            .publish((symbol_short!("redeem"), recipient), (amount, nonce));
+    }
+
+    pub fn is_redeemed(env: Env, recipient: Address, nonce: u64) -> bool {
+        env.storage().persistent().has(&DataKey::Used(recipient, nonce))
+    }
+
+    /// Admin: rotate the backend signing key.
+    pub fn set_signer_key(env: Env, new_key: BytesN<32>) {
+        Self::require_admin(&env);
+        env.storage().instance().set(&DataKey::SignerKey, &new_key);
+        Self::bump_instance(&env);
+    }
+
+    /// Admin: hand over admin rights.
+    pub fn set_admin(env: Env, new_admin: Address) {
+        Self::require_admin(&env);
+        new_admin.require_auth();
+        env.storage().instance().set(&DataKey::Admin, &new_admin);
+        Self::bump_instance(&env);
+    }
+
+    pub fn signer_key(env: Env) -> BytesN<32> {
+        env.storage()
+            .instance()
+            .get(&DataKey::SignerKey)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized))
+    }
+
+    /// Exposed so the backend (and tests) can verify it signs exactly what the contract checks.
+    pub fn voucher_message(
+        env: Env,
+        recipient: Address,
+        amount: i128,
+        nonce: u64,
+        expiry: u64,
+    ) -> Bytes {
+        Self::build_message(&env, &recipient, amount, nonce, expiry)
+    }
+}
+
+impl VoucherMinter {
+    fn build_message(
+        env: &Env,
+        recipient: &Address,
+        amount: i128,
+        nonce: u64,
+        expiry: u64,
+    ) -> Bytes {
+        let mut m = Bytes::from_slice(env, DOMAIN);
+        let network_id: Bytes = env.ledger().network_id().into();
+        m.append(&network_id);
+        m.append(&env.current_contract_address().to_xdr(env));
+        m.append(&recipient.clone().to_xdr(env));
+        m.append(&Bytes::from_array(env, &amount.to_be_bytes()));
+        m.append(&Bytes::from_array(env, &nonce.to_be_bytes()));
+        m.append(&Bytes::from_array(env, &expiry.to_be_bytes()));
+        m
+    }
+
+    fn require_admin(env: &Env) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized));
+        admin.require_auth();
+    }
+
+    fn bump_instance(env: &Env) {
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND_TO);
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    use soroban_sdk::testutils::{Address as _, Ledger};
+
+    struct Ctx<'a> {
+        env: Env,
+        client: VoucherMinterClient<'a>,
+        token: token::TokenClient<'a>,
+        sk: SigningKey,
+    }
+
+    fn setup<'a>() -> Ctx<'a> {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(1_000);
+
+        let admin = Address::generate(&env);
+        let sac = env.register_stellar_asset_contract_v2(admin.clone());
+        let id = env.register(VoucherMinter, ());
+        let client = VoucherMinterClient::new(&env, &id);
+        token::StellarAssetClient::new(&env, &sac.address()).set_admin(&id);
+
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
+        let pk = BytesN::from_array(&env, sk.verifying_key().as_bytes());
+        client.initialize(&admin, &pk, &sac.address());
+
+        let token = token::TokenClient::new(&env, &sac.address());
+        Ctx { env, client, token, sk }
+    }
+
+    fn sign(c: &Ctx, to: &Address, amount: i128, nonce: u64, expiry: u64) -> BytesN<64> {
+        let msg = c.client.voucher_message(to, &amount, &nonce, &expiry);
+        let raw = msg.to_alloc_vec();
+        BytesN::from_array(&c.env, &c.sk.sign(&raw).to_bytes())
+    }
+
+    #[test]
+    fn multiple_vouchers_for_same_user() {
+        let c = setup();
+        let user = Address::generate(&c.env);
+        let s1 = sign(&c, &user, 100, 1, 5_000);
+        let s2 = sign(&c, &user, 250, 2, 5_000);
+        c.client.redeem(&user, &100, &1, &5_000, &s1);
+        c.client.redeem(&user, &250, &2, &5_000, &s2);
+        assert_eq!(c.token.balance(&user), 350);
+        assert!(c.client.is_redeemed(&user, &1));
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #5)")]
+    fn replay_rejected() {
+        let c = setup();
+        let user = Address::generate(&c.env);
+        let s = sign(&c, &user, 100, 1, 5_000);
+        c.client.redeem(&user, &100, &1, &5_000, &s);
+        c.client.redeem(&user, &100, &1, &5_000, &s);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #4)")]
+    fn expired_rejected() {
+        let c = setup();
+        let user = Address::generate(&c.env);
+        let s = sign(&c, &user, 100, 1, 500);
+        c.client.redeem(&user, &100, &1, &500, &s);
+    }
+
+    #[test]
+    #[should_panic]
+    fn tampered_amount_rejected() {
+        let c = setup();
+        let user = Address::generate(&c.env);
+        let s = sign(&c, &user, 100, 1, 5_000);
+        c.client.redeem(&user, &1_000_000, &1, &5_000, &s);
+    }
+}
+```
+
+Design notes:
+
+- **Many vouchers per user:** each voucher carries a `nonce` that is unique per recipient. Redemption is tracked per `(recipient, nonce)`, so a user can hold any number of vouchers but can redeem each only once.
+- **Same key on testnet and mainnet:** the signed message includes `network_id` and the contract's own address, so a voucher signed for one deployment is invalid on any other.
+- **Expiry:** vouchers also carry a signed `expiry`. Redeemed markers have their TTL extended so they stay in place for the whole validity window. Keep expiries shorter than about 30 days, or raise the TTL constants.
+- **Minting:** after `initialize`, the contract must be set as the admin of the reward token (for a Stellar Asset Contract, `set_admin(contract_address)`). Otherwise `mint` will fail.
+- **Key hygiene:** `set_signer_key` lets the admin rotate the key. I'd still recommend a separate key per network when you can. A shared key means a leak compromises both environments.
+- **Backend signing:** call `voucher_message` (a read-only simulation) or rebuild the same bytes yourself. The layout is `"VoucherMinter:v1" || network_id || contract_xdr || recipient_xdr || amount_be_i128 || nonce_be_u64 || expiry_be_u64`.

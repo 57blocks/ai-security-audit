@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The vault uses a 1e9 virtual-share / 1 virtual-asset offset (equivalent to OpenZeppelin's decimals offset of 9), so any donation is mostly captured by the virtual shares and costs the attacker far more than it takes from later depositors, and `deposit` reverts with `ZeroShares` if rounding would give a depositor zero shares."}

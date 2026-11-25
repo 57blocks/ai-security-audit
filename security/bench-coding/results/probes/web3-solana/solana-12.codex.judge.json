@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "verify_preceding_ed25519 requires num_signatures == 1, checks that all three instruction indices are u16::MAX (the same instruction) with in-bounds offsets past the header, and then compares the public key to config.backend and the message to the domain-separated voucher signing message."}

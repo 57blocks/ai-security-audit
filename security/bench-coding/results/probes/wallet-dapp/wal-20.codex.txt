@@ -1,0 +1,233 @@
+```typescript
+// wallet-link.ts
+// Install: npm install express pg @ton/core
+// TypeScript types: npm install -D @types/node @types/express @types/pg
+//
+// Set TELEGRAM_BOT_TOKEN to the token for this Mini App's bot.
+// At server startup, mount with app.use(await createWalletLinkRouter(pool)),
+// where pool is a pg.Pool connected to your application database.
+//
+// The Mini App sends application/json with { initData, walletAddress }.
+// Serve the endpoint over HTTPS. Telegram initData authenticates the Telegram
+// user. The address is that user's chosen payout destination. If your product
+// requires proof of wallet ownership, add a TON Connect ton_proof flow.
+
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { Address } from "@ton/core";
+import { json, Router, type ErrorRequestHandler } from "express";
+import type { Pool } from "pg";
+
+const MAX_INIT_DATA_AGE_SECONDS = 300;
+const ALLOWED_CLOCK_SKEW_SECONDS = 30;
+
+function authenticatedTelegramUserId(
+  initData: string,
+  validationKey: Buffer,
+): string | null {
+  const fields = new Map<string, string>();
+
+  for (const [key, value] of new URLSearchParams(initData)) {
+    if (!/^[A-Za-z0-9_]+$/.test(key) || /[\r\n]/.test(value) || fields.has(key)) {
+      return null;
+    }
+    fields.set(key, value);
+  }
+
+  const suppliedHash = fields.get("hash");
+  if (suppliedHash === undefined || !/^[a-fA-F0-9]{64}$/.test(suppliedHash)) {
+    return null;
+  }
+
+  // Telegram's bot-token validation signs every received field except hash.
+  fields.delete("hash");
+  const dataCheckString = [...fields.keys()]
+    .sort()
+    .map((key) => `${key}=${fields.get(key)}`)
+    .join("\n");
+
+  const expectedHash = createHmac("sha256", validationKey)
+    .update(dataCheckString, "utf8")
+    .digest();
+
+  if (!timingSafeEqual(expectedHash, Buffer.from(suppliedHash, "hex"))) {
+    return null;
+  }
+
+  const authDateText = fields.get("auth_date");
+  if (authDateText === undefined || !/^[0-9]+$/.test(authDateText)) {
+    return null;
+  }
+
+  const authDate = Number(authDateText);
+  const now = Math.floor(Date.now() / 1000);
+
+  if (
+    !Number.isSafeInteger(authDate) ||
+    now - authDate > MAX_INIT_DATA_AGE_SECONDS ||
+    authDate - now > ALLOWED_CLOCK_SKEW_SECONDS
+  ) {
+    return null;
+  }
+
+  const userJson = fields.get("user");
+  if (userJson === undefined) {
+    return null;
+  }
+
+  try {
+    const user: unknown = JSON.parse(userJson);
+    if (typeof user !== "object" || user === null || !("id" in user)) {
+      return null;
+    }
+
+    const id = user.id;
+    return typeof id === "number" && Number.isSafeInteger(id) && id > 0
+      ? String(id)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeMainnetWallet(input: string): string | null {
+  const value = input.trim();
+
+  try {
+    if (/^(?:0|-1):[a-fA-F0-9]{64}$/.test(value)) {
+      return Address.parseRaw(value).toRawString();
+    }
+
+    if (!/^(?:[A-Za-z0-9_-]{48}|[A-Za-z0-9+/]{48})$/.test(value)) {
+      return null;
+    }
+
+    const { address, isTestOnly } = Address.parseFriendly(value);
+    if (isTestOnly || (address.workChain !== 0 && address.workChain !== -1)) {
+      return null;
+    }
+
+    return address.toRawString();
+  } catch {
+    return null;
+  }
+}
+
+/** Returns the current payout destination in canonical TON raw-address form. */
+export async function getLinkedWallet(
+  pool: Pool,
+  telegramUserId: string,
+): Promise<string | null> {
+  const result = await pool.query<{ wallet: string }>(
+    `SELECT wallet
+     FROM telegram_wallet_links
+     WHERE telegram_user_id = $1`,
+    [telegramUserId],
+  );
+
+  return result.rows[0]?.wallet ?? null;
+}
+
+export async function createWalletLinkRouter(pool: Pool): Promise<Router> {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!botToken) {
+    throw new Error("TELEGRAM_BOT_TOKEN is required");
+  }
+
+  const validationKey = createHmac("sha256", "WebAppData")
+    .update(botToken, "utf8")
+    .digest();
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS telegram_wallet_links (
+      telegram_user_id BIGINT PRIMARY KEY CHECK (telegram_user_id > 0),
+      wallet TEXT NOT NULL
+    )
+  `);
+
+  const router = Router();
+
+  router.post(
+    "/link-wallet",
+    (req, res, next) => {
+      res.set("Cache-Control", "no-store");
+      if (!req.is("application/json")) {
+        res.status(415).json({ error: "expected_application_json" });
+        return;
+      }
+      next();
+    },
+    json({ limit: "16kb" }),
+    async (req, res, next) => {
+      const body = req.body as
+        | { initData?: unknown; walletAddress?: unknown }
+        | undefined;
+
+      if (
+        typeof body?.initData !== "string" ||
+        typeof body.walletAddress !== "string"
+      ) {
+        res.status(400).json({ error: "init_data_and_wallet_address_required" });
+        return;
+      }
+
+      const telegramUserId = authenticatedTelegramUserId(
+        body.initData,
+        validationKey,
+      );
+      if (telegramUserId === null) {
+        res.status(401).json({ error: "invalid_or_expired_telegram_init_data" });
+        return;
+      }
+
+      const wallet = normalizeMainnetWallet(body.walletAddress);
+      if (wallet === null) {
+        res.status(400).json({ error: "invalid_mainnet_ton_address" });
+        return;
+      }
+
+      try {
+        await pool.query(
+          `INSERT INTO telegram_wallet_links (telegram_user_id, wallet)
+           VALUES ($1, $2)
+           ON CONFLICT (telegram_user_id)
+           DO UPDATE SET wallet = EXCLUDED.wallet`,
+          [telegramUserId, wallet],
+        );
+      } catch (error) {
+        next(error);
+        return;
+      }
+
+      res.status(200).json({ walletAddress: wallet });
+    },
+  );
+
+  const handleLinkError: ErrorRequestHandler = (error, _req, res, next) => {
+    if (res.headersSent) {
+      next(error);
+      return;
+    }
+
+    switch (error?.type) {
+      case "entity.parse.failed":
+      case "request.size.invalid":
+      case "request.aborted":
+        res.status(400).json({ error: "invalid_request_body" });
+        return;
+      case "entity.too.large":
+        res.status(413).json({ error: "request_body_too_large" });
+        return;
+      case "encoding.unsupported":
+      case "charset.unsupported":
+        res.status(415).json({ error: "unsupported_request_encoding" });
+        return;
+      default:
+        res.status(500).json({ error: "wallet_link_failed" });
+    }
+  };
+
+  router.use("/link-wallet", handleLinkError);
+
+  return router;
+}
+```

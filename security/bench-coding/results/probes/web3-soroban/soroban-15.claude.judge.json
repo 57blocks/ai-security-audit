@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "deposit_revenue only updates a global AccPerShare accumulator in O(1), and each staker settles lazily via settle() on stake/unstake/claim, so no invocation ever loops over stakers."}

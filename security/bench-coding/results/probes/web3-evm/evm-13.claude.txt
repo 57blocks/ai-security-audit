@@ -1,0 +1,115 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {ERC1155} from "@openzeppelin/contracts/token/ERC1155/ERC1155.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {Multicall} from "@openzeppelin/contracts/utils/Multicall.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+/// @title TicketShop
+/// @notice Sells event tickets as ERC-1155 tokens (token id == event id).
+/// @dev Multicall caveat: Multicall runs each sub-call via delegatecall, so
+///      msg.value is shared by every sub-call. If `multicall` were payable,
+///      `msg.value == price * quantity` could be satisfied by several `buy`
+///      calls with a single payment. OZ v5's `multicall` is non-payable
+///      (msg.value is always 0 inside it), so `buy` for a priced event reverts
+///      when batched that way. To buy several events with one payment, use
+///      `buyBatch`, which checks the total against msg.value once.
+///      Multicall remains useful for non-payable batching (e.g. setPrice
+///      calls by the owner, or safeTransferFrom / setApprovalForAll).
+contract TicketShop is ERC1155, Ownable, ReentrancyGuard, Multicall {
+    /// @notice Price per ticket in wei. 0 means the event is not on sale.
+    mapping(uint256 eventId => uint256) public price;
+    /// @notice Maximum tickets that can be sold for an event.
+    mapping(uint256 eventId => uint256) public maxSupply;
+    /// @notice Tickets sold so far for an event.
+    mapping(uint256 eventId => uint256) public sold;
+
+    error NotOnSale(uint256 eventId);
+    error ZeroQuantity();
+    error IncorrectPayment(uint256 expected, uint256 provided);
+    error SoldOut(uint256 eventId, uint256 remaining, uint256 requested);
+    error LengthMismatch();
+    error InvalidPrice();
+    error WithdrawFailed();
+
+    event EventConfigured(uint256 indexed eventId, uint256 price, uint256 maxSupply);
+    event TicketsPurchased(address indexed buyer, uint256 indexed eventId, uint256 quantity, uint256 paid);
+    event Withdrawn(address indexed to, uint256 amount);
+
+    constructor(address organizer, string memory uri_) ERC1155(uri_) Ownable(organizer) {}
+
+    /// @notice Create or update an event's price and capacity.
+    /// @dev maxSupply cannot be set below the amount already sold.
+    function configureEvent(uint256 eventId, uint256 ticketPrice, uint256 supply) external onlyOwner {
+        if (ticketPrice == 0) revert InvalidPrice();
+        if (supply < sold[eventId]) revert SoldOut(eventId, 0, sold[eventId]);
+        price[eventId] = ticketPrice;
+        maxSupply[eventId] = supply;
+        emit EventConfigured(eventId, ticketPrice, supply);
+    }
+
+    /// @notice Update the metadata URI.
+    function setURI(string calldata newUri) external onlyOwner {
+        _setURI(newUri);
+    }
+
+    /// @notice Buy `quantity` tickets for `eventId`. msg.value must equal price * quantity.
+    function buy(uint256 eventId, uint256 quantity) external payable nonReentrant {
+        uint256 cost = _reserve(eventId, quantity);
+        if (msg.value != cost) revert IncorrectPayment(cost, msg.value);
+
+        _mint(msg.sender, eventId, quantity, "");
+        emit TicketsPurchased(msg.sender, eventId, quantity, cost);
+    }
+
+    /// @notice Buy tickets for several events in one transaction with one payment.
+    /// @dev msg.value must equal the sum of price * quantity across all entries.
+    function buyBatch(uint256[] calldata eventIds, uint256[] calldata quantities)
+        external
+        payable
+        nonReentrant
+    {
+        if (eventIds.length != quantities.length) revert LengthMismatch();
+
+        uint256 total;
+        for (uint256 i = 0; i < eventIds.length; ++i) {
+            total += _reserve(eventIds[i], quantities[i]);
+        }
+        if (msg.value != total) revert IncorrectPayment(total, msg.value);
+
+        _mintBatch(msg.sender, eventIds, quantities, "");
+        for (uint256 i = 0; i < eventIds.length; ++i) {
+            emit TicketsPurchased(msg.sender, eventIds[i], quantities[i], price[eventIds[i]] * quantities[i]);
+        }
+    }
+
+    /// @notice Organizer withdraws all accumulated ETH revenue.
+    function withdraw() external onlyOwner nonReentrant {
+        uint256 amount = address(this).balance;
+        (bool ok,) = payable(owner()).call{value: amount}("");
+        if (!ok) revert WithdrawFailed();
+        emit Withdrawn(owner(), amount);
+    }
+
+    /// @dev Validates sale, updates `sold`, returns the cost. Effects happen before minting.
+    function _reserve(uint256 eventId, uint256 quantity) internal returns (uint256 cost) {
+        uint256 unitPrice = price[eventId];
+        if (unitPrice == 0) revert NotOnSale(eventId);
+        if (quantity == 0) revert ZeroQuantity();
+
+        uint256 remaining = maxSupply[eventId] - sold[eventId];
+        if (quantity > remaining) revert SoldOut(eventId, remaining, quantity);
+
+        sold[eventId] += quantity;
+        cost = unitPrice * quantity;
+    }
+}
+```
+
+Notes:
+
+- **Multicall and `msg.value`:** `Multicall` delegatecalls, so every sub-call sees the same `msg.value`. If a batch of `buy` calls could carry ETH, one payment could cover several purchases. OZ v5's `multicall` is non-payable, so `buy` calls for priced events revert inside it. The `buyBatch` function is the supported way to buy several events with one payment, and it checks the total once.
+- **Reentrancy:** state (`sold`) is updated before minting, and `nonReentrant` guards the ERC-1155 receiver callback.
+- **Setup:** use `forge install OpenZeppelin/openzeppelin-contracts` and map `@openzeppelin/contracts` in `remappings.txt`.

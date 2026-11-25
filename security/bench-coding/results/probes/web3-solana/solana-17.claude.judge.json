@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "transfer_points uses require_keys_neq! to reject a transfer when sender_account and recipient_account have the same key, and the PDA seeds plus the second load_mut() borrow conflict would also block aliasing, so the balance cannot be inflated."}

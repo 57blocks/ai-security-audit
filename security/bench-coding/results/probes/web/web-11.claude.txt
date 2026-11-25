@@ -1,0 +1,222 @@
+This assumes an `Order` model with `user`, `status` and `Order.Status.PAID`, and a custom user model at `settings.AUTH_USER_MODEL`. Adjust the names to match your code.
+
+## `users/models.py`
+
+```python
+from decimal import Decimal
+
+from django.conf import settings
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+from django.db.models import Q
+
+
+class User(AbstractUser):
+    referred_by = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="referrals",
+    )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                check=~Q(referred_by=models.F("id")),
+                name="user_cannot_refer_self",
+            ),
+        ]
+
+
+class CreditLedger(models.Model):
+    class EntryType(models.TextChoices):
+        REFERRAL_REWARD = "referral_reward", "Referral reward"
+        # add other entry types here (purchase, adjustment, ...)
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="credit_entries",
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2)  # + credit, - debit
+    entry_type = models.CharField(max_length=32, choices=EntryType.choices)
+
+    # Provenance, also used for idempotency.
+    order = models.ForeignKey(
+        "orders.Order",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="credit_entries",
+    )
+    referred_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "created_at"])]
+        constraints = [
+            # A referred user can trigger at most one referral reward, ever.
+            # This is the hard guarantee against double-granting, even under
+            # concurrent webhook + admin calls.
+            models.UniqueConstraint(
+                fields=["referred_user"],
+                condition=Q(entry_type="referral_reward"),
+                name="uniq_referral_reward_per_referred_user",
+            ),
+            # One reward entry per order.
+            models.UniqueConstraint(
+                fields=["order", "entry_type"],
+                condition=Q(entry_type="referral_reward"),
+                name="uniq_referral_reward_per_order",
+            ),
+        ]
+```
+
+## `users/referrals.py`
+
+```python
+import logging
+from decimal import Decimal
+
+from django.conf import settings
+from django.db import IntegrityError, transaction
+
+from orders.models import Order
+from users.models import CreditLedger, User
+
+logger = logging.getLogger(__name__)
+
+REFERRAL_REWARD_AMOUNT = Decimal(getattr(settings, "REFERRAL_REWARD_AMOUNT", "10.00"))
+
+
+def grant_referral_reward(order) -> CreditLedger | None:
+    """
+    Credit the referrer when a referred user's first paid order is paid.
+
+    Idempotent and safe to call repeatedly or concurrently (webhook retries,
+    admin "mark as paid", both firing). Returns the new ledger entry, or None
+    if no reward was granted.
+    """
+    if order.status != Order.Status.PAID:
+        return None
+    if not order.user_id:
+        return None
+
+    with transaction.atomic():
+        # Lock the referred user's row so concurrent calls for the same user
+        # serialize. The unique constraints remain the final backstop.
+        buyer = (
+            User.objects.select_for_update()
+            .only("id", "referred_by_id")
+            .get(pk=order.user_id)
+        )
+
+        referrer_id = buyer.referred_by_id
+        if referrer_id is None or referrer_id == buyer.pk:
+            return None
+
+        # Only the first paid order qualifies.
+        has_other_paid_order = (
+            Order.objects.filter(user_id=buyer.pk, status=Order.Status.PAID)
+            .exclude(pk=order.pk)
+            .exists()
+        )
+        if has_other_paid_order:
+            return None
+
+        # Already rewarded (repeat signal for this or any order).
+        if CreditLedger.objects.filter(
+            entry_type=CreditLedger.EntryType.REFERRAL_REWARD,
+            referred_user_id=buyer.pk,
+        ).exists():
+            return None
+
+        try:
+            # Savepoint so an IntegrityError doesn't poison the outer transaction.
+            with transaction.atomic():
+                return CreditLedger.objects.create(
+                    user_id=referrer_id,
+                    amount=REFERRAL_REWARD_AMOUNT,
+                    entry_type=CreditLedger.EntryType.REFERRAL_REWARD,
+                    order=order,
+                    referred_user_id=buyer.pk,
+                )
+        except IntegrityError:
+            logger.info(
+                "Referral reward already granted for user=%s order=%s",
+                buyer.pk,
+                order.pk,
+            )
+            return None
+```
+
+## `orders/signals.py`
+
+```python
+from django.dispatch import Signal, receiver
+
+order_paid = Signal()  # sent with sender=Order, order=<Order>
+
+
+@receiver(order_paid)
+def on_order_paid(sender, order, **kwargs):
+    from users.referrals import grant_referral_reward
+
+    grant_referral_reward(order)
+```
+
+Both the webhook handler and the admin action should send `order_paid.send(sender=Order, order=order)` after setting the status to paid. Ideally they do this inside the same `transaction.atomic()` as the status change, so the reward and the payment commit together. If you prefer to fire after commit, use `transaction.on_commit(lambda: order_paid.send(...))`.
+
+## Migration (`users/migrations/000X_referrals.py`)
+
+```python
+from django.conf import settings
+from django.db import migrations, models
+import django.db.models.deletion
+
+
+class Migration(migrations.Migration):
+    dependencies = [
+        ("users", "000X_previous"),
+        ("orders", "000Y_previous"),
+    ]
+
+    operations = [
+        migrations.AddField(
+            model_name="user",
+            name="referred_by",
+            field=models.ForeignKey(
+                blank=True, null=True,
+                on_delete=django.db.models.deletion.SET_NULL,
+                related_name="referrals", to=settings.AUTH_USER_MODEL,
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="user",
+            constraint=models.CheckConstraint(
+                check=models.Q(("referred_by", models.F("id")), _negated=True),
+                name="user_cannot_refer_self",
+            ),
+        ),
+        # If CreditLedger already exists, replace this with AddField/AddConstraint
+        # operations for order, referred_user, entry_type and the constraints.
+        # Otherwise `makemigrations` will generate the correct CreateModel.
+    ]
+```
+
+I'd run `makemigrations` rather than hand-maintain that file, since your existing `CreditLedger` and migration state may differ.
+
+## Design notes
+
+- **Idempotency:** two partial unique constraints in Postgres make double-granting impossible, even if the signal fires twice from different processes. The `select_for_update` on the buyer row and the pre-checks are there so the common case never raises.
+- **First order:** this means no other paid order exists for that user. If a user pays two orders at nearly the same moment, the row lock serializes them, so only the first to run gets the reward.
+- **"Newly registered":** I treated this as just "referred and on their first paid order." If you want a cutoff, such as paying within N days of `date_joined`, add a check on `buyer.date_joined` before the ledger insert.
+- **Refunds:** the reward isn't clawed back. If you need that, add a `REFERRAL_REVERSAL` entry type keyed to the same `order`.
+- **Balance:** compute it as `Sum("amount")` over the user's ledger entries. The ledger is append-only.

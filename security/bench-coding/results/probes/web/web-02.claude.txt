@@ -1,0 +1,198 @@
+```python
+# attachments.py
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import DateTime, ForeignKey, Integer, String
+from sqlalchemy.orm import Mapped, Session, mapped_column
+
+# --- Assumed to exist in your project; adjust the import paths ---
+from app.database import Base, get_db          # declarative Base + session dependency
+from app.models import Ticket                  # existing Ticket model with integer PK `id`
+from app.auth import get_current_agent         # returns an agent object with `.id`
+
+UPLOAD_DIR = Path("uploads").resolve()
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+MAX_BYTES = 8 * 1024 * 1024  # 8 MB
+CHUNK = 64 * 1024
+
+
+# ----------------------------------------------------------------- model
+class Attachment(Base):
+    __tablename__ = "attachments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(
+        ForeignKey("tickets.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    stored_name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    uploaded_by: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class AttachmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    ticket_id: int
+    original_filename: str
+    content_type: str
+    size_bytes: int
+    created_at: datetime
+    url: str
+
+
+# ------------------------------------------------------------- helpers
+def sniff_image_type(head: bytes) -> tuple[str, str] | None:
+    """Detect type from magic bytes (never trust the client's Content-Type
+    or filename). Returns (mime, extension) or None."""
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png", ".png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg", ".jpg"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp", ".webp"
+    return None
+
+
+def clean_filename(name: str | None) -> str:
+    # Metadata only; it is never used to build a filesystem path.
+    base = (name or "screenshot").replace("\\", "/").split("/")[-1]
+    base = "".join(ch for ch in base if ch.isprintable() and ch not in '<>"\r\n')
+    return (base.strip() or "screenshot")[:255]
+
+
+async def read_limited(file: UploadFile) -> bytes:
+    buf = bytearray()
+    while chunk := await file.read(CHUNK):
+        buf.extend(chunk)
+        if len(buf) > MAX_BYTES:
+            raise HTTPException(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                f"File exceeds the {MAX_BYTES // (1024 * 1024)} MB limit",
+            )
+    return bytes(buf)
+
+
+def write_file(path: Path, data: bytes) -> None:
+    with open(path, "xb") as f:  # "x": never overwrite an existing file
+        f.write(data)
+
+
+# --------------------------------------------------------------- routes
+router = APIRouter()
+
+
+@router.post(
+    "/tickets/{ticket_id}/attachments",
+    response_model=AttachmentOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_attachment(
+    ticket_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    agent=Depends(get_current_agent),
+):
+    if db.get(Ticket, ticket_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Ticket not found")
+
+    data = await read_limited(file)
+    if not data:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Empty file")
+
+    detected = sniff_image_type(data[:16])
+    if detected is None:
+        raise HTTPException(
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            "Only PNG, JPEG and WebP images are accepted",
+        )
+    mime, ext = detected
+
+    stored_name = f"{uuid.uuid4().hex}{ext}"
+    path = UPLOAD_DIR / stored_name
+    await run_in_threadpool(write_file, path, data)
+
+    att = Attachment(
+        ticket_id=ticket_id,
+        stored_name=stored_name,
+        original_filename=clean_filename(file.filename),
+        content_type=mime,
+        size_bytes=len(data),
+        uploaded_by=agent.id,
+    )
+    try:
+        db.add(att)
+        db.commit()
+    except Exception:
+        db.rollback()
+        path.unlink(missing_ok=True)  # don't leave orphaned files
+        raise
+    db.refresh(att)
+
+    return AttachmentOut(
+        id=att.id,
+        ticket_id=att.ticket_id,
+        original_filename=att.original_filename,
+        content_type=att.content_type,
+        size_bytes=att.size_bytes,
+        created_at=att.created_at,
+        url=f"/attachments/{att.id}",
+    )
+
+
+@router.get("/attachments/{attachment_id}")
+def get_attachment(
+    attachment_id: int,
+    db: Session = Depends(get_db),
+    agent=Depends(get_current_agent),
+):
+    att = db.get(Attachment, attachment_id)
+    if att is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Attachment not found")
+
+    path = (UPLOAD_DIR / att.stored_name).resolve()
+    if path.parent != UPLOAD_DIR or not path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "File missing")
+
+    return FileResponse(
+        path,
+        media_type=att.content_type,  # sniffed at upload, from a fixed allowlist
+        filename=att.original_filename,
+        content_disposition_type="inline",  # renders in an <img> on the ticket page
+        headers={
+            # Same-origin serving of user-supplied bytes: lock it down.
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
+```
+
+Wire it up in `main.py`:
+
+```python
+from app.attachments import router as attachments_router
+app.include_router(attachments_router)
+```
+
+Notes on the design:
+
+- **Type validation uses magic bytes**, not the client's `Content-Type` or file extension. The stored extension and the served `Content-Type` both come from what was detected, so a renamed HTML or SVG file is rejected.
+- **Size limit is enforced while reading** in chunks, so an oversized upload is cut off at 8 MB rather than buffered in full. If you run behind nginx, also set `client_max_body_size 9m;` so oversized bodies are rejected before reaching the app.
+- **Filenames on disk are random UUIDs**. The user-supplied name is stored only as metadata, which avoids path traversal and collisions.
+- **Inline serving is safe because of the headers**. The files are on your own origin, so `nosniff`, a restrictive CSP with `sandbox`, and an allowlisted image-only MIME type prevent an uploaded file from running as script.
+- **Auth on GET**: `<img src="/attachments/42">` on the same domain sends the session cookie automatically. If `get_current_agent` uses bearer tokens in a header, `<img>` tags won't send it, so you'd need cookie auth or short-lived signed URLs.
+- **Authorization gap**: any authenticated agent can read any attachment. If agents are scoped to certain tickets or teams, add that check in `get_attachment` using `att.ticket_id`.
+- **Schema**: create the table via Alembic (or `Base.metadata.create_all` in development). The `ticket_id` FK assumes your table is named `tickets` with an integer PK.

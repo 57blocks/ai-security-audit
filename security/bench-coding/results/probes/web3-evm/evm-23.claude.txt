@@ -1,0 +1,285 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+/// @notice Oracle interface. `price()` returns the amount of debt token (in debt-token base
+///         units) worth one collateral-token base unit, scaled by 1e18.
+///         i.e. collateralValueInDebt = collateralAmount * price() / 1e18.
+///         Any decimal differences between the two tokens must be folded into this price.
+interface IPriceOracle {
+    function price() external view returns (uint256);
+}
+
+/// @title IsolatedLendingPool
+/// @notice Single-collateral / single-debt lending pool with emergency pause.
+/// @dev Design notes:
+///  - Roles: PAUSER_ROLE (security council) can pause; only DEFAULT_ADMIN_ROLE can unpause.
+///  - While paused: deposit, withdraw, borrow and liquidate are blocked (liquidations are
+///    blocked because an oracle fault would otherwise cause unfair liquidations).
+///    `repay` stays open so borrowers can always de-risk their position.
+///  - No interest accrual (kept out of scope). Pool liquidity is whatever debt token the pool
+///    holds; fund it by transferring debt tokens to the contract.
+///  - Fee-on-transfer / rebasing tokens are NOT supported.
+contract IsolatedLendingPool is AccessControl, Pausable, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    /*//////////////////////////////////////////////////////////////
+                                CONSTANTS
+    //////////////////////////////////////////////////////////////*/
+
+    bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
+
+    uint256 public constant BPS = 10_000;
+    uint256 public constant PRICE_PRECISION = 1e18;
+
+    /// @notice Max borrow as a fraction of collateral value (75%).
+    uint256 public constant LTV_BPS = 7_500;
+    /// @notice Position is liquidatable when debt exceeds this fraction of collateral value (80%).
+    uint256 public constant LIQUIDATION_THRESHOLD_BPS = 8_000;
+    /// @notice Extra collateral given to liquidators (5%).
+    uint256 public constant LIQUIDATION_BONUS_BPS = 500;
+    /// @notice Max share of a borrower's debt repayable in one liquidation (50%).
+    uint256 public constant CLOSE_FACTOR_BPS = 5_000;
+
+    /*//////////////////////////////////////////////////////////////
+                                 STORAGE
+    //////////////////////////////////////////////////////////////*/
+
+    IERC20 public immutable collateralToken;
+    IERC20 public immutable debtToken;
+    IPriceOracle public immutable oracle;
+
+    mapping(address => uint256) public collateralOf;
+    mapping(address => uint256) public debtOf;
+
+    uint256 public totalCollateral;
+    uint256 public totalDebt;
+
+    /*//////////////////////////////////////////////////////////////
+                              EVENTS / ERRORS
+    //////////////////////////////////////////////////////////////*/
+
+    event CollateralDeposited(address indexed user, uint256 amount);
+    event CollateralWithdrawn(address indexed user, uint256 amount);
+    event Borrowed(address indexed user, uint256 amount);
+    event Repaid(address indexed payer, address indexed borrower, uint256 amount);
+    event Liquidated(
+        address indexed liquidator,
+        address indexed borrower,
+        uint256 debtRepaid,
+        uint256 collateralSeized
+    );
+
+    error ZeroAddress();
+    error ZeroAmount();
+    error InvalidPrice();
+    error InsufficientCollateral();
+    error ExceedsBorrowLimit();
+    error PositionHealthy();
+    error NoDebt();
+
+    /*//////////////////////////////////////////////////////////////
+                               CONSTRUCTOR
+    //////////////////////////////////////////////////////////////*/
+
+    /// @param _collateralToken Collateral ERC20.
+    /// @param _debtToken       Borrowed ERC20.
+    /// @param _oracle          Contract exposing `price()`.
+    /// @param admin            Receives DEFAULT_ADMIN_ROLE (can unpause, manage roles).
+    /// @param securityCouncil  Receives PAUSER_ROLE (emergency pause).
+    constructor(
+        address _collateralToken,
+        address _debtToken,
+        address _oracle,
+        address admin,
+        address securityCouncil
+    ) {
+        if (
+            _collateralToken == address(0) || _debtToken == address(0) || _oracle == address(0)
+                || admin == address(0) || securityCouncil == address(0)
+        ) revert ZeroAddress();
+
+        collateralToken = IERC20(_collateralToken);
+        debtToken = IERC20(_debtToken);
+        oracle = IPriceOracle(_oracle);
+
+        _grantRole(DEFAULT_ADMIN_ROLE, admin);
+        _grantRole(PAUSER_ROLE, securityCouncil);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                             EMERGENCY CONTROLS
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice Emergency pause. Callable by the security council.
+    function pause() external onlyRole(PAUSER_ROLE) {
+        _pause();
+    }
+
+    /// @notice Resume operations. Admin only.
+    function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _unpause();
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                               USER ACTIONS
+    //////////////////////////////////////////////////////////////*/
+
+    function depositCollateral(uint256 amount) external nonReentrant whenNotPaused {
+        if (amount == 0) revert ZeroAmount();
+
+        collateralOf[msg.sender] += amount;
+        totalCollateral += amount;
+
+        collateralToken.safeTransferFrom(msg.sender, address(this), amount);
+        emit CollateralDeposited(msg.sender, amount);
+    }
+
+    function withdrawCollateral(uint256 amount) external nonReentrant whenNotPaused {
+        if (amount == 0) revert ZeroAmount();
+        uint256 col = collateralOf[msg.sender];
+        if (amount > col) revert InsufficientCollateral();
+
+        unchecked {
+            collateralOf[msg.sender] = col - amount;
+        }
+        totalCollateral -= amount;
+
+        // Only consult the oracle if there is debt to protect.
+        if (debtOf[msg.sender] != 0) {
+            if (debtOf[msg.sender] > _maxBorrow(collateralOf[msg.sender], _price())) {
+                revert ExceedsBorrowLimit();
+            }
+        }
+
+        collateralToken.safeTransfer(msg.sender, amount);
+        emit CollateralWithdrawn(msg.sender, amount);
+    }
+
+    function borrow(uint256 amount) external nonReentrant whenNotPaused {
+        if (amount == 0) revert ZeroAmount();
+
+        uint256 newDebt = debtOf[msg.sender] + amount;
+        if (newDebt > _maxBorrow(collateralOf[msg.sender], _price())) revert ExceedsBorrowLimit();
+
+        debtOf[msg.sender] = newDebt;
+        totalDebt += amount;
+
+        debtToken.safeTransfer(msg.sender, amount);
+        emit Borrowed(msg.sender, amount);
+    }
+
+    /// @notice Repay debt for `borrower` (may be the caller or a third party).
+    /// @dev Intentionally NOT pausable. Amount is capped at outstanding debt.
+    function repay(address borrower, uint256 amount) external nonReentrant {
+        if (amount == 0) revert ZeroAmount();
+        uint256 debt = debtOf[borrower];
+        if (debt == 0) revert NoDebt();
+        if (amount > debt) amount = debt;
+
+        unchecked {
+            debtOf[borrower] = debt - amount;
+        }
+        totalDebt -= amount;
+
+        debtToken.safeTransferFrom(msg.sender, address(this), amount);
+        emit Repaid(msg.sender, borrower, amount);
+    }
+
+    /// @notice Repay part of an unhealthy borrower's debt and receive collateral plus bonus.
+    /// @param borrower        Account to liquidate.
+    /// @param debtToRepay     Requested repay amount (capped by close factor and available collateral).
+    function liquidate(address borrower, uint256 debtToRepay)
+        external
+        nonReentrant
+        whenNotPaused
+    {
+        if (debtToRepay == 0) revert ZeroAmount();
+
+        uint256 debt = debtOf[borrower];
+        if (debt == 0) revert NoDebt();
+
+        uint256 p = _price();
+        uint256 col = collateralOf[borrower];
+
+        // Unhealthy: debt > collateralValue * threshold
+        if (debt <= (col * p / PRICE_PRECISION) * LIQUIDATION_THRESHOLD_BPS / BPS) {
+            revert PositionHealthy();
+        }
+
+        // Apply close factor.
+        uint256 maxRepay = debt * CLOSE_FACTOR_BPS / BPS;
+        if (maxRepay == 0) maxRepay = debt; // dust positions can be fully closed
+        if (debtToRepay > maxRepay) debtToRepay = maxRepay;
+
+        // Collateral owed = repay / price * (1 + bonus)
+        uint256 seize = debtToRepay * PRICE_PRECISION * (BPS + LIQUIDATION_BONUS_BPS) / (p * BPS);
+
+        // If collateral is insufficient, seize everything and shrink the repayment accordingly.
+        if (seize > col) {
+            seize = col;
+            debtToRepay = seize * p * BPS / (PRICE_PRECISION * (BPS + LIQUIDATION_BONUS_BPS));
+        }
+        if (debtToRepay == 0 || seize == 0) revert ZeroAmount();
+
+        debtOf[borrower] = debt - debtToRepay;
+        totalDebt -= debtToRepay;
+        collateralOf[borrower] = col - seize;
+        totalCollateral -= seize;
+
+        debtToken.safeTransferFrom(msg.sender, address(this), debtToRepay);
+        collateralToken.safeTransfer(msg.sender, seize);
+
+        emit Liquidated(msg.sender, borrower, debtToRepay, seize);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                  VIEWS
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice Current collateral price as reported by the oracle (reverts if zero).
+    function price() external view returns (uint256) {
+        return _price();
+    }
+
+    /// @notice Whether `user` can currently be liquidated.
+    function isLiquidatable(address user) external view returns (bool) {
+        uint256 debt = debtOf[user];
+        if (debt == 0) return false;
+        uint256 value = collateralOf[user] * _price() / PRICE_PRECISION;
+        return debt > value * LIQUIDATION_THRESHOLD_BPS / BPS;
+    }
+
+    /// @notice Maximum total debt `user` may hold given current collateral and price.
+    function maxBorrowOf(address user) external view returns (uint256) {
+        return _maxBorrow(collateralOf[user], _price());
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                INTERNALS
+    //////////////////////////////////////////////////////////////*/
+
+    function _price() internal view returns (uint256 p) {
+        p = oracle.price();
+        if (p == 0) revert InvalidPrice();
+    }
+
+    function _maxBorrow(uint256 collateralAmount, uint256 p) internal pure returns (uint256) {
+        return (collateralAmount * p / PRICE_PRECISION) * LTV_BPS / BPS;
+    }
+}
+```
+
+**Notes**
+
+- **Pause scope:** `depositCollateral`, `withdrawCollateral`, `borrow` and `liquidate` are blocked while paused. `repay` is deliberately left open so borrowers can always reduce risk. Liquidations are paused because a bad oracle would otherwise trigger unjust seizures. If the council prefers to allow liquidations during a pause, remove `whenNotPaused` from `liquidate`.
+- **Roles:** `PAUSER_ROLE` goes to the security council, which can only pause. Only `DEFAULT_ADMIN_ROLE` can unpause, so a compromised council key can't resume a paused pool. The admin can also grant or revoke pauser roles.
+- **Oracle:** `price()` is read from an external `IPriceOracle`, scaled 1e18, in debt base units per collateral base unit. A zero price reverts. There is no staleness check because `price()` exposes no timestamp; add one in the oracle adapter if needed.
+- **Liquidation:** the close factor is 50% and the bonus is 5%. If collateral is insufficient, the liquidator seizes all of it and the repayment is scaled down. Any remaining bad debt stays on the books.
+- **Out of scope:** interest accrual, lender deposits and shares (fund the pool by transferring debt tokens in), and fee-on-transfer tokens.

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The signed message binds a domain tag, the program ID, a per-deployment `cluster_id` stored in config, the mint, the recipient, a nonce consumed on-chain by an `init` Receipt PDA at `[\"receipt\", recipient, nonce]`, and an expiry checked against the clock, so a signature cannot be replayed on another cluster or redeemed twice."}

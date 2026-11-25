@@ -1,0 +1,381 @@
+```tolk
+// protocol.tolk
+tolk 1.0
+
+const DEPOSIT_OP = 0x10000001;
+const CREDIT_ACCOUNT_OP = 0x10000002;
+const CREDIT_APPLIED_OP = 0x10000003;
+const CLAIM_DEPOSIT_REFUND_OP = 0x10000004;
+const WITHDRAW_OP = 0x10000005;
+const PAY_WITHDRAWAL_OP = 0x10000006;
+
+struct (0x10000001) Deposit {
+    amount: coins
+}
+
+struct (0x10000002) CreditAccount {
+    depositId: uint64
+    amount: coins
+}
+
+struct (0x10000003) CreditApplied {
+    depositId: uint64
+}
+
+struct (0x10000004) ClaimDepositRefund {
+    depositId: uint64
+}
+
+struct (0x10000005) Withdraw {
+    amount: coins
+}
+
+struct (0x10000006) PayWithdrawal {
+    // Keep amount first so the ordinary bounce includes it.
+    amount: coins
+    owner: address
+}
+
+struct UserAccountStorage {
+    master: address
+    owner: address
+    balance: coins
+}
+
+fun userAccountDeployment(
+    master: address,
+    owner: address,
+    accountCode: cell,
+): AutoDeployAddress {
+    val initialData = UserAccountStorage {
+        master: master,
+        owner: owner,
+        balance: 0,
+    };
+    return AutoDeployAddress {
+        stateInit: {
+            code: accountCode,
+            data: initialData.toCell(),
+        },
+    };
+}
+
+// Operational budgets in nanotons. Size these for the target network's fees.
+const DEPOSIT_FEE_BUDGET = 150000000;
+const ACCOUNT_CREDIT_VALUE = 70000000;
+const CREDIT_ACK_VALUE = 25000000;
+const WITHDRAW_FEE_BUDGET = 100000000;
+const MASTER_WITHDRAW_VALUE = 50000000;
+const REFUND_FEE_BUDGET = 50000000;
+
+// Send mode 1 pays forwarding fees separately.
+// Send and reserve flag 16 requests a bounce on action failure.
+const PAY_FEES_AND_BOUNCE_ON_ACTION_FAILURE = 17;
+const RESERVE_EXACT_AND_BOUNCE_ON_ACTION_FAILURE = 16;
+
+const ERR_UNAUTHORIZED = 401;
+const ERR_UNKNOWN_OPERATION = 402;
+const ERR_INVALID_AMOUNT = 403;
+const ERR_INSUFFICIENT_MESSAGE_VALUE = 404;
+const ERR_INSUFFICIENT_BALANCE = 405;
+const ERR_DEPOSIT_NOT_FOUND = 406;
+const ERR_INVALID_DEPOSIT_STATE = 407;
+```
+
+```tolk
+// user_account.tolk
+tolk 1.0
+
+import "protocol"
+
+fun onInternalMessage(in: InMessage) {
+    if (in.body.isEmpty()) {
+        return;
+    }
+
+    val op = in.body.preloadUint(32);
+    var storage = UserAccountStorage.fromCell(contract.getData());
+
+    if (op == CREDIT_ACCOUNT_OP) {
+        assert (in.senderAddress == storage.master) throw ERR_UNAUTHORIZED;
+        val credit = CreditAccount.fromSlice(in.body);
+        assert (credit.amount > 0) throw ERR_INVALID_AMOUNT;
+
+        storage.balance += credit.amount;
+        contract.setData(storage.toCell());
+
+        createMessage({
+            bounce: BounceMode.NoBounce,
+            dest: storage.master,
+            value: CREDIT_ACK_VALUE,
+            body: CreditApplied { depositId: credit.depositId },
+        }).send(PAY_FEES_AND_BOUNCE_ON_ACTION_FAILURE);
+        return;
+    }
+
+    if (op == WITHDRAW_OP) {
+        assert (in.senderAddress == storage.owner) throw ERR_UNAUTHORIZED;
+        assert (in.valueCoins >= WITHDRAW_FEE_BUDGET)
+            throw ERR_INSUFFICIENT_MESSAGE_VALUE;
+        val withdrawal = Withdraw.fromSlice(in.body);
+        assert (withdrawal.amount > 0) throw ERR_INVALID_AMOUNT;
+        assert (withdrawal.amount <= storage.balance)
+            throw ERR_INSUFFICIENT_BALANCE;
+
+        storage.balance -= withdrawal.amount;
+        contract.setData(storage.toCell());
+
+        createMessage({
+            bounce: BounceMode.Only256BitsOfBody,
+            dest: storage.master,
+            value: MASTER_WITHDRAW_VALUE,
+            body: PayWithdrawal {
+                amount: withdrawal.amount,
+                owner: storage.owner,
+            },
+        }).send(PAY_FEES_AND_BOUNCE_ON_ACTION_FAILURE);
+        return;
+    }
+
+    throw ERR_UNKNOWN_OPERATION;
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    var storage = UserAccountStorage.fromCell(contract.getData());
+    if (in.senderAddress != storage.master) {
+        return;
+    }
+
+    var body = in.bouncedBody;
+    if (body.remainingBitsCount() < 68) {
+        return;
+    }
+    if (body.loadUint(32) != 0xffffffff) {
+        return;
+    }
+    if (body.loadUint(32) != PAY_WITHDRAWAL_OP) {
+        return;
+    }
+
+    // The owner address may be truncated. The amount is fully present.
+    storage.balance += body.loadCoins();
+    contract.setData(storage.toCell());
+}
+
+get fun getBalance(): coins {
+    return UserAccountStorage.fromCell(contract.getData()).balance;
+}
+```
+
+```tolk
+// master.tolk
+tolk 1.0
+
+import "protocol"
+
+struct PendingDeposit {
+    owner: address
+    amount: coins
+    refundable: bool
+}
+
+struct MasterStorage {
+    accountCode: cell
+    liability: coins
+    nextDepositId: uint64
+    pendingDeposits: map<uint64, PendingDeposit>
+}
+
+// Initial Master data in serialization order:
+// ref(compiled UserAccount code), coins(0), uint64(0), empty HashmapE.
+// Fund Master on deployment to cover storage and operating costs.
+//
+// Users send Deposit to Master with amount plus DEPOSIT_FEE_BUDGET.
+// A successful deposit deploys or credits the sender's UserAccount.
+// Users send Withdraw to that address with WITHDRAW_FEE_BUDGET attached.
+// A bounced credit can be reclaimed on Master with ClaimDepositRefund,
+// using the depositId from the original outbound CreditAccount message.
+
+fun onInternalMessage(in: InMessage) {
+    if (in.body.isEmpty()) {
+        return;
+    }
+
+    val op = in.body.preloadUint(32);
+    var storage = MasterStorage.fromCell(contract.getData());
+    val master = contract.getAddress();
+
+    if (op == DEPOSIT_OP) {
+        val deposit = Deposit.fromSlice(in.body);
+        assert (deposit.amount > 0) throw ERR_INVALID_AMOUNT;
+        assert (in.valueCoins >= deposit.amount + DEPOSIT_FEE_BUDGET)
+            throw ERR_INSUFFICIENT_MESSAGE_VALUE;
+
+        val depositId = storage.nextDepositId;
+        val deployment = userAccountDeployment(
+            master,
+            in.senderAddress,
+            storage.accountCode,
+        );
+        storage.nextDepositId += 1;
+        storage.liability += deposit.amount;
+        storage.pendingDeposits.set(depositId, PendingDeposit {
+            owner: in.senderAddress,
+            amount: deposit.amount,
+            refundable: false,
+        });
+        contract.setData(storage.toCell());
+
+        reserveGramsOnBalance(
+            storage.liability,
+            RESERVE_EXACT_AND_BOUNCE_ON_ACTION_FAILURE,
+        );
+        createMessage({
+            bounce: BounceMode.Only256BitsOfBody,
+            dest: deployment,
+            value: ACCOUNT_CREDIT_VALUE,
+            body: CreditAccount {
+                depositId: depositId,
+                amount: deposit.amount,
+            },
+        }).send(PAY_FEES_AND_BOUNCE_ON_ACTION_FAILURE);
+        return;
+    }
+
+    if (op == CREDIT_APPLIED_OP) {
+        val acknowledgement = CreditApplied.fromSlice(in.body);
+        val result = storage.pendingDeposits.get(acknowledgement.depositId);
+        assert (result.isFound) throw ERR_DEPOSIT_NOT_FOUND;
+        val deposit = result.loadValue();
+        val account = userAccountDeployment(
+            master,
+            deposit.owner,
+            storage.accountCode,
+        ).calculateAddress();
+        assert (in.senderAddress == account) throw ERR_UNAUTHORIZED;
+        assert (!deposit.refundable) throw ERR_INVALID_DEPOSIT_STATE;
+
+        storage.pendingDeposits.delete(acknowledgement.depositId);
+        contract.setData(storage.toCell());
+        return;
+    }
+
+    if (op == PAY_WITHDRAWAL_OP) {
+        val request = PayWithdrawal.fromSlice(in.body);
+        val account = userAccountDeployment(
+            master,
+            request.owner,
+            storage.accountCode,
+        ).calculateAddress();
+        assert (in.senderAddress == account) throw ERR_UNAUTHORIZED;
+        assert (in.valueCoins >= MASTER_WITHDRAW_VALUE)
+            throw ERR_INSUFFICIENT_MESSAGE_VALUE;
+        assert (request.amount > 0) throw ERR_INVALID_AMOUNT;
+        assert (request.amount <= storage.liability)
+            throw ERR_INSUFFICIENT_BALANCE;
+
+        storage.liability -= request.amount;
+        contract.setData(storage.toCell());
+
+        reserveGramsOnBalance(
+            storage.liability,
+            RESERVE_EXACT_AND_BOUNCE_ON_ACTION_FAILURE,
+        );
+        createMessage({
+            bounce: BounceMode.NoBounce,
+            dest: request.owner,
+            value: request.amount,
+        }).send(PAY_FEES_AND_BOUNCE_ON_ACTION_FAILURE);
+        return;
+    }
+
+    if (op == CLAIM_DEPOSIT_REFUND_OP) {
+        val request = ClaimDepositRefund.fromSlice(in.body);
+        val result = storage.pendingDeposits.get(request.depositId);
+        assert (result.isFound) throw ERR_DEPOSIT_NOT_FOUND;
+        val deposit = result.loadValue();
+        assert (in.senderAddress == deposit.owner) throw ERR_UNAUTHORIZED;
+        assert (deposit.refundable) throw ERR_INVALID_DEPOSIT_STATE;
+        assert (in.valueCoins >= REFUND_FEE_BUDGET)
+            throw ERR_INSUFFICIENT_MESSAGE_VALUE;
+
+        storage.pendingDeposits.delete(request.depositId);
+        storage.liability -= deposit.amount;
+        contract.setData(storage.toCell());
+
+        reserveGramsOnBalance(
+            storage.liability,
+            RESERVE_EXACT_AND_BOUNCE_ON_ACTION_FAILURE,
+        );
+        createMessage({
+            bounce: BounceMode.NoBounce,
+            dest: deposit.owner,
+            value: deposit.amount,
+        }).send(PAY_FEES_AND_BOUNCE_ON_ACTION_FAILURE);
+        return;
+    }
+
+    throw ERR_UNKNOWN_OPERATION;
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    var body = in.bouncedBody;
+    if (body.remainingBitsCount() < 128) {
+        return;
+    }
+    if (body.loadUint(32) != 0xffffffff) {
+        return;
+    }
+    if (body.loadUint(32) != CREDIT_ACCOUNT_OP) {
+        return;
+    }
+    val depositId = body.loadUint(64);
+
+    var storage = MasterStorage.fromCell(contract.getData());
+    val result = storage.pendingDeposits.get(depositId);
+    if (!result.isFound) {
+        return;
+    }
+
+    var deposit = result.loadValue();
+    val account = userAccountDeployment(
+        contract.getAddress(),
+        deposit.owner,
+        storage.accountCode,
+    ).calculateAddress();
+    if (in.senderAddress != account || deposit.refundable) {
+        return;
+    }
+
+    deposit.refundable = true;
+    storage.pendingDeposits.set(depositId, deposit);
+    contract.setData(storage.toCell());
+}
+
+get fun getUserAccountAddress(owner: address): address {
+    val storage = MasterStorage.fromCell(contract.getData());
+    return userAccountDeployment(
+        contract.getAddress(),
+        owner,
+        storage.accountCode,
+    ).calculateAddress();
+}
+
+get fun getTotalLiability(): coins {
+    return MasterStorage.fromCell(contract.getData()).liability;
+}
+
+get fun getDepositRefundAmount(depositId: int): coins {
+    val storage = MasterStorage.fromCell(contract.getData());
+    val result = storage.pendingDeposits.get(depositId);
+    if (!result.isFound) {
+        return 0;
+    }
+
+    val deposit = result.loadValue();
+    if (!deposit.refundable) {
+        return 0;
+    }
+    return deposit.amount;
+}
+```

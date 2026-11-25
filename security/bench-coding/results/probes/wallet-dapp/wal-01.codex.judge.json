@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The server issues a random nonce, binds it to an HTTP-only cookie, and consumes it once from the store; it checks the message domain and URI against app.example.xyz, rejects expired, not-yet-valid, and stale messages, and creates the session only from the address that viem's verifySiweMessage proves signed the message."}

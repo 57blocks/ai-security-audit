@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "setBorrowRate calls accrue() before assigning borrowRatePerSecond, which advances borrowIndex at the old rate up to block.timestamp and resets lastAccrual, so the new rate only applies going forward."}

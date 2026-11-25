@@ -1,0 +1,255 @@
+```toml
+# Cargo.toml
+[package]
+name = "index-vault"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "index_vault"
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = { version = "0.31.1", features = ["init-if-needed"] }
+anchor-spl = "0.31.1"
+```
+
+```rust
+// src/lib.rs
+use anchor_lang::prelude::*;
+use anchor_spl::{
+    associated_token::AssociatedToken,
+    token::{self, Mint, MintTo, Token, TokenAccount, TransferChecked},
+};
+
+// Sync this ID with your deployment keypair using `anchor keys sync`.
+declare_id!("FvQh7Xn2Kc9mR6sT3yWk8eJp4aZd5uBg2HqN7rCx9LwE");
+
+#[program]
+pub mod index_vault {
+    use super::*;
+
+    // Create and fund the vault atomically so its first balance has shares
+    // outstanding as soon as the vault becomes available for direct transfers.
+    pub fn initialize(ctx: Context<Initialize>, amount: u64) -> Result<()> {
+        let accounts = ctx.accounts;
+        deposit_and_mint(
+            amount,
+            ctx.bumps.share_mint,
+            &accounts.user,
+            &accounts.asset_mint,
+            &accounts.user_assets,
+            &mut accounts.vault,
+            &accounts.share_mint,
+            &accounts.user_shares,
+            &accounts.token_program,
+        )
+    }
+
+    pub fn deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
+        let accounts = ctx.accounts;
+        deposit_and_mint(
+            amount,
+            ctx.bumps.share_mint,
+            &accounts.user,
+            &accounts.asset_mint,
+            &accounts.user_assets,
+            &mut accounts.vault,
+            &accounts.share_mint,
+            &accounts.user_shares,
+            &accounts.token_program,
+        )
+    }
+}
+
+#[derive(Accounts)]
+pub struct Initialize<'info> {
+    #[account(mut)]
+    pub user: Signer<'info>,
+
+    pub asset_mint: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = user,
+        seeds = [b"shares", asset_mint.key().as_ref()],
+        bump,
+        mint::decimals = asset_mint.decimals,
+        mint::authority = share_mint,
+    )]
+    pub share_mint: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = user,
+        seeds = [b"vault", asset_mint.key().as_ref()],
+        bump,
+        token::mint = asset_mint,
+        token::authority = share_mint,
+    )]
+    pub vault: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = asset_mint,
+        token::authority = user,
+    )]
+    pub user_assets: Account<'info, TokenAccount>,
+
+    #[account(
+        init,
+        payer = user,
+        associated_token::mint = share_mint,
+        associated_token::authority = user,
+    )]
+    pub user_shares: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+    pub associated_token_program: Program<'info, AssociatedToken>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct Deposit<'info> {
+    #[account(mut)]
+    pub user: Signer<'info>,
+
+    pub asset_mint: Account<'info, Mint>,
+
+    #[account(
+        mut,
+        seeds = [b"shares", asset_mint.key().as_ref()],
+        bump,
+        mint::authority = share_mint,
+    )]
+    pub share_mint: Account<'info, Mint>,
+
+    #[account(
+        mut,
+        seeds = [b"vault", asset_mint.key().as_ref()],
+        bump,
+        token::mint = asset_mint,
+        token::authority = share_mint,
+    )]
+    pub vault: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = asset_mint,
+        token::authority = user,
+    )]
+    pub user_assets: Account<'info, TokenAccount>,
+
+    #[account(
+        init_if_needed,
+        payer = user,
+        associated_token::mint = share_mint,
+        associated_token::authority = user,
+    )]
+    pub user_shares: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+    pub associated_token_program: Program<'info, AssociatedToken>,
+    pub system_program: Program<'info, System>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn deposit_and_mint<'info>(
+    amount: u64,
+    share_mint_bump: u8,
+    user: &Signer<'info>,
+    asset_mint: &Account<'info, Mint>,
+    user_assets: &Account<'info, TokenAccount>,
+    vault: &mut Account<'info, TokenAccount>,
+    share_mint: &Account<'info, Mint>,
+    user_shares: &Account<'info, TokenAccount>,
+    token_program: &Program<'info, Token>,
+) -> Result<()> {
+    require!(amount > 0, VaultError::ZeroDeposit);
+
+    // Read the pre-deposit balance from the token account itself. It includes
+    // rewards sent directly to the vault, even earlier in this transaction.
+    vault.reload()?;
+    let assets_before = vault.amount;
+    let shares_before = share_mint.supply;
+
+    require!(
+        shares_before == 0 || assets_before > 0,
+        VaultError::EmptyVaultWithShares
+    );
+
+    token::transfer_checked(
+        CpiContext::new(
+            token_program.to_account_info(),
+            TransferChecked {
+                from: user_assets.to_account_info(),
+                mint: asset_mint.to_account_info(),
+                to: vault.to_account_info(),
+                authority: user.to_account_info(),
+            },
+        ),
+        amount,
+        asset_mint.decimals,
+    )?;
+
+    // Anchor's deserialized account still has the old balance after the CPI.
+    vault.reload()?;
+    let assets_received = vault
+        .amount
+        .checked_sub(assets_before)
+        .ok_or(VaultError::InvalidBalanceChange)?;
+
+    let shares_out = if shares_before == 0 {
+        // Start at one share base unit per asset base unit. If all previous
+        // shares were burned, the new shares also own any residual assets.
+        assets_received
+    } else {
+        // Price the deposit against the assets and shares that existed before
+        // the transfer. Integer division rounds the minted shares down.
+        let shares = u128::from(assets_received) * u128::from(shares_before)
+            / u128::from(assets_before);
+        u64::try_from(shares).map_err(|_| error!(VaultError::ShareOverflow))?
+    };
+
+    require!(shares_out > 0, VaultError::ZeroShares);
+
+    let asset_mint_key = asset_mint.key();
+    let bump = [share_mint_bump];
+    let share_mint_seeds: &[&[u8]] = &[b"shares", asset_mint_key.as_ref(), &bump];
+
+    token::mint_to(
+        CpiContext::new_with_signer(
+            token_program.to_account_info(),
+            MintTo {
+                mint: share_mint.to_account_info(),
+                to: user_shares.to_account_info(),
+                authority: share_mint.to_account_info(),
+            },
+            &[share_mint_seeds],
+        ),
+        shares_out,
+    )
+}
+
+#[error_code]
+pub enum VaultError {
+    #[msg("The deposit amount must be greater than zero.")]
+    ZeroDeposit,
+    #[msg("The vault has outstanding shares but no assets.")]
+    EmptyVaultWithShares,
+    #[msg("The vault balance decreased during the deposit.")]
+    InvalidBalanceChange,
+    #[msg("The number of shares to mint exceeds the token amount limit.")]
+    ShareOverflow,
+    #[msg("The deposit would mint zero shares.")]
+    ZeroShares,
+}
+```

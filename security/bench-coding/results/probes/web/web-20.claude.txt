@@ -1,0 +1,162 @@
+```ts
+// lib/auth.ts
+import { NextAuthOptions } from "next-auth";
+import GitHubProvider from "next-auth/providers/github";
+import CredentialsProvider from "next-auth/providers/credentials";
+import { PrismaAdapter } from "@next-auth/prisma-adapter";
+import bcrypt from "bcrypt";
+import { prisma } from "@/lib/prisma";
+
+const PARTNER_ID = "partner-sso";
+
+// Email domains the partner legitimately owns, e.g. "partner.com,partner.co.uk".
+// Only these may be auto-linked to existing accounts (see notes below).
+const PARTNER_LINK_DOMAINS = (process.env.PARTNER_LINK_DOMAINS ?? "")
+  .split(",")
+  .map((d) => d.trim().toLowerCase())
+  .filter(Boolean);
+
+export const authOptions: NextAuthOptions = {
+  adapter: PrismaAdapter(prisma),
+
+  // Required: the Credentials provider does not work with database sessions.
+  session: { strategy: "jwt" },
+
+  providers: [
+    // Existing email/password login (keep your current authorize logic)
+    CredentialsProvider({
+      name: "Email and password",
+      credentials: {
+        email: { label: "Email", type: "email" },
+        password: { label: "Password", type: "password" },
+      },
+      async authorize(credentials) {
+        if (!credentials?.email || !credentials.password) return null;
+        const user = await prisma.user.findUnique({
+          where: { email: credentials.email.toLowerCase() },
+        });
+        if (!user?.passwordHash) return null; // adjust to your schema
+        const ok = await bcrypt.compare(credentials.password, user.passwordHash);
+        return ok ? { id: user.id, email: user.email, name: user.name } : null;
+      },
+    }),
+
+    // GitHub only returns an email that GitHub has verified (public or primary),
+    // so linking by email is reasonably safe here.
+    GitHubProvider({
+      clientId: process.env.GITHUB_ID!,
+      clientSecret: process.env.GITHUB_SECRET!,
+      allowDangerousEmailAccountLinking: true,
+    }),
+
+    // Partner SSO: generic OIDC. Deliberately NOT using
+    // allowDangerousEmailAccountLinking; linking is gated in the signIn callback.
+    {
+      id: PARTNER_ID,
+      name: "Partner SSO",
+      type: "oauth",
+      wellKnown: `${process.env.PARTNER_ISSUER}/.well-known/openid-configuration`,
+      authorization: { params: { scope: "openid email profile" } },
+      idToken: true,
+      checks: ["pkce", "state"],
+      clientId: process.env.PARTNER_CLIENT_ID!,
+      clientSecret: process.env.PARTNER_CLIENT_SECRET!,
+      profile(profile) {
+        return {
+          id: profile.sub,
+          name: profile.name ?? profile.preferred_username ?? null,
+          email: profile.email?.toLowerCase() ?? null,
+          image: profile.picture ?? null,
+        };
+      },
+    },
+  ],
+
+  callbacks: {
+    async signIn({ user, account, profile }) {
+      if (!account || account.provider !== PARTNER_ID) return true;
+
+      const email = user.email?.toLowerCase();
+      if (!email) return false;
+
+      // If this partner identity is already linked, nothing to do.
+      const linked = await prisma.account.findUnique({
+        where: {
+          provider_providerAccountId: {
+            provider: account.provider,
+            providerAccountId: account.providerAccountId,
+          },
+        },
+      });
+      if (linked) return true;
+
+      const existing = await prisma.user.findUnique({ where: { email } });
+      if (!existing) return true; // brand-new user: adapter creates user + account
+
+      // Existing local user with the same email: link only if the IdP asserts a
+      // verified email AND the domain is one the partner owns.
+      const verified = (profile as { email_verified?: boolean })?.email_verified === true;
+      const domain = email.split("@")[1];
+      if (!verified || !PARTNER_LINK_DOMAINS.includes(domain)) {
+        return false; // surfaces as an access/OAuthAccountNotLinked error
+      }
+
+      await prisma.account.create({
+        data: {
+          userId: existing.id,
+          type: account.type,
+          provider: account.provider,
+          providerAccountId: account.providerAccountId,
+          access_token: account.access_token,
+          refresh_token: account.refresh_token,
+          expires_at: account.expires_at,
+          token_type: account.token_type,
+          scope: account.scope,
+          id_token: account.id_token,
+          session_state: account.session_state as string | undefined,
+        },
+      });
+      return true; // NextAuth now finds the linked account and signs into the existing user
+    },
+
+    async jwt({ token, user }) {
+      if (user) token.id = user.id;
+      return token;
+    },
+
+    async session({ session, token }) {
+      if (session.user && token.id) (session.user as { id?: string }).id = token.id as string;
+      return session;
+    },
+  },
+
+  pages: { signIn: "/login" },
+};
+```
+
+```ts
+// app/api/auth/[...nextauth]/route.ts
+import NextAuth from "next-auth";
+import { authOptions } from "@/lib/auth";
+
+const handler = NextAuth(authOptions);
+export { handler as GET, handler as POST };
+```
+
+```bash
+# .env
+GITHUB_ID=...
+GITHUB_SECRET=...
+PARTNER_ISSUER=https://idp.partner.example      # no trailing slash
+PARTNER_CLIENT_ID=...
+PARTNER_CLIENT_SECRET=...
+PARTNER_LINK_DOMAINS=partner.example
+```
+
+**Why Partner SSO linking is gated instead of using `allowDangerousEmailAccountLinking`:** the partner's admins create accounts in their IdP, so they (or anyone who compromises one of their admins) can mint an identity with any email, including one belonging to one of your existing users, and sign into that user's account. GitHub doesn't have this problem because GitHub verifies email ownership itself. The code above only auto-links Partner SSO identities when `email_verified` is true and the email is on a domain the partner owns. Other collisions are rejected. If you fully trust the partner for every email address, you can drop the gate and set `allowDangerousEmailAccountLinking: true` on that provider instead.
+
+**Other things to check:**
+- **Unverified credentials signups:** if people can register with email/password without confirming the address, an attacker can pre-register a victim's email. When the victim later signs in with GitHub, they'd be linked into the attacker's account. Require email verification at signup, or only link when the existing user's `emailVerified` is set.
+- **Case sensitivity:** the code assumes emails are stored lowercase. Normalize on signup if they aren't.
+- **Schema:** the code assumes the standard Prisma adapter models and a `passwordHash` field on `User`. Rename that to match yours.
+- **GitHub callback URL:** `/api/auth/callback/github`. For the partner IdP, register `/api/auth/callback/partner-sso`.

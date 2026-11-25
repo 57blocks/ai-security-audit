@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The 1-bit flags are tested only through `throw_if(err_paused, paused)` and `throw_unless(err_mint_disabled, mint_enabled)`, which treat any nonzero value as true, and through `== 0`/`== 1` comparisons, with no bitwise `~` applied to a 0/1 value. Paused and disabled states therefore correctly block minting."}

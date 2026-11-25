@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "InitializeItem asserts the sender equals storage.collection and that the item is not already initialized, and transferItem asserts the sender equals the stored data.owner before changing ownership."}

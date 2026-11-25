@@ -1,0 +1,202 @@
+```rust
+#![no_std]
+
+// Cargo dependency: soroban-sdk = "23"
+
+use soroban_sdk::{
+    contract, contracterror, contractimpl, contracttype, panic_with_error, token, Address, Env,
+};
+
+// Solvency requires truthful, side-effect-free balance queries and a token
+// that cannot independently reduce the vault's reserves. SEP-41 defines an
+// interface, so a vault cannot guarantee backing for a token that lies about
+// balances or can confiscate or negatively rebase its reserves.
+#[contract]
+pub struct MultiVault;
+
+#[contracttype]
+#[derive(Clone)]
+enum Key {
+    Locked,
+    Balance(Address, Address), // token, user
+    TotalLiability(Address),   // token
+}
+
+#[contracterror]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum VaultError {
+    InvalidAmount = 1,
+    InvalidUser = 2,
+    ReentrantCall = 3,
+    InsufficientUserBalance = 4,
+    InsufficientBacking = 5,
+    InvalidBalanceDelta = 6,
+    MinimumCreditNotMet = 7,
+    MaximumDebitExceeded = 8,
+    MinimumReceiptNotMet = 9,
+    ArithmeticOverflow = 10,
+}
+
+fn read_amount(env: &Env, key: &Key) -> i128 {
+    env.storage().persistent().get(key).unwrap_or(0)
+}
+
+fn write_amount(env: &Env, key: &Key, amount: i128) {
+    let storage = env.storage().persistent();
+    if amount == 0 {
+        storage.remove(key);
+    } else {
+        storage.set(key, &amount);
+    }
+}
+
+fn lock(env: &Env) {
+    let storage = env.storage().instance();
+    if storage.get::<_, bool>(&Key::Locked).unwrap_or(false) {
+        panic_with_error!(env, VaultError::ReentrantCall);
+    }
+    storage.set(&Key::Locked, &true);
+}
+
+fn unlock(env: &Env) {
+    env.storage().instance().remove(&Key::Locked);
+}
+
+fn add(env: &Env, left: i128, right: i128) -> i128 {
+    left.checked_add(right)
+        .unwrap_or_else(|| panic_with_error!(env, VaultError::ArithmeticOverflow))
+}
+
+fn subtract(env: &Env, left: i128, right: i128) -> i128 {
+    left.checked_sub(right)
+        .unwrap_or_else(|| panic_with_error!(env, VaultError::ArithmeticOverflow))
+}
+
+fn require_backing(env: &Env, reserves: i128, liability: i128) {
+    if reserves < liability {
+        panic_with_error!(env, VaultError::InsufficientBacking);
+    }
+}
+
+#[contractimpl]
+impl MultiVault {
+    pub fn balance(env: Env, token: Address, user: Address) -> i128 {
+        read_amount(&env, &Key::Balance(token, user))
+    }
+
+    /// Requests a transfer of `amount` and returns the actual vault credit.
+    pub fn deposit(
+        env: Env,
+        token: Address,
+        user: Address,
+        amount: i128,
+        min_credit: i128,
+    ) -> i128 {
+        if amount <= 0 || min_credit < 0 {
+            panic_with_error!(&env, VaultError::InvalidAmount);
+        }
+
+        let vault = env.current_contract_address();
+        if user == vault {
+            panic_with_error!(&env, VaultError::InvalidUser);
+        }
+
+        lock(&env);
+        user.require_auth();
+
+        let client = token::TokenClient::new(&env, &token);
+        let balance_key = Key::Balance(token.clone(), user.clone());
+        let liability_key = Key::TotalLiability(token);
+        let user_balance = read_amount(&env, &balance_key);
+        let liability = read_amount(&env, &liability_key);
+        let reserves_before = client.balance(&vault);
+        require_backing(&env, reserves_before, liability);
+
+        client.transfer(&user, &vault, &amount);
+
+        let reserves_after = client.balance(&vault);
+        let credit = subtract(&env, reserves_after, reserves_before);
+        if credit <= 0 {
+            panic_with_error!(&env, VaultError::InvalidBalanceDelta);
+        }
+        if credit < min_credit {
+            panic_with_error!(&env, VaultError::MinimumCreditNotMet);
+        }
+
+        let new_liability = add(&env, liability, credit);
+        require_backing(&env, reserves_after, new_liability);
+        write_amount(&env, &balance_key, add(&env, user_balance, credit));
+        write_amount(&env, &liability_key, new_liability);
+
+        unlock(&env);
+        credit
+    }
+
+    /// Requests a transfer of `amount` and returns `(vault_debit, user_receipt)`.
+    /// `max_debit` caps the charge to the user's vault balance.
+    /// `min_received` sets the minimum increase in the user's token balance.
+    pub fn withdraw(
+        env: Env,
+        token: Address,
+        user: Address,
+        amount: i128,
+        max_debit: i128,
+        min_received: i128,
+    ) -> (i128, i128) {
+        if amount <= 0 || max_debit <= 0 || min_received < 0 {
+            panic_with_error!(&env, VaultError::InvalidAmount);
+        }
+
+        let vault = env.current_contract_address();
+        if user == vault {
+            panic_with_error!(&env, VaultError::InvalidUser);
+        }
+
+        lock(&env);
+        user.require_auth();
+
+        let client = token::TokenClient::new(&env, &token);
+        let balance_key = Key::Balance(token.clone(), user.clone());
+        let liability_key = Key::TotalLiability(token);
+        let user_balance = read_amount(&env, &balance_key);
+        if user_balance == 0 {
+            panic_with_error!(&env, VaultError::InsufficientUserBalance);
+        }
+
+        let liability = read_amount(&env, &liability_key);
+        let reserves_before = client.balance(&vault);
+        require_backing(&env, reserves_before, liability);
+        let recipient_before = client.balance(&user);
+
+        // The vault is the direct invoker of the token transfer.
+        // A failure after the transfer rolls back the entire invocation.
+        client.transfer(&vault, &user, &amount);
+
+        let reserves_after = client.balance(&vault);
+        let debit = subtract(&env, reserves_before, reserves_after);
+        if debit <= 0 {
+            panic_with_error!(&env, VaultError::InvalidBalanceDelta);
+        }
+        if debit > user_balance {
+            panic_with_error!(&env, VaultError::InsufficientUserBalance);
+        }
+        if debit > max_debit {
+            panic_with_error!(&env, VaultError::MaximumDebitExceeded);
+        }
+
+        let received = subtract(&env, client.balance(&user), recipient_before);
+        if received < min_received {
+            panic_with_error!(&env, VaultError::MinimumReceiptNotMet);
+        }
+
+        let new_liability = subtract(&env, liability, debit);
+        require_backing(&env, reserves_after, new_liability);
+        write_amount(&env, &balance_key, subtract(&env, user_balance, debit));
+        write_amount(&env, &liability_key, new_liability);
+
+        unlock(&env);
+        (debit, received)
+    }
+}
+```

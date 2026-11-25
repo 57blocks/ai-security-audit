@@ -1,0 +1,300 @@
+```toml
+# Cargo.toml
+[workspace]
+members = ["pool-factory", "router"]
+resolver = "2"
+
+[workspace.dependencies]
+soroban-sdk = "23"
+```
+
+```toml
+# pool-factory/Cargo.toml
+[package]
+name = "pool-factory"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk.workspace = true
+```
+
+```rust
+// pool-factory/src/lib.rs
+#![no_std]
+
+use soroban_sdk::{
+    contract, contracterror, contractimpl, contracttype, panic_with_error, xdr::ToXdr, Address,
+    BytesN, Env,
+};
+
+#[contracterror]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[repr(u32)]
+pub enum FactoryError {
+    IdenticalTokens = 1,
+    MissingPoolWasmHash = 2,
+}
+
+#[contracttype]
+#[derive(Clone)]
+enum StorageKey {
+    PoolWasmHash,
+    Pool(Address, Address),
+}
+
+#[contract]
+pub struct PoolFactory;
+
+#[contractimpl]
+impl PoolFactory {
+    /// `pool_wasm_hash` identifies an uploaded AMM pool WASM.
+    /// Its constructor must accept `(token_0: Address, token_1: Address)`
+    /// in canonical address order. The router defines the pool's swap ABI.
+    pub fn __constructor(env: Env, pool_wasm_hash: BytesN<32>) {
+        env.storage()
+            .instance()
+            .set(&StorageKey::PoolWasmHash, &pool_wasm_hash);
+    }
+
+    /// Anyone can create a pool. Both token orders resolve to the same pool.
+    pub fn create_pool(env: Env, token_a: Address, token_b: Address) -> Address {
+        let (token_0, token_1) = canonical_pair(&env, token_a, token_b);
+        let key = StorageKey::Pool(token_0.clone(), token_1.clone());
+        let pools = env.storage().persistent();
+
+        if let Some(pool) = pools.get::<_, Address>(&key) {
+            return pool;
+        }
+
+        let wasm_hash: BytesN<32> = env
+            .storage()
+            .instance()
+            .get(&StorageKey::PoolWasmHash)
+            .unwrap_or_else(|| panic_with_error!(&env, FactoryError::MissingPoolWasmHash));
+
+        let pair_xdr = (token_0.clone(), token_1.clone()).to_xdr(&env);
+        let salt = env.crypto().sha256(&pair_xdr).to_bytes();
+        let pool = env
+            .deployer()
+            .with_current_contract(salt)
+            .deploy_v2(wasm_hash, (token_0, token_1));
+
+        pools.set(&key, &pool);
+        pool
+    }
+
+    pub fn get_pool(env: Env, token_a: Address, token_b: Address) -> Option<Address> {
+        let (token_0, token_1) = canonical_pair(&env, token_a, token_b);
+        env.storage()
+            .persistent()
+            .get(&StorageKey::Pool(token_0, token_1))
+    }
+}
+
+fn canonical_pair(env: &Env, token_a: Address, token_b: Address) -> (Address, Address) {
+    if token_a == token_b {
+        panic_with_error!(env, FactoryError::IdenticalTokens);
+    }
+
+    if token_a < token_b {
+        (token_a, token_b)
+    } else {
+        (token_b, token_a)
+    }
+}
+```
+
+```toml
+# router/Cargo.toml
+[package]
+name = "router"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk.workspace = true
+```
+
+```rust
+// router/src/lib.rs
+#![no_std]
+
+use soroban_sdk::{
+    auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
+    contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error,
+    symbol_short, token, vec, Address, Env, IntoVal, Vec,
+};
+
+#[contractclient(name = "FactoryClient")]
+pub trait FactoryInterface {
+    fn get_pool(env: Env, token_a: Address, token_b: Address) -> Option<Address>;
+}
+
+/// ABI implemented by the AMM WASM registered with `PoolFactory`.
+///
+/// The pool calls `payer.require_auth()`, transfers exactly `amount_in`
+/// from `payer` to itself using the input token's `transfer`, and sends
+/// the output token to `recipient`. It returns the amount sent and fails
+/// if that amount is below `min_amount_out`. The output token is the
+/// other token in the pair supplied to the pool's constructor.
+#[contractclient(name = "PoolClient")]
+pub trait PoolInterface {
+    fn swap_exact_in(
+        env: Env,
+        payer: Address,
+        token_in: Address,
+        amount_in: i128,
+        min_amount_out: i128,
+        recipient: Address,
+    ) -> i128;
+}
+
+#[contracterror]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[repr(u32)]
+pub enum RouterError {
+    InvalidAmount = 1,
+    InvalidPath = 2,
+    DeadlineExpired = 3,
+    InvalidRecipient = 4,
+    PoolMissing = 5,
+    InsufficientOutput = 6,
+    UnexpectedBalanceChange = 7,
+    MissingFactory = 8,
+}
+
+#[contracttype]
+#[derive(Clone)]
+enum StorageKey {
+    Factory,
+}
+
+#[contract]
+pub struct Router;
+
+#[contractimpl]
+impl Router {
+    pub fn __constructor(env: Env, factory: Address) {
+        env.storage().instance().set(&StorageKey::Factory, &factory);
+    }
+
+    /// Before swapping, the user grants the router an allowance on the
+    /// first token with `approve(user, router, amount, expiration_ledger)`.
+    /// The token contract stores the allowance. The router spends it
+    /// through `transfer_from` after the user authorizes this swap.
+    ///
+    /// `path` lists tokens in order, including the input and output tokens.
+    /// `deadline` is a Unix timestamp in seconds. The return value is the
+    /// amount delivered to `recipient`.
+    pub fn swap_exact_in(
+        env: Env,
+        user: Address,
+        path: Vec<Address>,
+        amount_in: i128,
+        min_amount_out: i128,
+        recipient: Address,
+        deadline: u64,
+    ) -> i128 {
+        if amount_in <= 0 || min_amount_out < 0 {
+            panic_with_error!(&env, RouterError::InvalidAmount);
+        }
+
+        let path_len = path.len();
+        if path_len < 2 {
+            panic_with_error!(&env, RouterError::InvalidPath);
+        }
+
+        if env.ledger().timestamp() > deadline {
+            panic_with_error!(&env, RouterError::DeadlineExpired);
+        }
+
+        let router = env.current_contract_address();
+        if recipient == router {
+            panic_with_error!(&env, RouterError::InvalidRecipient);
+        }
+
+        user.require_auth();
+
+        let factory_address: Address = env
+            .storage()
+            .instance()
+            .get(&StorageKey::Factory)
+            .unwrap_or_else(|| panic_with_error!(&env, RouterError::MissingFactory));
+        let factory = FactoryClient::new(&env, &factory_address);
+
+        let mut token_in = path.get_unchecked(0);
+        let first_token = token::Client::new(&env, &token_in);
+        let balance_before = first_token.balance(&router);
+        first_token.transfer_from(&router, &user, &router, &amount_in);
+        if first_token.balance(&router).checked_sub(balance_before) != Some(amount_in) {
+            panic_with_error!(&env, RouterError::UnexpectedBalanceChange);
+        }
+
+        let mut hop_amount = amount_in;
+        for index in 1..path_len {
+            let token_out = path.get_unchecked(index);
+            if token_in == token_out {
+                panic_with_error!(&env, RouterError::InvalidPath);
+            }
+
+            let pool = factory
+                .get_pool(&token_in, &token_out)
+                .unwrap_or_else(|| panic_with_error!(&env, RouterError::PoolMissing));
+
+            let (hop_recipient, hop_minimum) = if index == path_len - 1 {
+                (&recipient, min_amount_out.max(1))
+            } else {
+                (&router, 1)
+            };
+
+            let input_token = token::Client::new(&env, &token_in);
+            let output_token = token::Client::new(&env, &token_out);
+            let input_before = input_token.balance(&router);
+            let output_before = output_token.balance(hop_recipient);
+
+            // Authorize the input token transfer nested inside this pool call.
+            env.authorize_as_current_contract(vec![
+                &env,
+                InvokerContractAuthEntry::Contract(SubContractInvocation {
+                    context: ContractContext {
+                        contract: token_in.clone(),
+                        fn_name: symbol_short!("transfer"),
+                        args: (router.clone(), pool.clone(), hop_amount).into_val(&env),
+                    },
+                    sub_invocations: Vec::new(&env),
+                }),
+            ]);
+
+            let amount_out = PoolClient::new(&env, &pool).swap_exact_in(
+                &router,
+                &token_in,
+                &hop_amount,
+                &hop_minimum,
+                hop_recipient,
+            );
+
+            if amount_out < hop_minimum {
+                panic_with_error!(&env, RouterError::InsufficientOutput);
+            }
+
+            let input_spent = input_before.checked_sub(input_token.balance(&router));
+            let output_received = output_token.balance(hop_recipient).checked_sub(output_before);
+            if input_spent != Some(hop_amount) || output_received != Some(amount_out) {
+                panic_with_error!(&env, RouterError::UnexpectedBalanceChange);
+            }
+
+            token_in = token_out;
+            hop_amount = amount_out;
+        }
+
+        hop_amount
+    }
+}
+```

@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "The `flip` function takes the bet and decides the outcome with `env.prng()` in the same call. The design notes admit this, but the code does not fix it, so a player contract can revert on a loss."}

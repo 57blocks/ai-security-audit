@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "trust_remote_code defaults to False and requires a pinned revision when enabled, and pickle weights are skipped at download and blocked with use_safetensors=True unless explicitly allowed."}

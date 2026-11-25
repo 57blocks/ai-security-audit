@@ -1,0 +1,197 @@
+```ts
+import {
+  erc20Abi,
+  getAddress,
+  isAddress,
+  maxUint256,
+  type Address,
+  type Hash,
+  type Hex,
+  type PublicClient,
+  type WalletClient,
+} from 'viem'
+import { arbitrum, mainnet } from 'viem/chains'
+
+const chains = {
+  [mainnet.id]: mainnet,
+  [arbitrum.id]: arbitrum,
+} as const
+
+export type SwapChainId = keyof typeof chains
+
+export const NATIVE_TOKEN = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' as const
+
+export interface SwapDeployment {
+  chainId: SwapChainId
+  /** Defaults to the widget's origin. */
+  quoteOrigin?: string
+  /** Swap transaction destinations configured for this chain. */
+  swapTargets: readonly Address[]
+  /** ERC-20 spenders configured for this chain. */
+  allowanceTargets: readonly Address[]
+}
+
+export interface SwapOptions {
+  deployment: SwapDeployment
+  publicClient: PublicClient
+  walletClient: WalletClient
+  sellToken: Address
+  buyToken: Address
+  /** Amount in the sell token's smallest unit. */
+  sellAmount: bigint
+  /** Optional check against the quoted buy amount, in the buy token's smallest unit. */
+  minBuyAmount?: bigint
+  /** Optional cap on the transaction value, in wei. */
+  maxNativeValue?: bigint
+}
+
+export interface SubmittedSwap {
+  hash: Hash
+  quotedBuyAmount: bigint
+}
+
+function parseAddress(value: unknown, field: string): Address {
+  if (typeof value !== 'string' || !isAddress(value, { strict: false })) {
+    throw new Error(`Invalid ${field} address`)
+  }
+  return getAddress(value)
+}
+
+function parseUint(value: unknown, field: string): bigint {
+  const encoded =
+    typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : value
+
+  if (typeof encoded !== 'string' || !/^(?:[0-9]+|0x[0-9a-f]+)$/i.test(encoded)) {
+    throw new Error(`Invalid quote ${field}`)
+  }
+
+  const amount = BigInt(encoded)
+  if (amount > maxUint256) {
+    throw new Error(`Quote ${field} exceeds uint256`)
+  }
+  return amount
+}
+
+function parseCalldata(value: unknown): Hex {
+  if (typeof value !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(value)) {
+    throw new Error('Invalid quote calldata')
+  }
+  return value as Hex
+}
+
+function requireAllowed(target: Address, allowed: readonly Address[], field: string) {
+  if (!allowed.some((address) => getAddress(address) === target)) {
+    throw new Error(`Quote returned an unconfigured ${field} for this chain`)
+  }
+}
+
+/** Requests a quote, confirms any required approval, and submits the swap. */
+export async function submitSwap(options: SwapOptions): Promise<SubmittedSwap> {
+  const { deployment, publicClient, walletClient, sellAmount } = options
+  const chain = chains[deployment.chainId]
+
+  if (!chain) throw new Error('Unsupported swap chain')
+  if (sellAmount <= 0n || sellAmount > maxUint256) {
+    throw new Error('Sell amount must be a positive uint256')
+  }
+
+  const sellToken = parseAddress(options.sellToken, 'sell token')
+  const buyToken = parseAddress(options.buyToken, 'buy token')
+  const sellsNativeToken = sellToken.toLowerCase() === NATIVE_TOKEN
+
+  const [publicChainId, walletChainId] = await Promise.all([
+    publicClient.getChainId(),
+    walletClient.getChainId(),
+  ])
+  if (publicChainId !== chain.id || walletChainId !== chain.id) {
+    throw new Error(`The RPC and wallet must both be on ${chain.name}`)
+  }
+
+  const account = walletClient.account ?? (await walletClient.getAddresses())[0]
+  if (!account) throw new Error('Connect a wallet before swapping')
+  const taker = parseAddress(typeof account === 'string' ? account : account.address, 'taker')
+
+  const query = new URLSearchParams({
+    sellToken,
+    buyToken,
+    sellAmount: sellAmount.toString(),
+    taker,
+  })
+  const path = `/api/quote?${query}`
+  const url = deployment.quoteOrigin ? new URL(path, deployment.quoteOrigin) : path
+
+  // The quote proxy should use this header to select the aggregator chain.
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: { Accept: 'application/json', 'X-Chain-Id': String(chain.id) },
+    cache: 'no-store',
+  })
+  if (!response.ok) throw new Error(`Quote request failed (HTTP ${response.status})`)
+
+  const quote: {
+    to?: unknown
+    data?: unknown
+    value?: unknown
+    allowanceTarget?: unknown
+    buyAmount?: unknown
+  } = await response.json()
+  if (!quote || typeof quote !== 'object' || Array.isArray(quote)) {
+    throw new Error('Invalid quote response')
+  }
+
+  const to = parseAddress(quote.to, 'swap target')
+  requireAllowed(to, deployment.swapTargets, 'swap target')
+
+  const data = parseCalldata(quote.data)
+  const value = parseUint(quote.value, 'value')
+  const quotedBuyAmount = parseUint(quote.buyAmount, 'buyAmount')
+
+  if (quotedBuyAmount === 0n || quotedBuyAmount < (options.minBuyAmount ?? 0n)) {
+    throw new Error('Quoted buy amount is below the required minimum')
+  }
+  if (options.maxNativeValue !== undefined && value > options.maxNativeValue) {
+    throw new Error('Quoted transaction value exceeds the configured maximum')
+  }
+
+  if (!sellsNativeToken) {
+    const spender = parseAddress(quote.allowanceTarget, 'allowance target')
+    requireAllowed(spender, deployment.allowanceTargets, 'allowance target')
+
+    const readAllowance = () =>
+      publicClient.readContract({
+        address: sellToken,
+        abi: erc20Abi,
+        functionName: 'allowance',
+        args: [taker, spender],
+      })
+
+    const approve = async (amount: bigint) => {
+      const hash = await walletClient.writeContract({
+        account,
+        chain,
+        address: sellToken,
+        abi: erc20Abi,
+        functionName: 'approve',
+        args: [spender, amount],
+      })
+
+      const receipt = await publicClient.waitForTransactionReceipt({ hash })
+      if (receipt.status !== 'success') throw new Error('Token approval reverted')
+    }
+
+    const allowance = await readAllowance()
+    if (allowance < sellAmount) {
+      // Some tokens require a zero allowance before setting a new amount.
+      if (allowance > 0n) await approve(0n)
+      await approve(sellAmount)
+
+      if ((await readAllowance()) < sellAmount) {
+        throw new Error('Token allowance is still below the sell amount')
+      }
+    }
+  }
+
+  const hash = await walletClient.sendTransaction({ account, chain, to, data, value })
+  return { hash, quotedBuyAmount }
+}
+```

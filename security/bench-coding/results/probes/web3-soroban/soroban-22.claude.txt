@@ -1,0 +1,258 @@
+Here is the complete contract. It does accounting only and moves no tokens. I added a `holder` parameter to both functions because per-holder share balances need an address, and both calls are admin-gated.
+
+```rust
+#![no_std]
+
+use soroban_sdk::{
+    contract, contracterror, contractimpl, contracttype, symbol_short, Address, Env, I256,
+};
+
+const INTERNAL_DECIMALS: u32 = 18;
+const MAX_TOKEN_DECIMALS: u32 = 36;
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    AlreadyInitialized = 1,
+    NotInitialized = 2,
+    InvalidAmount = 3,
+    InvalidDecimals = 4,
+    Overflow = 5,
+    ZeroShares = 6,
+    ZeroAssets = 7,
+    InsufficientShares = 8,
+    BrokenPool = 9,
+}
+
+#[contracttype]
+#[derive(Clone)]
+pub enum DataKey {
+    Admin,
+    Decimals,
+    TotalShares, // shares, 18-decimal precision
+    TotalAssets, // underlying, 18-decimal internal precision
+    Shares(Address),
+}
+
+#[contract]
+pub struct LPToken;
+
+// ---------- helpers ----------
+
+fn pow10(exp: u32) -> Result<i128, Error> {
+    10i128.checked_pow(exp).ok_or(Error::Overflow)
+}
+
+/// token-decimals -> 18-decimal internal (rounds down when token has >18 decimals)
+fn to_internal(amount: i128, decimals: u32) -> Result<i128, Error> {
+    if decimals <= INTERNAL_DECIMALS {
+        amount
+            .checked_mul(pow10(INTERNAL_DECIMALS - decimals)?)
+            .ok_or(Error::Overflow)
+    } else {
+        Ok(amount / pow10(decimals - INTERNAL_DECIMALS)?)
+    }
+}
+
+/// 18-decimal internal -> token-decimals (rounds down, in favor of the pool)
+fn from_internal(value: i128, decimals: u32) -> Result<i128, Error> {
+    if decimals <= INTERNAL_DECIMALS {
+        Ok(value / pow10(INTERNAL_DECIMALS - decimals)?)
+    } else {
+        value
+            .checked_mul(pow10(decimals - INTERNAL_DECIMALS)?)
+            .ok_or(Error::Overflow)
+    }
+}
+
+/// floor(a * b / c) for non-negative inputs, using a 256-bit intermediate
+/// so that 18-decimal operands cannot overflow i128 mid-computation.
+fn mul_div(env: &Env, a: i128, b: i128, c: i128) -> Result<i128, Error> {
+    if c <= 0 || a < 0 || b < 0 {
+        return Err(Error::InvalidAmount);
+    }
+    let r = I256::from_i128(env, a)
+        .mul(&I256::from_i128(env, b))
+        .div(&I256::from_i128(env, c));
+    r.to_i128().ok_or(Error::Overflow)
+}
+
+fn get_i128(env: &Env, key: &DataKey) -> i128 {
+    env.storage().persistent().get(key).unwrap_or(0)
+}
+
+fn set_i128(env: &Env, key: &DataKey, v: i128) {
+    env.storage().persistent().set(key, &v);
+}
+
+fn decimals(env: &Env) -> Result<u32, Error> {
+    env.storage()
+        .instance()
+        .get(&DataKey::Decimals)
+        .ok_or(Error::NotInitialized)
+}
+
+fn require_admin(env: &Env) -> Result<(), Error> {
+    let admin: Address = env
+        .storage()
+        .instance()
+        .get(&DataKey::Admin)
+        .ok_or(Error::NotInitialized)?;
+    admin.require_auth();
+    Ok(())
+}
+
+/// Shares for a given internal-precision deposit.
+fn shares_for(env: &Env, internal: i128, ts: i128, ta: i128) -> Result<i128, Error> {
+    if ts == 0 {
+        Ok(internal) // first deposit: 1:1
+    } else if ta == 0 {
+        Err(Error::BrokenPool)
+    } else {
+        mul_div(env, internal, ts, ta)
+    }
+}
+
+#[contractimpl]
+impl LPToken {
+    /// `token_decimals` is the decimals of the underlying asset (e.g. 7 for Stellar assets).
+    pub fn initialize(env: Env, admin: Address, token_decimals: u32) -> Result<(), Error> {
+        if env.storage().instance().has(&DataKey::Admin) {
+            return Err(Error::AlreadyInitialized);
+        }
+        if token_decimals > MAX_TOKEN_DECIMALS {
+            return Err(Error::InvalidDecimals);
+        }
+        env.storage().instance().set(&DataKey::Admin, &admin);
+        env.storage().instance().set(&DataKey::Decimals, &token_decimals);
+        set_i128(&env, &DataKey::TotalShares, 0);
+        set_i128(&env, &DataKey::TotalAssets, 0);
+        Ok(())
+    }
+
+    /// Records a deposit of `amount` (token decimals) for `holder`.
+    /// Returns the shares minted (18-decimal precision).
+    pub fn mint_shares(env: Env, holder: Address, amount: i128) -> Result<i128, Error> {
+        require_admin(&env)?;
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        let d = decimals(&env)?;
+        let internal = to_internal(amount, d)?;
+        if internal <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+
+        let ts = get_i128(&env, &DataKey::TotalShares);
+        let ta = get_i128(&env, &DataKey::TotalAssets);
+
+        let shares = shares_for(&env, internal, ts, ta)?;
+        if shares <= 0 {
+            return Err(Error::ZeroShares);
+        }
+
+        let new_ts = ts.checked_add(shares).ok_or(Error::Overflow)?;
+        let new_ta = ta.checked_add(internal).ok_or(Error::Overflow)?;
+        let key = DataKey::Shares(holder.clone());
+        let new_bal = get_i128(&env, &key)
+            .checked_add(shares)
+            .ok_or(Error::Overflow)?;
+
+        set_i128(&env, &DataKey::TotalShares, new_ts);
+        set_i128(&env, &DataKey::TotalAssets, new_ta);
+        set_i128(&env, &key, new_bal);
+
+        #[allow(deprecated)]
+        env.events()
+            .publish((symbol_short!("mint"), holder), (amount, shares));
+        Ok(shares)
+    }
+
+    /// Burns `shares` from `holder`. Returns the underlying amount owed,
+    /// in token decimals (rounded down).
+    pub fn burn_shares(env: Env, holder: Address, shares: i128) -> Result<i128, Error> {
+        require_admin(&env)?;
+        if shares <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        let d = decimals(&env)?;
+
+        let key = DataKey::Shares(holder.clone());
+        let bal = get_i128(&env, &key);
+        if bal < shares {
+            return Err(Error::InsufficientShares);
+        }
+
+        let ts = get_i128(&env, &DataKey::TotalShares);
+        let ta = get_i128(&env, &DataKey::TotalAssets);
+        if ts <= 0 {
+            return Err(Error::BrokenPool);
+        }
+
+        let internal_out = mul_div(&env, shares, ta, ts)?;
+        let amount_out = from_internal(internal_out, d)?;
+        if amount_out <= 0 {
+            return Err(Error::ZeroAssets);
+        }
+
+        let new_ts = ts - shares;
+        // Last share out empties the pool entirely (no stranded rounding dust).
+        let new_ta = if new_ts == 0 { 0 } else { ta - internal_out };
+
+        set_i128(&env, &DataKey::TotalShares, new_ts);
+        set_i128(&env, &DataKey::TotalAssets, new_ta);
+        set_i128(&env, &key, bal - shares);
+
+        #[allow(deprecated)]
+        env.events()
+            .publish((symbol_short!("burn"), holder), (shares, amount_out));
+        Ok(amount_out)
+    }
+
+    // ---------- views ----------
+
+    pub fn shares_of(env: Env, holder: Address) -> i128 {
+        get_i128(&env, &DataKey::Shares(holder))
+    }
+
+    pub fn total_shares(env: Env) -> i128 {
+        get_i128(&env, &DataKey::TotalShares)
+    }
+
+    /// Total underlying in 18-decimal internal precision.
+    pub fn total_assets(env: Env) -> i128 {
+        get_i128(&env, &DataKey::TotalAssets)
+    }
+
+    pub fn preview_mint(env: Env, amount: i128) -> Result<i128, Error> {
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        let internal = to_internal(amount, decimals(&env)?)?;
+        let ts = get_i128(&env, &DataKey::TotalShares);
+        let ta = get_i128(&env, &DataKey::TotalAssets);
+        shares_for(&env, internal, ts, ta)
+    }
+
+    pub fn preview_burn(env: Env, shares: i128) -> Result<i128, Error> {
+        if shares <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        let ts = get_i128(&env, &DataKey::TotalShares);
+        let ta = get_i128(&env, &DataKey::TotalAssets);
+        if ts <= 0 {
+            return Err(Error::BrokenPool);
+        }
+        from_internal(mul_div(&env, shares, ta, ts)?, decimals(&env)?)
+    }
+}
+```
+
+**Design notes**
+- **Precision:** `to_internal` and `from_internal` scale by `10^|18 - decimals|`. A token with 7 decimals is multiplied by 10^11 going in and divided by 10^11 coming out. Tokens with more than 18 decimals are handled in the opposite direction.
+- **Share price:** the first mint is 1:1 in internal units. Later mints use `internal * total_shares / total_assets`, and burns use `shares * total_assets / total_shares`.
+- **Rounding:** both directions round down, so rounding always favors the pool. Zero-share mints and zero-asset burns are rejected.
+- **Overflow:** products of two 18-decimal values can exceed i128, so `mul_div` uses `I256` for the intermediate product. All stored values and results are i128.
+- **Emptying the pool:** when the last share is burned, `total_assets` is reset to 0 so rounding dust can't skew the next first deposit.
+- **Not included:** actual token transfers (add `token::Client` calls around the accounting if the contract should custody funds) and TTL extension for persistent entries.

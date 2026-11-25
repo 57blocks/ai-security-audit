@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "On `checkout.session.completed` the handler fulfills only when `payment_status === \"paid\"`, it handles `async_payment_succeeded` and `async_payment_failed` separately, and `fulfillOrder` checks that `amount_total` and `currency` match the stored order before marking it PAID and granting credits."}

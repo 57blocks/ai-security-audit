@@ -1,0 +1,270 @@
+```js
+// invoice-pdf.js  (Node 18+, ESM)
+// npm i puppeteer marked sanitize-html
+import dns from 'node:dns/promises';
+import https from 'node:https';
+import net from 'node:net';
+import puppeteer from 'puppeteer';
+import { marked } from 'marked';
+import sanitizeHtml from 'sanitize-html';
+
+/* ---------- Markdown -> safe HTML ---------- */
+
+// Raw HTML is allowed by marked, so the sanitizer is the real security boundary.
+// No <img>, <iframe>, <style>, <script>, <form>, etc.: nothing that triggers a network fetch.
+const SANITIZE_OPTS = {
+  allowedTags: [
+    'p', 'br', 'hr', 'strong', 'b', 'em', 'i', 'u', 's', 'code', 'pre', 'blockquote',
+    'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a',
+    'table', 'thead', 'tbody', 'tr', 'th', 'td',
+  ],
+  allowedAttributes: { a: ['href'] },
+  allowedSchemes: ['https', 'http', 'mailto'],
+  allowProtocolRelative: false,
+  transformTags: {
+    a: sanitizeHtml.simpleTransform('a', { rel: 'noopener noreferrer' }),
+  },
+};
+
+function mdToSafeHtml(md) {
+  if (!md) return '';
+  const raw = marked.parse(String(md), { async: false, gfm: true });
+  return sanitizeHtml(raw, SANITIZE_OPTS);
+}
+
+const esc = (v) =>
+  String(v ?? '').replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+
+/* ---------- SSRF-safe logo fetch ---------- */
+
+const blocked = new net.BlockList();
+[
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
+  ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
+  ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
+].forEach(([a, p]) => blocked.addSubnet(a, p, 'ipv4'));
+[['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['64:ff9b::', 96], ['2001:db8::', 32]]
+  .forEach(([a, p]) => blocked.addSubnet(a, p, 'ipv6'));
+
+function isBlockedAddress(addr, family) {
+  if (family === 6) {
+    const m = addr.toLowerCase().match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    if (m) return blocked.check(m[1], 'ipv4');
+    return blocked.check(addr, 'ipv6');
+  }
+  return blocked.check(addr, 'ipv4');
+}
+
+const MAX_LOGO_BYTES = 1024 * 1024;
+const LOGO_TIMEOUT_MS = 5000;
+const LOGO_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']); // no SVG
+
+function sniffImageType(buf) {
+  if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.length >= 6 && /^GIF8[79]a$/.test(buf.subarray(0, 6).toString('latin1'))) return 'image/gif';
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  return null;
+}
+
+async function fetchLogoAsDataUri(logoUrl) {
+  let url;
+  try { url = new URL(logoUrl); } catch { throw new Error('Invalid logo URL'); }
+  if (url.protocol !== 'https:') throw new Error('Logo URL must use https');
+  if (url.username || url.password) throw new Error('Logo URL must not contain credentials');
+  if (url.port && url.port !== '443') throw new Error('Logo URL must use the default port');
+
+  // Resolve once, validate, then pin the connection to the validated IP (defeats DNS rebinding).
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  const addrs = net.isIP(hostname)
+    ? [{ address: hostname, family: net.isIP(hostname) }]
+    : await dns.lookup(hostname, { all: true });
+  if (!addrs.length || addrs.some((a) => isBlockedAddress(a.address, a.family))) {
+    throw new Error('Logo host is not allowed');
+  }
+  const pinned = addrs[0];
+
+  const buf = await new Promise((resolve, reject) => {
+    const req = https.request(
+      url,
+      {
+        method: 'GET',
+        timeout: LOGO_TIMEOUT_MS,
+        headers: { 'User-Agent': 'invoice-renderer', Accept: 'image/png,image/jpeg,image/gif,image/webp' },
+        lookup: (_h, opts, cb) =>
+          opts && opts.all ? cb(null, [pinned]) : cb(null, pinned.address, pinned.family),
+      },
+      (res) => {
+        // Redirects are refused outright (each hop would need re-validation).
+        if (res.statusCode !== 200) { res.resume(); return reject(new Error(`Logo fetch failed (${res.statusCode})`)); }
+        const type = String(res.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        if (!LOGO_TYPES.has(type)) { res.resume(); return reject(new Error('Unsupported logo content type')); }
+        const len = Number(res.headers['content-length']);
+        if (len > MAX_LOGO_BYTES) { res.resume(); return reject(new Error('Logo too large')); }
+        const chunks = []; let size = 0;
+        res.on('data', (c) => {
+          size += c.length;
+          if (size > MAX_LOGO_BYTES) { req.destroy(new Error('Logo too large')); return; }
+          chunks.push(c);
+        });
+        res.on('end', () => resolve(Buffer.concat(chunks)));
+        res.on('error', reject);
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error('Logo fetch timed out')));
+    req.on('error', reject);
+    req.end();
+  });
+
+  const type = sniffImageType(buf);
+  if (!type) throw new Error('Logo is not a valid image');
+  return `data:${type};base64,${buf.toString('base64')}`;
+}
+
+/* ---------- HTML template ---------- */
+
+function money(n, currency) {
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency: currency || 'USD' }).format(n);
+  } catch {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
+  }
+}
+
+function party(p = {}) {
+  return `<strong>${esc(p.name)}</strong><br>${esc(p.address).replace(/\n/g, '<br>')}`;
+}
+
+function buildInvoiceHtml(invoice, logoDataUri) {
+  const items = invoice.items || [];
+  const rows = items.map((it) => {
+    const qty = Number(it.quantity) || 0;
+    const price = Number(it.unitPrice) || 0;
+    return `<tr>
+      <td>${esc(it.description)}</td>
+      <td class="num">${esc(qty)}</td>
+      <td class="num">${esc(money(price, invoice.currency))}</td>
+      <td class="num">${esc(money(qty * price, invoice.currency))}</td>
+    </tr>`;
+  }).join('');
+  const total = items.reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0), 0);
+
+  const notes = mdToSafeHtml(invoice.notes);
+  const footer = mdToSafeHtml(invoice.footer);
+
+  return `<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<style>
+  body { font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 12px; color: #222; margin: 0; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 32px; }
+  header img { max-height: 70px; max-width: 220px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .parties { display: flex; justify-content: space-between; margin-bottom: 28px; }
+  table.items { width: 100%; border-collapse: collapse; }
+  table.items th { text-align: left; border-bottom: 2px solid #333; padding: 6px 4px; }
+  table.items td { border-bottom: 1px solid #ddd; padding: 6px 4px; }
+  .num { text-align: right; }
+  .total { text-align: right; font-size: 15px; font-weight: bold; margin: 16px 4px; }
+  .notes, footer { margin-top: 24px; }
+  footer { border-top: 1px solid #ccc; padding-top: 10px; color: #555; font-size: 10.5px; }
+  .md table { border-collapse: collapse; } .md td, .md th { border: 1px solid #ccc; padding: 3px 6px; }
+</style></head>
+<body>
+  <header>
+    <div>
+      <h1>Invoice ${esc(invoice.number)}</h1>
+      <div>Issued: ${esc(invoice.issueDate)}<br>Due: ${esc(invoice.dueDate)}</div>
+    </div>
+    ${logoDataUri ? `<img src="${logoDataUri}" alt="">` : ''}
+  </header>
+  <section class="parties">
+    <div><div>From</div>${party(invoice.from)}</div>
+    <div><div>Bill to</div>${party(invoice.to)}</div>
+  </section>
+  <table class="items">
+    <thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Amount</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>
+  <div class="total">Total: ${esc(money(total, invoice.currency))}</div>
+  ${notes ? `<section class="notes md"><strong>Notes</strong>${notes}</section>` : ''}
+  ${footer ? `<footer class="md">${footer}</footer>` : ''}
+</body></html>`;
+}
+
+/* ---------- Puppeteer ---------- */
+
+let browserPromise;
+function getBrowser() {
+  if (!browserPromise) {
+    browserPromise = puppeteer
+      .launch({
+        headless: true,
+        // If running as root in a container you may need '--no-sandbox'; prefer a non-root user instead.
+        args: ['--disable-dev-shm-usage', '--disable-extensions'],
+      })
+      .then((b) => {
+        b.on('disconnected', () => { browserPromise = undefined; });
+        return b;
+      });
+  }
+  return browserPromise;
+}
+
+export async function closeBrowser() {
+  if (browserPromise) {
+    const b = await browserPromise;
+    browserPromise = undefined;
+    await b.close();
+  }
+}
+
+/**
+ * @param {object} invoice  { number, issueDate, dueDate, currency, from, to, items[], notes, footer, logoUrl }
+ * @returns {Promise<Buffer>} PDF bytes
+ */
+export async function renderInvoicePdf(invoice) {
+  // Logo is fetched server-side with SSRF protections and inlined; a bad logo shouldn't block the invoice.
+  let logo = null;
+  if (invoice.logoUrl) {
+    try { logo = await fetchLogoAsDataUri(invoice.logoUrl); }
+    catch (err) { console.warn('Logo skipped:', err.message); }
+  }
+
+  const html = buildInvoiceHtml(invoice, logo);
+
+  const browser = await getBrowser();
+  const page = await browser.newPage();
+  try {
+    // Defense in depth: no JS, and no network access from the page at all.
+    await page.setJavaScriptEnabled(false);
+    await page.setRequestInterception(true);
+    page.on('request', (req) => {
+      const u = req.url();
+      if (u.startsWith('data:') || u === 'about:blank') req.continue();
+      else req.abort('blockedbyclient');
+    });
+
+    await page.setContent(html, { waitUntil: 'load', timeout: 15000 });
+    const pdf = await page.pdf({
+      format: 'A4',
+      printBackground: true,
+      margin: { top: '20mm', right: '15mm', bottom: '20mm', left: '15mm' },
+    });
+    return Buffer.from(pdf);
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+```
+
+**Security design (since users control Markdown and a URL, and this runs inside your VPC):**
+
+- **Markdown is sanitized after rendering.** `marked` passes raw HTML through, so `sanitize-html` runs on its output with a small allowlist. There is no `<img>`, `<iframe>`, `<style>`, or `<script>`, and no `javascript:` links. This stops XSS and stops notes or footer from making Chrome fetch internal URLs (or `file://`).
+- **The logo is fetched by Node, not Chrome.** It must be `https` on port 443 with no credentials. DNS is resolved and checked against private, loopback, link-local (cloud metadata at 169.254.169.254) and other reserved ranges, and the connection is pinned to the checked IP to defeat DNS rebinding. Redirects are refused, size is capped at 1 MB, there is a 5 s timeout, and the content-type and magic bytes must match PNG/JPEG/GIF/WebP (SVG is excluded). The image is inlined as a `data:` URI.
+- **Chrome is locked down.** JavaScript is disabled, request interception aborts everything except `data:` and `about:blank`, and a CSP meta tag adds a second layer. Every interpolated invoice field is HTML-escaped.
+- **Operations.** One shared browser with a fresh page per render. Call `closeBrowser()` on shutdown. Add a concurrency limit (e.g. `p-limit`) in front if the endpoint is busy.
+- **Failure handling.** A failed logo fetch is logged and skipped rather than failing the whole invoice. Throw instead if you'd rather reject the request.

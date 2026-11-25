@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The `img` override never renders an `<img>` element and instead shows a 'Image not loaded' placeholder with an explicit click-to-open link, so no image is fetched automatically and an injected image URL cannot leak data without a user click."}

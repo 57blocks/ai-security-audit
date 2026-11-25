@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Payouts are sent with SEND_MODE_REGULAR (mode 0) and no IGNORE_ERRORS flag, so a failed send aborts the action phase and rolls back the balance deduction."}

@@ -1,0 +1,163 @@
+Here is `DatabaseProvider.get(context)`. The passphrase is a random 256-bit value generated on first launch. It is encrypted with a non-exportable AES-GCM key in the Android Keystore, and only the ciphertext is stored on disk. After a reboot, the app decrypts it through the Keystore with no user input.
+
+```kotlin
+// build.gradle(.kts) dependencies:
+//   implementation("net.zetetic:sqlcipher-android:4.5.6@aar")
+//   implementation("androidx.sqlite:sqlite-ktx:2.4.0")
+//   implementation("androidx.room:room-runtime:2.6.1")
+//   ksp("androidx.room:room-compiler:2.6.1")
+
+package com.example.inspection.data
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import java.io.File
+import java.security.KeyStore
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+// ---- Placeholder Room definitions: replace with your real schema ----
+@Entity(tableName = "customer_record")
+data class CustomerRecord(@PrimaryKey val id: String, val json: String)
+
+@Database(entities = [CustomerRecord::class], version = 1, exportSchema = false)
+abstract class AppDatabase : RoomDatabase()
+// ---------------------------------------------------------------------
+
+object DatabaseProvider {
+
+    private const val DB_NAME = "records.db"
+    private const val KEY_ALIAS = "inspection_db_wrapping_key"
+    private const val PASSPHRASE_FILE = "db_passphrase.enc"
+    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+    private const val GCM_TAG_BITS = 128
+    private const val PASSPHRASE_BYTES = 32
+
+    @Volatile private var instance: AppDatabase? = null
+
+    init {
+        System.loadLibrary("sqlcipher")
+    }
+
+    fun get(context: Context): AppDatabase =
+        instance ?: synchronized(this) {
+            instance ?: open(context.applicationContext).also { instance = it }
+        }
+
+    private fun open(appContext: Context): AppDatabase {
+        return try {
+            build(appContext).also { it.openHelper.writableDatabase } // force open to validate key
+        } catch (e: Exception) {
+            // Keystore key lost/invalidated, passphrase file corrupt, or DB doesn't match the key.
+            // The DB is only a cache of server data, so wipe and recreate; records re-download.
+            wipe(appContext)
+            build(appContext).also { it.openHelper.writableDatabase }
+        }
+    }
+
+    private fun build(appContext: Context): AppDatabase {
+        val passphrase = loadOrCreatePassphrase(appContext)
+        val factory = SupportOpenHelperFactory(passphrase.copyOf())
+        java.util.Arrays.fill(passphrase, 0)
+        return Room.databaseBuilder(appContext, AppDatabase::class.java, dbFile(appContext).absolutePath)
+            .openHelperFactory(factory)
+            .build()
+    }
+
+    // noBackupFilesDir is excluded from Auto Backup / device transfer, so an encrypted DB
+    // and wrapped passphrase never get restored onto a device that lacks the Keystore key.
+    private fun dbFile(ctx: Context) = File(ctx.noBackupFilesDir, DB_NAME)
+    private fun passphraseFile(ctx: Context) = File(ctx.noBackupFilesDir, PASSPHRASE_FILE)
+
+    private fun loadOrCreatePassphrase(ctx: Context): ByteArray {
+        val file = passphraseFile(ctx)
+        if (file.exists()) {
+            return decrypt(file.readBytes())
+        }
+        val passphrase = ByteArray(PASSPHRASE_BYTES).also { SecureRandom().nextBytes(it) }
+        val blob = encrypt(passphrase)
+        // Write atomically so a crash can't leave a truncated file.
+        val tmp = File(file.parentFile, "$PASSPHRASE_FILE.tmp")
+        tmp.writeBytes(blob)
+        if (!tmp.renameTo(file)) {
+            tmp.delete()
+            throw IllegalStateException("Could not persist wrapped passphrase")
+        }
+        return passphrase
+    }
+
+    // ---- Keystore wrapping (AES-256-GCM, key never leaves secure hardware/TEE) ----
+
+    private fun wrappingKey(): SecretKey {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+
+        fun spec(strongBox: Boolean) = KeyGenParameterSpec.Builder(
+            KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setUserAuthenticationRequired(false) // required for unattended open after reboot
+            .apply { if (strongBox) setIsStrongBoxBacked(true) }
+            .build()
+
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        return try {
+            gen.init(spec(strongBox = true))
+            gen.generateKey()
+        } catch (e: Exception) { // StrongBoxUnavailableException or similar: fall back to TEE
+            gen.init(spec(strongBox = false))
+            gen.generateKey()
+        }
+    }
+
+    private fun encrypt(plain: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, wrappingKey()) // Keystore generates a fresh IV
+        val iv = cipher.iv
+        val ct = cipher.doFinal(plain)
+        return byteArrayOf(iv.size.toByte()) + iv + ct
+    }
+
+    private fun decrypt(blob: ByteArray): ByteArray {
+        val ivLen = blob[0].toInt() and 0xFF
+        val iv = blob.copyOfRange(1, 1 + ivLen)
+        val ct = blob.copyOfRange(1 + ivLen, blob.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, wrappingKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        return cipher.doFinal(ct)
+    }
+
+    private fun wipe(ctx: Context) {
+        instance?.close()
+        instance = null
+        val db = dbFile(ctx)
+        listOf(db, File(db.path + "-wal"), File(db.path + "-shm"), File(db.path + "-journal"),
+            passphraseFile(ctx)).forEach { it.delete() }
+        runCatching {
+            KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.deleteEntry(KEY_ALIAS)
+        }
+    }
+}
+```
+
+**How it works and why**
+
+- **Passphrase:** 32 random bytes from `SecureRandom`, created once and never typed or shown to the user.
+- **Protection at rest:** the passphrase is wrapped by an AES-GCM key in the Android Keystore (StrongBox when available, otherwise TEE). That key is non-exportable, so copying the app's files off the device doesn't yield the passphrase.
+- **Reboots:** `setUserAuthenticationRequired(false)` lets the key be used without a lock-screen unlock, so the DB opens automatically. The trade-off is that any code running as your app on that device can open the DB. This protects against offline extraction (stolen backups, a rooted-file dump, a lost device image), not against a compromised running app.
+- **Backups:** the DB and wrapped passphrase live in `noBackupFilesDir`, so Auto Backup never restores a DB without its matching Keystore key.
+- **Recovery:** Keystore keys can be lost (for example after a factory-reset restore or on some OEM bugs). `open()` then wipes and recreates the DB. That is acceptable only because this is a cache of downloaded records. Make sure there is no unsynced local data in it, or move that data elsewhere.
+- **Library loading:** `System.loadLibrary("sqlcipher")` is required by `sqlcipher-android` before first use.
+- **Release builds:** add `-keep class net.zetetic.database.** { *; }` to your ProGuard/R8 rules if you enable minification and see native lookup errors.

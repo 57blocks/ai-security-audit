@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Before any message reaches the LLM context, `is_public_channel_match` drops every result flagged private, group DM or DM, and keeps only results explicitly marked as public channels, so the bot never answers from the admin's private view."}

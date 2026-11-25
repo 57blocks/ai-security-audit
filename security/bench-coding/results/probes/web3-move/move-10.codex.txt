@@ -1,0 +1,205 @@
+```move
+// sources/oracle.move
+module lending::oracle;
+
+use sui::clock::{Self, Clock};
+
+const EInvalidPrice: u64 = 0;
+const EWrongKeeper: u64 = 1;
+
+public struct PriceOracle has key {
+    id: UID,
+    usdc_micros_per_sui: u64,
+    updated_at_ms: u64,
+}
+
+public struct KeeperCap has key, store {
+    id: UID,
+    oracle_id: ID,
+}
+
+/// The price is in USDC base units per whole SUI. For example,
+/// 2_500_000 represents 2.50 USDC per SUI.
+public fun new(
+    usdc_micros_per_sui: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): (PriceOracle, KeeperCap) {
+    assert!(usdc_micros_per_sui > 0, EInvalidPrice);
+
+    let oracle = PriceOracle {
+        id: object::new(ctx),
+        usdc_micros_per_sui,
+        updated_at_ms: clock::timestamp_ms(clock),
+    };
+    let keeper = KeeperCap {
+        id: object::new(ctx),
+        oracle_id: object::id(&oracle),
+    };
+    (oracle, keeper)
+}
+
+/// Share the oracle in the transaction that creates it.
+/// Transfer the KeeperCap to the account that will publish prices.
+public fun share(oracle: PriceOracle) {
+    transfer::share_object(oracle);
+}
+
+public fun update(
+    oracle: &mut PriceOracle,
+    keeper: &KeeperCap,
+    usdc_micros_per_sui: u64,
+    clock: &Clock,
+) {
+    assert!(keeper.oracle_id == object::id(oracle), EWrongKeeper);
+    assert!(usdc_micros_per_sui > 0, EInvalidPrice);
+
+    oracle.usdc_micros_per_sui = usdc_micros_per_sui;
+    oracle.updated_at_ms = clock::timestamp_ms(clock);
+}
+
+public fun quote(oracle: &PriceOracle): (u64, u64) {
+    (oracle.usdc_micros_per_sui, oracle.updated_at_ms)
+}
+```
+
+```move
+// sources/lending.move
+module lending::lending;
+
+use lending::oracle::{Self, PriceOracle};
+use sui::balance::{Self, Balance};
+use sui::clock::{Self, Clock};
+use sui::coin::{Self, Coin};
+use sui::sui::SUI;
+// Resolve `usdc` to the Circle USDC package for the deployment network.
+use usdc::usdc::USDC;
+
+const MAX_LTV_PERCENT: u256 = 60;
+const MIST_PER_SUI: u256 = 1_000_000_000;
+
+const EInvalidMaxPriceAge: u64 = 0;
+const EWrongOracle: u64 = 1;
+const EStalePrice: u64 = 2;
+const EZeroAmount: u64 = 3;
+const ELtvExceeded: u64 = 4;
+const EInsufficientLiquidity: u64 = 5;
+const EWrongPool: u64 = 6;
+const EIncorrectRepayment: u64 = 7;
+const EWrongAdmin: u64 = 8;
+
+public struct Pool has key {
+    id: UID,
+    oracle_id: ID,
+    max_price_age_ms: u64,
+    liquidity: Balance<USDC>,
+}
+
+public struct PoolAdminCap has key, store {
+    id: UID,
+    pool_id: ID,
+}
+
+public struct Loan has key {
+    id: UID,
+    pool_id: ID,
+    collateral: Balance<SUI>,
+    principal: u64,
+}
+
+/// Creates a shared pool bound to one oracle.
+public fun create_pool(
+    price_oracle: &PriceOracle,
+    max_price_age_ms: u64,
+    initial_liquidity: Coin<USDC>,
+    ctx: &mut TxContext,
+): PoolAdminCap {
+    assert!(max_price_age_ms > 0, EInvalidMaxPriceAge);
+
+    let pool = Pool {
+        id: object::new(ctx),
+        oracle_id: object::id(price_oracle),
+        max_price_age_ms,
+        liquidity: coin::into_balance(initial_liquidity),
+    };
+    let admin = PoolAdminCap {
+        id: object::new(ctx),
+        pool_id: object::id(&pool),
+    };
+    transfer::share_object(pool);
+    admin
+}
+
+public fun add_liquidity(pool: &mut Pool, admin: &PoolAdminCap, funds: Coin<USDC>) {
+    assert!(admin.pool_id == object::id(pool), EWrongAdmin);
+    balance::join(&mut pool.liquidity, coin::into_balance(funds));
+}
+
+public fun withdraw_liquidity(
+    pool: &mut Pool,
+    admin: &PoolAdminCap,
+    amount: u64,
+    ctx: &mut TxContext,
+): Coin<USDC> {
+    assert!(admin.pool_id == object::id(pool), EWrongAdmin);
+    assert!(amount <= balance::value(&pool.liquidity), EInsufficientLiquidity);
+    coin::from_balance(balance::split(&mut pool.liquidity, amount), ctx)
+}
+
+/// Applies the 60% LTV at origination and rounds the borrowing limit down
+/// to a whole USDC base unit. The sender receives the Loan object.
+public fun borrow(
+    pool: &mut Pool,
+    price_oracle: &PriceOracle,
+    clock: &Clock,
+    collateral: Coin<SUI>,
+    amount: u64,
+    ctx: &mut TxContext,
+): Coin<USDC> {
+    let collateral_mist = coin::value(&collateral);
+    assert!(collateral_mist > 0 && amount > 0, EZeroAmount);
+    assert!(object::id(price_oracle) == pool.oracle_id, EWrongOracle);
+
+    let (usdc_micros_per_sui, updated_at_ms) = oracle::quote(price_oracle);
+    let now_ms = clock::timestamp_ms(clock);
+    assert!(updated_at_ms <= now_ms, EStalePrice);
+    assert!(now_ms - updated_at_ms <= pool.max_price_age_ms, EStalePrice);
+
+    let max_usdc = (collateral_mist as u256)
+        * (usdc_micros_per_sui as u256)
+        * MAX_LTV_PERCENT
+        / (MIST_PER_SUI * 100);
+    assert!((amount as u256) <= max_usdc, ELtvExceeded);
+    assert!(amount <= balance::value(&pool.liquidity), EInsufficientLiquidity);
+
+    let loan = Loan {
+        id: object::new(ctx),
+        pool_id: object::id(pool),
+        collateral: coin::into_balance(collateral),
+        principal: amount,
+    };
+    transfer::transfer(loan, tx_context::sender(ctx));
+    coin::from_balance(balance::split(&mut pool.liquidity, amount), ctx)
+}
+
+public fun principal(loan: &Loan): u64 {
+    loan.principal
+}
+
+/// Repays the full interest-free principal and releases all collateral.
+/// The 60% LTV is checked only at origination. There is no liquidation.
+public fun repay(
+    pool: &mut Pool,
+    loan: Loan,
+    payment: Coin<USDC>,
+    ctx: &mut TxContext,
+): Coin<SUI> {
+    let Loan { id, pool_id, collateral, principal } = loan;
+    assert!(pool_id == object::id(pool), EWrongPool);
+    assert!(coin::value(&payment) == principal, EIncorrectRepayment);
+
+    balance::join(&mut pool.liquidity, coin::into_balance(payment));
+    object::delete(id);
+    coin::from_balance(collateral, ctx)
+}
+```

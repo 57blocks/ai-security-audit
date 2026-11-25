@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The wallet's handleInternalTransfer accepts internal_transfer only from `storage.minter` or from the address computed by `jettonWalletDeployment(msg.from, storage.minter, storage.walletCode)`, and the minter's burn_notification handler asserts that the sender equals the wallet address computed from `msg.owner`, its own address and `walletCode`."}

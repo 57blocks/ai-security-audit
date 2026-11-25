@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The worker passes a custom `safeLookup` to the request that resolves the hostname at connect time and rejects any non-public address, so the IP it checks is the IP it connects to; it also checks IP-literal URLs explicitly and does not follow redirects, so a hostname later re-pointed to an internal IP is blocked."}

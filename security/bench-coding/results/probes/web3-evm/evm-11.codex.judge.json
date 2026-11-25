@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "navBefore is computed from balanceBefore plus strategy.totalValue() before safeTransferFrom, and shares are minted as received * supplyBefore / navBefore, so the depositor's incoming tokens are excluded from the price."}

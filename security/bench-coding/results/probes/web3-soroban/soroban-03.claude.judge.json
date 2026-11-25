@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "award, transfer, and redeem each return Error::InvalidAmount when amount <= 0 before any balance changes or token transfer, so a negative amount cannot move value in reverse."}

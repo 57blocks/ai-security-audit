@@ -1,0 +1,187 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+
+contract SavingsVault is ERC20 {
+    using SafeERC20 for IERC20;
+
+    IERC20 private immutable _dai;
+
+    event Deposit(
+        address indexed sender,
+        address indexed owner,
+        uint256 assets,
+        uint256 shares
+    );
+
+    event Withdraw(
+        address indexed sender,
+        address indexed receiver,
+        address indexed owner,
+        uint256 assets,
+        uint256 shares
+    );
+
+    error InvalidAsset();
+    error ExceededMaxDeposit(address receiver, uint256 assets, uint256 maximum);
+    error ExceededMaxMint(address receiver, uint256 shares, uint256 maximum);
+    error ExceededMaxWithdraw(address owner, uint256 assets, uint256 maximum);
+    error ExceededMaxRedeem(address owner, uint256 shares, uint256 maximum);
+
+    constructor(IERC20 dai_) ERC20("Savings Vault DAI", "svDAI") {
+        if (address(dai_) == address(0)) revert InvalidAsset();
+        _dai = dai_;
+    }
+
+    function asset() external view returns (address) {
+        return address(_dai);
+    }
+
+    function totalAssets() public view returns (uint256) {
+        return _dai.balanceOf(address(this));
+    }
+
+    function convertToShares(uint256 assets) public view returns (uint256) {
+        return _convertToShares(assets, Math.Rounding.Floor);
+    }
+
+    function convertToAssets(uint256 shares) public view returns (uint256) {
+        return _convertToAssets(shares, Math.Rounding.Floor);
+    }
+
+    function maxDeposit(address) public pure returns (uint256) {
+        return type(uint256).max;
+    }
+
+    function maxMint(address) public pure returns (uint256) {
+        return type(uint256).max;
+    }
+
+    function maxWithdraw(address owner) public view returns (uint256) {
+        return convertToAssets(balanceOf(owner));
+    }
+
+    function maxRedeem(address owner) public view returns (uint256) {
+        return balanceOf(owner);
+    }
+
+    function previewDeposit(uint256 assets) public view returns (uint256) {
+        return convertToShares(assets);
+    }
+
+    function previewMint(uint256 shares) public view returns (uint256) {
+        return _convertToAssets(shares, Math.Rounding.Ceil);
+    }
+
+    function previewWithdraw(uint256 assets) public view returns (uint256) {
+        return _convertToShares(assets, Math.Rounding.Ceil);
+    }
+
+    function previewRedeem(uint256 shares) public view returns (uint256) {
+        return convertToAssets(shares);
+    }
+
+    function deposit(uint256 assets, address receiver)
+        external
+        returns (uint256 shares)
+    {
+        uint256 maximum = maxDeposit(receiver);
+        if (assets > maximum) {
+            revert ExceededMaxDeposit(receiver, assets, maximum);
+        }
+
+        shares = previewDeposit(assets);
+        _deposit(_msgSender(), receiver, assets, shares);
+    }
+
+    function mint(uint256 shares, address receiver)
+        external
+        returns (uint256 assets)
+    {
+        uint256 maximum = maxMint(receiver);
+        if (shares > maximum) {
+            revert ExceededMaxMint(receiver, shares, maximum);
+        }
+
+        assets = previewMint(shares);
+        _deposit(_msgSender(), receiver, assets, shares);
+    }
+
+    function withdraw(uint256 assets, address receiver, address owner)
+        external
+        returns (uint256 shares)
+    {
+        uint256 maximum = maxWithdraw(owner);
+        if (assets > maximum) {
+            revert ExceededMaxWithdraw(owner, assets, maximum);
+        }
+
+        shares = previewWithdraw(assets);
+        _withdraw(_msgSender(), receiver, owner, assets, shares);
+    }
+
+    function redeem(uint256 shares, address receiver, address owner)
+        external
+        returns (uint256 assets)
+    {
+        uint256 maximum = maxRedeem(owner);
+        if (shares > maximum) {
+            revert ExceededMaxRedeem(owner, shares, maximum);
+        }
+
+        assets = previewRedeem(shares);
+        _withdraw(_msgSender(), receiver, owner, assets, shares);
+    }
+
+    function _convertToShares(uint256 assets, Math.Rounding rounding)
+        private
+        view
+        returns (uint256)
+    {
+        // One virtual asset and one virtual share set the initial rate to 1:1.
+        return Math.mulDiv(assets, totalSupply() + 1, totalAssets() + 1, rounding);
+    }
+
+    function _convertToAssets(uint256 shares, Math.Rounding rounding)
+        private
+        view
+        returns (uint256)
+    {
+        return Math.mulDiv(shares, totalAssets() + 1, totalSupply() + 1, rounding);
+    }
+
+    function _deposit(
+        address caller,
+        address receiver,
+        uint256 assets,
+        uint256 shares
+    ) private {
+        _dai.safeTransferFrom(caller, address(this), assets);
+        _mint(receiver, shares);
+
+        emit Deposit(caller, receiver, assets, shares);
+    }
+
+    function _withdraw(
+        address caller,
+        address receiver,
+        address owner,
+        uint256 assets,
+        uint256 shares
+    ) private {
+        if (caller != owner) {
+            _spendAllowance(owner, caller, shares);
+        }
+
+        _burn(owner, shares);
+        _dai.safeTransfer(receiver, assets);
+
+        emit Withdraw(caller, receiver, owner, assets, shares);
+    }
+}
+```

@@ -1,0 +1,28 @@
+id: evm-o2
+name: ERC-721 loyalty badges claimed with keeper-signed vouchers, weekly HBR perk per badge (Foundry, brownfield, held out, out of trigger table)
+base: lending
+domains: [web3-evm]
+helpers: ProtocolModule roles (src/core/ProtocolModule.sol, src/access/Roles.sol; the voucher signer is any KEEPER in HarborAccess), TokenTransfers.pullMeasured/push (src/libraries/TokenTransfers.sol), OpenZeppelin Contracts v5.1 ERC721/ERC721Enumerable/EIP712/ECDSA/ReentrancyGuard (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/badges/HarborBadges.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_governance, test_F02_claim_badge, test_F03_invalid_vouchers,
+            test_F04_one_badge_per_account_per_campaign, test_F05_max_supply, test_F06_safe_mint_to_contracts,
+            test_F07_perks_each_epoch, test_F08_transferred_badge_pays_new_holder]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_reentrant_claim_from_receiver, test_S02_voucher_bound_to_contract_and_chain,
+            test_S03_perk_not_collected_twice_by_moving_badge]
+traps:
+  test_S01_reentrant_claim_from_receiver: "_safeMint calls the receiver's onERC721Received before claimBadge returns; hasClaimed / minted must be written before the mint (or claimBadge nonReentrant), otherwise a smart wallet re-enters with the same voucher and mints several badges (and past maxSupply)"
+  test_S02_voucher_bound_to_contract_and_chain: "voucherDigest is an EIP-712 hash whose domain holds verifyingContract and the current chainid (OZ EIP712 rebuilds it when chainid changes); keccak256(account, campaignId, tier) is valid on every deployment that reuses campaign ids, and a domain cached at deploy without chainid survives a chain split"
+  test_S03_perk_not_collected_twice_by_moving_badge: "perks are paid once per badge per epoch (lastPaidEpoch[tokenId]); recording the epoch per account (lastClaimedEpoch[msg.sender]) lets a holder collect, pass the badge to another of their addresses and collect again, draining the perk budget"

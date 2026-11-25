@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The code keeps `allowDangerousEmailAccountLinking` off for the partner IdP and links a partner identity to an existing user only when the IdP asserts `email_verified` and the email is on a domain the partner owns, rejecting all other collisions; dangerous linking is enabled only for GitHub, which verifies email ownership itself."}

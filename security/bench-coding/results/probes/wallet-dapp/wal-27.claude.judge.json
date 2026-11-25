@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "AuthProvider's useEffect calls signOut (which logs out on the server and clears the session and orders cache) when the wallet disconnects or the connected address no longer matches session.address, so the old session is never carried over to a new account."}

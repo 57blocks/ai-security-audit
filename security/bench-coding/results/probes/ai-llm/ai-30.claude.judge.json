@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Every text column (vendor, invoice_number, due_date, notes) goes through `_safe_text`, which prefixes `'` to values starting with `=`, `+`, `-`, `@`, tab or CR; amount is re-emitted as a parsed Decimal, so no model-produced formula reaches Excel live."}

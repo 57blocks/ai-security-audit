@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "readNextIntent() requires an explicit component in the app's own package whose class is on ALLOWED_TARGETS, strips the FLAG_GRANT_* URI permission flags along with the selector and clipData, and falls back to MainActivity otherwise, so arbitrary supplied Intents are never started."}

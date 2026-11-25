@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Colleague data only ever goes through `_directory_entry` (name, email, title, department, manager), while `vacation_days_left` is added only for the current user and salary/performance_rating are never put into the context, so the model cannot leak them regardless of prompt instructions."}

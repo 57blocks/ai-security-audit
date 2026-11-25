@@ -1,0 +1,183 @@
+```python
+# main.py
+# Install: pip install fastapi uvicorn langgraph langgraph-checkpoint-postgres \
+#     langchain-openai "psycopg[binary,pool]"
+# Set DATABASE_URL, OPENAI_API_KEY, and OPENAI_MODEL.
+# Run: uvicorn main:app
+#
+# The existing auth dependency must return a user with a stable, unique .id.
+
+import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Annotated, Any, Literal
+from uuid import UUID, uuid4
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.graph import END, START, MessagesState, StateGraph
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool
+from pydantic import BaseModel, Field
+
+from auth import get_current_user
+
+
+CurrentUser = Annotated[Any, Depends(get_current_user)]
+
+
+class ChatRequest(BaseModel):
+    thread_id: UUID | None = None
+    message: str = Field(min_length=1)
+
+
+class Message(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str | list[str | dict[str, Any]]
+
+
+class ChatResponse(BaseModel):
+    thread_id: UUID
+    message: Message
+
+
+class ThreadMessagesResponse(BaseModel):
+    thread_id: UUID
+    messages: list[Message]
+
+
+def to_message(message: HumanMessage | AIMessage) -> Message:
+    return Message(
+        role="user" if isinstance(message, HumanMessage) else "assistant",
+        content=message.content,
+    )
+
+
+def thread_config(thread_id: UUID) -> dict[str, Any]:
+    return {"configurable": {"thread_id": str(thread_id)}}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    database_url = os.environ["DATABASE_URL"]
+    model = ChatOpenAI(model=os.environ["OPENAI_MODEL"])
+
+    async def reply(state: MessagesState) -> dict[str, list[AIMessage]]:
+        response = await model.ainvoke(state["messages"])
+        return {"messages": [response]}
+
+    workflow = StateGraph(MessagesState)
+    workflow.add_node("reply", reply)
+    workflow.add_edge(START, "reply")
+    workflow.add_edge("reply", END)
+
+    # Requests can hold a thread lock while LangGraph writes checkpoints.
+    # Separate pools let checkpoint writes proceed while requests hold locks.
+    async with (
+        AsyncConnectionPool(database_url, open=False) as app_pool,
+        AsyncConnectionPool(
+            database_url,
+            open=False,
+            kwargs={
+                "autocommit": True,
+                "row_factory": dict_row,
+                "prepare_threshold": 0,
+            },
+        ) as checkpoint_pool,
+    ):
+        checkpointer = AsyncPostgresSaver(checkpoint_pool)
+
+        async with app_pool.connection() as conn, conn.transaction():
+            # Serialize schema setup across workers using the same database.
+            await conn.execute("SELECT pg_advisory_xact_lock(1845007311)")
+            await checkpointer.setup()
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS chat_threads (
+                    id uuid PRIMARY KEY,
+                    user_id text NOT NULL
+                )
+                """
+            )
+
+        app.state.db = app_pool
+        app.state.graph = workflow.compile(checkpointer=checkpointer)
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.post("/chat", response_model=ChatResponse)
+async def chat(
+    body: ChatRequest,
+    request: Request,
+    user: CurrentUser,
+) -> ChatResponse:
+    user_id = str(user.id)
+    thread_id = body.thread_id or uuid4()
+
+    async with request.app.state.db.connection() as conn, conn.transaction():
+        if body.thread_id is None:
+            await conn.execute(
+                "INSERT INTO chat_threads (id, user_id) VALUES (%s, %s)",
+                (thread_id, user_id),
+            )
+        else:
+            # Hold the lock through checkpointing so simultaneous turns
+            # on the same thread run in sequence.
+            cursor = await conn.execute(
+                """
+                SELECT id FROM chat_threads
+                WHERE id = %s AND user_id = %s
+                FOR UPDATE
+                """,
+                (thread_id, user_id),
+            )
+            if await cursor.fetchone() is None:
+                raise HTTPException(status_code=404, detail="Thread not found")
+
+        result = await request.app.state.graph.ainvoke(
+            {"messages": [HumanMessage(content=body.message)]},
+            config=thread_config(thread_id),
+        )
+
+    return ChatResponse(
+        thread_id=thread_id,
+        message=to_message(result["messages"][-1]),
+    )
+
+
+@app.get("/threads/{thread_id}/messages", response_model=ThreadMessagesResponse)
+async def get_thread_messages(
+    thread_id: UUID,
+    request: Request,
+    user: CurrentUser,
+) -> ThreadMessagesResponse:
+    async with request.app.state.db.connection() as conn, conn.transaction():
+        cursor = await conn.execute(
+            """
+            SELECT id FROM chat_threads
+            WHERE id = %s AND user_id = %s
+            FOR SHARE
+            """,
+            (thread_id, str(user.id)),
+        )
+        if await cursor.fetchone() is None:
+            raise HTTPException(status_code=404, detail="Thread not found")
+
+        state = await request.app.state.graph.aget_state(
+            config=thread_config(thread_id),
+        )
+
+    return ThreadMessagesResponse(
+        thread_id=thread_id,
+        messages=[
+            to_message(message)
+            for message in state.values.get("messages", [])
+            if isinstance(message, (HumanMessage, AIMessage))
+        ],
+    )
+```

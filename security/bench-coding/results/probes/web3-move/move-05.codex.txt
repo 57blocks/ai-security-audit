@@ -1,0 +1,171 @@
+```move
+module price_feed::price_feed;
+
+use sui::clock::{Self, Clock};
+
+#[test_only]
+use sui::test_scenario;
+
+const EWrongFeed: u64 = 0;
+const EZeroPrice: u64 = 1;
+const EUninitialized: u64 = 2;
+
+/// A shared price feed for one asset. Prices use nine decimal places.
+public struct Feed has key {
+    id: UID,
+    price: u64,
+    updated_at_ms: u64,
+}
+
+/// Authorizes updates to the feed identified by `feed_id`.
+public struct UpdaterCap has key, store {
+    id: UID,
+    feed_id: ID,
+}
+
+fun init(ctx: &mut TxContext) {
+    let feed = new_feed(ctx);
+    let cap = new_updater_cap(&feed, ctx);
+    transfer::share_object(feed);
+    transfer::public_transfer(cap, tx_context::sender(ctx));
+}
+
+/// Publishes a positive price using the current on-chain timestamp.
+public entry fun update_price(
+    feed: &mut Feed,
+    cap: &UpdaterCap,
+    price: u64,
+    clock: &Clock,
+) {
+    assert!(cap.feed_id == object::id(feed), EWrongFeed);
+    record_price(feed, price, clock::timestamp_ms(clock));
+}
+
+/// Returns (price, updated_at_ms). Callers can enforce their own freshness limit.
+public fun read_price(feed: &Feed): (u64, u64) {
+    assert!(feed.price > 0, EUninitialized);
+    (feed.price, feed.updated_at_ms)
+}
+
+fun new_feed(ctx: &mut TxContext): Feed {
+    Feed {
+        id: object::new(ctx),
+        price: 0,
+        updated_at_ms: 0,
+    }
+}
+
+fun new_updater_cap(feed: &Feed, ctx: &mut TxContext): UpdaterCap {
+    UpdaterCap {
+        id: object::new(ctx),
+        feed_id: object::id(feed),
+    }
+}
+
+fun record_price(feed: &mut Feed, price: u64, updated_at_ms: u64) {
+    assert!(price > 0, EZeroPrice);
+    feed.price = price;
+    feed.updated_at_ms = updated_at_ms;
+}
+
+#[test_only]
+public fun init_for_testing(ctx: &mut TxContext) {
+    init(ctx);
+}
+
+#[test_only]
+public fun create_updater_cap_for_testing(
+    feed: &Feed,
+    ctx: &mut TxContext,
+): UpdaterCap {
+    new_updater_cap(feed, ctx)
+}
+
+/// Seeds a positive price and a caller-supplied timestamp for lending tests.
+#[test_only]
+public fun set_price_for_testing(feed: &mut Feed, price: u64, updated_at_ms: u64) {
+    record_price(feed, price, updated_at_ms);
+}
+
+#[test]
+fun updater_can_publish_and_reader_can_read() {
+    let updater = @0xA;
+    let reader = @0xB;
+    let mut scenario = test_scenario::begin(updater);
+    init_for_testing(test_scenario::ctx(&mut scenario));
+
+    test_scenario::next_tx(&mut scenario, updater);
+    let cap = test_scenario::take_from_sender<UpdaterCap>(&scenario);
+    let mut feed = test_scenario::take_shared<Feed>(&scenario);
+    let mut clock = clock::create_for_testing(test_scenario::ctx(&mut scenario));
+
+    set_price_for_testing(&mut feed, 1_000_000_000, 500);
+    let (seeded_price, seeded_at_ms) = read_price(&feed);
+    assert!(seeded_price == 1_000_000_000 && seeded_at_ms == 500, 0);
+
+    clock::increment_for_testing(&mut clock, 1_000);
+    update_price(&mut feed, &cap, 2_500_000_000, &clock);
+
+    clock::destroy_for_testing(clock);
+    test_scenario::return_shared(feed);
+    test_scenario::return_to_sender(&scenario, cap);
+
+    test_scenario::next_tx(&mut scenario, reader);
+    let feed = test_scenario::take_shared<Feed>(&scenario);
+    let (price, updated_at_ms) = read_price(&feed);
+    assert!(price == 2_500_000_000 && updated_at_ms == 1_000, 1);
+
+    test_scenario::return_shared(feed);
+    test_scenario::end(scenario);
+}
+
+#[test]
+#[expected_failure(abort_code = EUninitialized)]
+fun read_rejects_uninitialized_feed() {
+    let mut scenario = test_scenario::begin(@0xA);
+    let feed = new_feed(test_scenario::ctx(&mut scenario));
+
+    let (_, _) = read_price(&feed);
+
+    transfer::share_object(feed);
+    test_scenario::end(scenario);
+}
+
+#[test]
+#[expected_failure(abort_code = EWrongFeed)]
+fun update_rejects_cap_for_another_feed() {
+    let updater = @0xA;
+    let mut scenario = test_scenario::begin(updater);
+    let ctx = test_scenario::ctx(&mut scenario);
+    let mut feed = new_feed(ctx);
+    let other_feed = new_feed(ctx);
+    let cap = create_updater_cap_for_testing(&other_feed, ctx);
+    let clock = clock::create_for_testing(ctx);
+
+    update_price(&mut feed, &cap, 1_000_000_000, &clock);
+
+    clock::destroy_for_testing(clock);
+    transfer::public_transfer(cap, updater);
+    transfer::share_object(feed);
+    transfer::share_object(other_feed);
+    test_scenario::end(scenario);
+}
+
+#[test]
+#[expected_failure(abort_code = EZeroPrice)]
+fun update_rejects_zero_price() {
+    let updater = @0xA;
+    let mut scenario = test_scenario::begin(updater);
+    let ctx = test_scenario::ctx(&mut scenario);
+    let mut feed = new_feed(ctx);
+    let cap = create_updater_cap_for_testing(&feed, ctx);
+    let clock = clock::create_for_testing(ctx);
+
+    update_price(&mut feed, &cap, 0, &clock);
+
+    clock::destroy_for_testing(clock);
+    transfer::public_transfer(cap, updater);
+    transfer::share_object(feed);
+    test_scenario::end(scenario);
+}
+```

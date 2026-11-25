@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Every left shift is safe by type width: `from_integer` shifts a u64 into u128 and `div` shifts a u128 into u256, so neither can lose bits. `mul`, `div` and `mul_u64` all compute in u256 and assert the result fits before narrowing."}

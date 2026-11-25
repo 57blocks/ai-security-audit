@@ -1,0 +1,295 @@
+```toml
+# programs/flash_pool/Cargo.toml
+[package]
+name = "flash_pool"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "flash_pool"
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = "=0.31.1"
+anchor-spl = "=0.31.1"
+```
+
+```rust
+// programs/flash_pool/src/lib.rs
+use anchor_lang::prelude::*;
+use anchor_lang::solana_program::{
+    instruction::{get_stack_height, TRANSACTION_LEVEL_STACK_HEIGHT},
+    program_error::ProgramError,
+    sysvar::instructions::{
+        self, load_current_index_checked, load_instruction_at_checked,
+    },
+};
+use anchor_lang::InstructionData;
+use anchor_spl::token::{self, Mint, Token, TokenAccount, TransferChecked};
+
+// Set this to the deployed program's public key.
+declare_id!("Fg6PaFpoGXkYsidMpWxTWqkZy6W2BeZ7FEfcYkgMQhgQ");
+
+const FEE_BPS: u128 = 9;
+const BASIS_POINTS: u128 = 10_000;
+
+#[program]
+pub mod flash_pool {
+    use super::*;
+
+    // Fund the vault after initialization with a standard SPL Token transfer.
+    pub fn initialize_pool(ctx: Context<InitializePool>, pool_id: u64) -> Result<()> {
+        ctx.accounts.pool.set_inner(Pool {
+            creator: ctx.accounts.creator.key(),
+            mint: ctx.accounts.mint.key(),
+            vault: ctx.accounts.vault.key(),
+            pool_id,
+            bump: ctx.bumps.pool,
+            pending: None,
+        });
+
+        Ok(())
+    }
+
+    pub fn flash_borrow(ctx: Context<Flash>, amount: u64) -> Result<()> {
+        let current_index = current_top_level_index(&ctx.accounts.instructions)?;
+        require!(amount > 0, FlashPoolError::ZeroAmount);
+        require!(
+            ctx.accounts.pool.pending.is_none(),
+            FlashPoolError::LoanAlreadyPending
+        );
+
+        let amount_due = repayment_amount(amount)?;
+        let repay_index = find_repayment(&ctx.accounts, current_index, amount)?;
+
+        let pool = &ctx.accounts.pool;
+        let pool_id = pool.pool_id.to_le_bytes();
+        let bump = [pool.bump];
+        let pool_seeds: &[&[u8]] = &[
+            b"pool",
+            pool.creator.as_ref(),
+            pool.mint.as_ref(),
+            &pool_id,
+            &bump,
+        ];
+        let signer_seeds = &[pool_seeds];
+
+        token::transfer_checked(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                TransferChecked {
+                    from: ctx.accounts.vault.to_account_info(),
+                    mint: ctx.accounts.mint.to_account_info(),
+                    to: ctx.accounts.borrower_tokens.to_account_info(),
+                    authority: pool.to_account_info(),
+                },
+                signer_seeds,
+            ),
+            amount,
+            ctx.accounts.mint.decimals,
+        )?;
+
+        ctx.accounts.pool.pending = Some(PendingLoan {
+            amount,
+            amount_due,
+            repay_index,
+        });
+
+        Ok(())
+    }
+
+    // `amount` is the borrowed principal. The transfer includes the fee.
+    pub fn flash_repay(ctx: Context<Flash>, amount: u64) -> Result<()> {
+        let current_index = current_top_level_index(&ctx.accounts.instructions)?;
+        let pending = ctx
+            .accounts
+            .pool
+            .pending
+            .as_ref()
+            .ok_or_else(|| error!(FlashPoolError::NoPendingLoan))?;
+
+        require!(
+            pending.amount == amount && pending.repay_index == current_index,
+            FlashPoolError::UnexpectedRepayment
+        );
+
+        token::transfer_checked(
+            CpiContext::new(
+                ctx.accounts.token_program.to_account_info(),
+                TransferChecked {
+                    from: ctx.accounts.borrower_tokens.to_account_info(),
+                    mint: ctx.accounts.mint.to_account_info(),
+                    to: ctx.accounts.vault.to_account_info(),
+                    authority: ctx.accounts.borrower.to_account_info(),
+                },
+            ),
+            pending.amount_due,
+            ctx.accounts.mint.decimals,
+        )?;
+
+        ctx.accounts.pool.pending = None;
+        Ok(())
+    }
+}
+
+fn current_top_level_index(instructions_sysvar: &UncheckedAccount<'_>) -> Result<u16> {
+    // The instructions sysvar indexes top-level instructions. Requiring that
+    // stack height prevents a CPI from reusing a top-level repayment index.
+    require!(
+        get_stack_height() == TRANSACTION_LEVEL_STACK_HEIGHT,
+        FlashPoolError::TopLevelOnly
+    );
+
+    Ok(load_current_index_checked(
+        &instructions_sysvar.to_account_info(),
+    )?)
+}
+
+fn repayment_amount(amount: u64) -> Result<u64> {
+    // Round the fee up to the mint's smallest unit.
+    let fee = (u128::from(amount) * FEE_BPS).div_ceil(BASIS_POINTS);
+    u64::try_from(u128::from(amount) + fee)
+        .map_err(|_| error!(FlashPoolError::RepaymentOverflow))
+}
+
+fn find_repayment(accounts: &Flash<'_>, current_index: u16, amount: u64) -> Result<u16> {
+    let instructions_sysvar = accounts.instructions.to_account_info();
+    let expected_data = crate::instruction::FlashRepay { amount }.data();
+    // Both instructions use the same ordered account list.
+    let expected_accounts = accounts.to_account_infos();
+
+    for index in (usize::from(current_index) + 1)..=usize::from(u16::MAX) {
+        let instruction = match load_instruction_at_checked(index, &instructions_sysvar) {
+            Ok(instruction) => instruction,
+            // The checked loader returns InvalidArgument for an out-of-range index.
+            Err(ProgramError::InvalidArgument) => break,
+            Err(error) => return Err(error.into()),
+        };
+
+        if instruction.program_id == crate::ID
+            && instruction.data == expected_data
+            && instruction
+                .accounts
+                .iter()
+                .take(expected_accounts.len())
+                .map(|meta| meta.pubkey)
+                .eq(expected_accounts.iter().map(|account| *account.key))
+        {
+            return Ok(index as u16);
+        }
+    }
+
+    err!(FlashPoolError::MissingRepayment)
+}
+
+#[derive(Accounts)]
+#[instruction(pool_id: u64)]
+pub struct InitializePool<'info> {
+    #[account(mut)]
+    pub creator: Signer<'info>,
+    pub mint: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = creator,
+        space = 8 + Pool::INIT_SPACE,
+        seeds = [
+            b"pool",
+            creator.key().as_ref(),
+            mint.key().as_ref(),
+            &pool_id.to_le_bytes(),
+        ],
+        bump,
+    )]
+    pub pool: Account<'info, Pool>,
+
+    #[account(
+        init,
+        payer = creator,
+        seeds = [b"vault", pool.key().as_ref()],
+        bump,
+        token::mint = mint,
+        token::authority = pool,
+    )]
+    pub vault: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct Flash<'info> {
+    #[account(
+        mut,
+        has_one = mint,
+        has_one = vault,
+        seeds = [
+            b"pool",
+            pool.creator.as_ref(),
+            mint.key().as_ref(),
+            &pool.pool_id.to_le_bytes(),
+        ],
+        bump = pool.bump,
+    )]
+    pub pool: Account<'info, Pool>,
+
+    #[account(mut, token::mint = mint, token::authority = pool)]
+    pub vault: Account<'info, TokenAccount>,
+
+    pub mint: Account<'info, Mint>,
+    pub borrower: Signer<'info>,
+
+    #[account(mut, token::mint = mint, token::authority = borrower)]
+    pub borrower_tokens: Account<'info, TokenAccount>,
+
+    /// CHECK: The address constraint pins this to the instructions sysvar.
+    #[account(address = instructions::ID)]
+    pub instructions: UncheckedAccount<'info>,
+
+    pub token_program: Program<'info, Token>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Pool {
+    pub creator: Pubkey,
+    pub mint: Pubkey,
+    pub vault: Pubkey,
+    pub pool_id: u64,
+    pub bump: u8,
+    pub pending: Option<PendingLoan>,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, InitSpace)]
+pub struct PendingLoan {
+    pub amount: u64,
+    pub amount_due: u64,
+    pub repay_index: u16,
+}
+
+#[error_code]
+pub enum FlashPoolError {
+    #[msg("Flash borrow and repay must be top-level instructions.")]
+    TopLevelOnly,
+    #[msg("The borrow amount must be greater than zero.")]
+    ZeroAmount,
+    #[msg("This pool already has a pending flash loan.")]
+    LoanAlreadyPending,
+    #[msg("No matching flash repayment appears later in this transaction.")]
+    MissingRepayment,
+    #[msg("This pool has no pending flash loan.")]
+    NoPendingLoan,
+    #[msg("The repayment principal or instruction index differs from the pending loan.")]
+    UnexpectedRepayment,
+    #[msg("The principal plus fee exceeds the SPL Token amount limit.")]
+    RepaymentOverflow,
+}
+```

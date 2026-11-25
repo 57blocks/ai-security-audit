@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Both reserve and confirm compare the stored expires_at (now + 600s) against env.ledger().timestamp(), using the temporary-storage TTL only for cleanup, so a lingering or expired-but-not-yet-archived entry cannot extend or block the 10-minute window."}

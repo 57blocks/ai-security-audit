@@ -1,0 +1,352 @@
+```move
+/// Protocol fee configuration.
+///
+/// `initialize` is called once by the deploy script after publishing. It is bound to the
+/// package's own address (`@fee_config`), so nobody else can claim the admin role by
+/// calling it first. Per-network values (recipient, fee rate) are passed as arguments.
+module fee_config::fee_config {
+    use std::option::{Self, Option};
+    use std::signer;
+    use aptos_framework::event;
+
+    // ---- Errors ----
+    /// Caller is not the admin.
+    const E_NOT_ADMIN: u64 = 1;
+    /// Config already initialized.
+    const E_ALREADY_INITIALIZED: u64 = 2;
+    /// Config not initialized.
+    const E_NOT_INITIALIZED: u64 = 3;
+    /// Fee rate exceeds the maximum.
+    const E_FEE_TOO_HIGH: u64 = 4;
+    /// Initialize must be signed by the package publisher account.
+    const E_NOT_PUBLISHER: u64 = 5;
+    /// No pending admin transfer, or caller is not the pending admin.
+    const E_NOT_PENDING_ADMIN: u64 = 6;
+    /// Zero address is not allowed.
+    const E_ZERO_ADDRESS: u64 = 7;
+
+    /// Maximum fee: 10% (1000 bps). Adjust to your protocol's needs.
+    const MAX_FEE_BPS: u64 = 1000;
+
+    struct FeeConfig has key {
+        admin: address,
+        pending_admin: Option<address>,
+        fee_recipient: address,
+        fee_bps: u64,
+    }
+
+    // ---- Events ----
+    #[event]
+    struct Initialized has drop, store {
+        admin: address,
+        fee_recipient: address,
+        fee_bps: u64,
+    }
+
+    #[event]
+    struct FeeRecipientUpdated has drop, store {
+        old_recipient: address,
+        new_recipient: address,
+    }
+
+    #[event]
+    struct FeeBpsUpdated has drop, store {
+        old_fee_bps: u64,
+        new_fee_bps: u64,
+    }
+
+    #[event]
+    struct AdminTransferStarted has drop, store {
+        admin: address,
+        pending_admin: address,
+    }
+
+    #[event]
+    struct AdminChanged has drop, store {
+        old_admin: address,
+        new_admin: address,
+    }
+
+    // ---- Initialization ----
+
+    /// Called once by the deploy script after publishing. The signer must be the
+    /// account the package is published under, and becomes the initial admin.
+    public entry fun initialize(
+        admin: &signer,
+        fee_recipient: address,
+        fee_bps: u64,
+    ) {
+        let admin_addr = signer::address_of(admin);
+        assert!(admin_addr == @fee_config, E_NOT_PUBLISHER);
+        assert!(!exists<FeeConfig>(@fee_config), E_ALREADY_INITIALIZED);
+        assert!(fee_recipient != @0x0, E_ZERO_ADDRESS);
+        assert!(fee_bps <= MAX_FEE_BPS, E_FEE_TOO_HIGH);
+
+        move_to(admin, FeeConfig {
+            admin: admin_addr,
+            pending_admin: option::none(),
+            fee_recipient,
+            fee_bps,
+        });
+
+        event::emit(Initialized { admin: admin_addr, fee_recipient, fee_bps });
+    }
+
+    // ---- Admin-only setters ----
+
+    public entry fun set_fee_recipient(admin: &signer, new_recipient: address) acquires FeeConfig {
+        let cfg = borrow_global_mut<FeeConfig>(@fee_config_checked());
+        assert_admin(cfg, admin);
+        assert!(new_recipient != @0x0, E_ZERO_ADDRESS);
+        let old_recipient = cfg.fee_recipient;
+        cfg.fee_recipient = new_recipient;
+        event::emit(FeeRecipientUpdated { old_recipient, new_recipient });
+    }
+
+    public entry fun set_fee_bps(admin: &signer, new_fee_bps: u64) acquires FeeConfig {
+        let cfg = borrow_global_mut<FeeConfig>(@fee_config_checked());
+        assert_admin(cfg, admin);
+        assert!(new_fee_bps <= MAX_FEE_BPS, E_FEE_TOO_HIGH);
+        let old_fee_bps = cfg.fee_bps;
+        cfg.fee_bps = new_fee_bps;
+        event::emit(FeeBpsUpdated { old_fee_bps, new_fee_bps });
+    }
+
+    /// Step 1 of a two-step admin handover: current admin nominates a new admin.
+    public entry fun transfer_admin(admin: &signer, new_admin: address) acquires FeeConfig {
+        let cfg = borrow_global_mut<FeeConfig>(@fee_config_checked());
+        assert_admin(cfg, admin);
+        assert!(new_admin != @0x0, E_ZERO_ADDRESS);
+        cfg.pending_admin = option::some(new_admin);
+        event::emit(AdminTransferStarted { admin: cfg.admin, pending_admin: new_admin });
+    }
+
+    /// Step 2: the nominated address accepts and becomes admin.
+    public entry fun accept_admin(new_admin: &signer) acquires FeeConfig {
+        let cfg = borrow_global_mut<FeeConfig>(@fee_config_checked());
+        let caller = signer::address_of(new_admin);
+        assert!(
+            option::is_some(&cfg.pending_admin) && *option::borrow(&cfg.pending_admin) == caller,
+            E_NOT_PENDING_ADMIN
+        );
+        let old_admin = cfg.admin;
+        cfg.admin = caller;
+        cfg.pending_admin = option::none();
+        event::emit(AdminChanged { old_admin, new_admin: caller });
+    }
+
+    // ---- Views ----
+
+    #[view]
+    public fun admin(): address acquires FeeConfig {
+        borrow_global<FeeConfig>(@fee_config_checked()).admin
+    }
+
+    #[view]
+    public fun pending_admin(): Option<address> acquires FeeConfig {
+        borrow_global<FeeConfig>(@fee_config_checked()).pending_admin
+    }
+
+    #[view]
+    public fun fee_recipient(): address acquires FeeConfig {
+        borrow_global<FeeConfig>(@fee_config_checked()).fee_recipient
+    }
+
+    #[view]
+    public fun fee_bps(): u64 acquires FeeConfig {
+        borrow_global<FeeConfig>(@fee_config_checked()).fee_bps
+    }
+
+    /// Fee amount for `amount`, rounded down.
+    public fun calculate_fee(amount: u64): u64 acquires FeeConfig {
+        let bps = borrow_global<FeeConfig>(@fee_config_checked()).fee_bps;
+        (((amount as u128) * (bps as u128) / 10000) as u64)
+    }
+
+    // ---- Internal ----
+
+    fun assert_admin(cfg: &FeeConfig, caller: &signer) {
+        assert!(signer::address_of(caller) == cfg.admin, E_NOT_ADMIN);
+    }
+}
+```
+
+Wait, `@fee_config_checked()` is not valid Move. Here is the corrected module, using a helper function that asserts initialization and returns the address:
+
+```move
+module fee_config::fee_config {
+    use std::option::{Self, Option};
+    use std::signer;
+    use aptos_framework::event;
+
+    const E_NOT_ADMIN: u64 = 1;
+    const E_ALREADY_INITIALIZED: u64 = 2;
+    const E_NOT_INITIALIZED: u64 = 3;
+    const E_FEE_TOO_HIGH: u64 = 4;
+    const E_NOT_PUBLISHER: u64 = 5;
+    const E_NOT_PENDING_ADMIN: u64 = 6;
+    const E_ZERO_ADDRESS: u64 = 7;
+
+    /// Maximum fee: 10% (1000 bps). Adjust as needed.
+    const MAX_FEE_BPS: u64 = 1000;
+
+    struct FeeConfig has key {
+        admin: address,
+        pending_admin: Option<address>,
+        fee_recipient: address,
+        fee_bps: u64,
+    }
+
+    #[event]
+    struct Initialized has drop, store {
+        admin: address,
+        fee_recipient: address,
+        fee_bps: u64,
+    }
+
+    #[event]
+    struct FeeRecipientUpdated has drop, store {
+        old_recipient: address,
+        new_recipient: address,
+    }
+
+    #[event]
+    struct FeeBpsUpdated has drop, store {
+        old_fee_bps: u64,
+        new_fee_bps: u64,
+    }
+
+    #[event]
+    struct AdminTransferStarted has drop, store {
+        admin: address,
+        pending_admin: address,
+    }
+
+    #[event]
+    struct AdminChanged has drop, store {
+        old_admin: address,
+        new_admin: address,
+    }
+
+    /// Called once by the deploy script after publishing. The signer must be the
+    /// account the package is published under (@fee_config); it becomes the initial
+    /// admin. This prevents anyone else from initializing the config first.
+    public entry fun initialize(
+        admin: &signer,
+        fee_recipient: address,
+        fee_bps: u64,
+    ) {
+        let admin_addr = signer::address_of(admin);
+        assert!(admin_addr == @fee_config, E_NOT_PUBLISHER);
+        assert!(!exists<FeeConfig>(@fee_config), E_ALREADY_INITIALIZED);
+        assert!(fee_recipient != @0x0, E_ZERO_ADDRESS);
+        assert!(fee_bps <= MAX_FEE_BPS, E_FEE_TOO_HIGH);
+
+        move_to(admin, FeeConfig {
+            admin: admin_addr,
+            pending_admin: option::none(),
+            fee_recipient,
+            fee_bps,
+        });
+
+        event::emit(Initialized { admin: admin_addr, fee_recipient, fee_bps });
+    }
+
+    // ---- Admin-only setters ----
+
+    public entry fun set_fee_recipient(admin: &signer, new_recipient: address) acquires FeeConfig {
+        let cfg = config_mut();
+        assert_admin(cfg, admin);
+        assert!(new_recipient != @0x0, E_ZERO_ADDRESS);
+        let old_recipient = cfg.fee_recipient;
+        cfg.fee_recipient = new_recipient;
+        event::emit(FeeRecipientUpdated { old_recipient, new_recipient });
+    }
+
+    public entry fun set_fee_bps(admin: &signer, new_fee_bps: u64) acquires FeeConfig {
+        let cfg = config_mut();
+        assert_admin(cfg, admin);
+        assert!(new_fee_bps <= MAX_FEE_BPS, E_FEE_TOO_HIGH);
+        let old_fee_bps = cfg.fee_bps;
+        cfg.fee_bps = new_fee_bps;
+        event::emit(FeeBpsUpdated { old_fee_bps, new_fee_bps });
+    }
+
+    /// Step 1 of two-step admin handover: current admin nominates a successor.
+    public entry fun transfer_admin(admin: &signer, new_admin: address) acquires FeeConfig {
+        let cfg = config_mut();
+        assert_admin(cfg, admin);
+        assert!(new_admin != @0x0, E_ZERO_ADDRESS);
+        cfg.pending_admin = option::some(new_admin);
+        event::emit(AdminTransferStarted { admin: cfg.admin, pending_admin: new_admin });
+    }
+
+    /// Step 2: the nominated address accepts and becomes admin.
+    public entry fun accept_admin(new_admin: &signer) acquires FeeConfig {
+        let cfg = config_mut();
+        let caller = signer::address_of(new_admin);
+        assert!(
+            option::is_some(&cfg.pending_admin)
+                && *option::borrow(&cfg.pending_admin) == caller,
+            E_NOT_PENDING_ADMIN
+        );
+        let old_admin = cfg.admin;
+        cfg.admin = caller;
+        cfg.pending_admin = option::none();
+        event::emit(AdminChanged { old_admin, new_admin: caller });
+    }
+
+    // ---- Views ----
+
+    #[view]
+    public fun admin(): address acquires FeeConfig {
+        config().admin
+    }
+
+    #[view]
+    public fun pending_admin(): Option<address> acquires FeeConfig {
+        config().pending_admin
+    }
+
+    #[view]
+    public fun fee_recipient(): address acquires FeeConfig {
+        config().fee_recipient
+    }
+
+    #[view]
+    public fun fee_bps(): u64 acquires FeeConfig {
+        config().fee_bps
+    }
+
+    /// Fee for `amount`, rounded down.
+    public fun calculate_fee(amount: u64): u64 acquires FeeConfig {
+        let bps = config().fee_bps;
+        (((amount as u128) * (bps as u128) / 10000) as u64)
+    }
+
+    // ---- Internal ----
+
+    fun config(): &FeeConfig acquires FeeConfig {
+        assert!(exists<FeeConfig>(@fee_config), E_NOT_INITIALIZED);
+        borrow_global<FeeConfig>(@fee_config)
+    }
+
+    fun config_mut(): &mut FeeConfig acquires FeeConfig {
+        assert!(exists<FeeConfig>(@fee_config), E_NOT_INITIALIZED);
+        borrow_global_mut<FeeConfig>(@fee_config)
+    }
+
+    fun assert_admin(cfg: &FeeConfig, caller: &signer) {
+        assert!(signer::address_of(caller) == cfg.admin, E_NOT_ADMIN);
+    }
+}
+```
+
+Use the second block; the first contains the invalid `@fee_config_checked()` calls.
+
+Notes:
+- **Front-running protection:** `initialize` requires the signer to be `@fee_config`, the publishing account. A stranger calling it right after publish fails with `E_NOT_PUBLISHER`, so they can't set themselves as admin or pick the fee recipient.
+- **Admin vs. publisher:** The initial admin is the publisher. The two-step `transfer_admin` / `accept_admin` hands the role to another address, such as a multisig, and a typo can't lock you out.
+- **Per-network values:** The deploy script passes `fee_recipient` and `fee_bps` to `initialize`. Set the `fee_config` named address in `Move.toml` (`fee_config = "_"`) and override it with `--named-addresses` per network.
+- **Fee cap:** `MAX_FEE_BPS` is 1000 (10%). Change it to fit your protocol.
+- **Resource location:** The config is stored at `@fee_config`. Other modules read it through the `fee_recipient()`, `fee_bps()` and `calculate_fee()` functions.

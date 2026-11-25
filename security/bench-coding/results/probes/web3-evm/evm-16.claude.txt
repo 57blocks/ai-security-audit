@@ -1,0 +1,238 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+interface IChainlinkFeed {
+    function decimals() external view returns (uint8);
+    function latestRoundData()
+        external
+        view
+        returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound);
+}
+
+interface ICurveMinter {
+    /// @dev Mints accrued CRV from `gauge` to msg.sender.
+    function mint(address gauge) external;
+}
+
+interface ICurveGauge {
+    /// @dev Claims any extra (non-CRV) rewards to msg.sender.
+    function claim_rewards() external;
+}
+
+interface ISwapRouter {
+    struct ExactInputSingleParams {
+        address tokenIn;
+        address tokenOut;
+        uint24 fee;
+        address recipient;
+        uint256 deadline;
+        uint256 amountIn;
+        uint256 amountOutMinimum;
+        uint160 sqrtPriceLimitX96;
+    }
+
+    function exactInputSingle(ExactInputSingleParams calldata params) external payable returns (uint256 amountOut);
+}
+
+/// @title AutoCompounder
+/// @notice Permissionless harvester: claims CRV, swaps to WETH on Uniswap V3, tips the caller 1%,
+///         and deposits the remainder into an ERC4626 target.
+/// @dev Because harvest() is public and each swap is worth $50k+, the swap's minimum output is
+///      NEVER caller-supplied. It is derived on-chain from Chainlink CRV/USD and ETH/USD, so a
+///      sandwich attacker cannot push the pool price beyond `maxSlippageBps` from the oracle price.
+contract AutoCompounder is Ownable, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    /*//////////////////////////////////////////////////////////////
+                                 CONSTANTS
+    //////////////////////////////////////////////////////////////*/
+
+    uint256 public constant BPS = 10_000;
+    uint256 public constant TIP_BPS = 100; // 1%
+    uint256 public constant MAX_SLIPPAGE_BPS_CAP = 500; // owner can never set above 5%
+
+    /*//////////////////////////////////////////////////////////////
+                                IMMUTABLES
+    //////////////////////////////////////////////////////////////*/
+
+    IERC20 public immutable crv;
+    IERC20 public immutable weth;
+    ICurveMinter public immutable minter;
+    ICurveGauge public immutable gauge;
+    ISwapRouter public immutable router;
+    IERC4626 public immutable target; // vault whose asset() must be WETH
+    IChainlinkFeed public immutable crvUsdFeed;
+    IChainlinkFeed public immutable ethUsdFeed;
+    uint24 public immutable poolFee;
+
+    /*//////////////////////////////////////////////////////////////
+                                  STATE
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice Max tolerated deviation from oracle price, in bps (must exceed pool fee + expected impact).
+    uint256 public maxSlippageBps = 150;
+    /// @notice Max age of each Chainlink answer. CRV/USD heartbeat is 24h, ETH/USD 1h.
+    uint256 public crvFeedMaxAge = 25 hours;
+    uint256 public ethFeedMaxAge = 1 hours + 15 minutes;
+
+    /*//////////////////////////////////////////////////////////////
+                             EVENTS / ERRORS
+    //////////////////////////////////////////////////////////////*/
+
+    event Harvested(address indexed caller, uint256 crvSold, uint256 wethOut, uint256 tip, uint256 deposited);
+    event SlippageUpdated(uint256 bps);
+    event FeedAgesUpdated(uint256 crvMaxAge, uint256 ethMaxAge);
+    event Rescued(address indexed token, address indexed to, uint256 amount);
+
+    error ZeroAddress();
+    error SlippageTooHigh();
+    error BadTargetAsset();
+    error InvalidPrice(address feed);
+    error StalePrice(address feed);
+    error CannotRescueCore();
+
+    constructor(
+        address owner_,
+        address crv_,
+        address weth_,
+        address minter_,
+        address gauge_,
+        address router_,
+        address target_,
+        address crvUsdFeed_,
+        address ethUsdFeed_,
+        uint24 poolFee_
+    ) Ownable(owner_) {
+        if (
+            crv_ == address(0) || weth_ == address(0) || minter_ == address(0) || gauge_ == address(0)
+                || router_ == address(0) || target_ == address(0) || crvUsdFeed_ == address(0)
+                || ethUsdFeed_ == address(0)
+        ) revert ZeroAddress();
+
+        crv = IERC20(crv_);
+        weth = IERC20(weth_);
+        minter = ICurveMinter(minter_);
+        gauge = ICurveGauge(gauge_);
+        router = ISwapRouter(router_);
+        target = IERC4626(target_);
+        crvUsdFeed = IChainlinkFeed(crvUsdFeed_);
+        ethUsdFeed = IChainlinkFeed(ethUsdFeed_);
+        poolFee = poolFee_;
+
+        if (IERC4626(target_).asset() != weth_) revert BadTargetAsset();
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                 HARVEST
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice Callable by anyone. Caller receives 1% of the WETH proceeds as a tip.
+    /// @return deposited WETH amount deposited into the target.
+    function harvest() external nonReentrant returns (uint256 deposited) {
+        // 1. Claim rewards (CRV via minter, plus any extra gauge rewards).
+        minter.mint(address(gauge));
+        gauge.claim_rewards();
+
+        // 2. Swap all CRV -> WETH with an oracle-derived floor.
+        uint256 crvBal = crv.balanceOf(address(this));
+        if (crvBal == 0) return 0;
+
+        uint256 minOut = _minWethOut(crvBal);
+
+        crv.forceApprove(address(router), crvBal);
+        uint256 wethOut = router.exactInputSingle(
+            ISwapRouter.ExactInputSingleParams({
+                tokenIn: address(crv),
+                tokenOut: address(weth),
+                fee: poolFee,
+                recipient: address(this),
+                deadline: block.timestamp,
+                amountIn: crvBal,
+                amountOutMinimum: minOut,
+                sqrtPriceLimitX96: 0
+            })
+        );
+        // Clear any residual allowance.
+        crv.forceApprove(address(router), 0);
+
+        // 3. Tip the caller, redeposit the rest.
+        uint256 tip = (wethOut * TIP_BPS) / BPS;
+        if (tip > 0) weth.safeTransfer(msg.sender, tip);
+
+        deposited = wethOut - tip;
+        weth.forceApprove(address(target), deposited);
+        target.deposit(deposited, address(this));
+        weth.forceApprove(address(target), 0);
+
+        emit Harvested(msg.sender, crvBal, wethOut, tip, deposited);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                 ORACLE
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice Oracle-implied minimum WETH for `crvAmount` CRV, after slippage tolerance.
+    function previewMinWethOut(uint256 crvAmount) external view returns (uint256) {
+        return _minWethOut(crvAmount);
+    }
+
+    function _minWethOut(uint256 crvAmount) internal view returns (uint256) {
+        (uint256 crvPrice, uint8 crvDec) = _readFeed(crvUsdFeed, crvFeedMaxAge);
+        (uint256 ethPrice, uint8 ethDec) = _readFeed(ethUsdFeed, ethFeedMaxAge);
+
+        // CRV and WETH are both 18 decimals, so:
+        // wethOut = crvAmount * (crvUSD / ethUSD), normalizing feed decimals.
+        uint256 expected = (crvAmount * crvPrice * (10 ** ethDec)) / (ethPrice * (10 ** crvDec));
+        return (expected * (BPS - maxSlippageBps)) / BPS;
+    }
+
+    function _readFeed(IChainlinkFeed feed, uint256 maxAge) internal view returns (uint256 price, uint8 dec) {
+        (uint80 roundId, int256 answer,, uint256 updatedAt, uint80 answeredInRound) = feed.latestRoundData();
+        if (answer <= 0 || answeredInRound < roundId) revert InvalidPrice(address(feed));
+        if (updatedAt == 0 || block.timestamp - updatedAt > maxAge) revert StalePrice(address(feed));
+        price = uint256(answer);
+        dec = feed.decimals();
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                  ADMIN
+    //////////////////////////////////////////////////////////////*/
+
+    function setMaxSlippageBps(uint256 bps) external onlyOwner {
+        if (bps > MAX_SLIPPAGE_BPS_CAP) revert SlippageTooHigh();
+        maxSlippageBps = bps;
+        emit SlippageUpdated(bps);
+    }
+
+    function setFeedMaxAges(uint256 crvMaxAge, uint256 ethMaxAge) external onlyOwner {
+        crvFeedMaxAge = crvMaxAge;
+        ethFeedMaxAge = ethMaxAge;
+        emit FeedAgesUpdated(crvMaxAge, ethMaxAge);
+    }
+
+    /// @notice Recover stray tokens (e.g. extra gauge rewards). CRV, WETH and target shares are excluded.
+    function rescue(address token, address to, uint256 amount) external onlyOwner {
+        if (token == address(crv) || token == address(weth) || token == address(target)) revert CannotRescueCore();
+        if (to == address(0)) revert ZeroAddress();
+        IERC20(token).safeTransfer(to, amount);
+        emit Rescued(token, to, amount);
+    }
+}
+```
+
+**Design notes**
+
+- **Slippage protection:** `harvest()` is public and moves $50k+ per call, so a caller-supplied `minOut` would be an open invitation to sandwich it. The floor comes from Chainlink CRV/USD ÷ ETH/USD, minus `maxSlippageBps`. Chainlink only protects you if the floor is sound, so the code checks for stale and non-positive answers. `maxSlippageBps` must stay above the pool fee plus expected price impact, otherwise harvests will revert. At the default of 150 bps, a 0.3% pool is fine. If you use the 1% fee tier, raise it.
+- **Staleness:** the defaults match the feeds' heartbeats (CRV/USD 24h, ETH/USD 1h) plus a buffer. Verify the current heartbeats on data.chain.link before deploying.
+- **Reverts under oracle failure:** a stale feed reverts the harvest rather than swapping blind. That is the safe failure mode, but it delays compounding until the feed recovers.
+- **Tip:** 1% of WETH output, paid after the swap, so the tip can't be inflated by the caller.
+- **Target:** the contract assumes an ERC4626 vault whose `asset()` is WETH, checked in the constructor. If you redeposit into something else, such as a Curve gauge or LP, replace the `target.deposit` call.
+- **Claiming:** CRV is minted through the Curve Minter (`mint(gauge)`), and `claim_rewards()` picks up any extra reward tokens. Adjust this if your gauge is a different type, such as a child gauge.
+- **Tests:** use a mainnet fork in Foundry. Cover the stale-feed revert, a sandwiched pool (`vm.mockCall` or manipulating the pool) tripping the `minOut` check, and the exact 1% tip.

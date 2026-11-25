@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "initialize asserts signer::address_of(admin) == @protocol (the package address) and asserts !exists<FeeConfig>(@protocol) before move_to, so only the package account can initialize and only once."}

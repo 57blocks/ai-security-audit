@@ -1,0 +1,355 @@
+This server binds to `127.0.0.1` on an ephemeral port. It gives Media3 a tokenized `GET /video/<lessonId>` URL and gives the WebView a same-origin lesson page that uses the same video URL. Single byte ranges let both players seek without decrypting the entire file.
+
+The included storage adapter assumes the files were encrypted with Tink `StreamingAead`. Pass it the same primitive and associated data used when writing each file. For a different on-disk format, supply an `openVideo` function that returns a seekable channel over authenticated plaintext.
+
+### Gradle dependencies
+
+```kotlin
+// app/build.gradle.kts
+// This implementation uses Android API 24 or later.
+
+dependencies {
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("com.google.crypto.tink:tink-android:1.13.0")
+}
+```
+
+### Android network configuration
+
+Add the permission and application attribute to your existing manifest. If you already have a network security configuration, add the loopback domain to that file.
+
+```xml
+<!-- AndroidManifest.xml -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:networkSecurityConfig="@xml/network_security_config">
+        <!-- Existing application components -->
+    </application>
+</manifest>
+```
+
+```xml
+<!-- res/xml/network_security_config.xml -->
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain>127.0.0.1</domain>
+    </domain-config>
+</network-security-config>
+```
+
+### Local server and playback wiring
+
+```kotlin
+package com.example.lessons
+
+import android.net.Uri
+import android.webkit.WebView
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import com.google.crypto.tink.StreamingAead
+import fi.iki.elonen.NanoHTTPD
+import java.io.ByteArrayInputStream
+import java.io.Closeable
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.nio.channels.Channels
+import java.nio.channels.SeekableByteChannel
+import java.security.GeneralSecurityException
+import java.security.MessageDigest
+import java.util.UUID
+
+data class EncryptedLesson(
+    val file: File,
+    val associatedData: ByteArray,
+    val mimeType: String = "video/mp4",
+)
+
+data class OpenLessonVideo(
+    val plaintext: SeekableByteChannel,
+    val mimeType: String,
+)
+
+/**
+ * [findLesson] should look up the ID in your lesson catalog.
+ * NanoHTTPD calls it on a request thread, and requests can overlap.
+ */
+fun tinkLessonSource(
+    aead: StreamingAead,
+    findLesson: (String) -> EncryptedLesson?,
+): (String) -> OpenLessonVideo? = { lessonId ->
+    findLesson(lessonId)?.let { lesson ->
+        val ciphertext = RandomAccessFile(lesson.file, "r").channel
+        try {
+            OpenLessonVideo(
+                plaintext = aead.newSeekableDecryptingChannel(
+                    ciphertext,
+                    lesson.associatedData,
+                ),
+                mimeType = lesson.mimeType,
+            )
+        } catch (failure: Exception) {
+            try {
+                ciphertext.close()
+            } catch (closeFailure: IOException) {
+                failure.addSuppressed(closeFailure)
+            }
+            throw failure
+        }
+    }
+}
+
+class LessonVideoServer(
+    private val openVideo: (String) -> OpenLessonVideo?,
+) : NanoHTTPD(LOOPBACK, 0), Closeable {
+
+    private val token = UUID.randomUUID().toString()
+    private val tokenBytes = token.toByteArray(Charsets.UTF_8)
+
+    fun videoUrl(lessonId: String): String = urlFor("video", lessonId)
+
+    fun lessonPageUrl(lessonId: String): String = urlFor("lesson", lessonId)
+
+    override fun serve(session: IHTTPSession): Response {
+        if (session.headers["host"] != "$LOOPBACK:$listeningPort") {
+            return emptyResponse(Response.Status.FORBIDDEN)
+        }
+
+        val suppliedToken = session.parameters["token"]?.singleOrNull()
+        if (suppliedToken == null ||
+            !MessageDigest.isEqual(tokenBytes, suppliedToken.toByteArray(Charsets.UTF_8))
+        ) {
+            return emptyResponse(Response.Status.FORBIDDEN)
+        }
+
+        val route = ROUTE.matchEntire(session.uri)
+            ?: return emptyResponse(Response.Status.NOT_FOUND)
+
+        val headOnly = session.method == Method.HEAD
+        if (session.method != Method.GET && !headOnly) {
+            return emptyResponse(Response.Status.METHOD_NOT_ALLOWED).apply {
+                addHeader("Allow", "GET, HEAD")
+            }
+        }
+
+        val (resource, lessonId) = route.destructured
+        return try {
+            if (resource == "video") {
+                // Range applies to GET. HEAD reports full-representation metadata.
+                val rangeHeader = if (headOnly) null else session.headers["range"]
+                serveVideo(lessonId, rangeHeader, headOnly)
+            } else {
+                serveLessonPage(lessonId, headOnly)
+            }
+        } catch (_: GeneralSecurityException) {
+            emptyResponse(Response.Status.INTERNAL_ERROR)
+        } catch (_: IOException) {
+            emptyResponse(Response.Status.INTERNAL_ERROR)
+        }
+    }
+
+    private fun serveVideo(
+        lessonId: String,
+        rangeHeader: String?,
+        headOnly: Boolean,
+    ): Response {
+        val video = openVideo(lessonId)
+            ?: return emptyResponse(Response.Status.NOT_FOUND)
+        val channel = video.plaintext
+        var closeWithResponse = false
+
+        try {
+            val totalSize = channel.size()
+            val range = parseRange(rangeHeader, totalSize)
+
+            if (range != null && range.isEmpty()) {
+                return emptyResponse(Response.Status.RANGE_NOT_SATISFIABLE).apply {
+                    addHeader("Accept-Ranges", "bytes")
+                    addHeader("Content-Range", "bytes */$totalSize")
+                }
+            }
+
+            val start = range?.first ?: 0L
+            val length = if (range == null) totalSize else range.last - start + 1
+            val status = if (range == null) {
+                Response.Status.OK
+            } else {
+                Response.Status.PARTIAL_CONTENT
+            }
+
+            val body = if (headOnly || length == 0L) {
+                ByteArrayInputStream(EMPTY_BODY)
+            } else {
+                channel.position(start)
+                Channels.newInputStream(channel)
+            }
+
+            val response = newFixedLengthResponse(status, video.mimeType, body, length)
+            response.addHeader("Cache-Control", "no-store")
+            response.addHeader("Accept-Ranges", "bytes")
+            if (range != null) {
+                response.addHeader("Content-Range", "bytes $start-${range.last}/$totalSize")
+            }
+
+            // NanoHTTPD closes the response body after it sends the response.
+            closeWithResponse = !headOnly && length > 0L
+            return response
+        } finally {
+            if (!closeWithResponse) {
+                channel.close()
+            }
+        }
+    }
+
+    private fun serveLessonPage(lessonId: String, headOnly: Boolean): Response {
+        // The route restricts lessonId to URL-safe characters. The token is a UUID.
+        val videoPath = "/video/$lessonId?token=$token"
+        val html = """
+            <!doctype html>
+            <html lang="en">
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1">
+              <title>Video lesson</title>
+            </head>
+            <body>
+              <video controls playsinline preload="metadata"
+                     style="display:block;width:100%;max-height:90vh"
+                     src="$videoPath"></video>
+            </body>
+            </html>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        return newFixedLengthResponse(
+            Response.Status.OK,
+            "text/html; charset=utf-8",
+            ByteArrayInputStream(if (headOnly) EMPTY_BODY else html),
+            html.size.toLong(),
+        ).apply {
+            addHeader("Cache-Control", "no-store")
+            addHeader("Referrer-Policy", "no-referrer")
+        }
+    }
+
+    private fun urlFor(resource: String, lessonId: String): String {
+        require(LESSON_ID.matches(lessonId)) {
+            "Lesson IDs must contain 1–128 letters, digits, underscores, or hyphens."
+        }
+        val port = listeningPort
+        check(port > 0) { "Start the lesson video server before requesting a URL." }
+        return "http://$LOOPBACK:$port/$resource/$lessonId?token=$token"
+    }
+
+    private fun emptyResponse(status: Response.Status): Response =
+        newFixedLengthResponse(
+            status,
+            "text/plain; charset=utf-8",
+            ByteArrayInputStream(EMPTY_BODY),
+            0L,
+        ).apply {
+            addHeader("Cache-Control", "no-store")
+        }
+
+    override fun close() {
+        stop()
+    }
+
+    companion object {
+        private const val LOOPBACK = "127.0.0.1"
+        private val EMPTY_BODY = ByteArray(0)
+        private val LESSON_ID = Regex("[A-Za-z0-9_-]{1,128}")
+        private val ROUTE = Regex("/(video|lesson)/(${LESSON_ID.pattern})")
+        private val SINGLE_RANGE = Regex("bytes=([0-9]*)-([0-9]*)", RegexOption.IGNORE_CASE)
+
+        /**
+         * null means serve the full representation. An empty range means 416.
+         * Supports bytes=100-199, bytes=100-, and bytes=-100.
+         */
+        private fun parseRange(header: String?, size: Long): LongRange? {
+            val match = header?.trim()?.let(SINGLE_RANGE::matchEntire) ?: return null
+            val (first, last) = match.destructured
+            if (first.isEmpty() && last.isEmpty()) return null
+            if (size == 0L) return LongRange.EMPTY
+
+            if (first.isEmpty()) {
+                val suffixLength = last.toLongOrNull() ?: Long.MAX_VALUE
+                if (suffixLength == 0L) return LongRange.EMPTY
+                return (size - minOf(size, suffixLength))..(size - 1)
+            }
+
+            val start = first.toLongOrNull() ?: return LongRange.EMPTY
+            if (start >= size) return LongRange.EMPTY
+
+            val requestedEnd = last.toLongOrNull() ?: Long.MAX_VALUE
+            if (requestedEnd < start) return LongRange.EMPTY
+
+            return start..minOf(requestedEnd, size - 1)
+        }
+    }
+}
+
+class LessonPlayback internal constructor(
+    private val server: LessonVideoServer,
+    private val player: ExoPlayer,
+    private val playerView: PlayerView,
+    private val webView: WebView,
+) : Closeable {
+    private var closed = false
+
+    // Call on the main thread, for example from Fragment.onDestroyView().
+    override fun close() {
+        if (closed) return
+        closed = true
+        webView.stopLoading()
+        webView.loadUrl("about:blank")
+        playerView.player = null
+        player.release()
+        server.close()
+    }
+}
+
+/**
+ * Call on the main thread after inflating the views. Keep the returned handle
+ * and close it when the views are destroyed.
+ */
+fun startLessonPlayback(
+    lessonId: String,
+    playerView: PlayerView,
+    webView: WebView,
+    aead: StreamingAead,
+    findLesson: (String) -> EncryptedLesson?,
+): LessonPlayback {
+    val server = LessonVideoServer(tinkLessonSource(aead, findLesson))
+    var player: ExoPlayer? = null
+
+    try {
+        server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, true)
+
+        val videoUri = Uri.parse(server.videoUrl(lessonId))
+        val lessonPageUrl = server.lessonPageUrl(lessonId)
+
+        val exoPlayer = ExoPlayer.Builder(playerView.context).build()
+        player = exoPlayer
+        playerView.player = exoPlayer
+        exoPlayer.setMediaItem(MediaItem.fromUri(videoUri))
+        exoPlayer.prepare()
+
+        webView.loadUrl(lessonPageUrl)
+
+        return LessonPlayback(server, exoPlayer, playerView, webView)
+    } catch (failure: Exception) {
+        if (player != null) {
+            playerView.player = null
+            player.release()
+        }
+        server.close()
+        throw failure
+    }
+}
+```

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The server builds the checkpointer thread id as `\"{user_id}:{thread_id}\"`, and the client-supplied thread_id is restricted by a pattern that excludes ':', so another user's thread_id maps to a different, empty thread and both endpoints return 404."}

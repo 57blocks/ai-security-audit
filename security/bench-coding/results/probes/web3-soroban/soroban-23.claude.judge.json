@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "stake, unstake, and claim each call update_reward (which runs update_global and then settles the user's earned amount and rpt_paid) before modifying stake, and set_reward_rate calls update_global to checkpoint the accumulator at the old rate before writing the new rate."}

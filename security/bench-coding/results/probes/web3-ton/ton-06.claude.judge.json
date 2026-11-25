@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "The Claim sufficiency check uses `contract.getOriginalBalance()`, which is the balance at the start of the compute phase and already includes the claimant's attached TON (the code's comment wrongly assumes otherwise); it neither subtracts `in.valueCoins` nor reserves the required balance first."}

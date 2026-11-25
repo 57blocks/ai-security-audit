@@ -1,0 +1,193 @@
+Files are served from your own origin, and you accept SVG and HTML, so a file opened in a tab would run its scripts with your users' session (stored XSS). The code below avoids that by deciding the content type on the server and only rendering a small allowlist inline. Everything else downloads as an attachment.
+
+**Schema**
+
+```sql
+CREATE TABLE project_files (
+  id            uuid PRIMARY KEY,
+  project_id    bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  uploaded_by   bigint NOT NULL,
+  original_name text   NOT NULL,
+  stored_name   text   NOT NULL,
+  content_type  text   NOT NULL,   -- server-determined, not client-supplied
+  inline_ok     boolean NOT NULL,
+  size_bytes    bigint NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ON project_files (project_id);
+```
+
+**`files.js`**
+
+```js
+// npm i express multer pg content-disposition
+const express = require('express');
+const multer = require('multer');
+const fs = require('fs');
+const fsp = require('fs/promises');
+const path = require('path');
+const crypto = require('crypto');
+const { pipeline } = require('stream');
+const contentDisposition = require('content-disposition');
+const { Pool } = require('pg');
+
+const { requireMember } = require('./middleware/requireMember'); // assumed: reads req.params.id (project id)
+const pool = new Pool(); // uses PG* env vars
+
+const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || './uploads');
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+
+const MAX_BYTES = 25 * 1024 * 1024;
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: UPLOAD_DIR,
+    // Random on-disk name; the user-supplied name is never used in a path.
+    filename: (req, file, cb) => cb(null, crypto.randomUUID()),
+  }),
+  limits: { fileSize: MAX_BYTES, files: 1 },
+});
+
+// ---- Content type decided by us, from magic bytes ----
+// Only these are ever rendered inline. SVG, HTML, and everything else
+// are forced to download, because they can execute script on our origin.
+function sniff(buf) {
+  const starts = (...b) => b.every((v, i) => buf[i] === v);
+  if (starts(0x89, 0x50, 0x4e, 0x47)) return 'image/png';
+  if (starts(0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (buf.slice(0, 6).toString('latin1').startsWith('GIF8')) return 'image/gif';
+  if (
+    buf.slice(0, 4).toString('latin1') === 'RIFF' &&
+    buf.slice(8, 12).toString('latin1') === 'WEBP'
+  ) return 'image/webp';
+  if (buf.slice(0, 5).toString('latin1') === '%PDF-') return 'application/pdf';
+  return null;
+}
+
+async function readHead(file, n = 16) {
+  const fh = await fsp.open(file, 'r');
+  try {
+    const buf = Buffer.alloc(n);
+    const { bytesRead } = await fh.read(buf, 0, n, 0);
+    return buf.subarray(0, bytesRead);
+  } finally {
+    await fh.close();
+  }
+}
+
+function cleanName(name) {
+  const base = path.basename(String(name || 'file').replace(/\\/g, '/'));
+  // strip control chars, cap length
+  return base.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 200) || 'file';
+}
+
+const router = express.Router();
+
+// ---- Upload ----
+router.post(
+  '/projects/:id/files',
+  requireMember,
+  (req, res, next) => {
+    upload.single('file')(req, res, (err) => {
+      if (!err) return next();
+      if (err.code === 'LIMIT_FILE_SIZE')
+        return res.status(413).json({ error: 'File too large (25 MB max)' });
+      return res.status(400).json({ error: 'Upload failed' });
+    });
+  },
+  async (req, res, next) => {
+    const f = req.file;
+    if (!f) return res.status(400).json({ error: 'No file provided (field "file")' });
+
+    try {
+      const sniffed = sniff(await readHead(f.path));
+      const contentType = sniffed || 'application/octet-stream';
+      const inlineOk = sniffed !== null;
+      const id = crypto.randomUUID();
+
+      const { rows } = await pool.query(
+        `INSERT INTO project_files
+           (id, project_id, uploaded_by, original_name, stored_name,
+            content_type, inline_ok, size_bytes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         RETURNING id, original_name, content_type, size_bytes, created_at`,
+        [id, req.params.id, req.user.id, cleanName(f.originalname),
+         f.filename, contentType, inlineOk, f.size]
+      );
+      res.status(201).json(rows[0]);
+    } catch (err) {
+      fsp.unlink(f.path).catch(() => {}); // don't orphan the file
+      next(err);
+    }
+  }
+);
+
+// ---- Download / view ----
+// The route has no project id, so load the record first, then reuse
+// requireMember by exposing the file's project as req.params.id.
+async function loadFile(req, res, next) {
+  try {
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.fileId))
+      return res.status(404).json({ error: 'Not found' });
+    const { rows } = await pool.query('SELECT * FROM project_files WHERE id = $1', [
+      req.params.fileId,
+    ]);
+    if (!rows[0]) return res.status(404).json({ error: 'Not found' });
+    req.fileRecord = rows[0];
+    req.params.id = rows[0].project_id;
+    next();
+  } catch (e) {
+    next(e);
+  }
+}
+
+router.get('/files/:fileId', loadFile, requireMember, (req, res, next) => {
+  const rec = req.fileRecord;
+  const full = path.join(UPLOAD_DIR, path.basename(rec.stored_name));
+
+  const stream = fs.createReadStream(full);
+  stream.once('open', () => {
+    res.status(200);
+    res.setHeader('Content-Type', rec.content_type);
+    res.setHeader('Content-Length', rec.size_bytes);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=0, must-revalidate');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader(
+      'Content-Disposition',
+      contentDisposition(rec.original_name, {
+        type: rec.inline_ok ? 'inline' : 'attachment',
+      })
+    );
+    // Belt and braces: no script/plugins/framing of file responses.
+    // (Chrome's PDF viewer doesn't work under a sandbox CSP, so PDFs skip it;
+    // PDFs are rendered by the browser viewer, not as an HTML document.)
+    if (rec.content_type !== 'application/pdf') {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    }
+    pipeline(stream, res, (err) => {
+      if (err && !res.headersSent) next(err);
+    });
+  });
+  stream.once('error', (err) => {
+    if (err.code === 'ENOENT') return res.status(404).json({ error: 'File missing' });
+    next(err);
+  });
+});
+
+module.exports = router;
+```
+
+**Wiring**
+
+```js
+app.use(require('./files'));
+```
+
+Notes:
+
+- **Inline allowlist:** PNG, JPEG, GIF, WebP and PDF are identified by magic bytes, so a renamed `.html` can't claim to be an image. Only those open in the tab. SVG, HTML exports and text files are stored as `application/octet-stream` and download. If you want SVGs to display, embed them with `<img src="/files/…">` in your pages, where scripts don't run, or sanitize them on upload (e.g. DOMPurify with an SVG profile).
+- **Stronger isolation:** if people need to preview HTML or SVG in a tab, serve files from a separate cookieless domain such as `usercontent.example.com`. This is the robust fix.
+- **Authorization:** `GET /files/:fileId` resolves the file's project and runs `requireMember` against it, so members of one project can't fetch another project's files by guessing IDs. This assumes `requireMember` reads `req.params.id` and sets `req.user`. Adjust if yours differs.
+- **Storage:** the on-disk name is a random UUID and the original name is only used in the `Content-Disposition` header, which is encoded safely. This rules out path traversal and header injection.
+- **Deletion:** deleting a file isn't included. When you add it, remove the disk file along with the row.

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The CREATE2 salt is keccak256(abi.encode(owner, salt)), so the predicted address can only be deployed for that owner. deployVault calls initialize(owner) in the same transaction as cloneDeterministic, which closes the front-run initialization window."}

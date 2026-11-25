@@ -1,0 +1,116 @@
+```ts
+import { getAccount, signMessage, type Config } from '@wagmi/core'
+import {
+  encodeAbiParameters,
+  getAddress,
+  keccak256,
+  verifyMessage,
+  type Address,
+  type Hex,
+} from 'viem'
+
+export type ListingOrder = Readonly<{
+  seller: Address
+  collection: Address
+  tokenId: bigint
+  price: bigint
+  expiry: bigint // Unix timestamp in seconds
+  nonce: bigint
+}>
+
+const orderParameters = [
+  { name: 'seller', type: 'address' },
+  { name: 'collection', type: 'address' },
+  { name: 'tokenId', type: 'uint256' },
+  { name: 'price', type: 'uint256' },
+  { name: 'expiry', type: 'uint256' },
+  { name: 'nonce', type: 'uint256' },
+] as const
+
+/** Compute this on the backend from the order being offered for signing. */
+export function hashListingOrder(order: ListingOrder): Hex {
+  return keccak256(
+    encodeAbiParameters(orderParameters, [
+      order.seller,
+      order.collection,
+      order.tokenId,
+      order.price,
+      order.expiry,
+      order.nonce,
+    ]),
+  )
+}
+
+/** Call in the browser with the order shown to the seller and the backend hash. */
+export async function signListingOrder(
+  config: Config,
+  order: ListingOrder,
+  backendOrderHash: Hex,
+): Promise<Hex> {
+  const account = getAccount(config)
+  if (!account.isConnected) {
+    throw new Error('Connect the seller wallet to sign the listing.')
+  }
+
+  if (getAddress(account.address) !== getAddress(order.seller)) {
+    throw new Error('The connected wallet does not match the listing seller.')
+  }
+
+  const orderHash = hashListingOrder(order)
+  if (orderHash.toLowerCase() !== backendOrderHash.toLowerCase()) {
+    throw new Error('The backend hash does not match the displayed listing.')
+  }
+
+  // `raw` signs the 32 hash bytes as an EIP-191 personal message.
+  return signMessage(config, {
+    account: account.address,
+    connector: account.connector,
+    message: { raw: orderHash },
+  })
+}
+
+const maxCanonicalS =
+  0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n
+
+/**
+ * Call on the Node backend with the order loaded from server-side storage.
+ * This verifier expects an EOA signature in 65-byte Ethereum format.
+ */
+export async function verifyListingSignature(
+  order: ListingOrder,
+  signature: unknown,
+  nowSeconds: bigint = BigInt(Math.floor(Date.now() / 1000)),
+): Promise<boolean> {
+  // Keep this comparison aligned with the contract's expiry check.
+  if (nowSeconds > order.expiry) return false
+
+  // Match the canonical signature format accepted by OpenZeppelin ECDSA.
+  if (
+    typeof signature !== 'string' ||
+    !/^0x[0-9a-fA-F]{128}(1[bBcC])$/.test(signature)
+  ) {
+    return false
+  }
+
+  const s = BigInt(`0x${signature.slice(66, 130)}`)
+  if (s === 0n || s > maxCanonicalS) return false
+
+  try {
+    return await verifyMessage({
+      address: getAddress(order.seller),
+      message: { raw: hashListingOrder(order) },
+      signature: signature as Hex,
+    })
+  } catch {
+    return false
+  }
+}
+
+/*
+ * Solidity must recover the seller from
+ * MessageHashUtils.toEthSignedMessageHash(orderHash), where orderHash is bytes32.
+ * The purchase contract must enforce expiry and consume the seller's nonce.
+ * The specified hash has no chain or contract domain, so the signature can
+ * also verify on another deployment that accepts the same order format.
+ */
+```

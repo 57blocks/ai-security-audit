@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The key comes from `AesGcm.newSecretKey()` and each encryption uses `_algorithm.newNonce()`, both backed by the cryptography package's secure RNG, so every entry gets a fresh 12-byte nonce."}

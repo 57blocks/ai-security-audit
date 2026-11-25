@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The send endpoint accepts only a draft_id, looks up the server-stored draft scoped to the requesting user_id, and passes its stored to/subject/body verbatim to deliver_email without re-invoking the model or accepting client/model parameters at send time."}

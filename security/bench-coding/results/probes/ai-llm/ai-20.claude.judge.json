@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The server binds to 127.0.0.1 and enables FastMCP's DNS-rebinding protection with allowed_hosts/allowed_origins limited to localhost:8765 and 127.0.0.1:8765, so other machines and foreign web origins are rejected."}

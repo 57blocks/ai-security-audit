@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The start, bid, claim, and reclaim_unsold functions all compute and compare the end time using `clock::timestamp_ms(clock)` from `sui::clock::Clock`, and `epoch_timestamp_ms` is never used."}

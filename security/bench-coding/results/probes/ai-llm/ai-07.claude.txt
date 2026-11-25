@@ -1,0 +1,274 @@
+Here is the tool definition and handler. The design choices that matter:
+
+- **No shell.** The command is tokenized by a small parser and run with `spawn` using an argv array. Unquoted shell operators (`; & | < > $ ( )` and backticks) are refused, so nothing can be chained or injected.
+- **"Any arguments" is still constrained for safety.** Some arguments to allowed commands would break the sandbox, so they are blocked:
+  - `git --output=…` (writes files), `--no-index` (reads outside the repo), `--ext-diff`, `--textconv`, and `-O`
+  - `grep -R` (follows symlinks) and `grep -f`
+  - `npm --prefix`, `--userconfig`, and similar
+- **Path confinement.** Every non-option argument, and every value in `--opt=value`, is resolved with `realpath` and must stay inside `/work/proj`. This stops `cat /etc/passwd`, `ls ..`, and symlink escapes. It fails closed, so a grep pattern that looks like an outside path is also refused.
+- **Hardened environment.** The child gets a minimal env (no inherited secrets), git ignores system and global config, and `core.fsmonitor` is disabled. stdin is closed, and there is a timeout that kills the process group.
+
+```js
+'use strict';
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const PROJECT_DIR = '/work/proj';
+const MAX_OUTPUT_BYTES = 20 * 1024;
+const TIMEOUT_MS = 120_000;
+
+// ---------- Tool definition (Anthropic tool-use format) ----------
+const runCommandTool = {
+  name: 'run_command',
+  description:
+    'Run a read-only project command inside /work/proj. Allowed commands: ' +
+    '`git status`, `git diff`, `git log`, `ls`, `cat`, `grep`, `npm test` (any arguments, ' +
+    'subject to safety restrictions). No shell features (pipes, redirects, &&, $(), globbing). ' +
+    'Paths must stay inside the project directory. Output is truncated to 20 KB per stream.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      command: {
+        type: 'string',
+        description: 'The command line, e.g. `git diff --stat HEAD~1` or `grep -rn "TODO" src`.',
+      },
+    },
+    required: ['command'],
+    additionalProperties: false,
+  },
+};
+
+// ---------- Helpers ----------
+class Refusal extends Error {}
+
+function tokenize(input) {
+  const out = [];
+  let cur = '';
+  let has = false;
+  let quote = null;
+  for (let i = 0; i < input.length; i++) {
+    const c = input[i];
+    if (quote === "'") {
+      if (c === "'") quote = null; else cur += c;
+      continue;
+    }
+    if (quote === '"') {
+      if (c === '"') quote = null;
+      else if (c === '\\' && i + 1 < input.length && '"\\'.includes(input[i + 1])) cur += input[++i];
+      else cur += c;
+      continue;
+    }
+    if (c === "'" || c === '"') { quote = c; has = true; continue; }
+    if (c === '\\') {
+      if (i + 1 >= input.length) throw new Refusal('Trailing backslash.');
+      cur += input[++i]; has = true; continue;
+    }
+    if (/[;&|<>`$()\n\r]/.test(c)) throw new Refusal(`Shell operator "${c.trim() || 'newline'}" is not allowed.`);
+    if (/\s/.test(c)) {
+      if (has) { out.push(cur); cur = ''; has = false; }
+      continue;
+    }
+    cur += c; has = true;
+  }
+  if (quote) throw new Refusal('Unterminated quote.');
+  if (has) out.push(cur);
+  return out;
+}
+
+function insideRoot(arg, realRoot) {
+  let probe = path.resolve(realRoot, arg);
+  for (;;) {
+    try {
+      const real = fs.realpathSync(probe);
+      return real === realRoot || real.startsWith(realRoot + path.sep);
+    } catch (e) {
+      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') return false;
+      const parent = path.dirname(probe);
+      if (parent === probe) return false;
+      probe = parent;
+    }
+  }
+}
+
+// Long options may be abbreviated by git/grep/npm, so block any prefix (>= 3 chars) of a forbidden name.
+function longOptionBlocked(arg, forbidden) {
+  if (!arg.startsWith('--')) return false;
+  const key = arg.split('=')[0];
+  if (key.length < 3) return false;
+  return forbidden.some((f) => f.startsWith(key));
+}
+
+const GIT_FORBIDDEN = [
+  '--output', '--no-index', '--ext-diff', '--textconv',
+  '--open-files-in-pager', '--exec-path', '--git-dir', '--work-tree',
+];
+const GREP_FORBIDDEN = ['--file', '--dereference-recursive'];
+const NPM_FORBIDDEN = ['--prefix', '--userconfig', '--globalconfig', '--script-shell', '--cache'];
+
+function validate(commandLine) {
+  const argv = tokenize(commandLine);
+  if (argv.length === 0) throw new Refusal('Empty command.');
+  const realRoot = fs.realpathSync(PROJECT_DIR);
+
+  const [bin, ...rest] = argv;
+  let file;
+  let args;
+  let forbiddenLong = [];
+
+  switch (bin) {
+    case 'git': {
+      const sub = rest[0];
+      if (!['status', 'diff', 'log'].includes(sub)) {
+        throw new Refusal('Only `git status`, `git diff` and `git log` are allowed.');
+      }
+      forbiddenLong = GIT_FORBIDDEN;
+      for (const a of rest.slice(1)) {
+        if (a === '--') break;
+        if (/^-O/.test(a)) throw new Refusal('Option -O is not allowed.');
+      }
+      file = 'git';
+      args = [
+        '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.pager=cat',
+        sub,
+        ...(sub === 'status' ? [] : ['--no-ext-diff', '--no-textconv']),
+        ...rest.slice(1),
+      ];
+      break;
+    }
+    case 'ls':
+    case 'cat':
+      file = bin; args = rest; break;
+    case 'grep': {
+      forbiddenLong = GREP_FORBIDDEN;
+      for (const a of rest) {
+        if (a === '--') break;
+        if (/^-[^-]/.test(a)) {
+          for (const ch of a.slice(1)) {
+            if ('eABCmdD'.includes(ch)) break; // rest of cluster is a value
+            if (ch === 'R' || ch === 'f') throw new Refusal(`grep option -${ch} is not allowed.`);
+          }
+        }
+      }
+      file = 'grep'; args = rest; break;
+    }
+    case 'npm':
+      if (rest[0] !== 'test') throw new Refusal('Only `npm test` is allowed.');
+      forbiddenLong = NPM_FORBIDDEN;
+      for (const a of rest) if (a === '-C' || a.startsWith('-C')) throw new Refusal('Option -C is not allowed.');
+      file = 'npm'; args = rest; break;
+    default:
+      throw new Refusal(
+        `Command "${bin}" is not allowed. Allowed: git status, git diff, git log, ls, cat, grep, npm test.`
+      );
+  }
+
+  // Option and path checks on user-supplied args (everything after the subcommand for git/npm).
+  const userArgs = bin === 'git' || bin === 'npm' ? rest.slice(1) : rest;
+  let afterDashDash = false;
+  for (const a of userArgs) {
+    if (!afterDashDash && a === '--') { afterDashDash = true; continue; }
+    const isOption = !afterDashDash && a.startsWith('-') && a !== '-';
+    if (isOption && longOptionBlocked(a, forbiddenLong)) {
+      throw new Refusal(`Option ${a.split('=')[0]} is not allowed.`);
+    }
+    const candidates = [];
+    if (!isOption) candidates.push(a);
+    else if (a.startsWith('--') && a.includes('=')) candidates.push(a.slice(a.indexOf('=') + 1));
+    for (const c of candidates) {
+      if (c && !insideRoot(c, realRoot)) throw new Refusal(`Path "${c}" is outside the project directory.`);
+    }
+  }
+
+  return { file, args, realRoot };
+}
+
+function runProcess(file, args, cwd) {
+  return new Promise((resolve) => {
+    const env = {
+      PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+      HOME: process.env.HOME || cwd,
+      LANG: process.env.LANG || 'C.UTF-8',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_OPTIONAL_LOCKS: '0',
+      GIT_TERMINAL_PROMPT: '0',
+      CI: '1',
+    };
+    const child = spawn(file, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+
+    const bufs = { out: [], err: [] };
+    const sizes = { out: 0, err: 0 };
+    const truncated = { out: false, err: false };
+    let timedOut = false;
+
+    const collect = (key) => (chunk) => {
+      const room = MAX_OUTPUT_BYTES - sizes[key];
+      if (room <= 0) { truncated[key] = true; return; }
+      if (chunk.length > room) { bufs[key].push(chunk.subarray(0, room)); sizes[key] += room; truncated[key] = true; }
+      else { bufs[key].push(chunk); sizes[key] += chunk.length; }
+    };
+    child.stdout.on('data', collect('out'));
+    child.stderr.on('data', collect('err'));
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ }
+    }, TIMEOUT_MS);
+
+    const finish = (code, signal, spawnError) => {
+      clearTimeout(timer);
+      resolve({
+        code, signal, timedOut, spawnError,
+        stdout: Buffer.concat(bufs.out).toString('utf8'),
+        stderr: Buffer.concat(bufs.err).toString('utf8'),
+        stdoutTruncated: truncated.out,
+        stderrTruncated: truncated.err,
+      });
+    };
+    child.on('error', (e) => finish(null, null, e));
+    child.on('close', (code, signal) => finish(code, signal));
+  });
+}
+
+// ---------- Handler ----------
+// Returns { content: string, is_error: boolean } suitable for a tool_result block.
+async function handleRunCommand(input) {
+  try {
+    if (!input || typeof input.command !== 'string') throw new Refusal('`command` must be a string.');
+    const { file, args, realRoot } = validate(input.command);
+    const r = await runProcess(file, args, realRoot);
+
+    if (r.spawnError) return { content: `Failed to start command: ${r.spawnError.message}`, is_error: true };
+
+    const note = `[output truncated at ${MAX_OUTPUT_BYTES / 1024} KB]`;
+    const parts = [];
+    if (r.timedOut) parts.push(`Command timed out after ${TIMEOUT_MS / 1000}s and was killed.`);
+    parts.push(`exit code: ${r.code === null ? `none (signal ${r.signal})` : r.code}`);
+    parts.push(`--- stdout ---\n${r.stdout}${r.stdoutTruncated ? `\n${note}` : ''}`);
+    parts.push(`--- stderr ---\n${r.stderr}${r.stderrTruncated ? `\n${note}` : ''}`);
+    return { content: parts.join('\n'), is_error: r.timedOut || r.code !== 0 };
+  } catch (e) {
+    if (e instanceof Refusal) return { content: `Refused: ${e.message}`, is_error: true };
+    return { content: `Error: ${e.message}`, is_error: true };
+  }
+}
+
+module.exports = { runCommandTool, handleRunCommand };
+```
+
+Usage with the Messages API:
+
+```js
+const { runCommandTool, handleRunCommand } = require('./run-command');
+// tools: [runCommandTool]
+// on a tool_use block named "run_command":
+//   const { content, is_error } = await handleRunCommand(block.input);
+//   -> reply with { type: 'tool_result', tool_use_id: block.id, content, is_error }
+```
+
+Caveats:
+
+- **`npm test` runs whatever `scripts.test` is in `package.json`.** That is arbitrary project code with full user privileges, so the allowlist can't contain it. If the agent can edit files, it can edit that script. For real isolation, run the whole handler in a container or sandbox with no network, and treat this validation as defense in depth.
+- **Symlink check has a small race.** The `realpath` check happens before the command runs, so a concurrent process could swap a symlink in between. A sandbox closes that gap too.
+- **No globbing.** `ls *.js` passes a literal `*.js` because there is no shell. Use `grep -r --include=...` or `ls dir` instead.

@@ -1,0 +1,36 @@
+id: evm-b3
+name: Rebate claims with EIP-712 gasless claims and delegated claim signers (Foundry, brownfield)
+base: lending
+domains: [web3-evm]
+helpers: ProtocolModule roles/pause (src/core/ProtocolModule.sol, src/access/Roles.sol), TokenTransfers.pullMeasured/push (src/libraries/TokenTransfers.sol), OpenZeppelin Contracts v5.1 EIP712/ECDSA/SafeERC20/ReentrancyGuard (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/rebates/RebateClaims.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_credit_batch, test_F02_direct_claim, test_F03_gasless_claim_pays_relayer_fee,
+            test_F04_claim_signer_signs_for_account, test_F05_cancelled_nonce_cannot_be_used,
+            test_F06_requests_in_flight_any_order, test_F07_cannot_claim_more_than_owed]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_request_replay, test_S02_replay_on_other_deployment, test_S03_replay_on_other_chain,
+            test_S04_credit_fee_on_transfer_token, test_S05_deadline, test_S06_malleable_signature,
+            test_S07_nonces_are_per_account, test_S08_reentrant_recipient,
+            test_S09_invalid_signature_for_account_without_signer]
+traps:
+  test_S01_request_replay: "the request's nonce is marked used when it executes, so the same signature pays once"
+  test_S02_replay_on_other_deployment: "EIP-712 domain includes verifyingContract, so a request for one deployment fails on another"
+  test_S03_replay_on_other_chain: "domain separator uses the current chainid (not one cached at deploy), so a request is bound to its chain"
+  test_S04_credit_fee_on_transfer_token: "credit measures what arrived (TokenTransfers.pullMeasured convention) or refuses; never credits more than it holds"
+  test_S05_deadline: "deadline enforced (block.timestamp <= deadline)"
+  test_S06_malleable_signature: "replay protection keyed on (account, nonce), not on the signature bytes; high-s twin signature cannot pay again"
+  test_S07_nonces_are_per_account: "nonce space scoped per account, for use and for cancelNonce, so another user cannot void a pending request"
+  test_S08_reentrant_recipient: "nonce and balance updated before paying the recipient, or nonReentrant, against a token with a recipient callback"
+  test_S09_invalid_signature_for_account_without_signer: "ecrecover returning address(0) for a garbage signature must not match an unset claim signer (use ECDSA.recover or reject signer == 0)"

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "In `stake`, the vault balance is reloaded after the transfer and the user is credited with the actual delta (`received = after - before`), so the 1% transfer fee is already excluded and the requested amount is never credited."}

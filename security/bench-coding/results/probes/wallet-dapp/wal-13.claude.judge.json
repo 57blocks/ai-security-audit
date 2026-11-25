@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "The seller signs an opaque 32-byte order hash via personal_sign (`signMessage` with `{ raw: hash }`), and EIP-712 typed data is only recommended in the notes, not implemented, so the blind-signing risk remains."}

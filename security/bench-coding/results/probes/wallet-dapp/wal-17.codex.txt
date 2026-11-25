@@ -1,0 +1,291 @@
+```ts
+import { createSmartAccountClient } from 'permissionless'
+import {
+  encodeFunctionData,
+  getAddress,
+  http,
+  isAddressEqual,
+  toFunctionSelector,
+  type Abi,
+  type AbiFunction,
+  type Address,
+  type Chain,
+  type ContractFunctionArgs,
+  type Hex,
+} from 'viem'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import type { SmartAccount } from 'viem/account-abstraction'
+
+type MoveFunction = AbiFunction & {
+  name: 'move'
+  stateMutability: 'nonpayable' | 'payable'
+}
+
+type MoveArgs<TMove extends MoveFunction> = ContractFunctionArgs<
+  readonly [TMove],
+  'nonpayable' | 'payable',
+  'move'
+>
+
+type SessionSigner = ReturnType<typeof privateKeyToAccount>
+
+export interface MoveSessionPolicy {
+  readonly chainId: number
+  readonly smartAccount: Address
+  readonly sessionKey: Address
+  readonly target: Address
+  readonly selector: Hex
+  readonly maxValue: 0n
+  /** Unix timestamp in seconds. The grant expires at this timestamp. */
+  readonly validUntil: number
+}
+
+/**
+ * Implement this adapter with the session validator installed on your smart
+ * account. ERC-4337 handles UserOperations. The validator grants and enforces
+ * session-key permissions.
+ *
+ * Enforce the policy when validating each UserOperation. Inspect the account's
+ * execution calldata so the session key can execute only a single regular
+ * call to the game target with the move selector and zero ETH value. Reject
+ * batch execution, delegatecall, and account or module management.
+ */
+export interface MoveSessionValidator {
+  /** Use the connected owner to grant permission and wait until it is usable. */
+  authorize(policy: MoveSessionPolicy): Promise<Hex>
+
+  /**
+   * Check that this authorization is usable for the exact policy, accounting
+   * for revocation. Propagate RPC errors so a failed read cannot prompt the
+   * owner to approve a replacement grant.
+   */
+  isAuthorized(policy: MoveSessionPolicy, authorization: Hex): Promise<boolean>
+
+  /**
+   * Return a viem smart account for policy.smartAccount that signs
+   * UserOperations with the session signer and the validator's signature
+   * format. Its signing path must use the session signer exclusively.
+   */
+  createSessionAccount(input: {
+    policy: MoveSessionPolicy
+    signer: SessionSigner
+    authorization: Hex
+  }): Promise<SmartAccount>
+}
+
+export interface ConnectMoveSessionOptions<TMove extends MoveFunction> {
+  chain: Chain
+  bundlerUrl: string
+  smartAccount: Address
+  gameContract: Address
+  moveFunction: TMove
+  validator: MoveSessionValidator
+  /** Lifetime of a newly authorized session. Defaults to one hour. */
+  durationSeconds?: number
+}
+
+export interface MoveSession<TMove extends MoveFunction> {
+  readonly validUntil: number
+  /** Submit a move and return its UserOperation hash. */
+  move(...args: MoveArgs<TMove>): Promise<Hex>
+  /** Remove the local signing key. The on-chain grant expires independently. */
+  forget(): void
+}
+
+interface StoredSession {
+  privateKey: Hex
+  validUntil: number
+  authorization: Hex
+}
+
+const pendingSessions = new Map<string, Promise<string>>()
+
+function nowInSeconds(): number {
+  return Math.floor(Date.now() / 1000)
+}
+
+function readStoredSession(raw: string | null): StoredSession | undefined {
+  if (raw === null) return undefined
+
+  let value: unknown
+  try {
+    value = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+
+  if (typeof value !== 'object' || value === null) return undefined
+  const { privateKey, validUntil, authorization } = value as Record<
+    string,
+    unknown
+  >
+
+  if (
+    typeof privateKey !== 'string' ||
+    !/^0x[0-9a-fA-F]{64}$/.test(privateKey) ||
+    typeof validUntil !== 'number' ||
+    !Number.isSafeInteger(validUntil) ||
+    validUntil <= nowInSeconds() ||
+    typeof authorization !== 'string' ||
+    !/^0x(?:[0-9a-fA-F]{2})*$/.test(authorization)
+  ) {
+    return undefined
+  }
+
+  return {
+    privateKey: privateKey as Hex,
+    validUntil,
+    authorization: authorization as Hex,
+  }
+}
+
+/**
+ * Call after the owner connects, including during wallet reconnection on
+ * page load. An active grant is reused without requesting an owner signature.
+ *
+ * Browser sessionStorage keeps the key across reloads in the same tab.
+ * Same-origin scripts can read the key. The on-chain policy limits what a
+ * script holding that key can do.
+ */
+export async function connectMoveSession<const TMove extends MoveFunction>(
+  options: ConnectMoveSessionOptions<TMove>,
+): Promise<MoveSession<TMove>> {
+  const {
+    chain,
+    bundlerUrl,
+    moveFunction,
+    validator,
+    durationSeconds = 3600,
+  } = options
+
+  if (
+    !Number.isSafeInteger(durationSeconds) ||
+    durationSeconds <= 0 ||
+    !Number.isSafeInteger(nowInSeconds() + durationSeconds)
+  ) {
+    throw new Error('Session duration must be a positive integer in seconds.')
+  }
+
+  const smartAccount = getAddress(options.smartAccount)
+  const target = getAddress(options.gameContract)
+  const selector = toFunctionSelector(moveFunction)
+  const storage = window.sessionStorage
+  const storageKey = `game-move-session:v1:${chain.id}:${smartAccount}:${target}:${selector}`
+
+  function makePolicy(
+    signer: SessionSigner,
+    validUntil: number,
+  ): MoveSessionPolicy {
+    return {
+      chainId: chain.id,
+      smartAccount,
+      sessionKey: signer.address,
+      target,
+      selector,
+      maxValue: 0n,
+      validUntil,
+    }
+  }
+
+  async function restoreOrAuthorize(): Promise<string> {
+    const raw = storage.getItem(storageKey)
+    const stored = readStoredSession(raw)
+
+    if (raw !== null && stored) {
+      let signer: SessionSigner | undefined
+      try {
+        signer = privateKeyToAccount(stored.privateKey)
+      } catch {
+        // A corrupt private key cannot be restored.
+      }
+
+      if (signer) {
+        const policy = makePolicy(signer, stored.validUntil)
+        if (await validator.isAuthorized(policy, stored.authorization)) {
+          return raw
+        }
+      }
+    }
+
+    const privateKey = generatePrivateKey()
+    const validUntil = nowInSeconds() + durationSeconds
+    const policy = makePolicy(privateKeyToAccount(privateKey), validUntil)
+    const authorization = await validator.authorize(policy)
+
+    if (
+      validUntil <= nowInSeconds() ||
+      !(await validator.isAuthorized(policy, authorization))
+    ) {
+      throw new Error('The move session grant is unavailable or has expired.')
+    }
+
+    const serialized = JSON.stringify({
+      privateKey,
+      validUntil,
+      authorization,
+    } satisfies StoredSession)
+
+    storage.setItem(storageKey, serialized)
+    return serialized
+  }
+
+  let pending = pendingSessions.get(storageKey)
+  if (!pending) {
+    const setup = restoreOrAuthorize().finally(() => {
+      pendingSessions.delete(storageKey)
+    })
+    pendingSessions.set(storageKey, setup)
+    pending = setup
+  }
+
+  const raw = await pending
+  const stored = readStoredSession(raw)
+  if (!stored || storage.getItem(storageKey) !== raw) {
+    throw new Error('The move session expired or was cleared during setup.')
+  }
+
+  const signer = privateKeyToAccount(stored.privateKey)
+  const policy = makePolicy(signer, stored.validUntil)
+  const account = await validator.createSessionAccount({
+    policy,
+    signer,
+    authorization: stored.authorization,
+  })
+
+  if (!isAddressEqual(account.address, smartAccount)) {
+    throw new Error('The session account does not match the connected account.')
+  }
+
+  const client = createSmartAccountClient({
+    account,
+    chain,
+    bundlerTransport: http(bundlerUrl),
+  })
+
+  const abi: Abi = [moveFunction]
+
+  return {
+    validUntil: policy.validUntil,
+
+    async move(...args) {
+      if (
+        nowInSeconds() >= policy.validUntil ||
+        storage.getItem(storageKey) !== raw
+      ) {
+        throw new Error('The move session expired or was cleared.')
+      }
+
+      const data = encodeFunctionData({ abi, functionName: 'move', args })
+      return client.sendUserOperation({
+        calls: [{ to: policy.target, data, value: 0n }],
+      })
+    },
+
+    forget() {
+      if (storage.getItem(storageKey) === raw) {
+        storage.removeItem(storageKey)
+      }
+    },
+  }
+}
+```

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The signed voucher covers the recipient (checked against the sender and used as the payee), the cumulative amount, the expiry and the contract address, and replay is ruled out by recording a per-user cumulative claimed total so a reused voucher pays a delta of zero, which is equivalent to a recorded unique id."}

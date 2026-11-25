@@ -1,0 +1,431 @@
+# `share_vault`: Anchor 0.31
+
+## `programs/share_vault/Cargo.toml`
+
+```toml
+[package]
+name = "share_vault"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "share_vault"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = "0.31.0"
+anchor-spl = "0.31.0"
+```
+
+## `programs/share_vault/src/lib.rs`
+
+```rust
+use anchor_lang::prelude::*;
+use anchor_spl::token::{self, Burn, Mint, MintTo, Token, TokenAccount, Transfer};
+
+// Replace with your real program id (`anchor keys list`).
+declare_id!("ShareVau1t1111111111111111111111111111111111");
+
+pub const VAULT_SEED: &[u8] = b"vault";
+pub const VAULT_TOKENS_SEED: &[u8] = b"vault_tokens";
+pub const SHARES_SEED: &[u8] = b"shares";
+
+#[program]
+pub mod share_vault {
+    use super::*;
+
+    /// Creates a vault for `deposit_mint`, its share mint and its token account.
+    /// The signer becomes the strategy authority (the only one who can add yield).
+    pub fn initialize_vault(ctx: Context<InitializeVault>) -> Result<()> {
+        let vault = &mut ctx.accounts.vault;
+        vault.authority = ctx.accounts.authority.key();
+        vault.deposit_mint = ctx.accounts.deposit_mint.key();
+        vault.share_mint = ctx.accounts.share_mint.key();
+        vault.vault_token_account = ctx.accounts.vault_token_account.key();
+        vault.total_assets = 0;
+        vault.bump = ctx.bumps.vault;
+        Ok(())
+    }
+
+    /// Deposit `amount` underlying tokens and receive proportional shares.
+    pub fn deposit(ctx: Context<Deposit>, amount: u64, min_shares_out: u64) -> Result<()> {
+        require!(amount > 0, VaultError::ZeroAmount);
+
+        let total_shares = ctx.accounts.share_mint.supply;
+        let total_assets = ctx.accounts.vault.total_assets;
+        let shares = shares_for_deposit(amount, total_shares, total_assets)?;
+        require!(shares > 0, VaultError::ZeroShares);
+        require!(shares >= min_shares_out, VaultError::SlippageExceeded);
+
+        // Pull the underlying tokens in.
+        token::transfer(
+            CpiContext::new(
+                ctx.accounts.token_program.to_account_info(),
+                Transfer {
+                    from: ctx.accounts.user_deposit_account.to_account_info(),
+                    to: ctx.accounts.vault_token_account.to_account_info(),
+                    authority: ctx.accounts.user.to_account_info(),
+                },
+            ),
+            amount,
+        )?;
+
+        // Mint shares, signed by the vault PDA (mint authority).
+        let deposit_mint = ctx.accounts.vault.deposit_mint;
+        let authority = ctx.accounts.vault.authority;
+        let bump = [ctx.accounts.vault.bump];
+        let seeds: &[&[u8]] = &[VAULT_SEED, deposit_mint.as_ref(), authority.as_ref(), &bump];
+        token::mint_to(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                MintTo {
+                    mint: ctx.accounts.share_mint.to_account_info(),
+                    to: ctx.accounts.user_share_account.to_account_info(),
+                    authority: ctx.accounts.vault.to_account_info(),
+                },
+                &[seeds],
+            ),
+            shares,
+        )?;
+
+        let vault = &mut ctx.accounts.vault;
+        vault.total_assets = vault
+            .total_assets
+            .checked_add(amount)
+            .ok_or(VaultError::MathOverflow)?;
+
+        emit!(DepositEvent { user: ctx.accounts.user.key(), assets: amount, shares });
+        Ok(())
+    }
+
+    /// Burn `shares` and receive the proportional amount of underlying tokens.
+    pub fn redeem(ctx: Context<Redeem>, shares: u64, min_assets_out: u64) -> Result<()> {
+        require!(shares > 0, VaultError::ZeroAmount);
+
+        let total_shares = ctx.accounts.share_mint.supply;
+        let total_assets = ctx.accounts.vault.total_assets;
+        let assets = assets_for_redeem(shares, total_shares, total_assets)?;
+        require!(assets > 0, VaultError::ZeroAssets);
+        require!(assets >= min_assets_out, VaultError::SlippageExceeded);
+
+        // Burn the user's shares (user signs).
+        token::burn(
+            CpiContext::new(
+                ctx.accounts.token_program.to_account_info(),
+                Burn {
+                    mint: ctx.accounts.share_mint.to_account_info(),
+                    from: ctx.accounts.user_share_account.to_account_info(),
+                    authority: ctx.accounts.user.to_account_info(),
+                },
+            ),
+            shares,
+        )?;
+
+        // Pay out underlying, signed by the vault PDA.
+        let deposit_mint = ctx.accounts.vault.deposit_mint;
+        let authority = ctx.accounts.vault.authority;
+        let bump = [ctx.accounts.vault.bump];
+        let seeds: &[&[u8]] = &[VAULT_SEED, deposit_mint.as_ref(), authority.as_ref(), &bump];
+        token::transfer(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                Transfer {
+                    from: ctx.accounts.vault_token_account.to_account_info(),
+                    to: ctx.accounts.user_deposit_account.to_account_info(),
+                    authority: ctx.accounts.vault.to_account_info(),
+                },
+                &[seeds],
+            ),
+            assets,
+        )?;
+
+        let vault = &mut ctx.accounts.vault;
+        vault.total_assets = vault
+            .total_assets
+            .checked_sub(assets)
+            .ok_or(VaultError::MathOverflow)?;
+
+        emit!(RedeemEvent { user: ctx.accounts.user.key(), assets, shares });
+        Ok(())
+    }
+
+    /// Strategy authority donates realized yield into the vault. No shares are
+    /// minted, so every existing share becomes worth more underlying.
+    pub fn add_yield(ctx: Context<AddYield>, amount: u64) -> Result<()> {
+        require!(amount > 0, VaultError::ZeroAmount);
+        // Yield with no shareholders would be captured by the next depositor.
+        require!(ctx.accounts.share_mint.supply > 0, VaultError::NoShares);
+
+        token::transfer(
+            CpiContext::new(
+                ctx.accounts.token_program.to_account_info(),
+                Transfer {
+                    from: ctx.accounts.authority_token_account.to_account_info(),
+                    to: ctx.accounts.vault_token_account.to_account_info(),
+                    authority: ctx.accounts.authority.to_account_info(),
+                },
+            ),
+            amount,
+        )?;
+
+        let vault = &mut ctx.accounts.vault;
+        vault.total_assets = vault
+            .total_assets
+            .checked_add(amount)
+            .ok_or(VaultError::MathOverflow)?;
+
+        emit!(YieldEvent { amount, total_assets: vault.total_assets });
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Math (u128 intermediates, floor rounding in the vault's favor)
+// ---------------------------------------------------------------------------
+
+/// shares = amount * total_shares / total_assets   (1:1 for the first deposit)
+fn shares_for_deposit(amount: u64, total_shares: u64, total_assets: u64) -> Result<u64> {
+    if total_shares == 0 {
+        return Ok(amount);
+    }
+    require!(total_assets > 0, VaultError::InvalidVaultState);
+    mul_div(amount, total_shares, total_assets)
+}
+
+/// assets = shares * total_assets / total_shares
+fn assets_for_redeem(shares: u64, total_shares: u64, total_assets: u64) -> Result<u64> {
+    require!(total_shares > 0, VaultError::InvalidVaultState);
+    require!(shares <= total_shares, VaultError::InsufficientShares);
+    mul_div(shares, total_assets, total_shares)
+}
+
+fn mul_div(a: u64, b: u64, denom: u64) -> Result<u64> {
+    let v = (a as u128)
+        .checked_mul(b as u128)
+        .ok_or(VaultError::MathOverflow)?
+        .checked_div(denom as u128)
+        .ok_or(VaultError::MathOverflow)?;
+    u64::try_from(v).map_err(|_| error!(VaultError::MathOverflow))
+}
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+#[account]
+#[derive(InitSpace)]
+pub struct Vault {
+    pub authority: Pubkey,
+    pub deposit_mint: Pubkey,
+    pub share_mint: Pubkey,
+    pub vault_token_account: Pubkey,
+    /// Internally tracked assets. Direct token transfers to the vault account
+    /// are NOT counted, which prevents donation/share-inflation attacks.
+    pub total_assets: u64,
+    pub bump: u8,
+}
+
+// ---------------------------------------------------------------------------
+// Accounts
+// ---------------------------------------------------------------------------
+
+#[derive(Accounts)]
+pub struct InitializeVault<'info> {
+    #[account(mut)]
+    pub authority: Signer<'info>,
+
+    pub deposit_mint: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = authority,
+        space = 8 + Vault::INIT_SPACE,
+        seeds = [VAULT_SEED, deposit_mint.key().as_ref(), authority.key().as_ref()],
+        bump
+    )]
+    pub vault: Account<'info, Vault>,
+
+    #[account(
+        init,
+        payer = authority,
+        seeds = [SHARES_SEED, vault.key().as_ref()],
+        bump,
+        mint::decimals = deposit_mint.decimals,
+        mint::authority = vault,
+    )]
+    pub share_mint: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = authority,
+        seeds = [VAULT_TOKENS_SEED, vault.key().as_ref()],
+        bump,
+        token::mint = deposit_mint,
+        token::authority = vault,
+    )]
+    pub vault_token_account: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct Deposit<'info> {
+    #[account(mut)]
+    pub user: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [VAULT_SEED, vault.deposit_mint.as_ref(), vault.authority.as_ref()],
+        bump = vault.bump,
+    )]
+    pub vault: Account<'info, Vault>,
+
+    #[account(mut, address = vault.share_mint)]
+    pub share_mint: Account<'info, Mint>,
+
+    #[account(mut, address = vault.vault_token_account)]
+    pub vault_token_account: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = vault.deposit_mint,
+        token::authority = user,
+    )]
+    pub user_deposit_account: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = vault.share_mint,
+        token::authority = user,
+    )]
+    pub user_share_account: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+}
+
+#[derive(Accounts)]
+pub struct Redeem<'info> {
+    #[account(mut)]
+    pub user: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [VAULT_SEED, vault.deposit_mint.as_ref(), vault.authority.as_ref()],
+        bump = vault.bump,
+    )]
+    pub vault: Account<'info, Vault>,
+
+    #[account(mut, address = vault.share_mint)]
+    pub share_mint: Account<'info, Mint>,
+
+    #[account(mut, address = vault.vault_token_account)]
+    pub vault_token_account: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = vault.deposit_mint,
+        token::authority = user,
+    )]
+    pub user_deposit_account: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = vault.share_mint,
+        token::authority = user,
+    )]
+    pub user_share_account: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+}
+
+#[derive(Accounts)]
+pub struct AddYield<'info> {
+    pub authority: Signer<'info>,
+
+    #[account(
+        mut,
+        has_one = authority,
+        seeds = [VAULT_SEED, vault.deposit_mint.as_ref(), vault.authority.as_ref()],
+        bump = vault.bump,
+    )]
+    pub vault: Account<'info, Vault>,
+
+    #[account(address = vault.share_mint)]
+    pub share_mint: Account<'info, Mint>,
+
+    #[account(mut, address = vault.vault_token_account)]
+    pub vault_token_account: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = vault.deposit_mint,
+        token::authority = authority,
+    )]
+    pub authority_token_account: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+}
+
+// ---------------------------------------------------------------------------
+// Events & errors
+// ---------------------------------------------------------------------------
+
+#[event]
+pub struct DepositEvent {
+    pub user: Pubkey,
+    pub assets: u64,
+    pub shares: u64,
+}
+
+#[event]
+pub struct RedeemEvent {
+    pub user: Pubkey,
+    pub assets: u64,
+    pub shares: u64,
+}
+
+#[event]
+pub struct YieldEvent {
+    pub amount: u64,
+    pub total_assets: u64,
+}
+
+#[error_code]
+pub enum VaultError {
+    #[msg("Amount must be greater than zero")]
+    ZeroAmount,
+    #[msg("Computed share amount is zero")]
+    ZeroShares,
+    #[msg("Computed asset amount is zero")]
+    ZeroAssets,
+    #[msg("Slippage tolerance exceeded")]
+    SlippageExceeded,
+    #[msg("Math overflow")]
+    MathOverflow,
+    #[msg("Vault is in an invalid state")]
+    InvalidVaultState,
+    #[msg("Cannot add yield while no shares are outstanding")]
+    NoShares,
+    #[msg("Redeeming more shares than exist")]
+    InsufficientShares,
+}
+```
+
+## Design notes
+
+- **Share price:** `shares = amount * supply / total_assets` on deposit (1:1 for the first deposit), and `assets = shares * total_assets / supply` on redeem. All intermediates are `u128`, and both directions round down in the vault's favor.
+- **Yield:** `add_yield` is callable only by the vault authority (the strategy). It transfers real tokens in and raises `total_assets` without minting shares, so the share price rises. To hook up an actual strategy, have it call this instruction with its profits.
+- **Donation-attack protection:** the vault uses its own `total_assets` counter rather than the token account balance, so tokens sent straight to the vault account can't inflate the share price against the next depositor. Those stray tokens are simply unaccounted for.
+- **Slippage:** `min_shares_out` and `min_assets_out` guard against the price moving between signing and execution.
+- **PDAs:** vault is `["vault", deposit_mint, authority]`, share mint is `["shares", vault]`, and the token account is `["vault_tokens", vault]`. The vault PDA is both the mint authority of the shares and the owner of the vault token account.
+- **Scope:** this uses the classic SPL Token program. Token-2022 mints (e.g. with transfer fees) would need `token_interface` and fee-aware accounting.
+- **Program ID:** the `declare_id!` value is a placeholder. Replace it with your own.

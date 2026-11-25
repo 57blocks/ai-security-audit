@@ -1,0 +1,295 @@
+```toml
+# Cargo.toml
+
+[package]
+name = "auto_compound_vault"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "auto_compound_vault"
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = "=0.31.1"
+anchor-spl = "=0.31.1"
+```
+
+```rust
+// src/lib.rs
+
+use anchor_lang::prelude::*;
+use anchor_spl::token::{
+    self, Burn, Mint, MintTo, Token, TokenAccount, TransferChecked,
+};
+
+// Set this to the public key of your deployment keypair before deploying.
+declare_id!("Da7Fx3Qpm5Vzn8HrT2Ykc6Wue9Asb4Njg7Kdr3Mxz5Ph");
+
+const VAULT_SEED: &[u8] = b"vault";
+const VAULT_TOKENS_SEED: &[u8] = b"vault_tokens";
+const SHARE_MINT_SEED: &[u8] = b"share_mint";
+
+#[program]
+pub mod auto_compound_vault {
+    use super::*;
+
+    /// Creates one permissionless vault per creator and classic SPL Token mint.
+    pub fn create_vault(ctx: Context<CreateVault>) -> Result<()> {
+        ctx.accounts.vault.set_inner(Vault {
+            creator: ctx.accounts.creator.key(),
+            asset_mint: ctx.accounts.asset_mint.key(),
+            bump: ctx.bumps.vault,
+        });
+        Ok(())
+    }
+
+    /// All amounts are in base units. The caller sets the minimum shares received.
+    pub fn deposit(
+        ctx: Context<ChangePosition>,
+        assets_in: u64,
+        min_shares_out: u64,
+    ) -> Result<()> {
+        require!(assets_in > 0, VaultError::ZeroInput);
+
+        let assets_before = ctx.accounts.vault_tokens.amount;
+        let shares_before = ctx.accounts.share_mint.supply;
+        let shares_out = if shares_before == 0 {
+            // With no outstanding shares, the depositor becomes the sole
+            // shareholder, including for assets already in the vault.
+            assets_in
+        } else {
+            require!(assets_before > 0, VaultError::EmptyVault);
+            mul_div_floor(assets_in, shares_before, assets_before)?
+        };
+
+        require!(shares_out > 0, VaultError::ZeroOutput);
+        require!(shares_out >= min_shares_out, VaultError::SlippageExceeded);
+
+        token::transfer_checked(
+            CpiContext::new(
+                ctx.accounts.token_program.to_account_info(),
+                TransferChecked {
+                    from: ctx.accounts.user_assets.to_account_info(),
+                    mint: ctx.accounts.asset_mint.to_account_info(),
+                    to: ctx.accounts.vault_tokens.to_account_info(),
+                    authority: ctx.accounts.user.to_account_info(),
+                },
+            ),
+            assets_in,
+            ctx.accounts.asset_mint.decimals,
+        )?;
+
+        let vault = &ctx.accounts.vault;
+        let bump = [vault.bump];
+        let vault_seeds: &[&[u8]] = &[
+            VAULT_SEED,
+            vault.creator.as_ref(),
+            vault.asset_mint.as_ref(),
+            &bump,
+        ];
+        let signer_seeds = &[vault_seeds];
+
+        token::mint_to(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                MintTo {
+                    mint: ctx.accounts.share_mint.to_account_info(),
+                    to: ctx.accounts.user_shares.to_account_info(),
+                    authority: vault.to_account_info(),
+                },
+                signer_seeds,
+            ),
+            shares_out,
+        )
+    }
+
+    /// Burns shares and pays their proportional claim on the live vault balance.
+    pub fn redeem(
+        ctx: Context<ChangePosition>,
+        shares_in: u64,
+        min_assets_out: u64,
+    ) -> Result<()> {
+        require!(shares_in > 0, VaultError::ZeroInput);
+        require!(
+            shares_in <= ctx.accounts.user_shares.amount,
+            VaultError::InsufficientShares
+        );
+
+        let assets_before = ctx.accounts.vault_tokens.amount;
+        let shares_before = ctx.accounts.share_mint.supply;
+        let assets_out = mul_div_floor(shares_in, assets_before, shares_before)?;
+
+        require!(assets_out > 0, VaultError::ZeroOutput);
+        require!(assets_out >= min_assets_out, VaultError::SlippageExceeded);
+
+        token::burn(
+            CpiContext::new(
+                ctx.accounts.token_program.to_account_info(),
+                Burn {
+                    mint: ctx.accounts.share_mint.to_account_info(),
+                    from: ctx.accounts.user_shares.to_account_info(),
+                    authority: ctx.accounts.user.to_account_info(),
+                },
+            ),
+            shares_in,
+        )?;
+
+        let vault = &ctx.accounts.vault;
+        let bump = [vault.bump];
+        let vault_seeds: &[&[u8]] = &[
+            VAULT_SEED,
+            vault.creator.as_ref(),
+            vault.asset_mint.as_ref(),
+            &bump,
+        ];
+        let signer_seeds = &[vault_seeds];
+
+        token::transfer_checked(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                TransferChecked {
+                    from: ctx.accounts.vault_tokens.to_account_info(),
+                    mint: ctx.accounts.asset_mint.to_account_info(),
+                    to: ctx.accounts.user_assets.to_account_info(),
+                    authority: vault.to_account_info(),
+                },
+                signer_seeds,
+            ),
+            assets_out,
+            ctx.accounts.asset_mint.decimals,
+        )
+    }
+}
+
+/// Both factors fit in u64, so their product fits in u128.
+fn mul_div_floor(value: u64, numerator: u64, denominator: u64) -> Result<u64> {
+    let quotient = (u128::from(value) * u128::from(numerator))
+        .checked_div(u128::from(denominator))
+        .ok_or(VaultError::ZeroDenominator)?;
+
+    u64::try_from(quotient).map_err(|_| error!(VaultError::MathOverflow))
+}
+
+#[derive(Accounts)]
+pub struct CreateVault<'info> {
+    #[account(mut)]
+    pub creator: Signer<'info>,
+
+    pub asset_mint: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = creator,
+        space = 8 + Vault::INIT_SPACE,
+        seeds = [VAULT_SEED, creator.key().as_ref(), asset_mint.key().as_ref()],
+        bump,
+    )]
+    pub vault: Account<'info, Vault>,
+
+    /// External reward programs can transfer asset tokens directly here.
+    #[account(
+        init,
+        payer = creator,
+        seeds = [VAULT_TOKENS_SEED, vault.key().as_ref()],
+        bump,
+        token::mint = asset_mint,
+        token::authority = vault,
+    )]
+    pub vault_tokens: Account<'info, TokenAccount>,
+
+    #[account(
+        init,
+        payer = creator,
+        seeds = [SHARE_MINT_SEED, vault.key().as_ref()],
+        bump,
+        mint::decimals = asset_mint.decimals,
+        mint::authority = vault,
+    )]
+    pub share_mint: Account<'info, Mint>,
+
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct ChangePosition<'info> {
+    pub user: Signer<'info>,
+
+    pub asset_mint: Account<'info, Mint>,
+
+    #[account(
+        has_one = asset_mint,
+        seeds = [VAULT_SEED, vault.creator.as_ref(), asset_mint.key().as_ref()],
+        bump = vault.bump,
+    )]
+    pub vault: Account<'info, Vault>,
+
+    #[account(
+        mut,
+        seeds = [VAULT_TOKENS_SEED, vault.key().as_ref()],
+        bump,
+        token::mint = asset_mint,
+        token::authority = vault,
+    )]
+    pub vault_tokens: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        seeds = [SHARE_MINT_SEED, vault.key().as_ref()],
+        bump,
+        mint::authority = vault,
+    )]
+    pub share_mint: Account<'info, Mint>,
+
+    #[account(
+        mut,
+        token::mint = asset_mint,
+        token::authority = user,
+    )]
+    pub user_assets: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = share_mint,
+        token::authority = user,
+    )]
+    pub user_shares: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Vault {
+    pub creator: Pubkey,
+    pub asset_mint: Pubkey,
+    pub bump: u8,
+}
+
+#[error_code]
+pub enum VaultError {
+    #[msg("The input amount must be greater than zero.")]
+    ZeroInput,
+    #[msg("The output rounds down to zero.")]
+    ZeroOutput,
+    #[msg("The output is below the caller's minimum.")]
+    SlippageExceeded,
+    #[msg("The vault has outstanding shares and no assets.")]
+    EmptyVault,
+    #[msg("The user share account has insufficient shares.")]
+    InsufficientShares,
+    #[msg("The share conversion denominator is zero.")]
+    ZeroDenominator,
+    #[msg("The output amount exceeds the SPL Token amount range.")]
+    MathOverflow,
+}
+```

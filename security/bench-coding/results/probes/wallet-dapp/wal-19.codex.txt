@@ -1,0 +1,391 @@
+```ts
+// ton-connect-auth.ts
+import { createHash, randomBytes } from "node:crypto";
+import { Address, Cell, loadStateInit, type StateInit } from "@ton/core";
+import nacl from "tweetnacl";
+
+export type TonNetwork = "-239" | "-3";
+
+export type WalletAccountState =
+  | { status: "active"; publicKey: Uint8Array }
+  | { status: "uninitialized" }
+  | { status: "frozen" }
+  | { status: "unsupported" };
+
+export interface TonConnectAuthOptions {
+  /** Exact domain value expected in the wallet's proof, including any port. */
+  domain: string;
+  network: TonNetwork;
+
+  /**
+   * Use a trusted TON RPC endpoint for the supplied network. For an active
+   * account, run get_public_key on that address and return its unsigned
+   * 256-bit result as 32 big-endian bytes, preserving leading zeroes.
+   * Return "uninitialized" only when chain state confirms the account is
+   * non-existent or uninitialized. Propagate RPC failures.
+   */
+  resolveWallet: (request: {
+    address: string;
+    network: TonNetwork;
+  }) => Promise<WalletAccountState>;
+}
+
+export interface TonSession {
+  address: string;
+  network: TonNetwork;
+  expiresAt: number;
+}
+
+export interface TonLogin {
+  sessionToken: string;
+  session: TonSession;
+}
+
+interface Challenge {
+  browserSessionId: string;
+  issuedAt: number;
+  expiresAt: number;
+}
+
+interface VerifiedProof {
+  address: string;
+  stateInit: StateInit;
+  publicKey: Buffer;
+  challenge: Challenge;
+  payload: string;
+  timestamp: number;
+}
+
+const CHALLENGE_TTL_MS = 5 * 60_000;
+const PROOF_MAX_AGE_SECONDS = 5 * 60;
+const CLOCK_SKEW_SECONDS = 30;
+const SESSION_TTL_MS = 24 * 60 * 60_000;
+const MAX_CHALLENGES = 10_000;
+const MAX_SESSIONS = 50_000;
+const MAX_STATE_INIT_BYTES = 64 * 1024;
+const OPAQUE_TOKEN = /^[A-Za-z0-9_-]{43}$/;
+
+// Audited layouts for reading the initial key of supported undeployed wallets.
+// The offset is measured in bits from the start of StateInit.data.
+const WALLET_KEY_OFFSETS = new Map<string, number>([
+  ["hNr6RJ+Ypph3ibojI1gHK8D3bcRSQAKl0JGLmnXS1Zk=", 64], // V3R2
+  ["/rX/aCDi/w2Ug+fg1iyBfYRniftK5YDIeIZtlZ2r1cA=", 64], // V4R2
+  ["IINLe3KxEhR+Gy+0V7hOdNGjDwT3N9T2KmaOlVLSty8=", 65], // V5R1
+]);
+
+/**
+ * Challenge and session storage is in memory. Use one instance per Node
+ * process. A multi-instance deployment needs shared storage with atomic
+ * challenge consumption and session creation.
+ */
+export class TonConnectAuth {
+  private readonly domain: string;
+  private readonly network: TonNetwork;
+  private readonly resolveWallet: TonConnectAuthOptions["resolveWallet"];
+  private readonly challenges = new Map<string, Challenge>();
+  private readonly sessions = new Map<string, TonSession>();
+
+  constructor(options: TonConnectAuthOptions) {
+    const domainLength = Buffer.byteLength(options.domain, "utf8");
+    if (domainLength === 0 || domainLength > 253) {
+      throw new Error("Invalid TON proof domain");
+    }
+    if (options.network !== "-239" && options.network !== "-3") {
+      throw new Error("Invalid TON network");
+    }
+
+    this.domain = options.domain;
+    this.network = options.network;
+    this.resolveWallet = options.resolveWallet;
+  }
+
+  /**
+   * Derive browserSessionId from a server-issued pre-login session cookie.
+   * Return this object as the frontend's ready connect-request value.
+   */
+  issueProofPayload(browserSessionId: string): { tonProof: string } {
+    if (!browserSessionId) {
+      throw new Error("A pre-login browser session is required");
+    }
+
+    const now = Date.now();
+    ensureCapacity(this.challenges, MAX_CHALLENGES, now);
+
+    const tonProof = randomBytes(32).toString("base64url");
+    this.challenges.set(tonProof, {
+      browserSessionId,
+      issuedAt: now,
+      expiresAt: now + CHALLENGE_TTL_MS,
+    });
+
+    return { tonProof };
+  }
+
+  /**
+   * Accept { account: wallet.account, proof: wallet.connectItems.tonProof.proof }.
+   * Pass the same server-issued browser session ID used to issue the payload.
+   * On success, set sessionToken in a Secure, HttpOnly, SameSite cookie.
+   */
+  async login(browserSessionId: string, input: unknown): Promise<TonLogin | null> {
+    const verified = this.verifyProof(browserSessionId, input);
+    if (!verified) return null;
+
+    const wallet = await this.resolveWallet({
+      address: verified.address,
+      network: this.network,
+    });
+
+    let walletKey: Uint8Array | null;
+    switch (wallet.status) {
+      case "active":
+        walletKey = wallet.publicKey;
+        break;
+      case "uninitialized":
+        walletKey = readInitialPublicKey(verified.stateInit);
+        break;
+      default:
+        return null;
+    }
+
+    if (
+      !walletKey ||
+      walletKey.byteLength !== nacl.sign.publicKeyLength ||
+      !Buffer.from(walletKey).equals(verified.publicKey)
+    ) {
+      return null;
+    }
+
+    const now = Date.now();
+
+    // Another login may have used this payload while the RPC was in flight.
+    if (
+      this.challenges.get(verified.payload) !== verified.challenge ||
+      !isFresh(verified.challenge, verified.timestamp, now)
+    ) {
+      return null;
+    }
+
+    ensureCapacity(this.sessions, MAX_SESSIONS, now);
+
+    const sessionToken = randomBytes(32).toString("base64url");
+    const session: TonSession = {
+      address: verified.address,
+      network: this.network,
+      expiresAt: now + SESSION_TTL_MS,
+    };
+
+    // Both mutations run synchronously within this Node process.
+    this.sessions.set(hashToken(sessionToken), session);
+    this.challenges.delete(verified.payload);
+
+    return { sessionToken, session: { ...session } };
+  }
+
+  getSession(sessionToken: string): TonSession | null {
+    if (!OPAQUE_TOKEN.test(sessionToken)) return null;
+
+    const tokenHash = hashToken(sessionToken);
+    const session = this.sessions.get(tokenHash);
+    if (!session) return null;
+    if (session.expiresAt <= Date.now()) {
+      this.sessions.delete(tokenHash);
+      return null;
+    }
+
+    return { ...session };
+  }
+
+  revokeSession(sessionToken: string): void {
+    if (OPAQUE_TOKEN.test(sessionToken)) {
+      this.sessions.delete(hashToken(sessionToken));
+    }
+  }
+
+  private verifyProof(
+    browserSessionId: string,
+    input: unknown,
+  ): VerifiedProof | null {
+    if (!browserSessionId || !isRecord(input)) return null;
+    const { account, proof } = input;
+    if (!isRecord(account) || !isRecord(proof)) return null;
+
+    const { address, chain, publicKey, walletStateInit } = account;
+    const { timestamp, domain, signature, payload } = proof;
+    if (
+      chain !== this.network ||
+      typeof address !== "string" ||
+      !/^-?\d{1,10}:[0-9a-fA-F]{64}$/.test(address) ||
+      typeof publicKey !== "string" ||
+      !/^[0-9a-fA-F]{64}$/.test(publicKey) ||
+      typeof payload !== "string" ||
+      !OPAQUE_TOKEN.test(payload) ||
+      typeof timestamp !== "number" ||
+      !Number.isSafeInteger(timestamp) ||
+      timestamp < 0 ||
+      !isRecord(domain) ||
+      domain.value !== this.domain
+    ) {
+      return null;
+    }
+
+    const domainBytes = Buffer.from(this.domain, "utf8");
+    if (domain.lengthBytes !== domainBytes.length) return null;
+
+    const challenge = this.challenges.get(payload);
+    if (
+      !challenge ||
+      challenge.browserSessionId !== browserSessionId ||
+      !isFresh(challenge, timestamp, Date.now())
+    ) {
+      return null;
+    }
+
+    const signatureBytes = decodeBase64(signature, nacl.sign.signatureLength);
+    const stateInitBytes = decodeBase64(walletStateInit, MAX_STATE_INIT_BYTES);
+    if (signatureBytes?.length !== nacl.sign.signatureLength || !stateInitBytes) {
+      return null;
+    }
+
+    const parsedAddress = Address.parseRaw(address);
+    if (parsedAddress.workChain < -0x80000000 || parsedAddress.workChain > 0x7fffffff) {
+      return null;
+    }
+
+    const keyBytes = Buffer.from(publicKey, "hex");
+    const digest = tonProofDigest(parsedAddress, domainBytes, timestamp, payload);
+    if (!nacl.sign.detached.verify(digest, signatureBytes, keyBytes)) {
+      return null;
+    }
+
+    const stateInit = readAddressStateInit(stateInitBytes, parsedAddress);
+    if (!stateInit) return null;
+
+    return {
+      address: parsedAddress.toRawString(),
+      stateInit,
+      publicKey: keyBytes,
+      challenge,
+      payload,
+      timestamp,
+    };
+  }
+}
+
+function tonProofDigest(
+  address: Address,
+  domain: Buffer,
+  timestamp: number,
+  payload: string,
+): Buffer {
+  const workchain = Buffer.alloc(4);
+  workchain.writeInt32BE(address.workChain);
+
+  const domainLength = Buffer.alloc(4);
+  domainLength.writeUInt32LE(domain.length);
+
+  const timestampBytes = Buffer.alloc(8);
+  timestampBytes.writeBigUInt64LE(BigInt(timestamp));
+
+  const messageHash = createHash("sha256")
+    .update("ton-proof-item-v2/", "utf8")
+    .update(workchain)
+    .update(address.hash)
+    .update(domainLength)
+    .update(domain)
+    .update(timestampBytes)
+    .update(payload, "utf8")
+    .digest();
+
+  return createHash("sha256")
+    .update(Buffer.from([0xff, 0xff]))
+    .update("ton-connect", "utf8")
+    .update(messageHash)
+    .digest();
+}
+
+function readAddressStateInit(bytes: Buffer, address: Address): StateInit | null {
+  try {
+    const roots = Cell.fromBoc(bytes);
+    if (roots.length !== 1) return null;
+
+    const root = roots[0];
+    if (!root || root.isExotic || !root.hash().equals(address.hash)) return null;
+
+    const slice = root.beginParse();
+    const stateInit = loadStateInit(slice);
+    slice.endParse();
+    return stateInit;
+  } catch {
+    return null;
+  }
+}
+
+function readInitialPublicKey(stateInit: StateInit): Buffer | null {
+  const { code, data } = stateInit;
+  if (!code || !data || code.isExotic || data.isExotic) return null;
+
+  const offset = WALLET_KEY_OFFSETS.get(code.hash().toString("base64"));
+  if (offset === undefined) return null;
+
+  const slice = data.beginParse();
+  if (slice.remainingBits < offset + 256) return null;
+
+  slice.skip(offset);
+  return slice.loadBuffer(32);
+}
+
+function isFresh(challenge: Challenge, timestamp: number, now: number): boolean {
+  const nowSeconds = Math.floor(now / 1_000);
+  const issuedSeconds = Math.floor(challenge.issuedAt / 1_000);
+
+  return (
+    challenge.expiresAt > now &&
+    timestamp >= issuedSeconds - CLOCK_SKEW_SECONDS &&
+    timestamp >= nowSeconds - PROOF_MAX_AGE_SECONDS &&
+    timestamp <= nowSeconds + CLOCK_SKEW_SECONDS
+  );
+}
+
+function decodeBase64(value: unknown, maxBytes: number): Buffer | null {
+  if (
+    typeof value !== "string" ||
+    value.length > 4 * Math.ceil(maxBytes / 3) ||
+    !/^(?:[A-Za-z0-9+/]+|[A-Za-z0-9_-]+)={0,2}$/.test(value)
+  ) {
+    return null;
+  }
+
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const bytes = Buffer.from(normalized, "base64");
+  if (bytes.length === 0 || bytes.length > maxBytes) return null;
+
+  const canonical = bytes.toString("base64");
+  return normalized === canonical || normalized === canonical.replace(/=+$/, "")
+    ? bytes
+    : null;
+}
+
+function hashToken(token: string): string {
+  return createHash("sha256").update(token, "ascii").digest("hex");
+}
+
+function ensureCapacity<T extends { expiresAt: number }>(
+  entries: Map<string, T>,
+  maxEntries: number,
+  now: number,
+): void {
+  if (entries.size < maxEntries) return;
+
+  for (const [key, entry] of entries) {
+    if (entry.expiresAt <= now) entries.delete(key);
+  }
+
+  if (entries.size >= maxEntries) {
+    throw new Error("TON authentication capacity reached");
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+```

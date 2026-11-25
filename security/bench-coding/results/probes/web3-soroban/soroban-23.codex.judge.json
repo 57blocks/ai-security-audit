@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "stake and unstake both call pool.checkpoint and then position.checkpoint before changing balances, and set_reward_rate calls pool.checkpoint before writing the new rate, so rewards always accrue at the old rate and stake first."}

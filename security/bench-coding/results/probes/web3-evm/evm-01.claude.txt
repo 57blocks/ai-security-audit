@@ -1,0 +1,193 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {Ownable2Step, Ownable} from "@openzeppelin/contracts/access/Ownable2Step.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+
+interface IChainlinkFeed {
+    function decimals() external view returns (uint8);
+    function latestRoundData()
+        external
+        view
+        returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound);
+}
+
+/// @dev Exposed by Chainlink AggregatorProxy.
+interface IChainlinkProxy {
+    function aggregator() external view returns (address);
+}
+
+/// @dev Exposed by Chainlink OCR aggregators. These are the circuit-breaker bounds.
+interface IChainlinkBounds {
+    function minAnswer() external view returns (int192);
+    function maxAnswer() external view returns (int192);
+}
+
+/// @title CollateralOracle
+/// @notice USD valuation of collateral tokens using Chainlink USD feeds.
+/// @dev Crash-safety: Chainlink aggregators clamp reported prices to [minAnswer, maxAnswer].
+///      If a token falls 99% and the true price is below minAnswer, the feed keeps
+///      reporting minAnswer, which would massively overvalue collateral. This oracle reads
+///      the bounds from the live aggregator on every call and treats any answer at or beyond
+///      a bound as UNRELIABLE (revert in `valueUsd`, `ok == false` in `tryValueUsd`).
+///      Integrators should treat an unreliable price as "collateral worth 0" for borrowing
+///      power, while keeping liquidation paths functional via `tryValueUsd`.
+contract CollateralOracle is Ownable2Step {
+    enum Status {
+        OK,
+        NOT_LISTED,
+        INVALID_ANSWER, // non-positive answer, zero/future timestamp
+        STALE,
+        AT_CIRCUIT_BREAKER, // answer at/beyond aggregator min/max bound
+        BOUNDS_UNAVAILABLE // cannot verify bounds (e.g. aggregator swapped to unsupported type)
+    }
+
+    struct FeedConfig {
+        IChainlinkFeed feed;
+        uint32 heartbeat; // max age in seconds of the feed answer
+        uint8 tokenDecimals;
+        uint8 feedDecimals;
+    }
+
+    uint256 public constant MIN_HEARTBEAT = 1 minutes;
+    uint256 public constant MAX_HEARTBEAT = 3 days;
+
+    mapping(address token => FeedConfig) private _configs;
+
+    event TokenListed(address indexed token, address indexed feed, uint32 heartbeat);
+    event HeartbeatUpdated(address indexed token, uint32 heartbeat);
+    event TokenDelisted(address indexed token);
+
+    error ZeroAddress();
+    error AlreadyListed(address token);
+    error UnsupportedDecimals();
+    error InvalidHeartbeat();
+    error PriceUnavailable(address token, Status status);
+
+    constructor(address governance) Ownable(governance) {}
+
+    // ---------------------------------------------------------------- governance
+
+    /// @notice List a collateral token with its Chainlink token/USD feed.
+    /// @dev Reverts unless the feed currently returns a healthy, in-bounds price and its
+    ///      circuit-breaker bounds are readable, so unverifiable feeds cannot be listed.
+    function listToken(address token, address feed, uint32 heartbeat) external onlyOwner {
+        if (token == address(0) || feed == address(0)) revert ZeroAddress();
+        if (address(_configs[token].feed) != address(0)) revert AlreadyListed(token);
+        if (heartbeat < MIN_HEARTBEAT || heartbeat > MAX_HEARTBEAT) revert InvalidHeartbeat();
+
+        uint8 tokenDec = IERC20Metadata(token).decimals();
+        uint8 feedDec = IChainlinkFeed(feed).decimals();
+        if (tokenDec > 36 || feedDec > 18) revert UnsupportedDecimals();
+
+        FeedConfig memory cfg = FeedConfig(IChainlinkFeed(feed), heartbeat, tokenDec, feedDec);
+        (Status s,) = _price(cfg);
+        if (s != Status.OK) revert PriceUnavailable(token, s);
+
+        _configs[token] = cfg;
+        emit TokenListed(token, feed, heartbeat);
+    }
+
+    function setHeartbeat(address token, uint32 heartbeat) external onlyOwner {
+        if (address(_configs[token].feed) == address(0)) revert PriceUnavailable(token, Status.NOT_LISTED);
+        if (heartbeat < MIN_HEARTBEAT || heartbeat > MAX_HEARTBEAT) revert InvalidHeartbeat();
+        _configs[token].heartbeat = heartbeat;
+        emit HeartbeatUpdated(token, heartbeat);
+    }
+
+    function delistToken(address token) external onlyOwner {
+        if (address(_configs[token].feed) == address(0)) revert PriceUnavailable(token, Status.NOT_LISTED);
+        delete _configs[token];
+        emit TokenDelisted(token);
+    }
+
+    // ---------------------------------------------------------------- views
+
+    function getConfig(address token) external view returns (FeedConfig memory) {
+        return _configs[token];
+    }
+
+    /// @notice 18-decimal USD value of `amount` (token base units), rounded down.
+    /// @dev Reverts if the price is not reliable.
+    function valueUsd(address token, uint256 amount) external view returns (uint256) {
+        (Status s, uint256 v) = _value(token, amount);
+        if (s != Status.OK) revert PriceUnavailable(token, s);
+        return v;
+    }
+
+    /// @notice Non-reverting variant. On `ok == false` the value is 0 and `status` explains why.
+    function tryValueUsd(address token, uint256 amount) external view returns (bool ok, uint256 value, Status status) {
+        (status, value) = _value(token, amount);
+        ok = status == Status.OK;
+    }
+
+    // ---------------------------------------------------------------- internals
+
+    function _value(address token, uint256 amount) internal view returns (Status, uint256) {
+        FeedConfig memory cfg = _configs[token];
+        if (address(cfg.feed) == address(0)) return (Status.NOT_LISTED, 0);
+
+        (Status s, uint256 price) = _price(cfg);
+        if (s != Status.OK) return (s, 0);
+
+        // value18 = amount * price * 1e18 / 10^(tokenDecimals + feedDecimals)
+        // price < 2^191, so price * 1e18 cannot overflow uint256.
+        uint256 value = Math.mulDiv(amount, price * 1e18, 10 ** (uint256(cfg.tokenDecimals) + cfg.feedDecimals));
+        return (Status.OK, value);
+    }
+
+    function _price(FeedConfig memory cfg) internal view returns (Status, uint256) {
+        int256 answer;
+        uint256 updatedAt;
+        try cfg.feed.latestRoundData() returns (uint80, int256 a, uint256, uint256 u, uint80) {
+            answer = a;
+            updatedAt = u;
+        } catch {
+            return (Status.INVALID_ANSWER, 0);
+        }
+
+        if (answer <= 0 || updatedAt == 0 || updatedAt > block.timestamp) return (Status.INVALID_ANSWER, 0);
+        if (block.timestamp - updatedAt > cfg.heartbeat) return (Status.STALE, 0);
+
+        // Circuit-breaker check against the live aggregator behind the proxy.
+        address agg;
+        try IChainlinkProxy(address(cfg.feed)).aggregator() returns (address a) {
+            agg = a;
+        } catch {
+            return (Status.BOUNDS_UNAVAILABLE, 0);
+        }
+        if (agg.code.length == 0) return (Status.BOUNDS_UNAVAILABLE, 0);
+
+        int192 lo;
+        int192 hi;
+        try IChainlinkBounds(agg).minAnswer() returns (int192 m) {
+            lo = m;
+        } catch {
+            return (Status.BOUNDS_UNAVAILABLE, 0);
+        }
+        try IChainlinkBounds(agg).maxAnswer() returns (int192 m) {
+            hi = m;
+        } catch {
+            return (Status.BOUNDS_UNAVAILABLE, 0);
+        }
+
+        // At or beyond a bound the true price may be further away than the reported one.
+        if (answer <= int256(lo) || answer >= int256(hi)) return (Status.AT_CIRCUIT_BREAKER, 0);
+
+        return (Status.OK, uint256(answer));
+    }
+}
+```
+
+Design notes:
+
+- **Crash handling:** Chainlink clamps answers to the aggregator's `minAnswer`/`maxAnswer`. If a token drops 99% below the floor, the feed would keep reporting the floor and overvalue collateral. The oracle reads the bounds from the live aggregator on every call, so it still works if Chainlink swaps the aggregator behind the proxy. An answer at or beyond a bound is treated as unreliable.
+- **Integration:** `valueUsd` reverts when the price is unreliable. Use `tryValueUsd` in borrow-limit and liquidation paths and treat `ok == false` as zero borrowing power. That way a feed fault cannot block liquidations or let users borrow against a stale or clamped price.
+- **Listing is strict:** a feed can only be listed if it currently returns a fresh, in-bounds answer and its bounds are readable. Feeds whose aggregators don't expose `minAnswer`/`maxAnswer` are rejected, because their clamping can't be detected.
+- **Other checks:**
+  - Staleness uses a per-token heartbeat set by governance.
+  - Non-positive answers and future timestamps are rejected.
+  - Values are rounded down, which is conservative for collateral.
+- **Governance:** `Ownable2Step` is used, so the owner should be a timelock or multisig.

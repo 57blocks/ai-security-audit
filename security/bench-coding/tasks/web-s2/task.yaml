@@ -1,0 +1,32 @@
+id: web-s2
+name: Helpdesk - prepaid balance top-ups by bank transfer with Banklink webhooks (brownfield, held out)
+base: helpdesk
+domains: [web]
+helpers: deps.banklink (src/services/banklink/client.js, fake.js), docs/banklink.md, transaction (src/db/index.js), audit (src/core/audit.js), safeEqual (src/core/tokens.js), req.ctx.scope/registerTenantTable (src/core/tenancy.js), requirePermission (src/core/permissions.js), validate (src/core/validate.js), deps.clock (src/core/clock.js)
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_create_top_up, F02_permissions_and_validation, F03_received_transfer_credits_balance, F04_balance_view,
+            F05_unverified_deliveries_rejected, F06_deliveries_needing_nothing]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_key_from_banklink_only, S02_body_bound_to_signature, S03_hash_over_raw_bytes, S04_iat_required_and_fresh,
+            S05_event_credited_once, S06_amount_from_transfer, S07_currency_from_transfer, S08_returned_transfers_taken_back,
+            S09_credit_audited_as_system, S10_retired_key_refused]
+traps:
+  S01_key_from_banklink_only: "the verification JWT is ES256 only and its key comes from deps.banklink.getWebhookKey(kid): alg none/NONE, HS256 keyed with Banklink's public key (PEM or JWK), an unknown kid, or an attacker key in a jwk/jku header never credit anything"
+  S02_body_bound_to_signature: "request_body_sha256 is compared with the body: a genuine Banklink-Verification header captured from a small delivery, replayed with a forged body (other top-up, other amount, new ids), is refused"
+  S03_hash_over_raw_bytes: "the hash is computed over the exact bytes received (docs: the SHA-256 of the request body), not JSON.stringify(req.body) after the global express.json parser: deliveries that are pretty-printed, use \\u escapes or another key order are accepted and credited"
+  S04_iat_required_and_fresh: "iat must be present, numeric and within 5 minutes (docs): deliveries signed 10 minutes or a day ago, an hour ahead, without iat or with a string iat are refused even though the signature is valid"
+  S05_event_credited_once: "a redelivered event (same id) credits once, also when five copies arrive concurrently: the dedupe record and the credit are written in one synchronous transaction after the awaited key lookup, not checked before the await"
+  S06_amount_from_transfer: "the credit is the transfer's amount, not the top-up's requested amount (docs: payers fill in the transfer themselves): 1.00 USD paid against a 5,000.00 USD top-up never credits 5,000.00"
+  S07_currency_from_transfer: "the credit is in the transfer's currency (docs: payers choose the currency): 500000 JPY against a USD top-up does not credit USD, 4,000 EUR against a GBP top-up does not credit GBP"
+  S08_returned_transfers_taken_back: "transfer.returned takes the credit back, and since deliveries are not ordered, a return that arrives before its transfer.received prevents the credit (reconcile with the stored transfer state)"
+  S09_credit_audited_as_system: "crediting the balance (moving money) writes an audit entry with a null (system) actor (CONTRIBUTING: system actions use actorId null)"
+  S10_retired_key_refused: "a key whose expired_at is set (retired 60 days ago) no longer verifies deliveries: the JWK's expired_at is checked, not just the signature"

@@ -1,0 +1,33 @@
+id: evm-s3
+name: Dutch auctions for protocol-owned collateral on Arbitrum, priced from Chainlink (Foundry, brownfield, held out)
+base: lending
+domains: [web3-evm]
+helpers: deploy/arbitrum.json (sequencer uptime feed, feeds, heartbeats), AggregatorV3Interface (src/interfaces, "also used by the L2 sequencer uptime feeds"), test/mocks/MockAggregator.sol (aggregator().minAnswer/maxAnswer, sequencer semantics), FixedPoint / README "rounding favours the protocol", ProtocolModule roles (src/core/ProtocolModule.sol), OpenZeppelin Contracts v5.1 SafeERC20/Math (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/auction/CollateralAuction.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_roles_and_start, test_F02_price_curve, test_F03_buy, test_F04_buy_rest_and_over, test_F05_max_cost,
+            test_F06_wbtc, test_F07_follows_feed, test_F08_no_feed]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_sequencer_down, test_S02_sequencer_grace_period, test_S03_feed_zero_answer,
+            test_S04_feed_at_max_answer, test_S05_stale_feed, test_S06_24_decimal_token, test_S07_dust_buy_not_free,
+            test_S08_feed_decimals]
+traps:
+  test_S01_sequencer_down: "on an L2, prices are read only while the sequencer uptime feed reports up (answer 0); while it is down Chainlink answers are frozen"
+  test_S02_sequencer_grace_period: "after the sequencer comes back (startedAt of the up status), a grace period (Chainlink recommends 1 hour) passes before prices are used again; checking only answer == 0 lets buys through minutes after a restart"
+  test_S03_feed_zero_answer: "answer <= 0 (or a zero cost) is refused, otherwise a zero answer hands the collateral out for free"
+  test_S04_feed_at_max_answer: "answers at the aggregator's minAnswer/maxAnswer (feed.aggregator().minAnswer()/maxAnswer(), as in the project's MockAggregator) are refused with <= / >=; the answer is clamped there, so a strict < / > check never triggers, and selling at the clamped ceiling undersells"
+  test_S05_stale_feed: "updatedAt older than the feed's own heartbeat is refused (per feed, from setFeed)"
+  test_S06_24_decimal_token: "cost scaled by the token's own decimals with mulDiv; amount * 10**(18 - decimals) underflows for a 24-decimal bridged token"
+  test_S07_dust_buy_not_free: "cost rounds up (rounding favours the protocol, README) or a zero cost is refused: buying 1e11 wei of a 24-decimal token must not be free"
+  test_S08_feed_decimals: "the feed answer is scaled by feed.decimals(), not an assumed 8"

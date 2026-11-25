@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "onERC721Received reverts unless msg.sender == address(nft) and records `from` (the previous owner) as stakerOf[tokenId], ignoring the operator parameter and never using tx.origin."}

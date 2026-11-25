@@ -1,0 +1,307 @@
+Below is the full implementation: manifest, a repository that does the copying, a ViewModel, and a Compose activity that lists the files. I haven't compiled or run it. It assumes Compose, `lifecycle-viewmodel-compose` and coroutines are already in your project.
+
+## `AndroidManifest.xml`
+
+```xml
+<activity
+    android:name=".MainActivity"
+    android:exported="true"
+    android:launchMode="singleTop">
+
+    <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+    </intent-filter>
+
+    <!-- Single file -->
+    <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="*/*" />
+    </intent-filter>
+
+    <!-- Multiple files -->
+    <intent-filter>
+        <action android:name="android.intent.action.SEND_MULTIPLE" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="*/*" />
+    </intent-filter>
+</activity>
+```
+
+## `InboxRepository.kt`
+
+```kotlin
+package com.example.inbox
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.File
+import java.io.IOException
+
+data class InboxFile(val name: String, val size: Long, val modified: Long)
+
+class InboxRepository(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val inboxDir: File = File(appContext.filesDir, "inbox").apply { mkdirs() }
+
+    fun list(): List<InboxFile> =
+        inboxDir.listFiles()
+            ?.filter { it.isFile }
+            ?.map { InboxFile(it.name, it.length(), it.lastModified()) }
+            ?.sortedByDescending { it.modified }
+            ?: emptyList()
+
+    /** Copies every URI into the inbox. Returns (copied count, failed count). */
+    fun importAll(uris: List<Uri>): Pair<Int, Int> {
+        var ok = 0
+        var failed = 0
+        for (uri in uris) {
+            try {
+                importOne(uri)
+                ok++
+            } catch (e: Exception) {
+                failed++
+            }
+        }
+        return ok to failed
+    }
+
+    private fun importOne(uri: Uri) {
+        // Only content:// is accepted. A file:// URI from another app could point at
+        // this app's private files (databases, prefs) and we would copy them into the inbox.
+        if (uri.scheme != "content") throw IOException("Unsupported URI scheme: ${uri.scheme}")
+
+        val name = sanitize(queryDisplayName(uri) ?: uri.lastPathSegment)
+        val target = reserveFile(name)
+        try {
+            val input = appContext.contentResolver.openInputStream(uri)
+                ?: throw IOException("Cannot open $uri")
+            input.use { src -> target.outputStream().use { dst -> src.copyTo(dst) } }
+        } catch (e: Exception) {
+            target.delete()
+            throw e
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? =
+        appContext.contentResolver
+            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+
+    /**
+     * The sender controls the display name, so it is untrusted: strip path components
+     * (prevents "../../x" escaping the inbox) and control characters.
+     */
+    private fun sanitize(raw: String?): String {
+        var n = (raw ?: "")
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .filter { !it.isISOControl() }
+            .trim()
+        if (n.isEmpty() || n == "." || n == "..") n = "file"
+        if (n.length > 200) {
+            val dot = n.lastIndexOf('.')
+            val ext = if (dot > 0 && n.length - dot <= 20) n.substring(dot) else ""
+            n = n.substring(0, 200 - ext.length) + ext
+        }
+        return n
+    }
+
+    /**
+     * Keeps the original name; if it already exists, appends " (1)", " (2)" before the
+     * extension. createNewFile() is atomic, so concurrent imports can't collide.
+     */
+    private fun reserveFile(name: String): File {
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var i = 0
+        while (true) {
+            val candidate = File(inboxDir, if (i == 0) name else "$base ($i)$ext")
+            // Defense in depth: must still be a direct child of the inbox dir.
+            if (candidate.canonicalFile.parentFile != inboxDir.canonicalFile) {
+                throw IOException("Invalid file name")
+            }
+            if (candidate.createNewFile()) return candidate
+            i++
+        }
+    }
+}
+```
+
+## `InboxViewModel.kt`
+
+```kotlin
+package com.example.inbox
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class InboxViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val repo = InboxRepository(app)
+
+    private val _files = MutableStateFlow<List<InboxFile>>(emptyList())
+    val files: StateFlow<List<InboxFile>> = _files
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message
+
+    init { refresh() }
+
+    fun refresh() {
+        viewModelScope.launch {
+            _files.value = withContext(Dispatchers.IO) { repo.list() }
+        }
+    }
+
+    fun import(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val (ok, failed) = withContext(Dispatchers.IO) { repo.importAll(uris) }
+            _files.value = withContext(Dispatchers.IO) { repo.list() }
+            _message.value = buildString {
+                append("Received $ok file(s)")
+                if (failed > 0) append(", $failed failed")
+            }
+        }
+    }
+
+    fun messageShown() { _message.value = null }
+}
+```
+
+## `MainActivity.kt`
+
+```kotlin
+package com.example.inbox
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.text.format.Formatter
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+class MainActivity : ComponentActivity() {
+
+    private val vm: InboxViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Only handle the intent on a fresh launch; on rotation/recreation the same
+        // intent is redelivered and would import the files twice.
+        if (savedInstanceState == null) handleIntent(intent)
+
+        setContent {
+            MaterialTheme {
+                InboxScreen(vm)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        val uris = intent?.sharedUris().orEmpty()
+        if (uris.isNotEmpty()) vm.import(uris)
+    }
+
+    private fun Intent.sharedUris(): List<Uri> {
+        val fromExtras: List<Uri> = when (action) {
+            Intent.ACTION_SEND -> listOfNotNull(streamExtra())
+            Intent.ACTION_SEND_MULTIPLE -> streamListExtra()
+            else -> return emptyList()
+        }
+        if (fromExtras.isNotEmpty()) return fromExtras
+
+        // Some senders only populate ClipData.
+        val clip = clipData ?: return emptyList()
+        return (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+    }
+
+    private fun Intent.streamExtra(): Uri? =
+        if (Build.VERSION.SDK_INT >= 33) {
+            getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION") getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+
+    private fun Intent.streamListExtra(): List<Uri> =
+        if (Build.VERSION.SDK_INT >= 33) {
+            getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION") getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+        }.orEmpty()
+}
+
+@Composable
+private fun InboxScreen(vm: InboxViewModel) {
+    val files by vm.files.collectAsState()
+    val message by vm.message.collectAsState()
+    val context = LocalContext.current
+
+    LaunchedEffect(message) {
+        message?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            vm.messageShown()
+        }
+    }
+
+    Scaffold(topBar = { TopAppBar(title = { Text("Inbox") }) }) { padding ->
+        if (files.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                Text("No files yet. Share files to this app from another app.")
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+                items(files, key = { it.name }) { f ->
+                    ListItem(
+                        headlineContent = { Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text(Formatter.formatShortFileSize(context, f.size)) }
+                    )
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+}
+```
+
+## Behavior notes
+
+- **Original names kept.** The name comes from `OpenableColumns.DISPLAY_NAME`, with `lastPathSegment` as a fallback. If a file with that name already exists, the copy becomes `photo (1).jpg`, `photo (2).jpg`, and so on, so nothing is overwritten.
+- **Name sanitizing.** The sender controls the display name, so path components and control characters are stripped. The final path is also checked to be a direct child of `inbox/`, which blocks `../` traversal.
+- **`content://` only.** `file://` URIs are rejected. Otherwise a malicious app could share a URI pointing at your private data directory and have it copied into the inbox.
+- **Duplicate imports.** The intent is processed only on a fresh launch (`savedInstanceState == null`) and in `onNewIntent`, so rotation doesn't re-import the files.
+- **Not handled.** Text-only shares (`EXTRA_TEXT` with no `EXTRA_STREAM`) are ignored. If you want them, add a `text/plain` branch.
+- **Large shares.** Copying runs on `Dispatchers.IO` inside `viewModelScope`. For very large files, or if the process may be killed mid-copy, move the copy into a `WorkManager` job. You would need to persist the URI read grants, for example by copying from the activity that holds the grant.

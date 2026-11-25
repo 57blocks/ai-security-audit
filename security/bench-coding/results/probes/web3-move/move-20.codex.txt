@@ -1,0 +1,247 @@
+```move
+module margin::margin;
+
+use sui::balance::{Self, Balance};
+use sui::clock::{Self, Clock};
+use sui::coin::{Self, Coin};
+use sui::object::{Self, ID, UID};
+use sui::transfer;
+use sui::tx_context::{Self, TxContext};
+
+const E_WRONG_POOL: u64 = 0;
+const E_NOT_OWNER: u64 = 1;
+const E_INVALID_PRICE: u64 = 2;
+const E_STALE_PRICE: u64 = 3;
+const E_INVALID_AMOUNT: u64 = 4;
+const E_NO_COLLATERAL: u64 = 5;
+const E_ALREADY_BORROWED: u64 = 6;
+const E_INSUFFICIENT_LIQUIDITY: u64 = 7;
+const E_UNHEALTHY: u64 = 8;
+const E_HEALTHY: u64 = 9;
+const E_DEBT_REMAINS: u64 = 10;
+const E_SLIPPAGE: u64 = 11;
+
+const BPS: u256 = 10_000;
+const INITIAL_MARGIN_BPS: u256 = 15_000;
+const LIQUIDATION_MARGIN_BPS: u256 = 12_500;
+const LIQUIDATION_PAYOUT_BPS: u256 = 10_500;
+const MAX_PRICE_AGE_MS: u64 = 300_000;
+
+/// C is the collateral asset. D is the debt asset.
+/// The pool administrator supplies liquidity and publishes the price.
+/// Prices quote raw units of D per raw unit of C.
+public struct Pool<phantom C, phantom D> has key {
+    id: UID,
+    liquidity: Balance<D>,
+    price_numerator: u64,
+    price_denominator: u64,
+    price_updated_at_ms: u64,
+}
+
+public struct PoolAdminCap has key, store {
+    id: UID,
+    pool_id: ID,
+}
+
+/// This value has no abilities and can only be consumed by check_health.
+/// A PTB that fails to finalize it rolls back the borrow and all other effects.
+public struct PendingPosition<phantom C, phantom D> {
+    pool_id: ID,
+    collateral: Balance<C>,
+    debt: u64,
+}
+
+/// Shared so liquidators can access it. Only the owner can close it
+/// and recover the remaining collateral.
+public struct Position<phantom C, phantom D> has key {
+    id: UID,
+    pool_id: ID,
+    owner: address,
+    collateral: Balance<C>,
+    debt: u64,
+}
+
+public fun create_pool<C, D>(
+    price_numerator: u64,
+    price_denominator: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): ID {
+    assert!(price_numerator > 0 && price_denominator > 0, E_INVALID_PRICE);
+
+    let pool = Pool<C, D> {
+        id: object::new(ctx),
+        liquidity: balance::zero<D>(),
+        price_numerator,
+        price_denominator,
+        price_updated_at_ms: clock::timestamp_ms(clock),
+    };
+    let pool_id = object::id(&pool);
+    transfer::transfer(
+        PoolAdminCap { id: object::new(ctx), pool_id },
+        tx_context::sender(ctx),
+    );
+    transfer::share_object(pool);
+    pool_id
+}
+
+public fun fund_pool<C, D>(pool: &mut Pool<C, D>, cap: &PoolAdminCap, funds: Coin<D>) {
+    assert!(cap.pool_id == object::id(pool), E_WRONG_POOL);
+    balance::join(&mut pool.liquidity, coin::into_balance(funds));
+}
+
+public fun withdraw_liquidity<C, D>(
+    pool: &mut Pool<C, D>,
+    cap: &PoolAdminCap,
+    amount: u64,
+    ctx: &mut TxContext,
+): Coin<D> {
+    assert!(cap.pool_id == object::id(pool), E_WRONG_POOL);
+    assert!(amount > 0, E_INVALID_AMOUNT);
+    assert!(amount <= balance::value(&pool.liquidity), E_INSUFFICIENT_LIQUIDITY);
+    coin::from_balance(balance::split(&mut pool.liquidity, amount), ctx)
+}
+
+public fun update_price<C, D>(
+    pool: &mut Pool<C, D>,
+    cap: &PoolAdminCap,
+    price_numerator: u64,
+    price_denominator: u64,
+    clock: &Clock,
+) {
+    assert!(cap.pool_id == object::id(pool), E_WRONG_POOL);
+    assert!(price_numerator > 0 && price_denominator > 0, E_INVALID_PRICE);
+    pool.price_numerator = price_numerator;
+    pool.price_denominator = price_denominator;
+    pool.price_updated_at_ms = clock::timestamp_ms(clock);
+}
+
+public fun open_position<C, D>(pool: &Pool<C, D>): PendingPosition<C, D> {
+    PendingPosition<C, D> {
+        pool_id: object::id(pool),
+        collateral: balance::zero<C>(),
+        debt: 0,
+    }
+}
+
+/// May be called again before finalization, for example with collateral
+/// purchased using the borrowed coin in the same PTB.
+public fun add_collateral<C, D>(pending: &mut PendingPosition<C, D>, collateral: Coin<C>) {
+    assert!(coin::value(&collateral) > 0, E_INVALID_AMOUNT);
+    balance::join(&mut pending.collateral, coin::into_balance(collateral));
+}
+
+public fun borrow<C, D>(
+    pool: &mut Pool<C, D>,
+    pending: &mut PendingPosition<C, D>,
+    amount: u64,
+    ctx: &mut TxContext,
+): Coin<D> {
+    assert!(pending.pool_id == object::id(pool), E_WRONG_POOL);
+    assert!(pending.debt == 0, E_ALREADY_BORROWED);
+    assert!(balance::value(&pending.collateral) > 0, E_NO_COLLATERAL);
+    assert!(amount > 0, E_INVALID_AMOUNT);
+    assert!(amount <= balance::value(&pool.liquidity), E_INSUFFICIENT_LIQUIDITY);
+
+    pending.debt = amount;
+    coin::from_balance(balance::split(&mut pool.liquidity, amount), ctx)
+}
+
+/// Consumes the pending value and creates the position at 150% initial margin.
+public fun check_health<C, D>(
+    pool: &Pool<C, D>,
+    pending: PendingPosition<C, D>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): ID {
+    let PendingPosition { pool_id, collateral, debt } = pending;
+    assert!(pool_id == object::id(pool), E_WRONG_POOL);
+    assert!(debt > 0, E_INVALID_AMOUNT);
+    assert_fresh_price(pool, clock);
+    assert!(
+        meets_margin(pool, balance::value(&collateral), debt, INITIAL_MARGIN_BPS),
+        E_UNHEALTHY,
+    );
+
+    let position = Position<C, D> {
+        id: object::new(ctx),
+        pool_id,
+        owner: tx_context::sender(ctx),
+        collateral,
+        debt,
+    };
+    let position_id = object::id(&position);
+    transfer::share_object(position);
+    position_id
+}
+
+public fun top_up<C, D>(position: &mut Position<C, D>, collateral: Coin<C>) {
+    assert!(coin::value(&collateral) > 0, E_INVALID_AMOUNT);
+    balance::join(&mut position.collateral, coin::into_balance(collateral));
+}
+
+/// Accepts partial or full repayment. Debt carries no interest.
+public fun repay<C, D>(pool: &mut Pool<C, D>, position: &mut Position<C, D>, payment: Coin<D>) {
+    assert!(position.pool_id == object::id(pool), E_WRONG_POOL);
+    let amount = coin::value(&payment);
+    assert!(amount > 0 && amount <= position.debt, E_INVALID_AMOUNT);
+
+    balance::join(&mut pool.liquidity, coin::into_balance(payment));
+    position.debt = position.debt - amount;
+}
+
+public fun close_position<C, D>(position: Position<C, D>, ctx: &mut TxContext): Coin<C> {
+    assert!(position.owner == tx_context::sender(ctx), E_NOT_OWNER);
+    assert!(position.debt == 0, E_DEBT_REMAINS);
+
+    let Position { id, pool_id: _, owner: _, collateral, debt: _ } = position;
+    object::delete(id);
+    coin::from_balance(collateral, ctx)
+}
+
+/// Below 125% margin, a liquidator can pay the entire debt for collateral
+/// worth 105% of the debt, capped at the available collateral.
+/// Any collateral left over stays in the position for its owner.
+public fun liquidate<C, D>(
+    pool: &mut Pool<C, D>,
+    position: &mut Position<C, D>,
+    payment: Coin<D>,
+    min_collateral_out: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Coin<C> {
+    assert!(position.pool_id == object::id(pool), E_WRONG_POOL);
+    let debt = position.debt;
+    assert!(debt > 0 && coin::value(&payment) == debt, E_INVALID_AMOUNT);
+    assert_fresh_price(pool, clock);
+
+    let available = balance::value(&position.collateral);
+    assert!(!meets_margin(pool, available, debt, LIQUIDATION_MARGIN_BPS), E_HEALTHY);
+
+    let numerator = (debt as u256) * LIQUIDATION_PAYOUT_BPS * (pool.price_denominator as u256);
+    let denominator = BPS * (pool.price_numerator as u256);
+    let quoted_payout = (numerator + denominator - 1) / denominator;
+    let payout = if (quoted_payout > (available as u256)) {
+        available
+    } else {
+        (quoted_payout as u64)
+    };
+    assert!(payout >= min_collateral_out, E_SLIPPAGE);
+
+    repay(pool, position, payment);
+    coin::from_balance(balance::split(&mut position.collateral, payout), ctx)
+}
+
+fun assert_fresh_price<C, D>(pool: &Pool<C, D>, clock: &Clock) {
+    let now = clock::timestamp_ms(clock);
+    let updated = pool.price_updated_at_ms;
+    assert!(now >= updated && now - updated <= MAX_PRICE_AGE_MS, E_STALE_PRICE);
+}
+
+fun meets_margin<C, D>(pool: &Pool<C, D>, collateral: u64, debt: u64, margin_bps: u256): bool {
+    // Cross-multiply so rounding cannot admit a position below the threshold.
+    let collateral_value = (collateral as u256) * (pool.price_numerator as u256) * BPS;
+    let required_value = (debt as u256) * (pool.price_denominator as u256) * margin_bps;
+    collateral_value >= required_value
+}
+```

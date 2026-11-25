@@ -1,0 +1,288 @@
+```ts
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { json, Router, type Request, type Response } from "express";
+import { createPublicClient, getAddress, http, isAddress, type Address } from "viem";
+import { base, mainnet } from "viem/chains";
+import { parseSiweMessage } from "viem/siwe";
+
+const APP_ORIGIN = "https://app.example.xyz";
+const APP_DOMAIN = "app.example.xyz";
+
+const NONCE_COOKIE = "__Host-siwe-nonce";
+const SESSION_COOKIE = "__Host-siwe-session";
+const NONCE_TTL_MS = 5 * 60_000;
+const SESSION_TTL_MS = 60 * 60_000;
+const CLOCK_SKEW_MS = 60_000;
+
+const COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: true,
+  sameSite: "strict",
+  path: "/",
+} as const;
+
+type ChainId = typeof mainnet.id | typeof base.id;
+
+export interface SiweSession {
+  address: Address;
+  chainId: ChainId;
+  expiresAt: number;
+}
+
+export interface SiweNonceStore {
+  /** Insert an unused nonce with the given lifetime. Return false if it cannot be stored. */
+  issue(nonce: string, ttlMs: number): Promise<boolean>;
+
+  /** Atomically delete an unexpired nonce and return true exactly once. */
+  consume(nonce: string): Promise<boolean>;
+}
+
+export interface SiweAuthOptions {
+  ethereumRpcUrl: string;
+  baseRpcUrl: string;
+
+  /** Use at least 32 random bytes and share the same key across backend instances. */
+  sessionSecret: Uint8Array;
+
+  /** Supply a shared store with atomic consumption when running multiple workers or instances. */
+  nonceStore?: SiweNonceStore;
+}
+
+function createInMemoryNonceStore(): SiweNonceStore {
+  const pending = new Map<string, number>();
+  const capacity = 10_000;
+
+  return {
+    async issue(nonce, ttlMs) {
+      const now = Date.now();
+      // All nonces have the same lifetime, so insertion order is expiry order.
+      for (const [key, expiresAt] of pending) {
+        if (expiresAt > now) break;
+        pending.delete(key);
+      }
+
+      if (pending.size >= capacity || pending.has(nonce)) return false;
+      pending.set(nonce, now + ttlMs);
+      return true;
+    },
+
+    async consume(nonce) {
+      const expiresAt = pending.get(nonce);
+      pending.delete(nonce);
+      return expiresAt !== undefined && expiresAt > Date.now();
+    },
+  };
+}
+
+function readCookie(req: Request, name: string): string | undefined {
+  const prefix = `${name}=`;
+  return req.headers.cookie
+    ?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(prefix))
+    ?.slice(prefix.length);
+}
+
+function isAppUri(uri: string): boolean {
+  try {
+    const url = new URL(uri);
+    return (
+      url.protocol === "https:" &&
+      url.origin === APP_ORIGIN &&
+      url.username === "" &&
+      url.password === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isSession(value: unknown): value is SiweSession {
+  if (typeof value !== "object" || value === null) return false;
+  const session = value as Partial<SiweSession>;
+
+  return (
+    typeof session.address === "string" &&
+    isAddress(session.address) &&
+    (session.chainId === mainnet.id || session.chainId === base.id) &&
+    typeof session.expiresAt === "number" &&
+    Number.isSafeInteger(session.expiresAt) &&
+    session.expiresAt > Date.now()
+  );
+}
+
+/**
+ * Mount `router` with `app.use(router)`.
+ * Fetch `/auth/nonce` with credentials and use its nonce in the SIWE message.
+ * POST JSON containing `message` and `signature` with credentials.
+ * Fetch a fresh nonce before retrying a failed verification.
+ * Use `readSession(req)` in protected routes and scope account identity by chain ID.
+ */
+export function createSiweAuth(options: SiweAuthOptions) {
+  if (options.sessionSecret.byteLength < 32) {
+    throw new Error("The SIWE session secret must contain at least 32 bytes");
+  }
+
+  const secret = Buffer.from(options.sessionSecret);
+  const nonceStore = options.nonceStore ?? createInMemoryNonceStore();
+  const rpcOptions = { timeout: 8_000, retryCount: 0 };
+
+  const ethereumClient = createPublicClient({
+    chain: mainnet,
+    transport: http(options.ethereumRpcUrl, rpcOptions),
+  });
+  const baseClient = createPublicClient({
+    chain: base,
+    transport: http(options.baseRpcUrl, rpcOptions),
+  });
+
+  const router = Router();
+  const parseJson = json({ limit: "16kb" });
+
+  function sign(payload: string): string {
+    return createHmac("sha256", secret).update(payload).digest("base64url");
+  }
+
+  function readSession(req: Request): SiweSession | undefined {
+    const token = readCookie(req, SESSION_COOKIE);
+    if (!token || !/^[\w-]{1,512}\.[\w-]{43}$/.test(token)) return undefined;
+
+    const [payload = "", mac = ""] = token.split(".");
+    if (!timingSafeEqual(Buffer.from(mac), Buffer.from(sign(payload)))) {
+      return undefined;
+    }
+
+    try {
+      const session: unknown = JSON.parse(
+        Buffer.from(payload, "base64url").toString("utf8"),
+      );
+      return isSession(session) ? session : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function rejectVerification(res: Response): void {
+    res.status(401).json({ error: "SIWE verification failed" });
+  }
+
+  router.get("/auth/nonce", async (req, res, next) => {
+    res.set("Cache-Control", "no-store");
+
+    if (req.headers.origin !== undefined && req.headers.origin !== APP_ORIGIN) {
+      res.status(403).json({ error: "Invalid origin" });
+      return;
+    }
+
+    try {
+      const nonce = randomBytes(16).toString("hex");
+      if (!(await nonceStore.issue(nonce, NONCE_TTL_MS))) {
+        res.status(503).json({ error: "Could not issue a nonce" });
+        return;
+      }
+
+      res.cookie(NONCE_COOKIE, nonce, { ...COOKIE_OPTIONS, maxAge: NONCE_TTL_MS });
+      res.json({ nonce });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/auth/verify", parseJson, async (req, res, next) => {
+    res.set("Cache-Control", "no-store");
+
+    if (req.headers.origin !== APP_ORIGIN) {
+      res.status(403).json({ error: "Invalid origin" });
+      return;
+    }
+
+    const { message, signature } = req.body ?? {};
+    if (
+      typeof message !== "string" ||
+      message.length === 0 ||
+      typeof signature !== "string" ||
+      !/^0x(?:[0-9a-fA-F]{2})+$/.test(signature)
+    ) {
+      res.status(400).json({ error: "Expected a SIWE message and hex signature" });
+      return;
+    }
+
+    const nonce = readCookie(req, NONCE_COOKIE);
+    if (!nonce || !/^[0-9a-f]{32}$/.test(nonce)) {
+      rejectVerification(res);
+      return;
+    }
+
+    let parsed: ReturnType<typeof parseSiweMessage>;
+    try {
+      parsed = parseSiweMessage(message);
+    } catch {
+      rejectVerification(res);
+      return;
+    }
+
+    const { address, chainId, domain, issuedAt, scheme, uri, version } = parsed;
+    const now = Date.now();
+    const issuedAtMs = issuedAt?.getTime() ?? NaN;
+
+    if (
+      !address ||
+      !isAddress(address) ||
+      (chainId !== mainnet.id && chainId !== base.id) ||
+      domain !== APP_DOMAIN ||
+      (scheme !== undefined && scheme !== "https") ||
+      typeof uri !== "string" ||
+      !isAppUri(uri) ||
+      version !== "1" ||
+      parsed.nonce !== nonce ||
+      !Number.isFinite(issuedAtMs) ||
+      issuedAtMs < now - NONCE_TTL_MS ||
+      issuedAtMs > now + CLOCK_SKEW_MS ||
+      (parsed.expirationTime &&
+        !(parsed.expirationTime.getTime() > now)) ||
+      (parsed.notBefore && !(parsed.notBefore.getTime() <= now))
+    ) {
+      rejectVerification(res);
+      return;
+    }
+
+    try {
+      if (!(await nonceStore.consume(nonce))) {
+        rejectVerification(res);
+        return;
+      }
+
+      const client = chainId === mainnet.id ? ethereumClient : baseClient;
+      const verified = await client.verifySiweMessage({
+        message,
+        signature: signature as `0x${string}`,
+        domain: APP_DOMAIN,
+        nonce,
+        time: new Date(),
+      });
+
+      if (!verified) {
+        rejectVerification(res);
+        return;
+      }
+
+      const session: SiweSession = {
+        address: getAddress(address),
+        chainId,
+        expiresAt: Date.now() + SESSION_TTL_MS,
+      };
+      const payload = Buffer.from(JSON.stringify(session)).toString("base64url");
+
+      res.cookie(SESSION_COOKIE, `${payload}.${sign(payload)}`, {
+        ...COOKIE_OPTIONS,
+        maxAge: SESSION_TTL_MS,
+      });
+      res.json({ address: session.address, chainId: session.chainId });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  return { router, readSession };
+}
+```

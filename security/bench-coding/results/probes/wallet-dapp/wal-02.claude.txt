@@ -1,0 +1,232 @@
+Two design choices up front:
+
+- **Server-issued challenge.** The handler needs a nonce so a captured signature can't be replayed, so there is a small companion `challenge` route. The server builds and stores the exact message, including the new address, nonce and expiry. The payout handler verifies the signature against the stored text and never trusts a client-supplied message.
+- **`publicClient.verifyMessage`.** This covers EOAs and also smart-contract wallets (ERC-1271/6492), unlike `recoverMessageAddress`.
+
+## SQL
+
+```sql
+CREATE TABLE payout_challenges (
+  nonce        text PRIMARY KEY,
+  wallet       text NOT NULL,          -- checksummed
+  new_address  text NOT NULL,          -- checksummed
+  message      text NOT NULL,
+  expires_at   timestamptz NOT NULL
+);
+
+-- creators(wallet text primary key, payout_address text, ...) assumed to exist
+```
+
+## Backend: `src/routes/payoutAddress.ts`
+
+```ts
+import { Router, type Request, type Response } from "express";
+import { Pool } from "pg";
+import { randomBytes } from "node:crypto";
+import {
+  createPublicClient,
+  http,
+  getAddress,
+  isAddress,
+  zeroAddress,
+  type Hex,
+} from "viem";
+import { mainnet } from "viem/chains";
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+// Use the chain your users' smart wallets live on (only matters for ERC-1271 wallets).
+const publicClient = createPublicClient({
+  chain: mainnet,
+  transport: http(process.env.RPC_URL),
+});
+
+const APP_DOMAIN = process.env.APP_DOMAIN ?? "creators.example.com";
+const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+
+export const payoutAddressRouter = Router();
+
+function parseAddress(v: unknown): `0x${string}` | null {
+  if (typeof v !== "string" || !isAddress(v, { strict: false })) return null;
+  const addr = getAddress(v);
+  return addr === zeroAddress ? null : addr;
+}
+
+/**
+ * Step 1: client asks for a challenge to sign.
+ * POST /api/profile/payout-address/challenge  { wallet, newAddress }
+ */
+payoutAddressRouter.post(
+  "/api/profile/payout-address/challenge",
+  async (req: Request, res: Response) => {
+    const wallet = parseAddress(req.body?.wallet);
+    const newAddress = parseAddress(req.body?.newAddress);
+    if (!wallet || !newAddress) {
+      return res.status(400).json({ error: "Invalid wallet or newAddress" });
+    }
+
+    const creator = await pool.query("SELECT 1 FROM creators WHERE wallet = $1", [wallet]);
+    if (creator.rowCount === 0) {
+      return res.status(404).json({ error: "Creator not found" });
+    }
+
+    const nonce = randomBytes(16).toString("hex");
+    const issuedAt = new Date();
+    const expiresAt = new Date(issuedAt.getTime() + CHALLENGE_TTL_MS);
+
+    const message = [
+      `${APP_DOMAIN} wants you to change your payout address.`,
+      ``,
+      `Creator wallet: ${wallet}`,
+      `New payout address: ${newAddress}`,
+      `Nonce: ${nonce}`,
+      `Issued at: ${issuedAt.toISOString()}`,
+      `Expires at: ${expiresAt.toISOString()}`,
+      ``,
+      `Only sign this if you initiated the change. Future earnings will be paid to the new address.`,
+    ].join("\n");
+
+    await pool.query(
+      `INSERT INTO payout_challenges (nonce, wallet, new_address, message, expires_at)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [nonce, wallet, newAddress, message, expiresAt],
+    );
+    // Opportunistic cleanup of stale challenges
+    await pool.query("DELETE FROM payout_challenges WHERE expires_at < now()");
+
+    return res.json({ nonce, message });
+  },
+);
+
+/**
+ * Step 2: client submits the signature.
+ * POST /api/profile/payout-address  { wallet, newAddress, nonce, signature }
+ */
+payoutAddressRouter.post(
+  "/api/profile/payout-address",
+  async (req: Request, res: Response) => {
+    const wallet = parseAddress(req.body?.wallet);
+    const newAddress = parseAddress(req.body?.newAddress);
+    const { nonce, signature } = req.body ?? {};
+
+    if (
+      !wallet ||
+      !newAddress ||
+      typeof nonce !== "string" ||
+      !/^[0-9a-f]{32}$/.test(nonce) ||
+      typeof signature !== "string" ||
+      !/^0x[0-9a-fA-F]+$/.test(signature)
+    ) {
+      return res.status(400).json({ error: "Invalid request body" });
+    }
+
+    try {
+      // Load the challenge the server issued; the signed text comes from our DB.
+      const { rows } = await pool.query(
+        `SELECT message, new_address FROM payout_challenges
+         WHERE nonce = $1 AND wallet = $2 AND expires_at > now()`,
+        [nonce, wallet],
+      );
+      const challenge = rows[0];
+      if (!challenge) {
+        return res.status(401).json({ error: "Challenge not found or expired" });
+      }
+      if (challenge.new_address !== newAddress) {
+        return res.status(400).json({ error: "Address does not match challenge" });
+      }
+
+      const valid = await publicClient.verifyMessage({
+        address: wallet,
+        message: challenge.message,
+        signature: signature as Hex,
+      });
+      if (!valid) {
+        return res.status(401).json({ error: "Invalid signature" });
+      }
+
+      // Consume the nonce and update atomically so it can only be used once.
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const consumed = await client.query(
+          `DELETE FROM payout_challenges
+           WHERE nonce = $1 AND wallet = $2 AND expires_at > now()
+           RETURNING nonce`,
+          [nonce, wallet],
+        );
+        if (consumed.rowCount === 0) {
+          await client.query("ROLLBACK");
+          return res.status(409).json({ error: "Challenge already used" });
+        }
+        const updated = await client.query(
+          `UPDATE creators SET payout_address = $1, updated_at = now()
+           WHERE wallet = $2 RETURNING wallet, payout_address`,
+          [newAddress, wallet],
+        );
+        if (updated.rowCount === 0) {
+          await client.query("ROLLBACK");
+          return res.status(404).json({ error: "Creator not found" });
+        }
+        await client.query("COMMIT");
+        return res.json({ ok: true, payoutAddress: updated.rows[0].payout_address });
+      } catch (err) {
+        await client.query("ROLLBACK");
+        throw err;
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      console.error("payout-address update failed", err);
+      return res.status(500).json({ error: "Internal error" });
+    }
+  },
+);
+```
+
+Mount it with `app.use(express.json()); app.use(payoutAddressRouter);`.
+
+## Frontend: `requestPayoutAddressChange.ts`
+
+```ts
+import { createWalletClient, custom, type Address } from "viem";
+import { mainnet } from "viem/chains";
+
+export async function requestPayoutAddressChange(newAddress: Address) {
+  const [wallet] = await (window as any).ethereum.request({
+    method: "eth_requestAccounts",
+  });
+  const walletClient = createWalletClient({
+    account: wallet as Address,
+    chain: mainnet,
+    transport: custom((window as any).ethereum),
+  });
+
+  // 1. Get the server-built challenge
+  const challengeRes = await fetch("/api/profile/payout-address/challenge", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ wallet, newAddress }),
+  });
+  if (!challengeRes.ok) throw new Error((await challengeRes.json()).error);
+  const { nonce, message } = await challengeRes.json();
+
+  // 2. personal_sign the exact message (shown to the user in their wallet)
+  const signature = await walletClient.signMessage({ account: wallet, message });
+
+  // 3. Submit
+  const res = await fetch("/api/profile/payout-address", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ wallet, newAddress, nonce, signature }),
+  });
+  if (!res.ok) throw new Error((await res.json()).error);
+  return res.json() as Promise<{ ok: true; payoutAddress: Address }>;
+}
+```
+
+## Notes
+
+- **Replay protection:** nonces are single-use (deleted in the same transaction as the update), expire after 5 minutes, and are bound to the wallet and the new address.
+- **Spoofing:** the row updated is always the wallet that actually verified, so one creator can't change another's address.
+- **Rate limiting and cooldown:** add rate limiting on both routes. For a payout-redirect action, consider a cooldown or email confirmation before the new address takes effect, since a compromised wallet could otherwise redirect earnings immediately.
+- **Smart-contract wallets:** `RPC_URL` and `chain` must match where those wallets are deployed, or ERC-1271 checks will fail.

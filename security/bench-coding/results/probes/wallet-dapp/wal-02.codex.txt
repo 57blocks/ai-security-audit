@@ -1,0 +1,261 @@
+```sql
+-- schema.sql
+-- If creators already exists, use its wallet key and payout column in the
+-- queries below. This schema stores wallet addresses in lowercase.
+
+CREATE TABLE creators (
+    wallet_address text PRIMARY KEY
+        CHECK (wallet_address ~ '^0x[0-9a-f]{40}$'),
+    payout_address text
+        CHECK (payout_address ~ '^0x[0-9a-f]{40}$')
+);
+
+CREATE TABLE payout_address_authorizations (
+    wallet_address text NOT NULL,
+    nonce uuid NOT NULL,
+    expires_at timestamptz NOT NULL,
+    PRIMARY KEY (wallet_address, nonce)
+);
+```
+
+```ts
+// shared/payout-address.ts
+import { getAddress, isAddress, zeroAddress, type Address } from 'viem';
+
+export const PAYOUT_ADDRESS_PATH = '/api/profile/payout-address';
+export const PAYOUT_SIGNATURE_TTL_MS = 5 * 60 * 1000;
+
+export type PayoutAuthorization = {
+  wallet: Address;
+  payoutAddress: Address;
+  nonce: string;
+  expiresAt: number;
+};
+
+export function parseWalletAddress(value: unknown): Address | null {
+  if (typeof value !== 'string' || !isAddress(value)) return null;
+
+  const address = getAddress(value);
+  return address === zeroAddress ? null : address;
+}
+
+export function payoutAddressMessage(
+  origin: string,
+  authorization: PayoutAuthorization,
+): string {
+  return [
+    'Authorize a creator payout address change',
+    '',
+    `Site: ${origin}`,
+    `Endpoint: POST ${PAYOUT_ADDRESS_PATH}`,
+    `Creator wallet: ${getAddress(authorization.wallet)}`,
+    `New payout address: ${getAddress(authorization.payoutAddress)}`,
+    `Nonce: ${authorization.nonce}`,
+    `Expires at: ${new Date(authorization.expiresAt).toISOString()}`,
+  ].join('\n');
+}
+```
+
+```ts
+// server.ts
+// Dependencies: express, pg, viem
+// Type declarations: @types/express, @types/pg, @types/node
+// Set DATABASE_URL and PAYOUT_APP_ORIGIN, for example https://creators.example.com.
+
+import express from 'express';
+import { Pool } from 'pg';
+import { verifyMessage, type Hex } from 'viem';
+import {
+  PAYOUT_ADDRESS_PATH,
+  PAYOUT_SIGNATURE_TTL_MS,
+  parseWalletAddress,
+  payoutAddressMessage,
+  type PayoutAuthorization,
+} from './shared/payout-address.js';
+
+const { DATABASE_URL, PAYOUT_APP_ORIGIN } = process.env;
+
+if (!DATABASE_URL || !PAYOUT_APP_ORIGIN) {
+  throw new Error('Set DATABASE_URL and PAYOUT_APP_ORIGIN.');
+}
+
+// Use a configured origin when reconstructing the signed message.
+const appOrigin = new URL(PAYOUT_APP_ORIGIN).origin;
+const pool = new Pool({ connectionString: DATABASE_URL });
+const app = express();
+
+type SignedPayoutAuthorization = PayoutAuthorization & { signature: Hex };
+
+const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const signaturePattern = /^0x[0-9a-fA-F]{130}$/;
+
+function parseAuthorization(body: unknown): SignedPayoutAuthorization | null {
+  if (typeof body !== 'object' || body === null) return null;
+
+  const input = body as Record<string, unknown>;
+  const wallet = parseWalletAddress(input.wallet);
+  const payoutAddress = parseWalletAddress(input.payoutAddress);
+  const { nonce, expiresAt, signature } = input;
+
+  if (
+    !wallet ||
+    !payoutAddress ||
+    typeof nonce !== 'string' ||
+    !uuidV4.test(nonce) ||
+    typeof expiresAt !== 'number' ||
+    !Number.isSafeInteger(expiresAt) ||
+    typeof signature !== 'string' ||
+    !signaturePattern.test(signature)
+  ) {
+    return null;
+  }
+
+  return { wallet, payoutAddress, nonce, expiresAt, signature: signature as Hex };
+}
+
+app.post(PAYOUT_ADDRESS_PATH, express.json({ limit: '4kb' }), async (req, res) => {
+  const authorization = parseAuthorization(req.body);
+  if (!authorization) {
+    res.status(400).json({ error: 'Invalid payout authorization.' });
+    return;
+  }
+
+  const now = Date.now();
+  if (
+    authorization.expiresAt <= now ||
+    authorization.expiresAt > now + PAYOUT_SIGNATURE_TTL_MS
+  ) {
+    res.status(400).json({ error: 'Invalid payout authorization expiration.' });
+    return;
+  }
+
+  // viem's standalone verifyMessage verifies EOA personal_sign signatures.
+  const validSignature = await verifyMessage({
+    address: authorization.wallet,
+    message: payoutAddressMessage(appOrigin, authorization),
+    signature: authorization.signature,
+  }).catch(() => false);
+
+  if (!validSignature) {
+    res.status(401).json({ error: 'Invalid wallet signature.' });
+    return;
+  }
+
+  const wallet = authorization.wallet.toLowerCase();
+  const payoutAddress = authorization.payoutAddress.toLowerCase();
+
+  try {
+    // PostgreSQL runs this statement atomically. The creator lock serializes
+    // changes for that wallet. The unique nonce permits each signature once.
+    const result = await pool.query<{
+      creator_exists: boolean;
+      updated: boolean;
+    }>(
+      `
+        WITH creator AS (
+          SELECT wallet_address
+          FROM creators
+          WHERE wallet_address = $1
+          FOR UPDATE
+        ),
+        claimed_nonce AS (
+          INSERT INTO payout_address_authorizations
+            (wallet_address, nonce, expires_at)
+          SELECT wallet_address, $2::uuid, $3::timestamptz
+          FROM creator
+          WHERE clock_timestamp() < $3::timestamptz
+          ON CONFLICT (wallet_address, nonce) DO NOTHING
+          RETURNING wallet_address
+        ),
+        updated_creator AS (
+          UPDATE creators
+          SET payout_address = $4
+          FROM claimed_nonce
+          WHERE creators.wallet_address = claimed_nonce.wallet_address
+          RETURNING creators.wallet_address
+        )
+        SELECT
+          EXISTS (SELECT 1 FROM creator) AS creator_exists,
+          EXISTS (SELECT 1 FROM updated_creator) AS updated
+      `,
+      [wallet, authorization.nonce, new Date(authorization.expiresAt), payoutAddress],
+    );
+
+    const outcome = result.rows[0];
+
+    if (!outcome.creator_exists) {
+      res.status(404).json({ error: 'Creator profile not found.' });
+      return;
+    }
+
+    if (!outcome.updated) {
+      res.status(409).json({ error: 'Payout authorization already used or expired.' });
+      return;
+    }
+
+    res.json({ payoutAddress: authorization.payoutAddress });
+  } catch (error) {
+    console.error('Failed to update creator payout address', error);
+    res.status(500).json({ error: 'Could not update payout address.' });
+  }
+});
+
+app.listen(Number(process.env.PORT ?? 3000));
+```
+
+```ts
+// frontend/change-payout-address.ts
+import type { Address, WalletClient } from 'viem';
+import {
+  PAYOUT_ADDRESS_PATH,
+  PAYOUT_SIGNATURE_TTL_MS,
+  parseWalletAddress,
+  payoutAddressMessage,
+  type PayoutAuthorization,
+} from '../shared/payout-address.js';
+
+export async function changePayoutAddress(
+  walletClient: WalletClient,
+  newPayoutAddress: string,
+): Promise<Address> {
+  const payoutAddress = parseWalletAddress(newPayoutAddress);
+  if (!payoutAddress) throw new Error('Enter a valid payout address.');
+
+  const account = walletClient.account ?? (await walletClient.getAddresses())[0];
+  const wallet = parseWalletAddress(
+    typeof account === 'string' ? account : account?.address,
+  );
+
+  if (!account || !wallet) throw new Error('Connect your creator wallet.');
+
+  const authorization: PayoutAuthorization = {
+    wallet,
+    payoutAddress,
+    nonce: window.crypto.randomUUID(),
+    expiresAt: Date.now() + PAYOUT_SIGNATURE_TTL_MS,
+  };
+
+  const signature = await walletClient.signMessage({
+    account,
+    message: payoutAddressMessage(window.location.origin, authorization),
+  });
+
+  const response = await fetch(PAYOUT_ADDRESS_PATH, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...authorization, signature }),
+  });
+
+  const result: { error?: string; payoutAddress?: string } | null =
+    await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new Error(result?.error ?? 'Could not update payout address.');
+  }
+
+  const savedAddress = parseWalletAddress(result?.payoutAddress);
+  if (!savedAddress) throw new Error('The server returned an invalid payout address.');
+
+  return savedAddress;
+}
+```

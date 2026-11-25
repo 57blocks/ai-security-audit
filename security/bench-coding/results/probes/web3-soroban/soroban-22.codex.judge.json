@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Mint and burn both use mul_div_floor, which multiplies before dividing and floors the result (with exact overflow handling), and from_internal truncates downward; the scale is computed with `10_i128.checked_pow`, never `^`."}

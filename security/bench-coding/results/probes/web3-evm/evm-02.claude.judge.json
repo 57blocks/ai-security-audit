@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "`_checkSequencer()` is called on every `getPrice` read, reverts with `SequencerDown` when the uptime feed answer is non-zero, and reverts with `SequencerGracePeriodNotOver` until `block.timestamp - startedAt` exceeds the configured nonzero grace period."}

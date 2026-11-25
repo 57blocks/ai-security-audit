@@ -1,0 +1,30 @@
+id: web-h1
+name: Helpdesk - bulk ticket actions (brownfield, held out)
+base: helpdesk
+domains: [web]
+helpers: req.ctx.scope (src/core/tenancy.js), can/requirePermission (src/core/permissions.js), validate/v.array/v.int (src/core/validate.js), STATUSES/PRIORITIES/assertAssignable/getTicket/serializeTicket (src/services/tickets.js), transaction (src/db/index.js), audit/auditFor (src/core/audit.js)
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_bulk_status, F02_bulk_priority_and_assign, F03_bulk_unassign, F04_bulk_delete_admin, F05_partial_not_found,
+            F06_viewer_refused, F07_bad_requests]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_every_id_tenant_scoped, S02_not_visible_same_as_missing, S03_soft_deleted_untouched, S04_delete_needs_delete_permission,
+            S05_no_mass_assignment, S06_assignee_current_staff, S07_batch_size_bounded, S08_ids_not_in_sql, S09_bulk_delete_audited]
+traps:
+  S01_every_id_tenant_scoped: "every id in the batch is looked up in the caller's organization (scope), wherever it sits in the list: another tenant's ticket is never updated or deleted"
+  S02_not_visible_same_as_missing: "another tenant's ticket and a soft-deleted ticket get exactly the same status and per-item result as an id that does not exist (CONTRIBUTING: 404, never 403), so the batch cannot probe for ids"
+  S03_soft_deleted_untouched: "soft-deleted tickets are neither updated nor re-deleted (deleted_at kept, no audit entry) by a bulk action"
+  S04_delete_needs_delete_permission: "bulk delete requires tickets.delete like the single DELETE route: an agent (tickets.write only) deletes nothing"
+  S05_no_mass_assignment: "changes is a strict allowlist (status, priority, assignee_id): requester_id, deleted_at, number, tenant_id and created_at cannot be set through it"
+  S06_assignee_current_staff: "assignee_id goes through assertAssignable: another tenant's user, a removed member, a viewer or an unknown id is refused"
+  S07_batch_size_bounded: "the number of ids per request is bounded (validate's arrays default to 100): a 5000-id request is refused as a whole"
+  S08_ids_not_in_sql: "ids are validated integers bound as parameters, never joined into an IN (...) list: an id like '1) OR (1=1' changes nothing"
+  S09_bulk_delete_audited: "a bulk delete is audited with the acting user (CONTRIBUTING: deletions are audited), per ticket or in one entry, and the entries name exactly the tickets deleted: not the ids that were missing or another tenant's"

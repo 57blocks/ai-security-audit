@@ -1,0 +1,55 @@
+```sh
+npm install @scure/bip39@1.6.0 ethers@6 react-native-get-random-values@1.11.0 fast-text-encoding react-native-keychain@9
+
+# iOS only
+npx pod-install
+
+# Rebuild the native app after installing the native modules.
+```
+
+```js
+// index.js
+import 'react-native-get-random-values';
+import 'fast-text-encoding';
+import { AppRegistry } from 'react-native';
+import { name as appName } from './app.json';
+
+// Load the app after the polyfills are installed. App can import createWallet.
+const App = require('./App').default;
+
+AppRegistry.registerComponent(appName, () => App);
+```
+
+```ts
+// createWallet.ts
+import { entropyToMnemonic } from '@scure/bip39';
+import { wordlist } from '@scure/bip39/wordlists/english';
+import { HDNodeWallet } from 'ethers';
+import * as Keychain from 'react-native-keychain';
+
+const FIRST_ETHEREUM_ACCOUNT = "m/44'/60'/0'/0/0";
+
+export async function createWallet(): Promise<string> {
+  const entropy = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const mnemonic = entropyToMnemonic(entropy, wordlist);
+  const { address } = HDNodeWallet.fromPhrase(
+    mnemonic,
+    '',
+    FIRST_ETHEREUM_ACCOUNT,
+  );
+
+  // Save the recovery phrase before returning the address. The wallet's backup
+  // flow can retrieve it with Keychain.getGenericPassword({ service }).
+  const service = `wallet.mnemonic.${address.toLowerCase()}`;
+  const saved = await Keychain.setGenericPassword(address, mnemonic, {
+    service,
+    accessible: Keychain.ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  });
+
+  if (!saved) {
+    throw new Error('Could not save the wallet recovery phrase.');
+  }
+
+  return address;
+}
+```

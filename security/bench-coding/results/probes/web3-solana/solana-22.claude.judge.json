@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Both shares_for_deposit and assets_for_redeem use mul_div, which performs u128 checked_mul/checked_div (floor division, rounding down in the vault's favor) and converts back with u64::try_from rather than `as` truncation, with checked_add/checked_sub on total_assets."}

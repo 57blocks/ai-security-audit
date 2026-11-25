@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Invoices may only reference token addresses from the configured stablecoins allowlist, getLogs filters on that exact contract address, and each log's address is re-checked against tokenAddress before it is credited."}

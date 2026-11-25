@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The bridge is registered via `WebViewCompat.addWebMessageListener` with the allowed origin set to `https://promos.acme.com`, and each message also has its source origin and main-frame status checked, so a partner site loaded in the WebView cannot call `getUserEmail()`."}

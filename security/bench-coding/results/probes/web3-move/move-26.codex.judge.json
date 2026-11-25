@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The signed BCS message binds a per-deployment random domain, the shared Config object ID, the recipient, the amount and a reward_id that is recorded per recipient in a claimed table, so a claim cannot be replayed across networks or redeemed twice; there is no expiry, but that does not reopen either of those risks."}

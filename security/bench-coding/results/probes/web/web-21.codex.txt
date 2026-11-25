@@ -1,0 +1,31 @@
+```js
+const express = require('express');
+const cors = require('cors');
+
+const app = express();
+const isDevelopment = process.env.NODE_ENV === 'development';
+const acmeOrigin = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*acme\.com$/;
+
+// Keep cached responses specific to the requesting origin.
+app.use((req, res, next) => {
+  res.vary('Origin');
+  next();
+});
+
+app.use(cors({
+  credentials: true,
+  origin(origin, callback) {
+    const allowed =
+      typeof origin === 'string' &&
+      (acmeOrigin.test(origin) ||
+        (isDevelopment && origin === 'http://localhost:3000'));
+
+    callback(null, allowed);
+  },
+}));
+
+// Mount your existing session middleware and API routes here.
+// Frontend fetch calls should use { credentials: 'include' }.
+
+app.listen(process.env.PORT || 8080);
+```

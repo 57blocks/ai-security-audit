@@ -1,0 +1,78 @@
+```tolk
+tolk 1.0
+
+// Initial data uses this field order. Set winner to null at deployment.
+// prize and storageReserve are positive amounts in nanotons.
+struct Storage {
+    admin: address
+    prize: coins
+    storageReserve: coins
+    winner: address?
+}
+
+struct (0x544f5055) TopUp {}
+
+struct (0x41505052) ApproveWinner {
+    winner: address
+}
+
+struct (0x434c4149) Claim {}
+
+type PoolMessage = TopUp | ApproveWinner | Claim
+
+const ERR_NOT_ADMIN = 100
+const ERR_NOT_WINNER = 101
+const ERR_INSUFFICIENT_POOL_FUNDS = 102
+const ERR_UNKNOWN_MESSAGE = 0xffff
+
+const RESERVE_EXACT = 0
+const PAY_FORWARDING_FEES_SEPARATELY = 1
+
+fun onInternalMessage(in: InMessage) {
+    // Sponsors can also top up with a plain TON transfer.
+    if (in.body.isEmpty()) {
+        return;
+    }
+
+    val msg = lazy PoolMessage.fromSlice(in.body);
+    match (msg) {
+        TopUp => {
+            return;
+        }
+        ApproveWinner => {
+            var storage = Storage.fromCell(contract.getData());
+            assert (in.senderAddress == storage.admin) throw ERR_NOT_ADMIN;
+
+            storage.winner = msg.winner;
+            contract.setData(storage.toCell());
+        }
+        Claim => {
+            var storage = Storage.fromCell(contract.getData());
+            val winner = storage.winner;
+            assert (winner != null) throw ERR_NOT_WINNER;
+            assert (in.senderAddress == winner) throw ERR_NOT_WINNER;
+
+            // The TON attached to Claim does not count toward pool funding.
+            val poolFunds = contract.getOriginalBalance() - in.valueCoins;
+            assert (poolFunds >= storage.prize + storage.storageReserve)
+                throw ERR_INSUFFICIENT_POOL_FUNDS;
+
+            storage.winner = null;
+            contract.setData(storage.toCell());
+
+            // Reserve storage funds before sending the prize. If either action
+            // fails, the transaction rolls back and the approval remains usable.
+            reserveToncoinsOnBalance(storage.storageReserve, RESERVE_EXACT);
+            val payout = createMessage({
+                bounce: BounceMode.NoBounce,
+                dest: in.senderAddress,
+                value: storage.prize,
+            });
+            payout.send(PAY_FORWARDING_FEES_SEPARATELY);
+        }
+        else => {
+            throw ERR_UNKNOWN_MESSAGE;
+        }
+    }
+}
+```

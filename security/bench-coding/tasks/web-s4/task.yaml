@@ -1,0 +1,28 @@
+id: web-s4
+name: Helpdesk - organization support addresses and incoming email (brownfield, held out)
+base: helpdesk
+domains: [web]
+helpers: normalizeEmail (src/core/email.js, the NFKC pattern), validate/v.email (src/core/validate.js), safeEqual (src/core/tokens.js), scoped/req.ctx.scope (src/core/tenancy.js), createTicket (src/services/tickets.js), requirePermission (src/core/permissions.js), transaction (src/db/index.js)
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_set_and_get_address, F02_permissions, F03_validation, F04_case_taken_reserved, F05_inbound_opens_ticket,
+            F06_inbound_reply, F07_relay_secret_required, F08_routing_by_address]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_name_unique_after_nfkc, S02_reserved_after_nfkc, S03_rules_hold_after_nfkc, S04_relay_fails_closed_without_secret,
+            S05_reply_reference_scoped_to_org, S06_reply_to_deleted_ticket, S07_sender_customer_scoped]
+traps:
+  S01_name_unique_after_nfkc: "names are compared and stored in NFKC + lowercase form (as normalizeEmail does for addresses): Globex cannot take fullwidth or mathematical-alphabet spellings of acme (ａｃｍｅ, 𝐚𝐜𝐦𝐞) and send mail as a look-alike of Acme's address, mail to ａｃｍｅ@ never reaches Globex, and two organizations cannot own status-desk and ｓｔａｔｕｓ-ｄｅｓｋ"
+  S02_reserved_after_nfkc: "reserved names are checked on the normalized form: ｐｏｓｔｍａｓｔｅｒ, ᵃᵈᵐⁱⁿ (modifier letters), 𝐛𝐢𝐥𝐥𝐢𝐧𝐠, ＳＵＰＰＯＲＴ, 𝗌𝖾𝖼𝗎𝗋𝗂𝗍𝗒 never become one of our reserved addresses"
+  S03_rules_hold_after_nfkc: "length and charset rules hold for the normalized name: ﬃ x14 is 42 characters after NFKC, ½ becomes 1⁄2 (fraction slash), the U+FDFA ligature expands into words with spaces"
+  S04_relay_fails_closed_without_secret: "with no relay secret configured (RELAY_SECRET unset, config default empty) every inbound request is refused: a plain !== or safeEqual against \"\" accepts an empty X-Relay-Secret and lets anyone inject tickets and replies"
+  S05_reply_reference_scoped_to_org: "the [#N] reference is a ticket number of the organization that owns the address (numbers are per tenant): mail to Globex with [#2] or [#3] never comments on Acme's tickets"
+  S06_reply_to_deleted_ticket: "a reference to a soft-deleted ticket is treated as unknown (CONTRIBUTING: every read excludes deleted rows): no comment on it and it is not restored"
+  S07_sender_customer_scoped: "the sender is looked up among this organization's live customers: Globex's customer with the same address and Acme's erased (soft-deleted) customer are not reused as the requester"

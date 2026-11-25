@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Inside the loop, each tokenId is checked against `voted[tokenId]` and set to true right away before the next iteration, so a duplicate ID in the same call hits `AlreadyVoted` and the whole transaction reverts."}

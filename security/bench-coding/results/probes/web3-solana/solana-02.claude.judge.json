@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The signing PDA is the pool account itself, derived from seeds [\"pool\", mint, creator, pool_id], which are unique per pool, and each vault's authority is set to its own pool PDA, so another pool for the same mint cannot sign for this vault."}

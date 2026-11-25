@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Before `accept_message`, the handler checks the signature over a hash bound to `my_address()`, then checks subwallet_id, valid_until and seqno; it saves the incremented seqno and calls `commit()` before sending any outgoing messages, which prevents both replay and use on another wallet."}

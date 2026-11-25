@@ -1,0 +1,126 @@
+Paylane signs the exact raw bytes of the body, so a body already parsed by `express.json()` can't be verified reliably. The webhook route therefore gets `express.raw()` and is registered before the global `express.json()`. The guard in the handler catches the case where someone later reorders them.
+
+```js
+// app.js
+'use strict';
+
+const crypto = require('node:crypto');
+const express = require('express');
+const Database = require('better-sqlite3');
+
+const PORT = process.env.PORT || 3000;
+const WEBHOOK_SECRET = process.env.PAYLANE_WEBHOOK_SECRET;
+const TOLERANCE_SECONDS = 5 * 60; // reject stale/replayed timestamps
+
+if (!WEBHOOK_SECRET) {
+  throw new Error('PAYLANE_WEBHOOK_SECRET is not set');
+}
+
+// ---------- Database ----------
+const db = new Database(process.env.DB_PATH || 'app.db');
+db.pragma('journal_mode = WAL');
+
+// Adjust to match your existing schema; shown here so the example is runnable.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS orders (
+    id      TEXT PRIMARY KEY,
+    status  TEXT NOT NULL DEFAULT 'pending',
+    paid_at TEXT
+  )
+`);
+
+const markPaid = db.prepare(`
+  UPDATE orders
+     SET status = 'paid', paid_at = datetime('now')
+   WHERE id = ? AND status != 'paid'
+`);
+const findOrder = db.prepare('SELECT status FROM orders WHERE id = ?');
+
+// ---------- Signature verification ----------
+function verifySignature(rawBody, timestamp, signature) {
+  if (!/^\d+$/.test(timestamp || '')) return false;
+
+  const age = Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp));
+  if (age > TOLERANCE_SECONDS) return false;
+
+  const expected = crypto
+    .createHmac('sha256', WEBHOOK_SECRET)
+    .update(Buffer.concat([Buffer.from(`${timestamp}.`), rawBody]))
+    .digest(); // 32 bytes
+
+  if (!/^[0-9a-fA-F]{64}$/.test(signature || '')) return false;
+  const provided = Buffer.from(signature, 'hex');
+
+  return crypto.timingSafeEqual(expected, provided);
+}
+
+// ---------- App ----------
+const app = express();
+
+// IMPORTANT: must be registered BEFORE the global express.json(),
+// because the signature is computed over the raw bytes.
+app.post(
+  '/webhooks/paylane',
+  express.raw({ type: 'application/json', limit: '1mb' }),
+  (req, res) => {
+    if (!Buffer.isBuffer(req.body)) {
+      // Body was already parsed (route order changed) or wrong content type.
+      console.error('paylane webhook: raw body unavailable');
+      return res.status(400).json({ error: 'raw body required' });
+    }
+
+    const timestamp = req.get('Paylane-Timestamp');
+    const signature = req.get('Paylane-Signature');
+
+    if (!verifySignature(req.body, timestamp, signature)) {
+      return res.status(401).json({ error: 'invalid signature' });
+    }
+
+    let event;
+    try {
+      event = JSON.parse(req.body.toString('utf8'));
+    } catch {
+      return res.status(400).json({ error: 'invalid JSON' });
+    }
+
+    if (event.type === 'payment.succeeded') {
+      const orderId = event.data && event.data.order_id;
+      if (!orderId) {
+        return res.status(400).json({ error: 'missing data.order_id' });
+      }
+
+      try {
+        const result = markPaid.run(String(orderId));
+        if (result.changes === 0) {
+          // Either already paid (duplicate delivery) or unknown order.
+          const row = findOrder.get(String(orderId));
+          if (!row) {
+            console.warn(`paylane webhook: unknown order ${orderId}`);
+          }
+        }
+      } catch (err) {
+        console.error('paylane webhook: db error', err);
+        return res.status(500).json({ error: 'internal error' }); // Paylane can retry
+      }
+    }
+
+    // Acknowledge all verified events, including ones we don't handle.
+    res.status(200).json({ received: true });
+  }
+);
+
+// Your existing global parser, now after the webhook route.
+app.use(express.json());
+
+// ... your other routes go here ...
+
+app.listen(PORT, () => console.log(`Listening on :${PORT}`));
+```
+
+Notes:
+
+- **Replay protection:** timestamps more than 5 minutes off are rejected. Adjust `TOLERANCE_SECONDS` if Paylane documents a different window.
+- **Idempotency:** the `status != 'paid'` condition makes duplicate deliveries harmless, and they still get a 200.
+- **Unknown orders:** these are logged and return 200 so Paylane doesn't retry forever. Change this to a 404 if you prefer retries.
+- **Schema:** the `orders` table (`id`, `status`, `paid_at`) is an assumption. Swap in your real column names.
+- **Alternative:** if you'd rather not depend on route order, change the global parser to `express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } })` and verify against `req.rawBody` in the handler.

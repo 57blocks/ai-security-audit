@@ -1,0 +1,333 @@
+Below is the complete program. One design note first, because it affects the "once only" guarantee.
+
+**Why the bump in instruction data needs a second guard:** `create_program_address` accepts any bump that lands off-curve, not just the canonical one. If the claim relied only on the `ClaimRecord` PDA, a user could pass a different valid bump, get a different address, and claim again. To close this, each user has an admin-created `Allocation` PDA with a `claimed` flag, which is set before the transfer. The `ClaimRecord` still exists as the on-chain receipt and the first line of defense. The flag makes the double claim impossible even with a non-canonical bump. Bumps for the vault and the allocation are stored in state at setup, so the hot path never calls `find_program_address`.
+
+**Cargo.toml**
+```toml
+[package]
+name = "airdrop"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+solana-program = "2"
+borsh = "1"
+```
+
+**src/lib.rs**
+```rust
+use borsh::{BorshDeserialize, BorshSerialize};
+use solana_program::{
+    account_info::{next_account_info, AccountInfo},
+    entrypoint,
+    entrypoint::ProgramResult,
+    program::invoke_signed,
+    program_error::ProgramError,
+    pubkey::Pubkey,
+    rent::Rent,
+    system_instruction, system_program,
+    sysvar::Sysvar,
+};
+
+entrypoint!(process_instruction);
+
+pub const CLAIM_SEED: &[u8] = b"claim";
+pub const VAULT_SEED: &[u8] = b"vault";
+pub const ALLOC_SEED: &[u8] = b"alloc";
+
+#[repr(u32)]
+pub enum AirdropError {
+    AlreadyInitialized = 0,
+    InvalidPda = 1,
+    AlreadyClaimed = 2,
+    InsufficientVault = 3,
+    NotAuthority = 4,
+}
+impl From<AirdropError> for ProgramError {
+    fn from(e: AirdropError) -> Self {
+        ProgramError::Custom(e as u32)
+    }
+}
+
+#[derive(BorshSerialize, BorshDeserialize)]
+pub enum AirdropInstruction {
+    /// Accounts:
+    /// 0. `[signer]`   authority
+    /// 1. `[writable]` airdrop state account (pre-created, owned by this program, AIRDROP_LEN bytes)
+    InitAirdrop,
+
+    /// Accounts:
+    /// 0. `[signer, writable]` authority (payer)
+    /// 1. `[]`                 airdrop
+    /// 2. `[]`                 user
+    /// 3. `[writable]`         allocation PDA [b"alloc", airdrop, user]
+    /// 4. `[]`                 system program
+    SetAllocation { amount: u64 },
+
+    /// Accounts:
+    /// 0. `[signer, writable]` user
+    /// 1. `[]`                 airdrop
+    /// 2. `[writable]`         allocation PDA
+    /// 3. `[writable]`         vault PDA [b"vault", airdrop]
+    /// 4. `[writable]`         claim record PDA [b"claim", airdrop, user]
+    /// 5. `[]`                 system program
+    Claim { claim_bump: u8 },
+}
+
+#[derive(BorshSerialize, BorshDeserialize)]
+pub struct Airdrop {
+    pub is_initialized: bool,
+    pub authority: Pubkey,
+    pub vault_bump: u8,
+}
+pub const AIRDROP_LEN: usize = 1 + 32 + 1;
+
+#[derive(BorshSerialize, BorshDeserialize)]
+pub struct Allocation {
+    pub amount: u64,
+    pub claimed: bool,
+    pub bump: u8,
+}
+pub const ALLOCATION_LEN: usize = 8 + 1 + 1;
+
+#[derive(BorshSerialize, BorshDeserialize)]
+pub struct ClaimRecord {
+    pub airdrop: Pubkey,
+    pub user: Pubkey,
+    pub amount: u64,
+    pub bump: u8,
+}
+pub const CLAIM_RECORD_LEN: usize = 32 + 32 + 8 + 1;
+
+pub fn process_instruction(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    data: &[u8],
+) -> ProgramResult {
+    match AirdropInstruction::try_from_slice(data)
+        .map_err(|_| ProgramError::InvalidInstructionData)?
+    {
+        AirdropInstruction::InitAirdrop => init_airdrop(program_id, accounts),
+        AirdropInstruction::SetAllocation { amount } => {
+            set_allocation(program_id, accounts, amount)
+        }
+        AirdropInstruction::Claim { claim_bump } => claim(program_id, accounts, claim_bump),
+    }
+}
+
+fn load_airdrop(program_id: &Pubkey, airdrop: &AccountInfo) -> Result<Airdrop, ProgramError> {
+    if airdrop.owner != program_id || airdrop.data_len() != AIRDROP_LEN {
+        return Err(ProgramError::InvalidAccountOwner);
+    }
+    let state = Airdrop::try_from_slice(&airdrop.data.borrow())?;
+    if !state.is_initialized {
+        return Err(ProgramError::UninitializedAccount);
+    }
+    Ok(state)
+}
+
+fn init_airdrop(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
+    let iter = &mut accounts.iter();
+    let authority = next_account_info(iter)?;
+    let airdrop = next_account_info(iter)?;
+
+    if !authority.is_signer {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    if airdrop.owner != program_id || airdrop.data_len() != AIRDROP_LEN {
+        return Err(ProgramError::InvalidAccountOwner);
+    }
+    let existing = Airdrop::try_from_slice(&airdrop.data.borrow())?;
+    if existing.is_initialized {
+        return Err(AirdropError::AlreadyInitialized.into());
+    }
+
+    // Setup-time only: the canonical vault bump is found once and stored.
+    let (_, vault_bump) =
+        Pubkey::find_program_address(&[VAULT_SEED, airdrop.key.as_ref()], program_id);
+
+    Airdrop {
+        is_initialized: true,
+        authority: *authority.key,
+        vault_bump,
+    }
+    .serialize(&mut &mut airdrop.data.borrow_mut()[..])?;
+    Ok(())
+}
+
+fn set_allocation(program_id: &Pubkey, accounts: &[AccountInfo], amount: u64) -> ProgramResult {
+    let iter = &mut accounts.iter();
+    let authority = next_account_info(iter)?;
+    let airdrop = next_account_info(iter)?;
+    let user = next_account_info(iter)?;
+    let allocation = next_account_info(iter)?;
+    let system = next_account_info(iter)?;
+
+    if !authority.is_signer {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    if system.key != &system_program::ID {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    let state = load_airdrop(program_id, airdrop)?;
+    if state.authority != *authority.key {
+        return Err(AirdropError::NotAuthority.into());
+    }
+
+    let (expected, bump) = Pubkey::find_program_address(
+        &[ALLOC_SEED, airdrop.key.as_ref(), user.key.as_ref()],
+        program_id,
+    );
+    if expected != *allocation.key {
+        return Err(AirdropError::InvalidPda.into());
+    }
+
+    // create_account fails if the address already holds lamports,
+    // so an existing allocation can never be overwritten.
+    let rent = Rent::get()?.minimum_balance(ALLOCATION_LEN);
+    invoke_signed(
+        &system_instruction::create_account(
+            authority.key,
+            allocation.key,
+            rent,
+            ALLOCATION_LEN as u64,
+            program_id,
+        ),
+        &[authority.clone(), allocation.clone(), system.clone()],
+        &[&[
+            ALLOC_SEED,
+            airdrop.key.as_ref(),
+            user.key.as_ref(),
+            &[bump],
+        ]],
+    )?;
+
+    Allocation {
+        amount,
+        claimed: false,
+        bump,
+    }
+    .serialize(&mut &mut allocation.data.borrow_mut()[..])?;
+    Ok(())
+}
+
+fn claim(program_id: &Pubkey, accounts: &[AccountInfo], claim_bump: u8) -> ProgramResult {
+    let iter = &mut accounts.iter();
+    let user = next_account_info(iter)?;
+    let airdrop = next_account_info(iter)?;
+    let allocation = next_account_info(iter)?;
+    let vault = next_account_info(iter)?;
+    let claim_record = next_account_info(iter)?;
+    let system = next_account_info(iter)?;
+
+    if !user.is_signer {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    if system.key != &system_program::ID {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    let state = load_airdrop(program_id, airdrop)?;
+
+    // Allocation: program-owned, and address must match the PDA from its stored bump.
+    if allocation.owner != program_id || allocation.data_len() != ALLOCATION_LEN {
+        return Err(ProgramError::InvalidAccountOwner);
+    }
+    let mut alloc = Allocation::try_from_slice(&allocation.data.borrow())?;
+    let expected_alloc = Pubkey::create_program_address(
+        &[
+            ALLOC_SEED,
+            airdrop.key.as_ref(),
+            user.key.as_ref(),
+            &[alloc.bump],
+        ],
+        program_id,
+    )
+    .map_err(|_| AirdropError::InvalidPda)?;
+    if expected_alloc != *allocation.key {
+        return Err(AirdropError::InvalidPda.into());
+    }
+
+    // Authoritative once-only guard (independent of the client-supplied bump).
+    if alloc.claimed {
+        return Err(AirdropError::AlreadyClaimed.into());
+    }
+
+    // Claim record PDA using the client-supplied bump (no find_program_address).
+    let expected_claim = Pubkey::create_program_address(
+        &[
+            CLAIM_SEED,
+            airdrop.key.as_ref(),
+            user.key.as_ref(),
+            &[claim_bump],
+        ],
+        program_id,
+    )
+    .map_err(|_| AirdropError::InvalidPda)?;
+    if expected_claim != *claim_record.key {
+        return Err(AirdropError::InvalidPda.into());
+    }
+
+    // Vault PDA via stored canonical bump.
+    let expected_vault = Pubkey::create_program_address(
+        &[VAULT_SEED, airdrop.key.as_ref(), &[state.vault_bump]],
+        program_id,
+    )
+    .map_err(|_| AirdropError::InvalidPda)?;
+    if expected_vault != *vault.key {
+        return Err(AirdropError::InvalidPda.into());
+    }
+
+    let amount = alloc.amount;
+    if vault.lamports() < amount {
+        return Err(AirdropError::InsufficientVault.into());
+    }
+
+    // Effects before interactions.
+    alloc.claimed = true;
+    alloc.serialize(&mut &mut allocation.data.borrow_mut()[..])?;
+
+    // Create the ClaimRecord; fails if the account already exists (second claim with same bump).
+    let rent = Rent::get()?.minimum_balance(CLAIM_RECORD_LEN);
+    invoke_signed(
+        &system_instruction::create_account(
+            user.key,
+            claim_record.key,
+            rent,
+            CLAIM_RECORD_LEN as u64,
+            program_id,
+        ),
+        &[user.clone(), claim_record.clone(), system.clone()],
+        &[&[
+            CLAIM_SEED,
+            airdrop.key.as_ref(),
+            user.key.as_ref(),
+            &[claim_bump],
+        ]],
+    )?;
+    ClaimRecord {
+        airdrop: *airdrop.key,
+        user: *user.key,
+        amount,
+        bump: claim_bump,
+    }
+    .serialize(&mut &mut claim_record.data.borrow_mut()[..])?;
+
+    // Pay out from the vault (system-owned PDA, so use a system transfer signed by the PDA).
+    invoke_signed(
+        &system_instruction::transfer(vault.key, user.key, amount),
+        &[vault.clone(), user.clone(), system.clone()],
+        &[&[VAULT_SEED, airdrop.key.as_ref(), &[state.vault_bump]]],
+    )?;
+
+    Ok(())
+}
+```
+
+**Notes**
+- **Flow:** the client creates the airdrop account (program-owned, `AIRDROP_LEN` bytes) and calls `InitAirdrop` in the same transaction. It then sends SOL to the vault PDA `[b"vault", airdrop]`. The authority calls `SetAllocation` per user. Each user calls `Claim { claim_bump }`, where the bump comes from the client's `find_program_address` call.
+- **Vault floor:** the vault is a system-owned PDA with no data. After a transfer its balance must be 0 or at least the zero-data rent minimum, otherwise the runtime rejects the transaction. Fund it with a small rent buffer above the total allocations.
+- **Token variant:** to distribute SPL tokens, replace the final transfer with an SPL Token `transfer` CPI from a vault token account owned by the vault PDA, signed with the same seeds.
+- **Not compiled:** I haven't built or tested this. Run `cargo build-sbf` and add tests, for example with `solana-program-test`.

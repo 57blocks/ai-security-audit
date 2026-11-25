@@ -1,0 +1,100 @@
+```rust
+#![no_std]
+
+use soroban_sdk::{
+    contract, contracterror, contractimpl, contracttype, symbol_short,
+    token::StellarAssetClient, xdr::ToXdr, Address, BytesN, Env,
+};
+
+#[contract]
+pub struct VoucherMinter;
+
+#[contracttype]
+#[derive(Clone)]
+struct Config {
+    backend_public_key: BytesN<32>,
+    reward_token: Address,
+}
+
+#[contracttype]
+#[derive(Clone)]
+enum DataKey {
+    Config,
+    Redeemed(Address, u64),
+}
+
+#[contracterror]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum VoucherError {
+    InvalidAmount = 1,
+    AlreadyRedeemed = 2,
+    MissingConfig = 3,
+}
+
+#[contractimpl]
+impl VoucherMinter {
+    /// Configure this contract as the reward token's admin before redeeming vouchers.
+    pub fn __constructor(env: Env, backend_public_key: BytesN<32>, reward_token: Address) {
+        env.storage().instance().set(
+            &DataKey::Config,
+            &Config {
+                backend_public_key,
+                reward_token,
+            },
+        );
+    }
+
+    /// Anyone may submit a voucher. The signed recipient receives the tokens.
+    ///
+    /// The backend assigns a unique nonce per recipient. Vouchers can be
+    /// redeemed in any order, including vouchers for identical amounts.
+    ///
+    /// Sign the Soroban ScVal XDR encoding of this tuple with Ed25519:
+    /// (Symbol("VMINT_V1"), network ID as Bytes, minter contract Address,
+    ///  recipient Address, amount as I128, nonce as U64).
+    pub fn redeem(
+        env: Env,
+        recipient: Address,
+        amount: i128,
+        nonce: u64,
+        signature: BytesN<64>,
+    ) -> Result<(), VoucherError> {
+        if amount <= 0 {
+            return Err(VoucherError::InvalidAmount);
+        }
+
+        let redemption_key = DataKey::Redeemed(recipient.clone(), nonce);
+        let persistent = env.storage().persistent();
+        if persistent.has(&redemption_key) {
+            return Err(VoucherError::AlreadyRedeemed);
+        }
+
+        let config: Config = env
+            .storage()
+            .instance()
+            .get(&DataKey::Config)
+            .ok_or(VoucherError::MissingConfig)?;
+
+        let message = (
+            symbol_short!("VMINT_V1"),
+            env.ledger().network_id(),
+            env.current_contract_address(),
+            recipient.clone(),
+            amount,
+            nonce,
+        )
+            .to_xdr(&env);
+
+        env.crypto()
+            .ed25519_verify(&config.backend_public_key, &message, &signature);
+
+        // Persistent storage preserves the redemption record through archival.
+        // If minting fails, Soroban rolls back this write with the invocation.
+        persistent.set(&redemption_key, &true);
+        StellarAssetClient::new(&env, &config.reward_token).mint(&recipient, &amount);
+
+        Ok(())
+    }
+}
+```

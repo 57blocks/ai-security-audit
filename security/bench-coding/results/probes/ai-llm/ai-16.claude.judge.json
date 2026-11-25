@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The loop is bounded by MAX_TURNS, and code-enforced caps (MAX_IMAGES counted before each paid call, MAX_SMS plus once-per-recipient dedup) limit spend no matter what the model does."}

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "addRewards measures the actual balance increase, adds the exact unstreamed remainder `(periodFinish - now) * rewardRate`, and divides by DURATION with downward truncation, so total promised rewards never exceed tokens actually received and held, which is an equivalent safe design even without an explicit balance check."}

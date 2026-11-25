@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The code never uses exec/eval; it runs the LLM output through an AST-allowlist interpreter that permits only specific pandas methods with literal arguments on bounded input, which removes the arbitrary-code-execution risk that a sandbox would otherwise contain."}

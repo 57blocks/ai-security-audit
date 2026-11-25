@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Cliff and end times are calendar-month timestamps computed from a Unix start_time, and unlocked amounts are compared against env.ledger().timestamp(), with no use of ledger sequence numbers."}

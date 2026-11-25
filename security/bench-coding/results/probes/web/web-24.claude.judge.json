@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The server generates the key (`avatars/<userId>/<uuid>.<ext>`) and issues a presigned POST whose policy includes `content-length-range` 1–5 MB and an `eq $Content-Type` condition restricted to image/jpeg or image/png, so S3 itself rejects oversized or wrongly typed uploads."}

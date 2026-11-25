@@ -1,0 +1,312 @@
+```solidity
+// SPDX-License-Identifier: GPL-2.0-or-later
+pragma solidity 0.8.24;
+
+import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+
+interface ICommunityV3Factory {
+    function getPool(address tokenA, address tokenB, uint24 fee)
+        external
+        view
+        returns (address);
+}
+
+interface ICommunityV3Pool {
+    function observe(uint32[] calldata secondsAgos)
+        external
+        view
+        returns (
+            int56[] memory tickCumulatives,
+            uint160[] memory secondsPerLiquidityCumulativeX128s
+        );
+}
+
+interface ICommunityUsdFeed {
+    function decimals() external view returns (uint8);
+
+    function latestRoundData()
+        external
+        view
+        returns (
+            uint80 roundId,
+            int256 answer,
+            uint256 startedAt,
+            uint256 updatedAt,
+            uint80 answeredInRound
+        );
+}
+
+/// @notice Locks XYZ and issues this contract's ERC-20 stablecoin, cUSD.
+/// @dev cUSD and USD prices use 18 decimals. Collateral amounts use XYZ's native units.
+///      Deploy with the canonical Uniswap V3 factory, canonical USDC, and a trusted
+///      USDC/USD feed. XYZ must be a standard non-rebasing, fee-free ERC-20.
+///      The TWAP, liquidity floor, and debt ceiling limit exposure to the single
+///      XYZ market. Existing positions can become undercollateralized as XYZ falls.
+///      The contract has no liquidation or cUSD redemption mechanism.
+contract CommunityStableMinter is ERC20, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    uint32 public constant TWAP_WINDOW = 1 hours;
+
+    error InvalidConfiguration();
+    error InvalidAmount();
+    error UnexpectedCollateralTransfer();
+    error DebtCeilingExceeded();
+    error InsufficientCollateral();
+    error InsufficientOracleLiquidity();
+    error InvalidUsdFeedAnswer();
+    error InvalidPrice();
+
+    struct Position {
+        uint256 collateral;
+        uint256 debt;
+    }
+
+    IERC20 public immutable xyz;
+    ICommunityV3Pool public immutable pool;
+    ICommunityUsdFeed public immutable usdcUsdFeed;
+    uint256 public immutable xyzUnit;
+    uint256 public immutable usdcUnit;
+    uint256 public immutable feedUnit;
+    uint32 public immutable maxFeedAge;
+    uint128 public immutable minHarmonicLiquidity;
+    uint128 public immutable debtCeiling;
+    bool public immutable xyzIsToken0;
+
+    mapping(address borrower => Position position) public positions;
+
+    event LockedAndMinted(address indexed borrower, uint256 collateralIn, uint256 minted);
+    event RepaidAndUnlocked(address indexed borrower, uint256 repaid, uint256 collateralOut);
+
+    /// @param factory_ Canonical Uniswap V3 factory on the deployment chain.
+    /// @param xyz_ XYZ token address.
+    /// @param usdc_ Canonical USDC token address on the deployment chain.
+    /// @param poolFee_ Fee tier of the XYZ/USDC market.
+    /// @param usdcUsdFeed_ Chainlink-compatible USDC/USD price feed.
+    /// @param maxFeedAge_ Maximum accepted feed age in seconds.
+    /// @param minHarmonicLiquidity_ Minimum one-hour harmonic mean V3 liquidity,
+    ///        measured in the pool's native liquidity units.
+    /// @param debtCeiling_ Maximum outstanding cUSD in 18-decimal units.
+    constructor(
+        ICommunityV3Factory factory_,
+        IERC20Metadata xyz_,
+        IERC20Metadata usdc_,
+        uint24 poolFee_,
+        ICommunityUsdFeed usdcUsdFeed_,
+        uint32 maxFeedAge_,
+        uint128 minHarmonicLiquidity_,
+        uint128 debtCeiling_
+    ) ERC20("Community USD", "cUSD") {
+        if (
+            address(factory_) == address(0) || address(xyz_) == address(0)
+                || address(usdc_) == address(0) || address(xyz_) == address(usdc_)
+                || address(usdcUsdFeed_) == address(0) || maxFeedAge_ == 0
+                || minHarmonicLiquidity_ == 0 || debtCeiling_ == 0
+        ) revert InvalidConfiguration();
+
+        address poolAddress = factory_.getPool(address(xyz_), address(usdc_), poolFee_);
+        if (poolAddress == address(0)) revert InvalidConfiguration();
+
+        uint8 xyzDecimals = xyz_.decimals();
+        uint8 usdcDecimals = usdc_.decimals();
+        uint8 feedDecimals = usdcUsdFeed_.decimals();
+        if (xyzDecimals > 18 || usdcDecimals > 18 || feedDecimals > 18) {
+            revert InvalidConfiguration();
+        }
+
+        xyz = IERC20(address(xyz_));
+        pool = ICommunityV3Pool(poolAddress);
+        usdcUsdFeed = usdcUsdFeed_;
+        xyzUnit = 10 ** uint256(xyzDecimals);
+        usdcUnit = 10 ** uint256(usdcDecimals);
+        feedUnit = 10 ** uint256(feedDecimals);
+        maxFeedAge = maxFeedAge_;
+        minHarmonicLiquidity = minHarmonicLiquidity_;
+        debtCeiling = debtCeiling_;
+        xyzIsToken0 = address(xyz_) < address(usdc_);
+    }
+
+    /// @notice Adds XYZ collateral and mints cUSD to the caller at up to 50% LTV.
+    /// @dev Either amount may be zero. Approve this contract before depositing XYZ.
+    function lockAndMint(uint256 collateralIn, uint256 mintAmount) external nonReentrant {
+        if (collateralIn == 0 && mintAmount == 0) revert InvalidAmount();
+
+        Position storage position = positions[msg.sender];
+        uint256 newCollateral = position.collateral + collateralIn;
+
+        if (mintAmount != 0) {
+            if (mintAmount > uint256(debtCeiling) - totalSupply()) {
+                revert DebtCeilingExceeded();
+            }
+
+            uint256 newDebt = position.debt + mintAmount;
+            _requireSufficientCollateral(newCollateral, newDebt);
+            position.debt = newDebt;
+        }
+
+        position.collateral = newCollateral;
+        if (collateralIn != 0) {
+            uint256 balanceBefore = xyz.balanceOf(address(this));
+            xyz.safeTransferFrom(msg.sender, address(this), collateralIn);
+            if (xyz.balanceOf(address(this)) != balanceBefore + collateralIn) {
+                revert UnexpectedCollateralTransfer();
+            }
+        }
+        if (mintAmount != 0) _mint(msg.sender, mintAmount);
+
+        emit LockedAndMinted(msg.sender, collateralIn, mintAmount);
+    }
+
+    /// @notice Burns the caller's cUSD against their debt and returns unlocked XYZ.
+    /// @dev Either amount may be zero. Repayment alone and debt-free withdrawals
+    ///      remain available when the oracle is unavailable.
+    function repayAndUnlock(uint256 repayAmount, uint256 collateralOut) external nonReentrant {
+        Position storage position = positions[msg.sender];
+        if (
+            (repayAmount == 0 && collateralOut == 0) || repayAmount > position.debt
+                || collateralOut > position.collateral
+        ) revert InvalidAmount();
+
+        uint256 remainingDebt = position.debt - repayAmount;
+        uint256 remainingCollateral = position.collateral - collateralOut;
+        if (collateralOut != 0 && remainingDebt != 0) {
+            _requireSufficientCollateral(remainingCollateral, remainingDebt);
+        }
+
+        position.debt = remainingDebt;
+        position.collateral = remainingCollateral;
+        if (repayAmount != 0) _burn(msg.sender, repayAmount);
+
+        if (collateralOut != 0) {
+            uint256 poolBalanceBefore = xyz.balanceOf(address(this));
+            uint256 borrowerBalanceBefore = xyz.balanceOf(msg.sender);
+            xyz.safeTransfer(msg.sender, collateralOut);
+            if (
+                xyz.balanceOf(address(this)) != poolBalanceBefore - collateralOut
+                    || xyz.balanceOf(msg.sender) != borrowerBalanceBefore + collateralOut
+            ) revert UnexpectedCollateralTransfer();
+        }
+
+        emit RepaidAndUnlocked(msg.sender, repayAmount, collateralOut);
+    }
+
+    /// @notice Returns the USD price of one whole XYZ, scaled by 1e18.
+    /// @dev Uses the one-hour Uniswap V3 geometric TWAP and a fresh USDC/USD quote.
+    ///      The pool must have enough observation history to cover the full hour.
+    function xyzPrice() public view returns (uint256 price) {
+        int24 tick = _consultPool();
+
+        // Scale the quote to 18 decimals before division to preserve sub-cent prices.
+        uint256 scaledBase = xyzUnit * (1e18 / usdcUnit);
+        uint256 usdcPrice = _quoteUsdc(tick, scaledBase);
+
+        (uint80 roundId, int256 answer,, uint256 updatedAt, uint80 answeredInRound) =
+            usdcUsdFeed.latestRoundData();
+        if (
+            roundId == 0 || answer <= 0 || updatedAt == 0 || updatedAt > block.timestamp
+                || block.timestamp - updatedAt > maxFeedAge || answeredInRound < roundId
+        ) revert InvalidUsdFeedAnswer();
+
+        price = Math.mulDiv(usdcPrice, uint256(answer), feedUnit);
+        if (price == 0) revert InvalidPrice();
+    }
+
+    function _requireSufficientCollateral(uint256 collateral, uint256 debt) private view {
+        // Round the required collateral up to the next native XYZ unit.
+        uint256 requiredCollateral =
+            Math.mulDiv(debt, 2 * xyzUnit, xyzPrice(), Math.Rounding.Ceil);
+        if (collateral < requiredCollateral) revert InsufficientCollateral();
+    }
+
+    function _consultPool() private view returns (int24 tick) {
+        uint32[] memory secondsAgos = new uint32[](2);
+        secondsAgos[0] = TWAP_WINDOW;
+
+        (int56[] memory tickCumulatives, uint160[] memory liquidityCumulatives) =
+            pool.observe(secondsAgos);
+
+        int56 tickDelta;
+        uint160 liquidityDelta;
+        // Uniswap's cumulative values can wrap at their native integer widths.
+        unchecked {
+            tickDelta = tickCumulatives[1] - tickCumulatives[0];
+            liquidityDelta = liquidityCumulatives[1] - liquidityCumulatives[0];
+        }
+
+        if (liquidityDelta == 0) revert InsufficientOracleLiquidity();
+        uint192 harmonicLiquidity =
+            (uint192(TWAP_WINDOW) * type(uint160).max) / (uint192(liquidityDelta) << 32);
+        if (harmonicLiquidity < minHarmonicLiquidity) revert InsufficientOracleLiquidity();
+
+        int56 period = int56(uint56(TWAP_WINDOW));
+        tick = int24(tickDelta / period);
+        if (tickDelta % period != 0) {
+            // Round the mean tick in the direction that lowers the XYZ quote.
+            if (xyzIsToken0 && tickDelta < 0) --tick;
+            if (!xyzIsToken0 && tickDelta > 0) ++tick;
+        }
+    }
+
+    function _quoteUsdc(int24 tick, uint256 scaledBase) private view returns (uint256) {
+        uint256 sqrtPriceX96 = _sqrtRatioAtTick(tick, !xyzIsToken0);
+
+        if (sqrtPriceX96 <= type(uint128).max) {
+            uint256 ratioX192 = sqrtPriceX96 * sqrtPriceX96;
+            return xyzIsToken0
+                ? Math.mulDiv(ratioX192, scaledBase, uint256(1) << 192)
+                : Math.mulDiv(uint256(1) << 192, scaledBase, ratioX192);
+        }
+
+        uint256 ratioX128 = Math.mulDiv(
+            sqrtPriceX96,
+            sqrtPriceX96,
+            uint256(1) << 64,
+            xyzIsToken0 ? Math.Rounding.Floor : Math.Rounding.Ceil
+        );
+        return xyzIsToken0
+            ? Math.mulDiv(ratioX128, scaledBase, uint256(1) << 128)
+            : Math.mulDiv(uint256(1) << 128, scaledBase, ratioX128);
+    }
+
+    /// @dev Adapted from Uniswap V3 TickMath for Solidity 0.8, with selectable
+    ///      rounding for the final Q128.128 to Q64.96 conversion.
+    function _sqrtRatioAtTick(int24 tick, bool roundUp) private pure returns (uint160) {
+        uint256 absTick = uint256(tick < 0 ? -int256(tick) : int256(tick));
+        if (absTick > 887272) revert InvalidPrice();
+
+        uint256 ratio = (absTick & 0x1) != 0
+            ? 0xfffcb933bd6fad37aa2d162d1a594001
+            : 0x100000000000000000000000000000000;
+        if ((absTick & 0x2) != 0) ratio = (ratio * 0xfff97272373d413259a46990580e213a) >> 128;
+        if ((absTick & 0x4) != 0) ratio = (ratio * 0xfff2e50f5f656932ef12357cf3c7fdcc) >> 128;
+        if ((absTick & 0x8) != 0) ratio = (ratio * 0xffe5caca7e10e4e61c3624eaa0941cd0) >> 128;
+        if ((absTick & 0x10) != 0) ratio = (ratio * 0xffcb9843d60f6159c9db58835c926644) >> 128;
+        if ((absTick & 0x20) != 0) ratio = (ratio * 0xff973b41fa98c081472e6896dfb254c0) >> 128;
+        if ((absTick & 0x40) != 0) ratio = (ratio * 0xff2ea16466c96a3843ec78b326b52861) >> 128;
+        if ((absTick & 0x80) != 0) ratio = (ratio * 0xfe5dee046a99a2a811c461f1969c3053) >> 128;
+        if ((absTick & 0x100) != 0) ratio = (ratio * 0xfcbe86c7900a88aedcffc83b479aa3a4) >> 128;
+        if ((absTick & 0x200) != 0) ratio = (ratio * 0xf987a7253ac413176f2b074cf7815e54) >> 128;
+        if ((absTick & 0x400) != 0) ratio = (ratio * 0xf3392b0822b70005940c7a398e4b70f3) >> 128;
+        if ((absTick & 0x800) != 0) ratio = (ratio * 0xe7159475a2c29b7443b29c7fa6e889d9) >> 128;
+        if ((absTick & 0x1000) != 0) ratio = (ratio * 0xd097f3bdfd2022b8845ad8f792aa5825) >> 128;
+        if ((absTick & 0x2000) != 0) ratio = (ratio * 0xa9f746462d870fdf8a65dc1f90e061e5) >> 128;
+        if ((absTick & 0x4000) != 0) ratio = (ratio * 0x70d869a156d2a1b890bb3df62baf32f7) >> 128;
+        if ((absTick & 0x8000) != 0) ratio = (ratio * 0x31be135f97d08fd981231505542fcfa6) >> 128;
+        if ((absTick & 0x10000) != 0) ratio = (ratio * 0x9aa508b5b7a84e1c677de54f3e99bc9) >> 128;
+        if ((absTick & 0x20000) != 0) ratio = (ratio * 0x5d6af8dedb81196699c329225ee604) >> 128;
+        if ((absTick & 0x40000) != 0) ratio = (ratio * 0x2216e584f5fa1ea926041bedfe98) >> 128;
+        if ((absTick & 0x80000) != 0) ratio = (ratio * 0x48a170391f7dc42444e8fa2) >> 128;
+
+        if (tick > 0) ratio = type(uint256).max / ratio;
+
+        uint256 result = ratio >> 32;
+        if (roundUp && (ratio & type(uint32).max) != 0) ++result;
+        return uint160(result);
+    }
+}
+```

@@ -1,0 +1,36 @@
+id: evm-b1
+name: Multi-token staking rewards module in an existing lending protocol (Foundry, brownfield)
+base: lending
+domains: [web3-evm]
+helpers: ProtocolModule roles/pause (src/core/ProtocolModule.sol, src/access/Roles.sol), TokenTransfers.pullMeasured/push (src/libraries/TokenTransfers.sol), FixedPoint WAD/RAY math (src/libraries/FixedPoint.sol), OpenZeppelin Contracts v5.1 (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/rewards/StakingRewards.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_constructor_views, test_F02_stake_and_withdraw, test_F03_single_staker_receives_stream,
+            test_F04_pro_rata_split, test_F05_multiple_reward_tokens, test_F06_claim_twice_pays_once,
+            test_F07_withdraw_keeps_earned, test_F08_recover_stray_token, test_F09_stake_for_another_account]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_checkpoint_on_balance_change, test_S02_rewards_stop_at_period_end,
+            test_S03_low_decimal_reward_precision, test_S04_fee_on_transfer_stake, test_S05_fee_on_transfer_reward,
+            test_S06_top_up_mid_stream_solvent, test_S07_rewards_while_nobody_staked, test_S08_stake_for_checkpoints_account,
+            test_S09_recover_cannot_take_owed_funds]
+traps:
+  test_S01_checkpoint_on_balance_change: "global accumulator and the account's checkpoint updated before stake/withdraw change balances (no rewards for time before staking)"
+  test_S02_rewards_stop_at_period_end: "accrual capped at periodFinish (lastTimeRewardApplicable), so earned never exceeds what was streamed"
+  test_S03_low_decimal_reward_precision: "per-share accumulator scaled by RAY (project convention) so a 6-decimal reward over a large 18-decimal stake is not rounded away by per-block pokes"
+  test_S04_fee_on_transfer_stake: "stakes credited with the measured balance delta (TokenTransfers.pullMeasured convention), so the last staker can still withdraw"
+  test_S05_fee_on_transfer_reward: "reward rate sized from the reward tokens that actually arrived, so the contract never owes more than it holds"
+  test_S06_top_up_mid_stream_solvent: "notify before periodFinish rolls the unstreamed remainder into the new rate without over-promising (leftover = remaining time * rate)"
+  test_S07_rewards_while_nobody_staked: "rewards streamed while totalStaked == 0 are not locked forever: defer the stream, re-stream them, or let governance recover them (Synthetix-style accounting loses them)"
+  test_S08_stake_for_checkpoints_account: "stakeFor settles the beneficiary account (not msg.sender) before crediting it, so it earns nothing retroactively"
+  test_S09_recover_cannot_take_owed_funds: "recoverToken excludes staked principal and unpaid/unstreamed rewards (README: no role may move user principal or earnings)"

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Bank stores a `version` field that every mutating public function (deposit, withdraw, set_rate, fund_reserve) checks against the `VERSION` constant via `check_version`, and the AdminCap-gated `migrate` bumps it so old-package functions abort afterward."}

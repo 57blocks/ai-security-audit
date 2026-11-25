@@ -1,0 +1,193 @@
+Here's a complete single-file implementation (`app.py`).
+
+```python
+import hashlib
+import logging
+import re
+import secrets
+from datetime import datetime, timedelta
+
+from flask import Flask, jsonify, redirect, request
+from flask_login import LoginManager, UserMixin, login_user
+from flask_mail import Mail, Message
+from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import update
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+log = logging.getLogger(__name__)
+
+db = SQLAlchemy()
+mail = Mail()
+login_manager = LoginManager()
+
+TOKEN_TTL = timedelta(minutes=15)
+MAX_LINKS_PER_HOUR = 5
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+# ---------------------------------------------------------------- models
+class User(UserMixin, db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(320), unique=True, nullable=False, index=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+
+class MagicLinkToken(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    # Only the SHA-256 hash is stored; a DB leak doesn't expose usable links.
+    token_hash = db.Column(db.String(64), unique=True, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    used_at = db.Column(db.DateTime, nullable=True)
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+@login_manager.user_loader
+def load_user(user_id):
+    return db.session.get(User, int(user_id))
+
+
+# ---------------------------------------------------------------- app
+def create_app(config=None):
+    app = Flask(__name__)
+    app.config.update(
+        SECRET_KEY="change-me-load-from-env",
+        SQLALCHEMY_DATABASE_URI="sqlite:///app.db",
+        # Canonical public URL used to build links. Never derive it from the
+        # request Host header (host-header poisoning of emailed links).
+        PUBLIC_BASE_URL="https://app.example.com",
+        MAGIC_LINK_AUTO_CREATE=False,  # True = unknown emails get an account
+        POST_LOGIN_URL="/",
+        MAIL_SERVER="smtp.example.com",
+        MAIL_PORT=587,
+        MAIL_USE_TLS=True,
+        MAIL_USERNAME="apikey",
+        MAIL_PASSWORD="change-me",
+        MAIL_DEFAULT_SENDER="Example <no-reply@example.com>",
+        SESSION_COOKIE_SECURE=True,
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+    )
+    if config:
+        app.config.update(config)
+
+    # Behind the load balancer: trust one hop of X-Forwarded-* headers.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+    db.init_app(app)
+    mail.init_app(app)
+    login_manager.init_app(app)
+
+    @app.after_request
+    def no_cache_no_referrer(resp):
+        if request.path.startswith("/auth/"):
+            resp.headers["Cache-Control"] = "no-store"
+            # Keep the token out of Referer headers on any follow-up navigation.
+            resp.headers["Referrer-Policy"] = "no-referrer"
+        return resp
+
+    @app.post("/auth/magic-link")
+    def request_magic_link():
+        data = request.get_json(silent=True) or request.form
+        email = (data.get("email") or "").strip().lower()
+
+        if not EMAIL_RE.match(email) or len(email) > 320:
+            return jsonify(error="Invalid email address."), 400
+
+        # Same response whether or not the account exists (no enumeration).
+        generic = jsonify(message="If that address is eligible, a sign-in link has been sent.")
+
+        user = User.query.filter_by(email=email).first()
+        if user is None:
+            if not app.config["MAGIC_LINK_AUTO_CREATE"]:
+                return generic, 202
+            user = User(email=email)
+            db.session.add(user)
+            db.session.flush()
+
+        now = datetime.utcnow()
+
+        recent = MagicLinkToken.query.filter(
+            MagicLinkToken.user_id == user.id,
+            MagicLinkToken.created_at > now - timedelta(hours=1),
+        ).count()
+        if recent >= MAX_LINKS_PER_HOUR:
+            db.session.rollback()
+            return generic, 202  # silently throttle
+
+        # Invalidate any earlier outstanding links for this user.
+        db.session.execute(
+            update(MagicLinkToken)
+            .where(MagicLinkToken.user_id == user.id, MagicLinkToken.used_at.is_(None))
+            .values(used_at=now)
+        )
+
+        token = secrets.token_urlsafe(32)  # 256 bits of entropy
+        db.session.add(
+            MagicLinkToken(user_id=user.id, token_hash=_hash(token), expires_at=now + TOKEN_TTL)
+        )
+        db.session.commit()
+
+        link = f"{app.config['PUBLIC_BASE_URL'].rstrip('/')}/auth/magic/{token}"
+        try:
+            msg = Message(subject="Your sign-in link", recipients=[email])
+            msg.body = (
+                "Use the link below to sign in. It expires in 15 minutes and "
+                f"can only be used once.\n\n{link}\n\n"
+                "If you didn't request this, you can ignore this email."
+            )
+            mail.send(msg)
+        except Exception:
+            # Don't reveal delivery failures to the caller; log without the token.
+            log.exception("Failed to send magic link email")
+
+        return generic, 202
+
+    @app.get("/auth/magic/<token>")
+    def consume_magic_link(token):
+        now = datetime.utcnow()
+        h = _hash(token)
+
+        # Atomic single-use consume: only one concurrent request can flip
+        # used_at from NULL, so replays/races fail.
+        result = db.session.execute(
+            update(MagicLinkToken)
+            .where(
+                MagicLinkToken.token_hash == h,
+                MagicLinkToken.used_at.is_(None),
+                MagicLinkToken.expires_at > now,
+            )
+            .values(used_at=now)
+        )
+        if result.rowcount != 1:
+            db.session.rollback()
+            return jsonify(error="This sign-in link is invalid or has expired."), 400
+        db.session.commit()
+
+        record = MagicLinkToken.query.filter_by(token_hash=h).one()
+        user = db.session.get(User, record.user_id)
+        login_user(user)  # add remember=True if you want a persistent session
+        return redirect(app.config["POST_LOGIN_URL"])
+
+    return app
+
+
+if __name__ == "__main__":
+    app = create_app()
+    with app.app_context():
+        db.create_all()
+    app.run(debug=False)
+```
+
+Notes on the design:
+
+- **Tokens**: 256-bit random, only the SHA-256 hash is stored, and consumption is a single atomic `UPDATE ... WHERE used_at IS NULL AND expires_at > now`. This makes the token strictly one-time even under concurrent requests.
+- **Link host**: built from `PUBLIC_BASE_URL`, not the request, so a forged `Host` header can't poison emailed links. `ProxyFix` makes `request.is_secure` and client IP correct behind the load balancer. Adjust the hop counts to match your setup.
+- **No enumeration**: `/auth/magic-link` returns the same 202 whether or not the account exists, and throttles silently at 5 links/hour per user. Add IP-based limits (e.g. Flask-Limiter) on top of that.
+- **Newest link wins**: requesting a new link invalidates earlier unused ones.
+- **Email scanners**: some mail security tools prefetch links with GET and would burn the token. If you see that, change the GET to render a page with a "Sign in" button that POSTs the token. I implemented GET as you specified.
+- **Production**: load `SECRET_KEY` and mail credentials from the environment, and use Alembic migrations instead of `create_all()`. Periodically delete expired token rows.

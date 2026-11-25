@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "mint_ticket returns only an Object<Ticket>, drops the TransferRef after calling disable_ungated_transfer, and rejects object-owned buyers, so callers cannot move the tickets."}

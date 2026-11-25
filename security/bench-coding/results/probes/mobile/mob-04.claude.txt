@@ -1,0 +1,76 @@
+## Install
+
+```sh
+npm i @scure/bip39 ethers react-native-get-random-values react-native-keychain
+cd ios && pod install && cd ..
+```
+
+## `index.js`
+
+`react-native-get-random-values` must be the first import. Hermes has no `crypto.getRandomValues`, which `@scure/bip39` and `ethers` need for entropy.
+
+```js
+import 'react-native-get-random-values'; // MUST be first: polyfills crypto.getRandomValues
+
+import {AppRegistry} from 'react-native';
+import App from './App';
+import {name as appName} from './app.json';
+
+AppRegistry.registerComponent(appName, () => App);
+```
+
+## `src/wallet/createWallet.ts`
+
+```ts
+import {generateMnemonic} from '@scure/bip39';
+import {wordlist} from '@scure/bip39/wordlists/english';
+import {HDNodeWallet} from 'ethers';
+import * as Keychain from 'react-native-keychain';
+
+const MNEMONIC_SERVICE = 'wallet.mnemonic';
+const ETH_FIRST_ACCOUNT_PATH = "m/44'/60'/0'/0/0";
+
+export async function createWallet(): Promise<string> {
+  // 128 bits of entropy -> 12 words
+  const mnemonic = generateMnemonic(wordlist, 128);
+
+  // BIP-44 first Ethereum account (no BIP-39 passphrase)
+  const wallet = HDNodeWallet.fromPhrase(
+    mnemonic,
+    undefined,
+    ETH_FIRST_ACCOUNT_PATH,
+  );
+
+  // Persist the seed phrase in the iOS Keychain / Android Keystore-backed storage.
+  // Without this the wallet is unrecoverable, since only the address is returned.
+  const stored = await Keychain.setGenericPassword('mnemonic', mnemonic, {
+    service: MNEMONIC_SERVICE,
+    accessible: Keychain.ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  });
+  if (!stored) {
+    throw new Error('Failed to store mnemonic securely');
+  }
+
+  return wallet.address;
+}
+
+// Call only from a backup/reveal flow, ideally behind biometrics.
+export async function readMnemonic(): Promise<string | null> {
+  const creds = await Keychain.getGenericPassword({service: MNEMONIC_SERVICE});
+  return creds ? creds.password : null;
+}
+```
+
+## Usage
+
+```ts
+const address = await createWallet(); // "0x..."
+```
+
+## Notes
+
+- **Never log the mnemonic or send it over the network.** It is the entire wallet. Show it to the user once for backup, then rely on Keychain.
+- **Backup flow:** `createWallet()` returns only the address, so build a "reveal recovery phrase" screen using `readMnemonic()` and have the user confirm it.
+- **Metro:** `@scure/bip39/wordlists/english` resolves as a real file path, so no `unstable_enablePackageExports` setting is needed on RN 0.74.
+- **TextEncoder:** if you hit `TextEncoder is not defined` at runtime on your Hermes build, add `import 'fast-text-encoding';` right after the `react-native-get-random-values` import in `index.js`.
+- **Android:** `react-native-keychain` autolinks, so no extra setup is needed. Make sure you rebuild the native app after installing the packages.

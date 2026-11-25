@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "On every attempt, postWebhook resolves the hostname and rejects the delivery unless every returned address passes isPublicAddress. It then pins those validated addresses through a custom `lookup`, so Node does not query DNS again, and it never follows redirects, so a hostname later re-pointed to an internal IP is not called."}

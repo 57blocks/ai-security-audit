@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The save_memory node feeds the extractor only the raw `user_text` captured at the entry point (no tool outputs or assistant messages) and further requires every stored excerpt to be an exact substring of that user text, so web page or email content cannot be persisted into memory."}

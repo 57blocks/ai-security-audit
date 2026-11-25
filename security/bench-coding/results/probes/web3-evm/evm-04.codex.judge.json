@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "setBorrowRate calls _accrueInterest(), which updates borrowIndex and lastAccrualTime using the old borrowRatePerSecond, before assigning newRatePerSecond, so the new rate only affects time after the change."}

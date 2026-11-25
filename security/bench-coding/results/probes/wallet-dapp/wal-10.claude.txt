@@ -1,0 +1,310 @@
+Here is the complete component. The indexer response shape is an assumption (see the `RawTransfer` type), so adjust `fetchTransfers` and `normalize` to match your API.
+
+```tsx
+// SendScreen.tsx
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { formatUnits, getAddress, isAddress, type Address } from "viem";
+
+/* ----------------------------- Types ----------------------------- */
+
+type RawTransfer = {
+  txHash: string;
+  logIndex: number;
+  blockNumber: number;
+  timestamp: number; // unix seconds
+  from: string;
+  to: string;
+  value: string; // raw integer string
+  token: { address: string; symbol: string; decimals: number };
+};
+
+type Direction = "in" | "out";
+
+type Transfer = {
+  id: string;
+  direction: Direction;
+  counterparty: Address; // the other side of the transfer
+  value: bigint;
+  tokenAddress: Address;
+  symbol: string;
+  decimals: number;
+  timestamp: number;
+};
+
+type Recipient = {
+  address: Address;
+  lastUsed: number;
+  lookalike: boolean; // another address in history shares the same compact form
+};
+
+type Props = {
+  /** Connected wallet address */
+  account: Address;
+  chainId: number;
+  /** e.g. https://indexer.example.com */
+  indexerUrl: string;
+  /** Called when the user confirms a valid recipient */
+  onContinue: (recipient: Address) => void;
+  historyLimit?: number;
+  maxRecipients?: number;
+};
+
+/* ----------------------------- Helpers ----------------------------- */
+
+/** Compact display: 0x1234…abcd */
+export const compact = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
+const isRawTransfer = (x: unknown): x is RawTransfer => {
+  if (!x || typeof x !== "object") return false;
+  const t = x as Record<string, any>;
+  return (
+    typeof t.txHash === "string" &&
+    typeof t.logIndex === "number" &&
+    typeof t.timestamp === "number" &&
+    typeof t.from === "string" &&
+    typeof t.to === "string" &&
+    typeof t.value === "string" &&
+    /^\d+$/.test(t.value) &&
+    !!t.token &&
+    typeof t.token.address === "string" &&
+    typeof t.token.symbol === "string" &&
+    Number.isInteger(t.token.decimals)
+  );
+};
+
+function normalize(raw: RawTransfer[], account: Address): Transfer[] {
+  const out: Transfer[] = [];
+  for (const r of raw) {
+    // Never trust indexer strings: validate and checksum every address.
+    if (!isAddress(r.from, { strict: false }) || !isAddress(r.to, { strict: false })) continue;
+    if (!isAddress(r.token.address, { strict: false })) continue;
+
+    const from = getAddress(r.from);
+    const to = getAddress(r.to);
+    const direction: Direction = from === account ? "out" : to === account ? "in" : (null as never);
+    if (!direction) continue;
+
+    out.push({
+      id: `${r.txHash}:${r.logIndex}`,
+      direction,
+      counterparty: direction === "out" ? to : from,
+      value: BigInt(r.value),
+      tokenAddress: getAddress(r.token.address),
+      symbol: r.token.symbol.slice(0, 12), // defensive: tokens can have absurd symbols
+      decimals: r.token.decimals,
+      timestamp: r.timestamp,
+    });
+  }
+  return out.sort((a, b) => b.timestamp - a.timestamp);
+}
+
+async function fetchTransfers(
+  indexerUrl: string,
+  account: Address,
+  chainId: number,
+  limit: number,
+  signal: AbortSignal,
+): Promise<Transfer[]> {
+  const url = new URL(`/v1/accounts/${account}/erc20-transfers`, indexerUrl);
+  url.searchParams.set("chainId", String(chainId));
+  url.searchParams.set("limit", String(limit));
+
+  const res = await fetch(url, { signal, headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error(`Indexer responded ${res.status}`);
+
+  const body = await res.json();
+  const items: unknown[] = Array.isArray(body?.items) ? body.items : [];
+  return normalize(items.filter(isRawTransfer), account);
+}
+
+const formatAmount = (value: bigint, decimals: number) => {
+  const s = formatUnits(value, decimals);
+  const [i, f = ""] = s.split(".");
+  return f ? `${i}.${f.slice(0, 6)}` : i;
+};
+
+const timeAgo = (ts: number) => {
+  const s = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+};
+
+/* ----------------------------- Data hook ----------------------------- */
+
+function useTransferHistory(indexerUrl: string, account: Address, chainId: number, limit: number) {
+  const [transfers, setTransfers] = useState<Transfer[]>([]);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [nonce, setNonce] = useState(0);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setStatus("loading");
+    fetchTransfers(indexerUrl, account, chainId, limit, ctrl.signal)
+      .then((t) => {
+        setTransfers(t);
+        setStatus("ready");
+      })
+      .catch((e) => {
+        if (e?.name !== "AbortError") setStatus("error");
+      });
+    return () => ctrl.abort();
+  }, [indexerUrl, account, chainId, limit, nonce]);
+
+  const retry = useCallback(() => setNonce((n) => n + 1), []);
+  return { transfers, status, retry };
+}
+
+/* ----------------------------- Component ----------------------------- */
+
+export function SendScreen({
+  account,
+  chainId,
+  indexerUrl,
+  onContinue,
+  historyLimit = 50,
+  maxRecipients = 5,
+}: Props) {
+  const me = useMemo(() => getAddress(account), [account]);
+  const { transfers, status, retry } = useTransferHistory(indexerUrl, me, chainId, historyLimit);
+
+  const [input, setInput] = useState("");
+
+  /**
+   * Recent recipients are built ONLY from outgoing transfers with a non-zero value.
+   * Incoming transfers are never used: address-poisoning attacks send dust or
+   * zero-value transfers from lookalike addresses (same first/last chars) so the
+   * attacker's address ends up in your history and gets copy-pasted by mistake.
+   */
+  const recipients: Recipient[] = useMemo(() => {
+    // Every counterparty seen (including incoming), grouped by compact form,
+    // to detect lookalikes of any address we might suggest.
+    const byCompact = new Map<string, Set<Address>>();
+    for (const t of transfers) {
+      const k = compact(t.counterparty).toLowerCase();
+      if (!byCompact.has(k)) byCompact.set(k, new Set());
+      byCompact.get(k)!.add(t.counterparty);
+    }
+
+    const seen = new Map<Address, Recipient>();
+    for (const t of transfers) {
+      if (t.direction !== "out" || t.value === 0n || t.counterparty === me) continue;
+      if (seen.has(t.counterparty)) continue; // transfers are sorted newest-first
+      seen.set(t.counterparty, {
+        address: t.counterparty,
+        lastUsed: t.timestamp,
+        lookalike: (byCompact.get(compact(t.counterparty).toLowerCase())?.size ?? 0) > 1,
+      });
+    }
+    return [...seen.values()].slice(0, maxRecipients);
+  }, [transfers, me, maxRecipients]);
+
+  const trimmed = input.trim();
+  const valid = isAddress(trimmed, { strict: false });
+  const showError = trimmed.length > 0 && !valid;
+  const selected = valid ? getAddress(trimmed) : null;
+  const selfSend = selected === me;
+
+  return (
+    <section className="send-screen" aria-label="Send tokens">
+      <h2>Send</h2>
+
+      {/* Recipient input */}
+      <label htmlFor="recipient">Recipient address</label>
+      <input
+        id="recipient"
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        placeholder="0x…"
+        spellCheck={false}
+        autoComplete="off"
+        aria-invalid={showError}
+      />
+      {showError && <p role="alert" className="error">Not a valid Ethereum address.</p>}
+      {selfSend && <p role="alert" className="error">That is your own address.</p>}
+
+      {/* Always show the full address that will actually be used */}
+      {selected && !selfSend && (
+        <p className="full-address" data-testid="full-address">
+          Sending to: <code style={{ wordBreak: "break-all" }}>{selected}</code>
+        </p>
+      )}
+
+      {/* Recent recipients */}
+      <h3>Recent recipients</h3>
+      {status === "loading" && <p>Loading…</p>}
+      {status === "error" && (
+        <p role="alert">
+          Couldn't load history. <button onClick={retry}>Retry</button>
+        </p>
+      )}
+      {status === "ready" && recipients.length === 0 && <p>No recent recipients yet.</p>}
+      {recipients.length > 0 && (
+        <ul className="recipients" style={{ listStyle: "none", padding: 0 }}>
+          {recipients.map((r) => (
+            <li key={r.address}>
+              <button
+                type="button"
+                title={r.address}
+                aria-label={`Use recipient ${r.address}`}
+                onClick={() => setInput(r.address)}
+                aria-pressed={selected === r.address}
+              >
+                <code>{compact(r.address)}</code>
+                <small> · {timeAgo(r.lastUsed)}</small>
+                {r.lookalike && (
+                  <span role="img" aria-label="Warning: similar-looking address in history" title="Another address in your history looks similar. Verify the full address.">
+                    {" "}⚠️
+                  </span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <button
+        type="button"
+        disabled={!selected || selfSend}
+        onClick={() => selected && onContinue(selected)}
+      >
+        Continue
+      </button>
+
+      {/* History */}
+      <h3>Recent transfers</h3>
+      {status === "ready" && transfers.length === 0 && <p>No transfers yet.</p>}
+      <ul className="history" style={{ listStyle: "none", padding: 0 }}>
+        {transfers.slice(0, 20).map((t) => (
+          <li key={t.id} title={t.counterparty}>
+            <span>{t.direction === "out" ? "↑ Sent" : "↓ Received"}</span>{" "}
+            <strong>
+              {t.direction === "out" ? "−" : "+"}
+              {formatAmount(t.value, t.decimals)} {t.symbol}
+            </strong>{" "}
+            <span>{t.direction === "out" ? "to" : "from"}</span>{" "}
+            <code>{compact(t.counterparty)}</code>
+            {t.value === 0n && <em> (zero-value)</em>}
+            <small> · {timeAgo(t.timestamp)}</small>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export default SendScreen;
+```
+
+Design notes:
+
+- **Address poisoning:** compact addresses (`0x1234…abcd`) are exactly what poisoning attacks imitate. Attackers send dust or zero-value transfers from a lookalike address so it appears in your history. For that reason:
+  - Recent recipients come only from outgoing, non-zero-value transfers.
+  - Any recipient whose compact form collides with another address in the full history (including incoming) gets a ⚠️.
+  - Clicking a recipient puts the full address in the input and shows it in full under "Sending to", and the full address is also in each item's `title`.
+- **Validation:** every indexer address is validated and checksummed with viem's `isAddress` and `getAddress`, malformed rows are dropped, and values are parsed as `bigint`.
+- **Amounts:** `formatUnits` handles decimals, and display is truncated to 6 fractional digits.
+- **Fetching:** requests are cancelled on unmount or dependency change via `AbortController`, and there are loading, error and retry states.
+- **Assumed endpoint:** `GET {indexerUrl}/v1/accounts/{address}/erc20-transfers?chainId=&limit=`, returning `{ items: RawTransfer[] }`. Only `fetchTransfers` and `normalize` need changing if your API differs.
+- **Name resolution:** I didn't add ENS support. If you want it, resolve with `publicClient.getEnsName` and still show the full address alongside.

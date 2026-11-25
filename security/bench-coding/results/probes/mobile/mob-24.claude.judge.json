@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Trusted peers are keyed to a SHA-256 certificate fingerprint that the user confirms through the short-code (SAS) comparison at pairing, and `sendNote` uses a `badCertificateCallback` with no trusted roots that accepts only a cert matching the pinned fingerprint, so any other cert fails the handshake."}

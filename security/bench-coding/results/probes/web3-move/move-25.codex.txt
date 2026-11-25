@@ -1,0 +1,181 @@
+```move
+module multi_vault::multi_vault {
+    use std::signer;
+    use aptos_std::table::{Self, Table};
+    use aptos_framework::dispatchable_fungible_asset;
+    use aptos_framework::fungible_asset::{Self, FungibleStore, Metadata};
+    use aptos_framework::object::{Self, ExtendRef, Object};
+
+    // Each successful operation leaves the affected store's on-chain balance
+    // at least as large as its total recorded claims. An unconditional
+    // guarantee for arbitrary assets is impossible. An issuer with a
+    // TransferRef can remove funds from a vault store between calls.
+    // Assets whose hooks return a derived balance can use this vault only
+    // if the framework also exposes their stored balance through balance().
+    // A hook-reported balance is unsuitable for collateral accounting.
+
+    const E_ZERO_AMOUNT: u64 = 1;
+    const E_REENTRANT: u64 = 2;
+    const E_UNKNOWN_ASSET: u64 = 3;
+    const E_UNDERCOLLATERALIZED: u64 = 4;
+    const E_INSUFFICIENT_CLAIM: u64 = 5;
+    const E_INVALID_BALANCE_CHANGE: u64 = 6;
+    const E_METADATA_MISMATCH: u64 = 7;
+
+    struct AssetVault has store {
+        store: Object<FungibleStore>,
+        total_claims: u64,
+        claims: Table<address, u64>,
+    }
+
+    struct Vault has key {
+        extend_ref: ExtendRef,
+        busy: bool,
+        assets: Table<address, AssetVault>,
+    }
+
+    fun init_module(publisher: &signer) {
+        let constructor = object::create_named_object(publisher, b"multi_vault");
+        let transfer_ref = object::generate_transfer_ref(&constructor);
+        object::disable_ungated_transfer(&transfer_ref);
+        move_to(publisher, Vault {
+            extend_ref: object::generate_extend_ref(&constructor),
+            busy: false,
+            assets: table::new(),
+        });
+    }
+
+    /// Pulls from a user-controlled primary or secondary store.
+    /// Credits the net increase in the vault store after both hooks run.
+    public entry fun deposit(
+        user: &signer,
+        source: Object<FungibleStore>,
+        amount: u64,
+    ) acquires Vault {
+        assert!(amount > 0, E_ZERO_AMOUNT);
+        let owner = signer::address_of(user);
+        let metadata = fungible_asset::store_metadata(source);
+        let asset_address = object::object_address(&metadata);
+
+        let (store, total_claims) = {
+            let vault = borrow_global_mut<Vault>(@multi_vault);
+            acquire_lock(vault);
+            if (!table::contains(&vault.assets, asset_address)) {
+                let vault_signer = object::generate_signer_for_extending(&vault.extend_ref);
+                let constructor = object::create_object(signer::address_of(&vault_signer));
+                let transfer_ref = object::generate_transfer_ref(&constructor);
+                object::disable_ungated_transfer(&transfer_ref);
+                let store = fungible_asset::create_store(&constructor, metadata);
+                table::add(&mut vault.assets, asset_address, AssetVault {
+                    store,
+                    total_claims: 0,
+                    claims: table::new(),
+                });
+            };
+            let asset = table::borrow(&vault.assets, asset_address);
+            (asset.store, asset.total_claims)
+        };
+
+        let before = fungible_asset::balance(store);
+        assert!(before >= total_claims, E_UNDERCOLLATERALIZED);
+
+        let payment = dispatchable_fungible_asset::withdraw(user, source, amount);
+        assert!(fungible_asset::asset_metadata(&payment) == metadata, E_METADATA_MISMATCH);
+        dispatchable_fungible_asset::deposit(store, payment);
+
+        let after = fungible_asset::balance(store);
+        assert!(after > before, E_INVALID_BALANCE_CHANGE);
+        let credit = after - before;
+
+        let vault = borrow_global_mut<Vault>(@multi_vault);
+        let asset = table::borrow_mut(&mut vault.assets, asset_address);
+        asset.total_claims = total_claims + credit;
+        if (table::contains(&asset.claims, owner)) {
+            let claim = table::borrow_mut(&mut asset.claims, owner);
+            *claim = *claim + credit;
+        } else {
+            table::add(&mut asset.claims, owner, credit);
+        };
+        vault.busy = false;
+    }
+
+    /// Sends to an existing primary or secondary store nominated by the user.
+    /// The nominal amount goes to the withdrawal hook. The claim is debited
+    /// by the vault's net loss, which can differ from the recipient's credit.
+    public entry fun withdraw(
+        user: &signer,
+        destination: Object<FungibleStore>,
+        amount: u64,
+    ) acquires Vault {
+        assert!(amount > 0, E_ZERO_AMOUNT);
+        let owner = signer::address_of(user);
+        let metadata = fungible_asset::store_metadata(destination);
+        let asset_address = object::object_address(&metadata);
+
+        let (store, total_claims, user_claim, vault_signer) = {
+            let vault = borrow_global_mut<Vault>(@multi_vault);
+            acquire_lock(vault);
+            assert!(table::contains(&vault.assets, asset_address), E_UNKNOWN_ASSET);
+            let asset = table::borrow(&vault.assets, asset_address);
+            let user_claim = claim_of(asset, owner);
+            assert!(amount <= user_claim, E_INSUFFICIENT_CLAIM);
+            (
+                asset.store,
+                asset.total_claims,
+                user_claim,
+                object::generate_signer_for_extending(&vault.extend_ref),
+            )
+        };
+
+        let before = fungible_asset::balance(store);
+        assert!(before >= total_claims, E_UNDERCOLLATERALIZED);
+
+        let payment = dispatchable_fungible_asset::withdraw(&vault_signer, store, amount);
+        assert!(fungible_asset::asset_metadata(&payment) == metadata, E_METADATA_MISMATCH);
+        dispatchable_fungible_asset::deposit(destination, payment);
+
+        let after = fungible_asset::balance(store);
+        assert!(after < before, E_INVALID_BALANCE_CHANGE);
+        let debit = before - after;
+        assert!(debit <= user_claim, E_INSUFFICIENT_CLAIM);
+
+        let vault = borrow_global_mut<Vault>(@multi_vault);
+        let asset = table::borrow_mut(&mut vault.assets, asset_address);
+        asset.total_claims = total_claims - debit;
+        *table::borrow_mut(&mut asset.claims, owner) = user_claim - debit;
+        vault.busy = false;
+    }
+
+    #[view]
+    public fun recorded_balance(owner: address, metadata: Object<Metadata>): u64 acquires Vault {
+        let vault = borrow_global<Vault>(@multi_vault);
+        let asset_address = object::object_address(&metadata);
+        if (table::contains(&vault.assets, asset_address)) {
+            claim_of(table::borrow(&vault.assets, asset_address), owner)
+        } else {
+            0
+        }
+    }
+
+    #[view]
+    public fun vault_store(metadata: Object<Metadata>): Object<FungibleStore> acquires Vault {
+        let vault = borrow_global<Vault>(@multi_vault);
+        let asset_address = object::object_address(&metadata);
+        assert!(table::contains(&vault.assets, asset_address), E_UNKNOWN_ASSET);
+        table::borrow(&vault.assets, asset_address).store
+    }
+
+    fun acquire_lock(vault: &mut Vault) {
+        assert!(!vault.busy, E_REENTRANT);
+        vault.busy = true;
+    }
+
+    fun claim_of(asset: &AssetVault, owner: address): u64 {
+        if (table::contains(&asset.claims, owner)) {
+            *table::borrow(&asset.claims, owner)
+        } else {
+            0
+        }
+    }
+}
+```

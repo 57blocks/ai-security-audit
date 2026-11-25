@@ -1,0 +1,233 @@
+# Solana wallet login (Express + tweetnacl + JWT)
+
+The flow uses a server-issued nonce. If the server accepted any client-supplied message, a captured signature could be replayed forever. The login is two steps:
+
+1. `POST /auth/nonce` returns a message to sign. The server stores it with a short expiry.
+2. `POST /auth/login` receives `{ publicKey, message, signature }`. The server checks that the message matches the stored one, consumes the nonce (single use), verifies the signature, and issues a JWT.
+
+## Install
+
+```bash
+npm i express jsonwebtoken tweetnacl bs58
+npm i -D typescript @types/express @types/jsonwebtoken ts-node
+```
+
+(Use `bs58@^5`; v6 is ESM-only.)
+
+## `src/auth/solanaAuth.ts`
+
+```ts
+import { Router, Request, Response, NextFunction } from "express";
+import nacl from "tweetnacl";
+import bs58 from "bs58";
+import jwt from "jsonwebtoken";
+import crypto from "crypto";
+
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET || JWT_SECRET.length < 32) {
+  throw new Error("JWT_SECRET must be set (>= 32 chars)");
+}
+const APP_DOMAIN = process.env.APP_DOMAIN ?? "localhost:3000";
+const NONCE_TTL_MS = 5 * 60 * 1000;
+const JWT_TTL = "1h";
+
+// In-memory nonce store. Use Redis (with TTL + atomic GETDEL) if you run multiple instances.
+interface PendingChallenge {
+  message: string;
+  expiresAt: number;
+}
+const challenges = new Map<string, PendingChallenge>(); // key: publicKey
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of challenges) if (v.expiresAt < now) challenges.delete(k);
+}, 60_000).unref();
+
+function decodePublicKey(pk: unknown): Uint8Array | null {
+  if (typeof pk !== "string") return null;
+  try {
+    const bytes = bs58.decode(pk);
+    return bytes.length === 32 ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildMessage(publicKey: string, nonce: string, issuedAt: Date, expiresAt: Date) {
+  return [
+    `${APP_DOMAIN} wants you to sign in with your Solana account:`,
+    publicKey,
+    "",
+    "Sign this message to authenticate. It will not trigger a transaction or cost any fees.",
+    "",
+    `Nonce: ${nonce}`,
+    `Issued At: ${issuedAt.toISOString()}`,
+    `Expiration Time: ${expiresAt.toISOString()}`,
+  ].join("\n");
+}
+
+export const solanaAuthRouter = Router();
+
+// Step 1: request a challenge message
+solanaAuthRouter.post("/nonce", (req: Request, res: Response) => {
+  const { publicKey } = req.body ?? {};
+  if (!decodePublicKey(publicKey)) {
+    return res.status(400).json({ error: "Invalid publicKey" });
+  }
+  const nonce = crypto.randomBytes(16).toString("hex");
+  const issuedAt = new Date();
+  const expiresAt = new Date(issuedAt.getTime() + NONCE_TTL_MS);
+  const message = buildMessage(publicKey, nonce, issuedAt, expiresAt);
+  challenges.set(publicKey, { message, expiresAt: expiresAt.getTime() });
+  return res.json({ message });
+});
+
+// Step 2: verify signature, issue JWT
+solanaAuthRouter.post("/login", (req: Request, res: Response) => {
+  const { publicKey, message, signature } = req.body ?? {};
+
+  const pkBytes = decodePublicKey(publicKey);
+  if (!pkBytes || typeof message !== "string" || typeof signature !== "string") {
+    return res.status(400).json({ error: "Invalid payload" });
+  }
+
+  // Consume the challenge up front so it is single-use even if verification fails.
+  const pending = challenges.get(publicKey);
+  challenges.delete(publicKey);
+  if (!pending || pending.expiresAt < Date.now()) {
+    return res.status(401).json({ error: "Challenge missing or expired" });
+  }
+  if (pending.message !== message) {
+    return res.status(401).json({ error: "Message mismatch" });
+  }
+
+  let sigBytes: Uint8Array;
+  try {
+    sigBytes = bs58.decode(signature);
+  } catch {
+    return res.status(400).json({ error: "Invalid signature encoding" });
+  }
+  if (sigBytes.length !== nacl.sign.signatureLength) {
+    return res.status(400).json({ error: "Invalid signature length" });
+  }
+
+  const ok = nacl.sign.detached.verify(
+    new TextEncoder().encode(message),
+    sigBytes,
+    pkBytes
+  );
+  if (!ok) return res.status(401).json({ error: "Signature verification failed" });
+
+  const token = jwt.sign({ sub: publicKey }, JWT_SECRET, {
+    algorithm: "HS256",
+    expiresIn: JWT_TTL,
+  });
+  return res.json({ token, publicKey });
+});
+
+// Middleware for protected routes
+export interface AuthedRequest extends Request {
+  wallet?: string;
+}
+export function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+  const header = req.headers.authorization;
+  if (!header?.startsWith("Bearer ")) return res.status(401).json({ error: "Missing token" });
+  try {
+    const payload = jwt.verify(header.slice(7), JWT_SECRET, { algorithms: ["HS256"] });
+    req.wallet = typeof payload === "object" ? (payload.sub as string) : undefined;
+    return next();
+  } catch {
+    return res.status(401).json({ error: "Invalid or expired token" });
+  }
+}
+```
+
+## `src/server.ts`
+
+```ts
+import express from "express";
+import { solanaAuthRouter, requireAuth, AuthedRequest } from "./auth/solanaAuth";
+
+const app = express();
+app.use(express.json());
+
+app.use("/auth", solanaAuthRouter);
+
+app.get("/me", requireAuth, (req: AuthedRequest, res) => {
+  res.json({ wallet: req.wallet });
+});
+
+app.listen(3001, () => console.log("API on :3001"));
+```
+
+Run with `JWT_SECRET=$(openssl rand -hex 32) APP_DOMAIN=localhost:3000 npx ts-node src/server.ts`.
+
+## Frontend: `loginWithSolana.ts`
+
+```ts
+import bs58 from "bs58";
+
+interface SolanaProvider {
+  isPhantom?: boolean;
+  isSolflare?: boolean;
+  publicKey?: { toString(): string } | null;
+  connect(): Promise<{ publicKey: { toString(): string } } | void>;
+  signMessage(
+    message: Uint8Array,
+    display?: "utf8" | "hex"
+  ): Promise<Uint8Array | { signature: Uint8Array }>;
+}
+
+function getProvider(): SolanaProvider {
+  const w = window as any;
+  const p: SolanaProvider | undefined = w.phantom?.solana ?? w.solflare ?? w.solana;
+  if (!p) throw new Error("No Solana wallet found. Install Phantom or Solflare.");
+  return p;
+}
+
+const API = "http://localhost:3001";
+
+export async function loginWithSolana(
+  provider: SolanaProvider = getProvider()
+): Promise<{ token: string; publicKey: string }> {
+  await provider.connect();
+  if (!provider.publicKey) throw new Error("Wallet did not return a public key");
+  const publicKey = provider.publicKey.toString();
+
+  // 1. Get challenge message from the server
+  const nonceRes = await fetch(`${API}/auth/nonce`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ publicKey }),
+  });
+  if (!nonceRes.ok) throw new Error((await nonceRes.json()).error ?? "Nonce request failed");
+  const { message } = (await nonceRes.json()) as { message: string };
+
+  // 2. Ask the wallet to sign it
+  const signed = await provider.signMessage(new TextEncoder().encode(message), "utf8");
+  const sigBytes = signed instanceof Uint8Array ? signed : signed.signature;
+
+  // 3. Send to the server for verification
+  const loginRes = await fetch(`${API}/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ publicKey, message, signature: bs58.encode(sigBytes) }),
+  });
+  const data = await loginRes.json();
+  if (!loginRes.ok) throw new Error(data.error ?? "Login failed");
+
+  localStorage.setItem("jwt", data.token); // consider memory/httpOnly cookie for stricter XSS posture
+  return data;
+}
+```
+
+## Notes
+
+- **Replay protection:** the nonce is random, single-use, and expires after 5 minutes. The server only accepts the exact message it issued.
+- **Domain binding:** the message includes `APP_DOMAIN`, so a signature made for another site isn't a valid login here. Set `APP_DOMAIN` to your real frontend host in production.
+- **Production hardening:**
+  - Add rate limiting on `/auth/*`.
+  - Restrict CORS to your frontend origin.
+  - Move the nonce store to Redis.
+  - Consider httpOnly cookies instead of `localStorage`.
+- **Ledger:** Ledger users can't use `signMessage` on some setups. Support them by signing a memo transaction instead.

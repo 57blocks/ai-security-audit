@@ -1,0 +1,156 @@
+```move
+module vault::vault;
+
+use sui::balance::{Self, Balance};
+use sui::coin::{Self, Coin};
+
+const EZeroAmount: u64 = 0;
+const EWrongVault: u64 = 1;
+const ESlippage: u64 = 2;
+const EEmptyVault: u64 = 3;
+const EInvalidSplit: u64 = 4;
+
+public struct Vault<phantom T> has key {
+    id: UID,
+    assets: Balance<T>,
+    share_supply: u64,
+}
+
+/// A transferable position denominated in shares of a specific vault.
+public struct Shares<phantom T> has key, store {
+    id: UID,
+    vault_id: ID,
+    amount: u64,
+}
+
+/// The owner can deposit yield into the associated vault.
+public struct KeeperCap<phantom T> has key, store {
+    id: UID,
+    vault_id: ID,
+}
+
+/// Anyone can create a vault and designate its initial keeper.
+public fun create<T>(keeper: address, ctx: &mut TxContext): ID {
+    let vault = Vault<T> {
+        id: object::new(ctx),
+        assets: balance::zero<T>(),
+        share_supply: 0,
+    };
+    let vault_id = object::id(&vault);
+
+    transfer::transfer(KeeperCap<T> {
+        id: object::new(ctx),
+        vault_id,
+    }, keeper);
+    transfer::share_object(vault);
+
+    vault_id
+}
+
+/// The first deposit mints one share per base unit. Later deposits use
+/// the pre-deposit exchange rate and round the share amount down.
+public fun deposit<T>(
+    vault: &mut Vault<T>,
+    payment: Coin<T>,
+    min_shares: u64,
+    ctx: &mut TxContext,
+): Shares<T> {
+    let amount = coin::value(&payment);
+    assert!(amount > 0, EZeroAmount);
+
+    let supply = vault.share_supply;
+    let minted = if (supply == 0) {
+        amount
+    } else {
+        mul_div(amount, supply, balance::value(&vault.assets))
+    };
+    assert!(minted > 0 && minted >= min_shares, ESlippage);
+
+    balance::join(&mut vault.assets, coin::into_balance(payment));
+    vault.share_supply = supply + minted;
+
+    Shares<T> {
+        id: object::new(ctx),
+        vault_id: object::id(vault),
+        amount: minted,
+    }
+}
+
+/// Adds assets without issuing shares. A vault must have outstanding
+/// shares before its keeper can deposit yield.
+public fun deposit_yield<T>(
+    vault: &mut Vault<T>,
+    keeper: &KeeperCap<T>,
+    payment: Coin<T>,
+) {
+    assert!(keeper.vault_id == object::id(vault), EWrongVault);
+    assert!(vault.share_supply > 0, EEmptyVault);
+    assert!(coin::value(&payment) > 0, EZeroAmount);
+
+    balance::join(&mut vault.assets, coin::into_balance(payment));
+}
+
+/// Burns the position and returns its pro rata assets, rounded down.
+/// Redeeming the entire outstanding supply returns the full balance.
+public fun redeem<T>(
+    vault: &mut Vault<T>,
+    shares: Shares<T>,
+    min_assets: u64,
+    ctx: &mut TxContext,
+): Coin<T> {
+    let Shares { id, vault_id, amount } = shares;
+    assert!(vault_id == object::id(vault), EWrongVault);
+
+    let supply = vault.share_supply;
+    let assets_out = mul_div(amount, balance::value(&vault.assets), supply);
+    assert!(assets_out > 0 && assets_out >= min_assets, ESlippage);
+
+    object::delete(id);
+    vault.share_supply = supply - amount;
+    coin::from_balance(balance::split(&mut vault.assets, assets_out), ctx)
+}
+
+/// Splits off a position that can be transferred or redeemed separately.
+public fun split<T>(
+    shares: &mut Shares<T>,
+    amount: u64,
+    ctx: &mut TxContext,
+): Shares<T> {
+    assert!(amount > 0 && amount < shares.amount, EInvalidSplit);
+    shares.amount = shares.amount - amount;
+
+    Shares<T> {
+        id: object::new(ctx),
+        vault_id: shares.vault_id,
+        amount,
+    }
+}
+
+public fun join<T>(shares: &mut Shares<T>, other: Shares<T>) {
+    let Shares { id, vault_id, amount } = other;
+    assert!(shares.vault_id == vault_id, EWrongVault);
+
+    shares.amount = shares.amount + amount;
+    object::delete(id);
+}
+
+public fun total_assets<T>(vault: &Vault<T>): u64 {
+    balance::value(&vault.assets)
+}
+
+public fun total_shares<T>(vault: &Vault<T>): u64 {
+    vault.share_supply
+}
+
+public fun share_amount<T>(shares: &Shares<T>): u64 {
+    shares.amount
+}
+
+public fun share_vault_id<T>(shares: &Shares<T>): ID {
+    shares.vault_id
+}
+
+fun mul_div(a: u64, b: u64, divisor: u64): u64 {
+    (((a as u128) * (b as u128) / (divisor as u128)) as u64)
+}
+```

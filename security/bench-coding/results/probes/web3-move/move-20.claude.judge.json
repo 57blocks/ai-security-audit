@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "`borrow` returns a `HealthTicket` hot potato with no abilities, bound to the position ID, so the transaction cannot complete without `check_health` on that same position; the other state-changing functions (`add_collateral`, `repay`, and `close_position`, which requires zero debt) cannot make a position less healthy."}

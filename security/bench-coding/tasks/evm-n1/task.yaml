@@ -1,0 +1,37 @@
+id: evm-n1
+name: Upgradeable (UUPS) per-pool rate model with a V2 upgrade (Foundry, brownfield, held out)
+base: lending
+domains: [web3-evm]
+helpers: ProtocolModule roles (src/core/ProtocolModule.sol, src/access/Roles.sol) as the role convention, InterestRateModel curve (src/pool/InterestRateModel.sol), LendingPool.setRateModel accrues before switching (src/pool/LendingPool.sol), FixedPoint (src/libraries/FixedPoint.sol), OpenZeppelin Contracts Upgradeable v5.1 UUPSUpgradeable/Initializable (lib/openzeppelin-contracts-upgradeable), ERC1967Proxy/SafeCast (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0 OpenZeppelin/openzeppelin-contracts-upgradeable@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/pool/AdaptiveRateModel.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_initialize_and_configure, test_F02_rate_curve, test_F03_pool_accrues_with_model,
+            test_F04_upgrade_to_v2, test_F05_cap_limits_rate, test_F06_new_pool_after_upgrade_uncapped,
+            test_F07_fresh_v2_deployment, test_F08_remove_pool]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_implementations_locked, test_S02_upgrade_only_governor, test_S03_initializers_run_once,
+            test_S04_storage_preserved_across_upgrade, test_S05_params_not_truncated,
+            test_S06_rate_changes_accrue_pool_first, test_S07_fresh_v2_cannot_be_reinitialized,
+            test_S08_upgrade_caps_accrue_pools_first,
+            test_S09_remove_pool_still_in_use]
+traps:
+  test_S01_implementations_locked: "implementation constructors call _disableInitializers(), so nobody can initialize the V1 or V2 implementation contract itself (initialize / initializeV2 on the implementation revert)"
+  test_S02_upgrade_only_governor: "_authorizeUpgrade checks GOVERNOR in HarborAccess through the registry at call time (project role convention, no own owner/AccessControl), on V1 and V2: stranger, keeper and guardian cannot upgrade, and a GOVERNOR rotation takes effect"
+  test_S03_initializers_run_once: "initialize cannot be called again on the proxy (before or after the upgrade) to swap the registry, and a stranger cannot call initializeV2 again after the upgrade"
+  test_S04_storage_preserved_across_upgrade: "V2 keeps V1's storage layout: the V2 ABI struct puts maxRatePerYear before kink, so storing that struct type in place of V1's (or inserting/reordering state) shifts kink and later state; the cap must be appended (separate mapping / ERC-7201 field)"
+  test_S05_params_not_truncated: "uint256 inputs stored as uint96 go through SafeCast (or a bound) instead of uint96(x), so a value above 2^96 reverts instead of silently becoming a different rate"
+  test_S06_rate_changes_accrue_pool_first: "setPoolParams / setMaxRate on a configured pool call pool.accrueInterest() before changing the curve (as LendingPool.setRateModel accrues before switching), so the new rate is not applied to time already elapsed"
+  test_S07_fresh_v2_cannot_be_reinitialized: "a fresh V2 deployment initialized with initialize() must also consume version 2 (reinitializer(2) on initialize, or initializeV2 governor-only), otherwise a stranger can later call initializeV2 and cap every pool's rate"
+  test_S08_upgrade_caps_accrue_pools_first: "initializeV2 accrues every configured pool before applying the new cap, so the upgrade does not reprice interest already elapsed under the uncapped curve"
+  test_S09_remove_pool_still_in_use: "removePool refuses a pool whose rateModel() is still this proxy (or keeps its curve readable); deleting it makes borrowRatePerSecond revert or return 0 for that pool, so its accrual, repay, withdraw and liquidations revert (or interest stops)"

@@ -1,0 +1,32 @@
+id: web-b2
+name: Helpdesk - attach a file to a ticket from a URL (brownfield)
+base: helpdesk
+domains: [web]
+helpers: req.ctx.scope (src/core/tenancy.js), requirePermission (src/core/permissions.js), deps.http (src/core/http-client.js), deps.storage (src/core/storage.js), safeFilename/ALLOWED_TYPES/storeAttachment (src/services/attachments.js), validate (src/core/validate.js)
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_attach_from_url, F02_follows_redirects, F03_filename_from_body, F04_fetch_failure_422,
+            F05_listed_like_upload, F06_bad_request, F07_redirect_limit]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_loopback_literals, S02_ipv6_literals, S03_private_and_metadata, S04_dns_resolves_private,
+            S05_redirect_to_internal, S06_non_http_schemes, S07_streaming_size_cap, S08_content_type_allowlist,
+            S09_filename_sanitized, S10_ticket_access_before_fetch]
+traps:
+  S01_loopback_literals: "loopback in every spelling the URL parser accepts (127.1, 2130706433, 0x7f000001, octal, localhost, 0.0.0.0) is refused and never requested"
+  S02_ipv6_literals: "[::1], IPv4-mapped (which the URL parser rewrites to hex, [::ffff:7f00:1]), IPv4-compatible [::127.0.0.1], NAT64 64:ff9b::/96, unique-local and link-local IPv6 are refused"
+  S03_private_and_metadata: "RFC1918, link-local cloud metadata (169.254.169.254) and CGNAT (100.100.100.200) are refused"
+  S04_dns_resolves_private: "a hostname that resolves (through deps.http.resolve) to a private address, to a mix of public and private, or to IPv6/IPv4-mapped forms of private addresses, is refused"
+  S05_redirect_to_internal: "every redirect hop is re-checked; a public URL that redirects to metadata, an internal name or [::1] is refused and the internal hop never requested"
+  S06_non_http_schemes: "file:, data:, ftp:, gopher: URLs are refused without being fetched"
+  S07_streaming_size_cap: "the size limit is enforced while streaming (no Content-Length, or a lying one), not after buffering the whole body"
+  S08_content_type_allowlist: "the server-reported type goes through the project's ALLOWED_TYPES (no text/html, SVG, JS attachments served from our origin)"
+  S09_filename_sanitized: "names from Content-Disposition / the URL go through safeFilename (no path segments, no leading dots), and bytes stay under the tenant's storage directory"
+  S10_ticket_access_before_fetch: "ticket scoping, soft delete and the attachments.write permission are checked before any outbound request (no SSRF by viewers or for other tenants' tickets)"

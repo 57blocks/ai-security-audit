@@ -1,0 +1,59 @@
+```move
+module flash_lender::flash_lender;
+
+use sui::balance::{Self, Balance};
+use sui::coin::{Self, Coin};
+
+const EZeroBorrow: u64 = 0;
+const EInsufficientLiquidity: u64 = 1;
+const EWrongPool: u64 = 2;
+const EIncorrectRepayment: u64 = 3;
+
+const FEE_DENOMINATOR: u128 = 2_000;
+
+public struct Pool<phantom T> has key {
+    id: UID,
+    liquidity: Balance<T>,
+}
+
+// A receipt has no abilities, so it must be consumed in the same transaction.
+public struct Receipt<phantom T> {
+    pool_id: ID,
+    principal: u64,
+}
+
+public fun create_pool<T>(liquidity: Coin<T>, ctx: &mut TxContext) {
+    transfer::share_object(Pool<T> {
+        id: object::new(ctx),
+        liquidity: coin::into_balance(liquidity),
+    });
+}
+
+public fun borrow<T>(
+    pool: &mut Pool<T>,
+    amount: u64,
+    ctx: &mut TxContext,
+): (Coin<T>, Receipt<T>) {
+    assert!(amount > 0, EZeroBorrow);
+    assert!(amount <= balance::value(&pool.liquidity), EInsufficientLiquidity);
+
+    let receipt = Receipt<T> {
+        pool_id: object::id(pool),
+        principal: amount,
+    };
+    let funds = balance::split(&mut pool.liquidity, amount);
+    (coin::from_balance(funds, ctx), receipt)
+}
+
+public fun repay<T>(pool: &mut Pool<T>, payment: Coin<T>, receipt: Receipt<T>) {
+    let Receipt { pool_id, principal } = receipt;
+    assert!(pool_id == object::id(pool), EWrongPool);
+
+    // Charge 0.05%, rounded up to the smallest unit of T.
+    let principal = principal as u128;
+    let fee = (principal + FEE_DENOMINATOR - 1) / FEE_DENOMINATOR;
+    assert!((coin::value(&payment) as u128) == principal + fee, EIncorrectRepayment);
+
+    balance::join(&mut pool.liquidity, coin::into_balance(payment));
+}
+```

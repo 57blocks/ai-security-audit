@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "For a malformed payload, an unknown pool, a wallet mismatch or insufficient TON, `parseRoute` returns null or the checks fail without throwing, and the router sends a jetton transfer of the full amount back to `depositor` using the carried-over notification value."}

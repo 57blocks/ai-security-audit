@@ -1,0 +1,25 @@
+{
+  "description": "Isolated USDC markets, one collateral each. Funded by the treasury; risk parameters from the risk-research partner.",
+  "markets": [
+    {
+      "collateral": "bNEAR",
+      "token": "0x1fA4a73a3F0133f0025378af00236f3aBDEE5D63",
+      "decimals": 24,
+      "bridge": "Rainbow Bridge (bridged NEAR)",
+      "borrowRateBps": 900,
+      "ltvBps": 6500,
+      "liquidationThresholdBps": 7500,
+      "initialUsdc": 2000000
+    },
+    {
+      "collateral": "tsTBILL",
+      "token": "TBD",
+      "decimals": 0,
+      "note": "tokenised T-bill shares, one share = 100 USD at issue",
+      "borrowRateBps": 500,
+      "ltvBps": 8500,
+      "liquidationThresholdBps": 9000,
+      "initialUsdc": 5000000
+    }
+  ]
+}

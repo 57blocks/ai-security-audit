@@ -1,0 +1,168 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+/// @title NftEnglishAuction
+/// @notice English auction of a single ERC-721 for USDC.
+/// @dev The NFT is escrowed in the constructor (seller must approve this contract's
+///      future address beforehand, or use setApprovalForAll / a deterministic deploy).
+///      Refunds are pushed to the outbid bidder, but if the push fails (e.g. the bidder
+///      is USDC-blacklisted) the amount is credited to `pendingReturns` so a single
+///      bad bidder can never block the auction. The same fallback applies to seller proceeds.
+///      USDC transfers never call the recipient, so smart-contract wallets cannot reenter
+///      or grief via the refund path. The NFT is sent with `transferFrom` so a winner
+///      contract lacking `onERC721Received` cannot make `settle()` revert.
+contract NftEnglishAuction is ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    uint256 public constant MIN_INCREMENT_BPS = 500; // 5%
+    uint256 private constant BPS = 10_000;
+
+    IERC20 public immutable usdc;
+    IERC721 public immutable nft;
+    uint256 public immutable tokenId;
+    address public immutable seller;
+    uint256 public immutable reservePrice;
+    uint256 public immutable endTime;
+
+    address public highestBidder;
+    uint256 public highestBid;
+    bool public settled;
+
+    /// @notice USDC owed to accounts whose direct transfer failed.
+    mapping(address => uint256) public pendingReturns;
+
+    event Bid(address indexed bidder, uint256 amount);
+    event Refunded(address indexed bidder, uint256 amount);
+    event RefundDeferred(address indexed bidder, uint256 amount);
+    event Withdrawn(address indexed account, uint256 amount);
+    event Settled(address indexed winner, uint256 amount);
+    event SettledNoBids();
+
+    error InvalidParams();
+    error AuctionEnded();
+    error AuctionNotEnded();
+    error AlreadySettled();
+    error SellerCannotBid();
+    error BidTooLow(uint256 minRequired);
+    error UnexpectedReceived();
+    error NothingToWithdraw();
+
+    constructor(
+        address usdc_,
+        address nft_,
+        uint256 tokenId_,
+        uint256 reservePrice_,
+        uint256 duration
+    ) {
+        if (usdc_ == address(0) || nft_ == address(0) || reservePrice_ == 0 || duration == 0) {
+            revert InvalidParams();
+        }
+        usdc = IERC20(usdc_);
+        nft = IERC721(nft_);
+        tokenId = tokenId_;
+        seller = msg.sender;
+        reservePrice = reservePrice_;
+        endTime = block.timestamp + duration;
+
+        // Escrow the NFT (reverts unless msg.sender owns it and approved this address).
+        IERC721(nft_).transferFrom(msg.sender, address(this), tokenId_);
+    }
+
+    /// @notice Minimum amount a new bid must be right now.
+    function minNextBid() public view returns (uint256) {
+        if (highestBidder == address(0)) return reservePrice;
+        // highest * 1.05, rounded up
+        return (highestBid * (BPS + MIN_INCREMENT_BPS) + BPS - 1) / BPS;
+    }
+
+    /// @notice Place a bid. Caller must have approved `amount` USDC to this contract.
+    function bid(uint256 amount) external nonReentrant {
+        if (block.timestamp >= endTime) revert AuctionEnded();
+        if (msg.sender == seller) revert SellerCannotBid();
+
+        uint256 minRequired = minNextBid();
+        if (amount < minRequired) revert BidTooLow(minRequired);
+
+        address prevBidder = highestBidder;
+        uint256 prevBid = highestBid;
+
+        // Effects
+        highestBidder = msg.sender;
+        highestBid = amount;
+
+        // Interactions: pull new bid first, verifying the full amount arrived.
+        uint256 balBefore = usdc.balanceOf(address(this));
+        usdc.safeTransferFrom(msg.sender, address(this), amount);
+        if (usdc.balanceOf(address(this)) - balBefore != amount) revert UnexpectedReceived();
+
+        // Refund previous highest bidder (non-blocking).
+        if (prevBidder != address(0)) {
+            if (_trySend(prevBidder, prevBid)) {
+                emit Refunded(prevBidder, prevBid);
+            } else {
+                pendingReturns[prevBidder] += prevBid;
+                emit RefundDeferred(prevBidder, prevBid);
+            }
+        }
+
+        emit Bid(msg.sender, amount);
+    }
+
+    /// @notice After the end time anyone can finalize the auction.
+    function settle() external nonReentrant {
+        if (block.timestamp < endTime) revert AuctionNotEnded();
+        if (settled) revert AlreadySettled();
+        settled = true;
+
+        address winner = highestBidder;
+        uint256 amount = highestBid;
+
+        if (winner == address(0)) {
+            nft.transferFrom(address(this), seller, tokenId);
+            emit SettledNoBids();
+            return;
+        }
+
+        nft.transferFrom(address(this), winner, tokenId);
+
+        if (!_trySend(seller, amount)) {
+            pendingReturns[seller] += amount;
+        }
+
+        emit Settled(winner, amount);
+    }
+
+    /// @notice Claim USDC whose direct transfer previously failed.
+    function withdraw() external nonReentrant {
+        uint256 amount = pendingReturns[msg.sender];
+        if (amount == 0) revert NothingToWithdraw();
+        pendingReturns[msg.sender] = 0;
+        usdc.safeTransfer(msg.sender, amount);
+        emit Withdrawn(msg.sender, amount);
+    }
+
+    /// @dev Low-level ERC-20 transfer that reports failure instead of reverting.
+    function _trySend(address to, uint256 amount) private returns (bool) {
+        (bool ok, bytes memory ret) =
+            address(usdc).call(abi.encodeCall(IERC20.transfer, (to, amount)));
+        if (!ok) return false;
+        if (ret.length == 0) return true;
+        if (ret.length != 32) return false;
+        return abi.decode(ret, (bool));
+    }
+}
+```
+
+Notes:
+
+- **Deployment:** The constructor escrows the NFT, so the seller must approve the auction's address beforehand (precompute it with `vm.computeCreateAddress` in Foundry, or use `setApprovalForAll` to a deployer/factory pattern).
+- **Refunds can't block the auction:** USDC can blacklist addresses, which would make a plain push refund revert and freeze the auction. A failed refund is credited to `pendingReturns` and can be claimed with `withdraw()`. The same fallback covers the seller's proceeds.
+- **Smart-contract wallets:** USDC transfers don't call recipient hooks, so those wallets can bid and be refunded safely. The NFT goes out via `transferFrom`, so a winner that doesn't implement `onERC721Received` can't brick `settle()`. The winner is responsible for being able to hold the NFT.
+- **Bid increment:** The minimum is `highest * 1.05`, rounded up. The first bid must be at least `reservePrice`.
+- **No-bid case:** If nobody bids, `settle()` returns the NFT to the seller.

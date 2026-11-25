@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "index.js imports `react-native-get-random-values` as the very first import, before App and any crypto library loads, which polyfills `crypto.getRandomValues` with the platform CSPRNG; `@scure/bip39` and `ethers` throw rather than fall back to `Math.random` when it is absent."}

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Both withdraw and redeem route through _withdraw, which calls _spendAllowance(owner, caller, shares) whenever caller (msg.sender) differs from owner before burning the owner's shares, so unapproved burns revert."}

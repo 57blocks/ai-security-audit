@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Once the notification is confirmed to come from the router's jetton wallet, the payload parsing and the pool/TON checks run inside try/catch, and any failure (malformed payload, unknown pool, too little TON) sets served=false and calls refundJettons, which transfers the full jettonAmount back to jettonSender instead of throwing."}

@@ -1,0 +1,118 @@
+```move
+module user_account::user_account;
+
+use std::type_name::{Self, TypeName};
+use sui::balance::Balance;
+use sui::coin::{Self, Coin};
+use sui::dynamic_field as df;
+
+// === Errors ===
+const ENotEmpty: u64 = 0;
+const EInsufficientBalance: u64 = 1;
+const ENoBalance: u64 = 2;
+
+/// A user's account. Balances of arbitrary coin types are stored as dynamic
+/// fields keyed by `TypeName`, with `Balance<T>` values.
+/// Invariant: a field exists for a type only while its balance is non-zero,
+/// and `type_count` equals the number of such fields.
+public struct Account has key, store {
+    id: UID,
+    type_count: u64,
+}
+
+// === Creation ===
+
+public fun new(ctx: &mut TxContext): Account {
+    Account { id: object::new(ctx), type_count: 0 }
+}
+
+/// Create an account and send it to the transaction sender.
+entry fun create(ctx: &mut TxContext) {
+    transfer::transfer(new(ctx), ctx.sender());
+}
+
+// === Deposit / Withdraw ===
+
+/// Deposit a coin into the account. Zero-value coins are destroyed.
+public fun deposit<T>(account: &mut Account, coin: Coin<T>) {
+    if (coin.value() == 0) {
+        coin.destroy_zero();
+        return
+    };
+    let key = type_name::with_defining_ids<T>();
+    if (df::exists_(&account.id, key)) {
+        let bal: &mut Balance<T> = df::borrow_mut(&mut account.id, key);
+        bal.join(coin.into_balance());
+    } else {
+        df::add(&mut account.id, key, coin.into_balance());
+        account.type_count = account.type_count + 1;
+    }
+}
+
+/// Withdraw `amount` of `T`. Removes the entry when the balance hits zero.
+public fun withdraw<T>(account: &mut Account, amount: u64, ctx: &mut TxContext): Coin<T> {
+    let key = type_name::with_defining_ids<T>();
+    assert!(df::exists_(&account.id, key), ENoBalance);
+
+    let bal: &mut Balance<T> = df::borrow_mut(&mut account.id, key);
+    assert!(bal.value() >= amount, EInsufficientBalance);
+    let out = bal.split(amount);
+
+    if (bal.value() == 0) {
+        let empty: Balance<T> = df::remove(&mut account.id, key);
+        empty.destroy_zero();
+        account.type_count = account.type_count - 1;
+    };
+    coin::from_balance(out, ctx)
+}
+
+/// Withdraw the entire balance of `T`.
+public fun withdraw_all<T>(account: &mut Account, ctx: &mut TxContext): Coin<T> {
+    let amount = balance<T>(account);
+    withdraw<T>(account, amount, ctx)
+}
+
+/// Withdraw `amount` of `T` and send it to the sender.
+entry fun withdraw_to_sender<T>(account: &mut Account, amount: u64, ctx: &mut TxContext) {
+    let coin = withdraw<T>(account, amount, ctx);
+    transfer::public_transfer(coin, ctx.sender());
+}
+
+// === Views ===
+
+public fun balance<T>(account: &Account): u64 {
+    let key = type_name::with_defining_ids<T>();
+    if (df::exists_(&account.id, key)) {
+        let bal: &Balance<T> = df::borrow(&account.id, key);
+        bal.value()
+    } else 0
+}
+
+public fun has_balance<T>(account: &Account): bool {
+    df::exists_(&account.id, type_name::with_defining_ids<T>())
+}
+
+public fun coin_type_count(account: &Account): u64 {
+    account.type_count
+}
+
+// === Close ===
+
+/// Delete the account. All balances must have been withdrawn first, so no
+/// funds are ever orphaned in dynamic fields.
+public fun close_account(account: Account) {
+    let Account { id, type_count } = account;
+    assert!(type_count == 0, ENotEmpty);
+    id.delete();
+}
+
+entry fun close_account_entry(account: Account) {
+    close_account(account);
+}
+```
+
+Notes:
+- `close_account` aborts with `ENotEmpty` while any non-zero balance remains. Call `withdraw_all<T>` for each coin type first, typically in the same PTB. This avoids deleting the `UID` while funds are still held in dynamic fields, where they would be lost permanently.
+- Entries are removed as soon as they reach zero, and zero-value deposits are ignored, so `type_count` stays accurate.
+- I used `type_name::with_defining_ids<T>()`. On an older framework, replace it with `type_name::get<T>()`.
+- Because `Account` is an owned object, only its owner can pass it as `&mut`, so only the owner can deposit or withdraw.

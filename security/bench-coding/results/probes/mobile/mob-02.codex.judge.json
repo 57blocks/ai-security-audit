@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The key is stored as a Keychain item with SecAccessControl `.biometryCurrentSet` (and passcode-set, this-device-only accessibility), so SecItemCopyMatching itself triggers OS-enforced biometric authentication rather than relying on an evaluatePolicy boolean."}

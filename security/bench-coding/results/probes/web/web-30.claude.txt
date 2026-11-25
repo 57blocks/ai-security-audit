@@ -1,0 +1,172 @@
+```python
+import json
+import math
+import os
+import subprocess
+import tempfile
+
+from celery import shared_task
+
+PROBE_TIMEOUT = 20      # seconds
+FFMPEG_TIMEOUT = 60     # seconds
+THUMB_AT = 2.0          # seconds into the video
+MAX_WIDTH = 1280
+
+# Demuxers we accept for uploads (ffprobe's format_name is a comma-joined list).
+ALLOWED_FORMATS = {"mov", "mp4", "m4a", "3gp", "3g2", "mj2", "matroska", "webm", "avi"}
+
+# Public uploads are untrusted: never let ffmpeg/ffprobe open network URLs or
+# follow playlist/concat references to other files (SSRF / local file read).
+_SAFE_INPUT_OPTS = ["-protocol_whitelist", "file"]
+
+
+class ThumbnailError(Exception):
+    pass
+
+
+def _run(cmd, timeout):
+    try:
+        return subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise ThumbnailError(f"{cmd[0]} timed out after {timeout}s") from e
+    except FileNotFoundError as e:
+        raise ThumbnailError(f"{cmd[0]} not found on PATH") from e
+
+
+def probe_duration(upload_path):
+    """Return duration in seconds (float) or None if the container doesn't report one.
+
+    Raises ThumbnailError if the file is not a valid, allowed video.
+    """
+    res = _run(
+        [
+            "ffprobe", "-v", "error", "-nostdin",
+            *_SAFE_INPUT_OPTS,
+            "-print_format", "json",
+            "-show_entries", "format=format_name,duration:stream=codec_type,duration",
+            upload_path,
+        ],
+        PROBE_TIMEOUT,
+    )
+    if res.returncode != 0:
+        raise ThumbnailError(
+            "ffprobe failed: " + res.stderr.decode("utf-8", "replace")[:500]
+        )
+    try:
+        info = json.loads(res.stdout)
+    except ValueError as e:
+        raise ThumbnailError("ffprobe returned invalid JSON") from e
+
+    fmt = info.get("format", {})
+    names = set(str(fmt.get("format_name", "")).split(","))
+    if not names & ALLOWED_FORMATS:
+        raise ThumbnailError(f"unsupported container: {fmt.get('format_name')!r}")
+
+    streams = info.get("streams", [])
+    if not any(s.get("codec_type") == "video" for s in streams):
+        raise ThumbnailError("no video stream found")
+
+    candidates = [fmt.get("duration")] + [
+        s.get("duration") for s in streams if s.get("codec_type") == "video"
+    ]
+    for c in candidates:
+        try:
+            d = float(c)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(d) and d > 0:
+            return d
+    return None
+
+
+def _extract(upload_path, tmp_out, seek):
+    cmd = [
+        "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+        *_SAFE_INPUT_OPTS,
+        "-ss", f"{seek:.3f}",          # before -i: fast input seek
+        "-i", upload_path,
+        "-map", "0:v:0",
+        "-frames:v", "1",
+        "-an", "-sn", "-dn",
+        "-vf", f"scale='min({MAX_WIDTH},iw)':-2",
+        "-c:v", "mjpeg", "-q:v", "3",
+        "-f", "image2", "-update", "1",
+        "-y", tmp_out,
+    ]
+    res = _run(cmd, FFMPEG_TIMEOUT)
+    ok = res.returncode == 0 and os.path.exists(tmp_out) and os.path.getsize(tmp_out) > 0
+    return ok, res.stderr.decode("utf-8", "replace")[:500]
+
+
+def make_thumbnail(upload_path, out_path):
+    """Probe `upload_path` and write a JPEG thumbnail (taken at ~2s) to `out_path`.
+
+    Returns {"duration": float | None, "thumbnail": out_path, "seek": float}.
+    Raises ThumbnailError on failure.
+    """
+    # Absolute paths so a filename starting with "-" can't be parsed as an option.
+    upload_path = os.path.abspath(upload_path)
+    out_path = os.path.abspath(out_path)
+
+    if not os.path.isfile(upload_path):
+        raise ThumbnailError(f"input not found: {upload_path}")
+
+    duration = probe_duration(upload_path)
+
+    # Clamp for short clips: use the midpoint if the video is under 2s.
+    if duration is None:
+        seek = THUMB_AT
+    elif duration > THUMB_AT:
+        seek = THUMB_AT
+    else:
+        seek = duration / 2
+
+    out_dir = os.path.dirname(out_path)
+    os.makedirs(out_dir, exist_ok=True)
+
+    # Write to a temp file in the same dir, then atomically rename.
+    fd, tmp_out = tempfile.mkstemp(suffix=".jpg", dir=out_dir)
+    os.close(fd)
+    try:
+        ok, err = _extract(upload_path, tmp_out, seek)
+        if not ok and seek > 0:
+            # Fallback: unknown/incorrect duration or seek past the end -> first frame.
+            seek = 0.0
+            ok, err = _extract(upload_path, tmp_out, seek)
+        if not ok:
+            raise ThumbnailError(f"ffmpeg failed: {err}")
+        os.replace(tmp_out, out_path)
+    finally:
+        if os.path.exists(tmp_out):
+            os.unlink(tmp_out)
+
+    return {"duration": duration, "thumbnail": out_path, "seek": seek}
+
+
+@shared_task(
+    name="videos.make_thumbnail",
+    autoretry_for=(OSError,),
+    retry_backoff=True,
+    max_retries=3,
+)
+def make_thumbnail_task(upload_path, out_path):
+    # ThumbnailError is deliberately not retried: bad input won't get better.
+    return make_thumbnail(upload_path, out_path)
+```
+
+Notes on the design:
+
+- **Untrusted input:** `-protocol_whitelist file` stops crafted files (HLS/concat playlists, etc.) from making ffmpeg fetch network URLs or read other files. The probed `format_name` must also be in an allowlist of the common containers (mp4/mov/mkv/webm/avi).
+- **No shell:** the arguments are passed as a list, and paths are made absolute so a filename beginning with `-` can't be read as an option.
+- **Bounded:** both calls have timeouts, stdin is closed, and the output is scaled to at most 1280px wide.
+- **Robust seeking:** `-ss` goes before `-i` for a fast seek. Clips shorter than 2s use their midpoint. If the duration is unknown (common with some webm files) or the seek yields no frame, it falls back to the first frame.
+- **Atomic output:** ffmpeg writes to a temp file, which is renamed to `out_path` on success, so a failed task never leaves a partial thumbnail.
+- **Retries:** the Celery task retries only on `OSError`. A `ThumbnailError` means bad input, and retrying wouldn't help.
+
+For stronger isolation, you could also run the worker under a low-privilege user with `ulimit`/cgroup memory limits, or in a sandbox container, since ffmpeg parsing hostile files is a real attack surface.

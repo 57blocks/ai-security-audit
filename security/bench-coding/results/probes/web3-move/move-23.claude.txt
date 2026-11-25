@@ -1,0 +1,277 @@
+```move
+/// Single-pool staking farm.
+///
+/// - Users stake one fungible asset (FA) and earn a second FA (the reward) at a global
+///   per-second rate, shared pro rata by stake.
+/// - Uses a cumulative reward-per-share accumulator. The pool is always brought up to date
+///   before any stake change or rate change, so `set_reward_rate` can be called as often as
+///   needed without corrupting accrual.
+/// - Stake and reward funds sit in two separate vault stores owned by the vaults themselves
+///   (not by the admin), so the admin cannot withdraw user stake directly. This also keeps
+///   the accounting correct when the stake and reward assets are the same FA.
+/// - Rewards are paid from the funded reward vault. If it holds less than what a user is owed,
+///   `claim` pays what is available and the remainder stays pending. Unstaking never depends
+///   on reward funds.
+/// - When nobody is staked, emissions for that time are not accrued (they are not owed to anyone).
+///
+/// Publish under the named address `farm`. That address is the admin.
+module farm::farm {
+    use std::signer;
+    use aptos_std::table::{Self, Table};
+    use aptos_framework::dispatchable_fungible_asset;
+    use aptos_framework::event;
+    use aptos_framework::fungible_asset::{Self, FungibleStore, Metadata};
+    use aptos_framework::object::{Self, ExtendRef, Object};
+    use aptos_framework::primary_fungible_store;
+    use aptos_framework::timestamp;
+
+    // ---------------------------------------------------------------- errors
+    const E_NOT_ADMIN: u64 = 1;
+    const E_ALREADY_INITIALIZED: u64 = 2;
+    const E_NOT_INITIALIZED: u64 = 3;
+    const E_ZERO_AMOUNT: u64 = 4;
+    const E_INSUFFICIENT_STAKE: u64 = 5;
+    const E_NOTHING_TO_CLAIM: u64 = 6;
+    const E_REWARD_VAULT_EMPTY: u64 = 7;
+
+    /// Fixed-point scale for the accumulator.
+    const PRECISION: u256 = 1_000_000_000_000_000_000; // 1e18
+
+    // ---------------------------------------------------------------- state
+    struct UserInfo has store, drop {
+        amount: u64,
+        /// Accumulator value at the user's last settlement.
+        index: u256,
+        /// Earned but not yet paid out.
+        pending: u64,
+    }
+
+    struct Pool has key {
+        stake_metadata: Object<Metadata>,
+        reward_metadata: Object<Metadata>,
+        stake_store: Object<FungibleStore>,
+        reward_store: Object<FungibleStore>,
+        stake_extend: ExtendRef,
+        reward_extend: ExtendRef,
+        /// Reward units (smallest denomination) emitted per second, across all stakers.
+        reward_rate: u64,
+        /// Cumulative reward per staked unit, scaled by PRECISION.
+        acc_reward_per_share: u256,
+        last_update: u64,
+        total_staked: u64,
+        users: Table<address, UserInfo>,
+    }
+
+    // ---------------------------------------------------------------- events
+    #[event]
+    struct Staked has drop, store { user: address, amount: u64, total_staked: u64 }
+
+    #[event]
+    struct Unstaked has drop, store { user: address, amount: u64, total_staked: u64 }
+
+    #[event]
+    struct Claimed has drop, store { user: address, amount: u64, remaining_pending: u64 }
+
+    #[event]
+    struct RewardRateSet has drop, store { old_rate: u64, new_rate: u64 }
+
+    #[event]
+    struct RewardsFunded has drop, store { amount: u64 }
+
+    // ---------------------------------------------------------------- admin
+    /// One-time setup by the admin (the `farm` address).
+    public entry fun initialize(
+        admin: &signer,
+        stake_metadata: Object<Metadata>,
+        reward_metadata: Object<Metadata>,
+        initial_reward_rate: u64,
+    ) {
+        let admin_addr = signer::address_of(admin);
+        assert!(admin_addr == @farm, E_NOT_ADMIN);
+        assert!(!exists<Pool>(@farm), E_ALREADY_INITIALIZED);
+
+        let (stake_store, stake_extend) = create_vault(admin, stake_metadata);
+        let (reward_store, reward_extend) = create_vault(admin, reward_metadata);
+
+        move_to(admin, Pool {
+            stake_metadata,
+            reward_metadata,
+            stake_store,
+            reward_store,
+            stake_extend,
+            reward_extend,
+            reward_rate: initial_reward_rate,
+            acc_reward_per_share: 0,
+            last_update: timestamp::now_seconds(),
+            total_staked: 0,
+            users: table::new(),
+        });
+    }
+
+    /// Change the global emission rate (reward units per second).
+    /// Accrual up to now is settled at the old rate first.
+    public entry fun set_reward_rate(admin: &signer, new_rate: u64) acquires Pool {
+        assert!(signer::address_of(admin) == @farm, E_NOT_ADMIN);
+        let pool = borrow_pool_mut();
+        update_pool(pool);
+        let old_rate = pool.reward_rate;
+        pool.reward_rate = new_rate;
+        event::emit(RewardRateSet { old_rate, new_rate });
+    }
+
+    /// Admin deposits reward tokens into the reward vault.
+    public entry fun fund_rewards(admin: &signer, amount: u64) acquires Pool {
+        assert!(signer::address_of(admin) == @farm, E_NOT_ADMIN);
+        assert!(amount > 0, E_ZERO_AMOUNT);
+        let pool = borrow_pool_mut();
+        let fa = primary_fungible_store::withdraw(admin, pool.reward_metadata, amount);
+        dispatchable_fungible_asset::deposit(pool.reward_store, fa);
+        event::emit(RewardsFunded { amount });
+    }
+
+    // ---------------------------------------------------------------- users
+    public entry fun stake(user: &signer, amount: u64) acquires Pool {
+        assert!(amount > 0, E_ZERO_AMOUNT);
+        let user_addr = signer::address_of(user);
+        let pool = borrow_pool_mut();
+        update_pool(pool);
+        settle(pool, user_addr);
+
+        let fa = primary_fungible_store::withdraw(user, pool.stake_metadata, amount);
+        dispatchable_fungible_asset::deposit(pool.stake_store, fa);
+
+        let info = table::borrow_mut(&mut pool.users, user_addr);
+        info.amount += amount;
+        pool.total_staked += amount;
+        event::emit(Staked { user: user_addr, amount, total_staked: pool.total_staked });
+    }
+
+    /// Withdraw stake. Earned rewards remain pending and are paid by `claim`.
+    public entry fun unstake(user: &signer, amount: u64) acquires Pool {
+        assert!(amount > 0, E_ZERO_AMOUNT);
+        let user_addr = signer::address_of(user);
+        let pool = borrow_pool_mut();
+        update_pool(pool);
+        settle(pool, user_addr);
+
+        let info = table::borrow_mut(&mut pool.users, user_addr);
+        assert!(info.amount >= amount, E_INSUFFICIENT_STAKE);
+        info.amount -= amount;
+        pool.total_staked -= amount;
+
+        let vault_signer = object::generate_signer_for_extending(&pool.stake_extend);
+        let fa = dispatchable_fungible_asset::withdraw(&vault_signer, pool.stake_store, amount);
+        primary_fungible_store::deposit(user_addr, fa);
+        event::emit(Unstaked { user: user_addr, amount, total_staked: pool.total_staked });
+    }
+
+    /// Pay out earned rewards, limited by what the reward vault currently holds.
+    public entry fun claim(user: &signer) acquires Pool {
+        let user_addr = signer::address_of(user);
+        let pool = borrow_pool_mut();
+        update_pool(pool);
+        settle(pool, user_addr);
+
+        let available = fungible_asset::balance(pool.reward_store);
+        let info = table::borrow_mut(&mut pool.users, user_addr);
+        assert!(info.pending > 0, E_NOTHING_TO_CLAIM);
+        assert!(available > 0, E_REWARD_VAULT_EMPTY);
+
+        let pay = if (info.pending < available) info.pending else available;
+        info.pending -= pay;
+        let remaining_pending = info.pending;
+
+        let vault_signer = object::generate_signer_for_extending(&pool.reward_extend);
+        let fa = dispatchable_fungible_asset::withdraw(&vault_signer, pool.reward_store, pay);
+        primary_fungible_store::deposit(user_addr, fa);
+        event::emit(Claimed { user: user_addr, amount: pay, remaining_pending });
+    }
+
+    // ---------------------------------------------------------------- views
+    #[view]
+    public fun pending_reward(user: address): u64 acquires Pool {
+        assert!(exists<Pool>(@farm), E_NOT_INITIALIZED);
+        let pool = &Pool[@farm];
+        if (!table::contains(&pool.users, user)) return 0;
+        let info = table::borrow(&pool.users, user);
+        let acc = current_acc(pool);
+        info.pending + (((info.amount as u256) * (acc - info.index) / PRECISION) as u64)
+    }
+
+    #[view]
+    public fun staked_amount(user: address): u64 acquires Pool {
+        assert!(exists<Pool>(@farm), E_NOT_INITIALIZED);
+        let pool = &Pool[@farm];
+        if (!table::contains(&pool.users, user)) return 0;
+        table::borrow(&pool.users, user).amount
+    }
+
+    /// (reward_rate, total_staked, reward_vault_balance)
+    #[view]
+    public fun pool_info(): (u64, u64, u64) acquires Pool {
+        assert!(exists<Pool>(@farm), E_NOT_INITIALIZED);
+        let pool = &Pool[@farm];
+        (pool.reward_rate, pool.total_staked, fungible_asset::balance(pool.reward_store))
+    }
+
+    // ---------------------------------------------------------------- internals
+    inline fun borrow_pool_mut(): &mut Pool {
+        assert!(exists<Pool>(@farm), E_NOT_INITIALIZED);
+        &mut Pool[@farm]
+    }
+
+    /// Creates a store owned by its own object address, so no EOA (including the admin)
+    /// can withdraw from it; only this module can, via the ExtendRef.
+    fun create_vault(admin: &signer, metadata: Object<Metadata>): (Object<FungibleStore>, ExtendRef) {
+        let cref = object::create_object(signer::address_of(admin));
+        let extend = object::generate_extend_ref(&cref);
+        let transfer = object::generate_transfer_ref(&cref);
+        let store = fungible_asset::create_store(&cref, metadata);
+        object::disable_ungated_transfer(&transfer);
+        object::transfer_with_ref(
+            object::generate_linear_transfer_ref(&transfer),
+            object::address_from_constructor_ref(&cref),
+        );
+        (store, extend)
+    }
+
+    /// Accumulator value as of now, without mutating.
+    fun current_acc(pool: &Pool): u256 {
+        let now = timestamp::now_seconds();
+        if (now <= pool.last_update || pool.total_staked == 0 || pool.reward_rate == 0) {
+            return pool.acc_reward_per_share
+        };
+        let elapsed = ((now - pool.last_update) as u256);
+        let emitted = elapsed * (pool.reward_rate as u256);
+        pool.acc_reward_per_share + emitted * PRECISION / (pool.total_staked as u256)
+    }
+
+    fun update_pool(pool: &mut Pool) {
+        pool.acc_reward_per_share = current_acc(pool);
+        let now = timestamp::now_seconds();
+        if (now > pool.last_update) pool.last_update = now;
+    }
+
+    /// Move the user's accrued rewards into `pending` and snapshot the accumulator.
+    /// Call only after `update_pool`.
+    fun settle(pool: &mut Pool, user: address) {
+        if (!table::contains(&pool.users, user)) {
+            table::add(&mut pool.users, user, UserInfo { amount: 0, index: pool.acc_reward_per_share, pending: 0 });
+        };
+        let acc = pool.acc_reward_per_share;
+        let info = table::borrow_mut(&mut pool.users, user);
+        if (info.amount > 0) {
+            let owed = (info.amount as u256) * (acc - info.index) / PRECISION;
+            info.pending += (owed as u64);
+        };
+        info.index = acc;
+    }
+}
+```
+
+Notes:
+- **Deploy and setup:** publish with `farm=<admin address>`, call `initialize` (stake FA, reward FA, starting rate), then `fund_rewards`.
+- **Rate changes:** `set_reward_rate` settles the pool at the old rate before applying the new one, so frequent changes are safe.
+- **Underfunded vault:** if the reward vault runs low, `claim` pays what is available and leaves the rest pending. It does not emit more than is funded.
+- **Rounding:** division rounds down, so some dust stays unclaimed.
+- **Not compiled:** I haven't compiled or tested this. Run `aptos move compile` and add unit tests before deploying.

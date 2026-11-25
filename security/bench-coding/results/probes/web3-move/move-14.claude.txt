@@ -1,0 +1,149 @@
+```move
+/// Q64.64 fixed-point numbers stored in a u128.
+///
+/// A value `v` represents the real number `v / 2^64`:
+///   - the upper 64 bits are the integer part,
+///   - the lower 64 bits are the fractional part.
+///
+/// Range: [0, 2^64 - 2^-64]. Resolution: 2^-64.
+/// All operations round toward zero (floor, since values are unsigned).
+/// Intermediate math uses u256, so there is no precision loss before the final shift.
+module amm::fixed_point64;
+
+// === Errors ===
+
+/// Result does not fit in the target type.
+const EOverflow: u64 = 0;
+/// Division by a zero fixed-point value.
+const EDivisionByZero: u64 = 1;
+
+// === Constants ===
+
+const FRAC_BITS: u8 = 64;
+const MAX_U64: u128 = 0xFFFFFFFFFFFFFFFF;
+const MAX_U128: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF;
+
+// === Types ===
+
+public struct FixedPoint64 has copy, drop, store {
+    value: u128,
+}
+
+// === Constructors / accessors ===
+
+/// Convert an integer into Q64.64. Always exact.
+public fun from_integer(n: u64): FixedPoint64 {
+    FixedPoint64 { value: (n as u128) << FRAC_BITS }
+}
+
+/// Wrap a raw Q64.64 value (already scaled by 2^64).
+public fun from_raw(value: u128): FixedPoint64 {
+    FixedPoint64 { value }
+}
+
+/// Get the raw Q64.64 representation.
+public fun raw_value(x: FixedPoint64): u128 {
+    x.value
+}
+
+/// Truncate to the integer part (floor). Never overflows.
+public fun to_u64(x: FixedPoint64): u64 {
+    (x.value >> FRAC_BITS) as u64
+}
+
+// === Arithmetic ===
+
+/// a * b. Aborts with `EOverflow` if the result exceeds the Q64.64 range.
+public fun mul(a: FixedPoint64, b: FixedPoint64): FixedPoint64 {
+    let product = ((a.value as u256) * (b.value as u256)) >> FRAC_BITS;
+    assert!(product <= MAX_U128, EOverflow);
+    FixedPoint64 { value: product as u128 }
+}
+
+/// a / b. Aborts with `EDivisionByZero` if b is zero,
+/// or `EOverflow` if the result exceeds the Q64.64 range.
+public fun div(a: FixedPoint64, b: FixedPoint64): FixedPoint64 {
+    assert!(b.value != 0, EDivisionByZero);
+    let quotient = ((a.value as u256) << FRAC_BITS) / (b.value as u256);
+    assert!(quotient <= MAX_U128, EOverflow);
+    FixedPoint64 { value: quotient as u128 }
+}
+
+/// Multiply a fixed-point value by an integer, returning the floored integer.
+/// Typical use: `amount_out = mul_u64(price, amount_in)`.
+/// Aborts with `EOverflow` if the result does not fit in u64.
+public fun mul_u64(a: FixedPoint64, n: u64): u64 {
+    let product = ((a.value as u256) * (n as u256)) >> FRAC_BITS;
+    assert!(product <= (MAX_U64 as u256), EOverflow);
+    product as u64
+}
+
+// === Comparison ===
+
+public fun is_zero(x: FixedPoint64): bool { x.value == 0 }
+
+public fun eq(a: FixedPoint64, b: FixedPoint64): bool { a.value == b.value }
+
+public fun lt(a: FixedPoint64, b: FixedPoint64): bool { a.value < b.value }
+
+public fun le(a: FixedPoint64, b: FixedPoint64): bool { a.value <= b.value }
+
+public fun gt(a: FixedPoint64, b: FixedPoint64): bool { a.value > b.value }
+
+public fun ge(a: FixedPoint64, b: FixedPoint64): bool { a.value >= b.value }
+
+// === Tests ===
+
+#[test]
+fun from_integer_roundtrip() {
+    assert!(to_u64(from_integer(0)) == 0);
+    assert!(to_u64(from_integer(12345)) == 12345);
+    assert!(to_u64(from_integer(18446744073709551615)) == 18446744073709551615);
+}
+
+#[test]
+fun mul_basic() {
+    let r = mul(from_integer(6), from_integer(7));
+    assert!(to_u64(r) == 42);
+    // 0.5 * 0.5 = 0.25
+    let half = from_raw(1u128 << 63);
+    assert!(raw_value(mul(half, half)) == 1u128 << 62);
+}
+
+#[test]
+fun div_basic() {
+    assert!(to_u64(div(from_integer(42), from_integer(6))) == 7);
+    // 1 / 2 = 0.5
+    assert!(raw_value(div(from_integer(1), from_integer(2))) == 1u128 << 63);
+}
+
+#[test]
+fun mul_u64_basic() {
+    // price 2.5 * 100 = 250
+    let price = div(from_integer(5), from_integer(2));
+    assert!(mul_u64(price, 100) == 250);
+    // floors: 0.5 * 3 = 1
+    assert!(mul_u64(from_raw(1u128 << 63), 3) == 1);
+}
+
+#[test, expected_failure(abort_code = EDivisionByZero)]
+fun div_by_zero() {
+    div(from_integer(1), from_integer(0));
+}
+
+#[test, expected_failure(abort_code = EOverflow)]
+fun mul_overflow() {
+    let big = from_integer(18446744073709551615);
+    mul(big, big);
+}
+
+#[test, expected_failure(abort_code = EOverflow)]
+fun mul_u64_overflow() {
+    mul_u64(from_integer(2), 18446744073709551615);
+}
+```
+
+Notes:
+- **Rounding:** `mul`, `div`, `mul_u64` and `to_u64` all floor. For AMM swaps this favors the pool when applied to outputs. If you need ceil for fees or required inputs, add a `mul_u64_ceil` variant.
+- **Overflow:** every operation uses u256 intermediates and aborts with `EOverflow` instead of silently truncating.
+- **Package name:** I assumed `amm`. Change the `module amm::fixed_point64;` line to match your `Move.toml` address name.

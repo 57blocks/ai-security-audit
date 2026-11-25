@@ -1,0 +1,348 @@
+Below is the complete contract: `Cargo.toml` and `src/lib.rs`, with a test module at the end. I haven't compiled or run it, since you asked me not to use tools.
+
+**Design decisions**
+- The payment token is fixed at deploy time through the constructor. Buyers approve it once, so one token has to be the payment token.
+- `buy` uses a single `transfer_from(marketplace, buyer, seller, price)`, so funds go straight from buyer to seller and the marketplace never holds them.
+- The listing is removed before the token call (checks-effects-interactions), so a failed transfer reverts the whole transaction.
+- `buy` checks the allowance first and returns a clear `InsufficientAllowance` error instead of a token-level panic.
+
+## `Cargo.toml`
+
+```toml
+[package]
+name = "marketplace"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "23"
+
+[dev-dependencies]
+soroban-sdk = { version = "23", features = ["testutils"] }
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true
+```
+
+## `src/lib.rs`
+
+```rust
+#![no_std]
+
+use soroban_sdk::{
+    contract, contracterror, contractevent, contractimpl, contracttype, token, Address, Env,
+    String,
+};
+
+// Persistent entries live ~30 days at minimum once touched; bump when below ~29 days.
+const DAY_IN_LEDGERS: u32 = 17_280;
+const LISTING_TTL_THRESHOLD: u32 = 29 * DAY_IN_LEDGERS;
+const LISTING_TTL_EXTEND_TO: u32 = 30 * DAY_IN_LEDGERS;
+const INSTANCE_TTL_THRESHOLD: u32 = 29 * DAY_IN_LEDGERS;
+const INSTANCE_TTL_EXTEND_TO: u32 = 30 * DAY_IN_LEDGERS;
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    InvalidPrice = 1,
+    ListingNotFound = 2,
+    CannotBuyOwnListing = 3,
+    InsufficientAllowance = 4,
+}
+
+#[contracttype]
+#[derive(Clone)]
+enum DataKey {
+    PaymentToken,
+    NextId,
+    Listing(u64),
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Listing {
+    pub seller: Address,
+    /// Price in the smallest unit of the payment token.
+    pub price: i128,
+    /// Free-form item description / metadata URI.
+    pub item: String,
+}
+
+#[contractevent]
+pub struct Listed {
+    #[topic]
+    pub id: u64,
+    pub seller: Address,
+    pub price: i128,
+}
+
+#[contractevent]
+pub struct Cancelled {
+    #[topic]
+    pub id: u64,
+}
+
+#[contractevent]
+pub struct Sold {
+    #[topic]
+    pub id: u64,
+    pub buyer: Address,
+    pub seller: Address,
+    pub price: i128,
+}
+
+#[contract]
+pub struct Marketplace;
+
+#[contractimpl]
+impl Marketplace {
+    /// Sets the SEP-41 token used for all prices. Runs once at deployment.
+    pub fn __constructor(env: Env, payment_token: Address) {
+        env.storage()
+            .instance()
+            .set(&DataKey::PaymentToken, &payment_token);
+        env.storage().instance().set(&DataKey::NextId, &0u64);
+    }
+
+    /// Creates a listing and returns its id.
+    pub fn list(env: Env, seller: Address, price: i128, item: String) -> Result<u64, Error> {
+        seller.require_auth();
+        if price <= 0 {
+            return Err(Error::InvalidPrice);
+        }
+
+        let id: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::NextId)
+            .unwrap_or(0);
+        env.storage().instance().set(&DataKey::NextId, &(id + 1));
+        Self::bump_instance(&env);
+
+        let listing = Listing {
+            seller: seller.clone(),
+            price,
+            item,
+        };
+        let key = DataKey::Listing(id);
+        env.storage().persistent().set(&key, &listing);
+        Self::bump_listing(&env, &key);
+
+        Listed { id, seller, price }.publish(&env);
+        Ok(id)
+    }
+
+    /// Removes an active listing. Only the seller can do this.
+    pub fn cancel(env: Env, listing_id: u64) -> Result<(), Error> {
+        let key = DataKey::Listing(listing_id);
+        let listing: Listing = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(Error::ListingNotFound)?;
+        listing.seller.require_auth();
+
+        env.storage().persistent().remove(&key);
+        Cancelled { id: listing_id }.publish(&env);
+        Ok(())
+    }
+
+    /// Buys a listing. The buyer must have approved this contract as spender
+    /// on the payment token for at least `price`.
+    pub fn buy(env: Env, buyer: Address, listing_id: u64) -> Result<(), Error> {
+        buyer.require_auth();
+
+        let key = DataKey::Listing(listing_id);
+        let listing: Listing = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(Error::ListingNotFound)?;
+
+        if listing.seller == buyer {
+            return Err(Error::CannotBuyOwnListing);
+        }
+
+        let token_addr: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PaymentToken)
+            .expect("not initialized");
+        Self::bump_instance(&env);
+        let token = token::TokenClient::new(&env, &token_addr);
+        let this = env.current_contract_address();
+
+        if token.allowance(&buyer, &this) < listing.price {
+            return Err(Error::InsufficientAllowance);
+        }
+
+        // Effects before interaction: the listing can never be sold twice.
+        env.storage().persistent().remove(&key);
+
+        // Pull from the buyer straight to the seller using the allowance.
+        token.transfer_from(&this, &buyer, &listing.seller, &listing.price);
+
+        Sold {
+            id: listing_id,
+            buyer,
+            seller: listing.seller,
+            price: listing.price,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn get_listing(env: Env, listing_id: u64) -> Option<Listing> {
+        env.storage().persistent().get(&DataKey::Listing(listing_id))
+    }
+
+    pub fn payment_token(env: Env) -> Address {
+        env.storage()
+            .instance()
+            .get(&DataKey::PaymentToken)
+            .expect("not initialized")
+    }
+
+    fn bump_listing(env: &Env, key: &DataKey) {
+        env.storage()
+            .persistent()
+            .extend_ttl(key, LISTING_TTL_THRESHOLD, LISTING_TTL_EXTEND_TO);
+    }
+
+    fn bump_instance(env: &Env) {
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND_TO);
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use soroban_sdk::{
+        testutils::Address as _,
+        token::{StellarAssetClient, TokenClient},
+        Env, String,
+    };
+
+    struct Setup<'a> {
+        env: Env,
+        market: MarketplaceClient<'a>,
+        market_addr: Address,
+        token: TokenClient<'a>,
+        seller: Address,
+        buyer: Address,
+    }
+
+    fn setup<'a>() -> Setup<'a> {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin = Address::generate(&env);
+        let sac = env.register_stellar_asset_contract_v2(admin);
+        let token_addr = sac.address();
+        let token = TokenClient::new(&env, &token_addr);
+
+        let market_addr = env.register(Marketplace, (token_addr.clone(),));
+        let market = MarketplaceClient::new(&env, &market_addr);
+
+        let seller = Address::generate(&env);
+        let buyer = Address::generate(&env);
+        StellarAssetClient::new(&env, &token_addr).mint(&buyer, &10_000);
+
+        Setup {
+            env,
+            market,
+            market_addr,
+            token,
+            seller,
+            buyer,
+        }
+    }
+
+    #[test]
+    fn buy_many_items_with_one_allowance() {
+        let s = setup();
+        let item = String::from_str(&s.env, "sword");
+        let a = s.market.list(&s.seller, &100, &item);
+        let b = s.market.list(&s.seller, &250, &item);
+
+        let expiry = s.env.ledger().sequence() + 1_000;
+        s.token.approve(&s.buyer, &s.market_addr, &1_000, &expiry);
+
+        s.market.buy(&s.buyer, &a);
+        s.market.buy(&s.buyer, &b);
+
+        assert_eq!(s.token.balance(&s.seller), 350);
+        assert_eq!(s.token.balance(&s.buyer), 9_650);
+        assert_eq!(s.token.balance(&s.market_addr), 0);
+        assert_eq!(s.token.allowance(&s.buyer, &s.market_addr), 650);
+        assert!(s.market.get_listing(&a).is_none());
+    }
+
+    #[test]
+    fn cannot_buy_twice() {
+        let s = setup();
+        let id = s.market.list(&s.seller, &100, &String::from_str(&s.env, "x"));
+        let expiry = s.env.ledger().sequence() + 1_000;
+        s.token.approve(&s.buyer, &s.market_addr, &1_000, &expiry);
+        s.market.buy(&s.buyer, &id);
+        assert_eq!(
+            s.market.try_buy(&s.buyer, &id),
+            Err(Ok(Error::ListingNotFound))
+        );
+    }
+
+    #[test]
+    fn insufficient_allowance() {
+        let s = setup();
+        let id = s.market.list(&s.seller, &100, &String::from_str(&s.env, "x"));
+        assert_eq!(
+            s.market.try_buy(&s.buyer, &id),
+            Err(Ok(Error::InsufficientAllowance))
+        );
+    }
+
+    #[test]
+    fn cancel_and_invalid_price() {
+        let s = setup();
+        let item = String::from_str(&s.env, "x");
+        assert_eq!(
+            s.market.try_list(&s.seller, &0, &item),
+            Err(Ok(Error::InvalidPrice))
+        );
+        let id = s.market.list(&s.seller, &100, &item);
+        s.market.cancel(&id);
+        assert!(s.market.get_listing(&id).is_none());
+    }
+
+    #[test]
+    fn seller_cannot_buy_own_listing() {
+        let s = setup();
+        let id = s.market.list(&s.seller, &100, &String::from_str(&s.env, "x"));
+        assert_eq!(
+            s.market.try_buy(&s.seller, &id),
+            Err(Ok(Error::CannotBuyOwnListing))
+        );
+    }
+}
+```
+
+**Notes**
+- **Allowance expiry:** SEP-41 allowances carry an `expiration_ledger`. For the "approve once" flow, the buyer should pick a far-future ledger, bounded by the network's max entry TTL.
+- **Auth:** the marketplace authorizes its own `transfer_from` call as the direct invoker, so buyers only sign `buy`.
+- **Seller payments:** a seller can't receive a payment if their account lacks a trustline to the token, or if the token otherwise blocks the transfer. In that case `buy` reverts and the buyer keeps their funds.
+- **Extensions:** fees, per-listing tokens, or partial fills would fit in `list` and `buy`. I left them out to keep the contract minimal.

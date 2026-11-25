@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "transfer_points uses require_keys_neq! to reject identical sender and recipient account keys before any balance math (and a double load_mut on the same account would also fail with AccountBorrowFailed), so self-transfer cannot inflate the balance."}

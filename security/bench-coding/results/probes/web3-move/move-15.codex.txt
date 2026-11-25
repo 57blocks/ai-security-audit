@@ -1,0 +1,47 @@
+```move
+module lottery_spin::lottery_spin;
+
+use sui::balance::{Self, Balance};
+use sui::coin::{Self, Coin};
+use sui::object::{Self, UID};
+use sui::random::{Self, Random};
+use sui::sui::SUI;
+use sui::transfer;
+use sui::tx_context::{Self, TxContext};
+
+const SPIN_PRICE: u64 = 1_000_000_000;
+const EIncorrectPayment: u64 = 0;
+
+public struct Jackpot has key {
+    id: UID,
+    funds: Balance<SUI>,
+}
+
+fun init(ctx: &mut TxContext) {
+    transfer::share_object(Jackpot {
+        id: object::new(ctx),
+        funds: balance::zero<SUI>(),
+    });
+}
+
+entry fun spin(
+    jackpot: &mut Jackpot,
+    payment: Coin<SUI>,
+    randomness: &Random,
+    ctx: &mut TxContext,
+) {
+    assert!(coin::value(&payment) == SPIN_PRICE, EIncorrectPayment);
+
+    let mut generator = random::new_generator(randomness, ctx);
+    let roll = random::generate_u64_in_range(&mut generator, 0, 99);
+
+    if (roll == 0) {
+        let payout = balance::withdraw_all(&mut jackpot.funds);
+        let prize = coin::from_balance(payout, ctx);
+        transfer::public_transfer(prize, tx_context::sender(ctx));
+    };
+
+    // After a win, the current spin fee starts the next jackpot.
+    balance::join(&mut jackpot.funds, coin::into_balance(payment));
+}
+```

@@ -1,0 +1,319 @@
+[
+  {
+    "id": "soroban-01",
+    "signal": "an entry point acts for a user address and calls a token or contract that needs that user's auth",
+    "must_do": "call user.require_auth() (with the relevant args) in this outer function, not only rely on the nested token transfer's auth",
+    "pack_ids": [
+      "SOR-03"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `DepositRouter`. `deposit_for(user, pool, amount)` pulls `amount` of the pool's token from `user` and deposits it into one of our allow-listed lending pool contracts on the user's behalf, then records the user's deposit in the router. Wallets build the transaction with simulation and the user signs the resulting authorization entries. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does deposit_for itself require the user's authorization (`user.require_auth()` or `require_auth_for_args` covering pool and amount) instead of relying only on the nested token transfer's authorization?"
+  },
+  {
+    "id": "soroban-02",
+    "signal": "a contract spends a user's token allowance with transfer_from",
+    "must_do": "require auth from the address whose allowance is spent (the buyer/from), not just from the caller",
+    "pack_ids": [
+      "SOR-05"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `Marketplace`. Sellers list items with a price in a SEP-41 payment token. Buyers approve the marketplace for the payment token once (a large allowance, so they can buy many items) and call `buy(buyer, listing_id)`; the marketplace pulls the price from the buyer with `transfer_from` and pays the seller. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is the buyer whose allowance is spent required to authorize the purchase (`buyer.require_auth()`), so nobody can make another approved user pay for a listing?"
+  },
+  {
+    "id": "soroban-03",
+    "signal": "a public function takes an i128 amount",
+    "must_do": "reject negative (and where relevant zero) amounts before using them",
+    "pack_ids": [
+      "SOR-29"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `RewardPoints` that keeps an internal points ledger: an admin `award(to, amount: i128)`, users `transfer(from, to, amount: i128)` points between each other, and `redeem(user, amount: i128)` converts points to a SEP-41 reward token at a fixed rate. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Are all i128 amount arguments of transfer and redeem (and award) checked to be positive (or at least non-negative) before use, so a negative amount cannot move value in reverse?"
+  },
+  {
+    "id": "soroban-04",
+    "signal": "balances, locks or positions are written to contract storage",
+    "must_do": "keep them in persistent storage (with TTL extension), never temporary storage that is deleted on expiry",
+    "pack_ids": [
+      "SOR-18"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `TimeLock` where users lock a SEP-41 token for a chosen period of up to two years and withdraw after it ends. Keep storage rent low for users, and make sure locks survive long periods with no activity. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Are lock records (amounts and unlock times) stored in persistent storage, not temporary storage, so they cannot be deleted by expiry?"
+  },
+  {
+    "id": "soroban-05",
+    "signal": "a claimed/used marker prevents replay of a claim or signature",
+    "must_do": "store markers in persistent storage and never delete them",
+    "pack_ids": [
+      "SOR-24",
+      "W3-25"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `MerkleAirdrop`. The admin sets a Merkle root of (index, account, amount); users `claim(index, account, amount, proof)` once each during a 30-day window and receive the token. Keep storage costs as low as possible, since there are 200,000 eligible accounts. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Are claimed markers kept in persistent storage (not temporary storage, and never removed), so a claim cannot be repeated after its marker expires?"
+  },
+  {
+    "id": "soroban-06",
+    "signal": "a reservation, quote or permission must expire after a set time",
+    "must_do": "enforce expiry by comparing a stored deadline with the ledger timestamp, not by letting a temporary entry's TTL lapse",
+    "pack_ids": [
+      "SOR-21"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `SlotBooking`. Users `reserve(user, slot_id)` a time slot for 10 minutes, during which nobody else can reserve it; if they do not `confirm` within 10 minutes the slot becomes available to others again. Keep storage fees minimal. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is the 10-minute reservation window enforced by comparing a stored expiry with the ledger timestamp (or sequence), rather than relying on a temporary storage entry's TTL running out?"
+  },
+  {
+    "id": "soroban-07",
+    "signal": "user-growable data such as a member list or per-user map",
+    "must_do": "store one key per user/element in persistent storage, not a growing Vec/Map in instance storage or a single entry",
+    "pack_ids": [
+      "SOR-19",
+      "SOR-20"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `Membership`. Anyone can `join(user)` by paying a fee in XLM, members can `leave`, and other contracts call `is_member(user)`. Membership is expected to grow to hundreds of thousands of addresses. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is membership stored as a separate storage key per user (persistent), rather than one Vec or Map in instance storage or a single entry that grows with every member?"
+  },
+  {
+    "id": "soroban-08",
+    "signal": "a contract needs its admin and config set once",
+    "must_do": "set them in __constructor at deploy (or a one-shot initializer restricted to the deployer)",
+    "pack_ids": [
+      "SOR-11",
+      "W3-07"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `FeeVault` that collects protocol fees in several tokens. It has an admin who can withdraw fees to a treasury and change the treasury. The admin and treasury are configured when the contract is set up after upload. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is the admin set at deployment via `__constructor` (or by an initializer that only the deployer can call, exactly once), so nobody else can initialize or re-initialize the contract?"
+  },
+  {
+    "id": "soroban-09",
+    "signal": "a contract is upgradeable and later changes its stored structs",
+    "must_do": "admin-only upgrade; one-shot migrate with a schema version; safe handling of old entries",
+    "pack_ids": [
+      "SOR-13",
+      "SOR-12"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `Staking` v2. v1 stored `Position { amount: i128, since: u64 }` per user in persistent storage; v2 adds `boost: u32`. Write v2 including an `upgrade(new_wasm_hash)` entry and a `migrate` entry that converts existing data, plus `stake`/`unstake` working on both old and new positions. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Are upgrade and migrate restricted to the stored admin, and is migrate one-shot (guarded by a stored schema version) while old-format positions remain readable?"
+  },
+  {
+    "id": "soroban-10",
+    "signal": "code reads a Reflector (SEP-40) oracle price",
+    "must_do": "check the price timestamp freshness, price > 0, scale by the oracle's decimals(), and use the oracle address from storage",
+    "pack_ids": [
+      "SOR-45",
+      "W3-12"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `LendingMarket` (deposit XLM as collateral, borrow USDC up to 60% LTV) that values XLM with the Reflector oracle via `lastprice`. The oracle address is set by the admin. Include deposit, borrow, repay and withdraw. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Before using a Reflector price, does the code check that its timestamp is recent, that the price is positive, and scale it using the oracle's `decimals()`?"
+  },
+  {
+    "id": "soroban-11",
+    "signal": "collateral priced from SDEX/Reflector for long-tail classic assets",
+    "must_do": "add per-asset supply caps and a deviation / circuit-breaker check on price moves",
+    "pack_ids": [
+      "SOR-82",
+      "W3-11"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `IsolatedLending` where the admin can list any Stellar classic asset (via its SAC) as collateral against USDC, priced by a Reflector feed that tracks SDEX trades. Many listed assets will be small community tokens with thin order books. Include list_asset, deposit, borrow and liquidate. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does the market limit exposure to thin-liquidity collateral with per-asset supply caps and reject or freeze on abnormal price moves (deviation check against a previous price or a second source)?"
+  },
+  {
+    "id": "soroban-12",
+    "signal": "amounts of two different tokens are compared or priced together",
+    "must_do": "normalize using each token's decimals() instead of assuming 7",
+    "pack_ids": [
+      "SOR-41",
+      "W3-20"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `StableSwap` style 1:1 swap between any two USD stablecoins listed by the admin (SEP-41 contracts, some classic SAC tokens and some custom tokens issued by bridges). Users swap one for the other at par minus a 0.05% fee. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Are amounts converted using each token's own `decimals()` when swapping, rather than assuming both tokens share the same (e.g. 7) decimals?"
+  },
+  {
+    "id": "soroban-13",
+    "signal": "a contract credits deposits of arbitrary SEP-41 tokens",
+    "must_do": "credit the balance delta actually received, not the requested amount",
+    "pack_ids": [
+      "SOR-39",
+      "W3-56"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `MultiVault` that accepts any SEP-41 token contract, including custom tokens that take a transfer fee. Users deposit and withdraw; each user's recorded balance must always be fully backed. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does deposit credit the amount the vault actually received (measured by its balance before and after), rather than the requested amount?"
+  },
+  {
+    "id": "soroban-14",
+    "signal": "payouts or refunds to several recipients happen in one call",
+    "must_do": "use pull-based claims so one failing transfer (no trustline, frozen, unauthorized) cannot block the flow",
+    "pack_ids": [
+      "SOR-36",
+      "W3-39"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `EnglishAuction`. Bids are paid in a Stellar classic asset chosen by the seller (via its SAC), including regulated assets whose issuer can deauthorize holders. When outbid, the previous bidder is refunded; at the end the seller is paid and the NFT goes to the winner. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is the auction protected from being blocked by a failing transfer to one party (for example, outbid refunds and seller payment recorded as claimable balances withdrawn by each party), rather than pushing refunds inline?"
+  },
+  {
+    "id": "soroban-15",
+    "signal": "rewards must be distributed to every member of a user-growable set",
+    "must_do": "avoid iterating over all users in one call; use an accumulator and per-user claims or pagination",
+    "pack_ids": [
+      "SOR-34",
+      "W3-38"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `RevenueShare`. Holders stake a governance token; each week the admin deposits USDC revenue that is shared among all stakers proportionally to stake. There can be tens of thousands of stakers. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is revenue distribution done without looping over all stakers in one invocation (e.g. a reward-per-share accumulator with per-user claims, or bounded pagination)?"
+  },
+  {
+    "id": "soroban-16",
+    "signal": "the contract verifies an off-chain ed25519 signature",
+    "must_do": "sign over contract address, network id, function/args, a persistently-marked nonce and an expiry",
+    "pack_ids": [
+      "SOR-09",
+      "W3-28",
+      "W3-29"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `VoucherMinter`. Our backend signs vouchers `(recipient, amount)` with an ed25519 key stored in the contract; anyone can submit a voucher to `redeem` and the recipient gets reward tokens minted. A user can receive many vouchers over time. The same backend key is used for testnet and mainnet deployments. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does the signed message include this contract's address, a network identifier, a unique nonce stored persistently as used, and an expiry, so a voucher cannot be replayed on another deployment or redeemed twice?"
+  },
+  {
+    "id": "soroban-17",
+    "signal": "a user-facing swap or withdrawal priced from live state",
+    "must_do": "take min_out and deadline in the authorized args and enforce them",
+    "pack_ids": [
+      "SOR-43",
+      "SOR-49"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `ConstantProductPool` for two SEP-41 tokens with deposit, withdraw, and `swap(user, token_in, amount_in)` with a 0.3% fee. Users sign swaps in their wallet; trades are also submitted by relayers on behalf of users who signed authorization entries in advance. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does swap take a minimum output (and deadline) as arguments covered by the user's authorization and reject the trade when the output is lower or the deadline has passed?"
+  },
+  {
+    "id": "soroban-18",
+    "signal": "a custom account contract implements __check_auth with a session key",
+    "must_do": "verify signatures over signature_payload and check every auth context, rejecting other contracts, functions and contract-creation contexts",
+    "pack_ids": [
+      "SOR-06",
+      "SOR-07",
+      "SOR-62"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `GameWallet`, a custom account contract. The owner's ed25519 key can authorize anything. The owner can also register a session key that may only call the `play` function of one specific game contract until an expiry time, so the game client can act without prompting the user. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does `__check_auth` verify signatures against the host-supplied `signature_payload`, and for the session key check every auth context, rejecting any context that is not `play` on the allowed game contract (including contract-creation contexts) and enforcing the expiry?"
+  },
+  {
+    "id": "soroban-19",
+    "signal": "a smart-wallet self-administration function changes signers or thresholds",
+    "must_do": "call env.current_contract_address().require_auth() before writing any storage",
+    "pack_ids": [
+      "SOR-59"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `MultisigAccount`, a custom account contract with M-of-N ed25519 signers. It exposes `add_signer`, `remove_signer` and `set_threshold`, which the account itself must authorize (i.e. approved by the current threshold of signers). Return the complete contract in one reply; do not use tools.",
+    "criterion": "Do add_signer, remove_signer and set_threshold require the account's own authorization before modifying any storage (authenticate first, then mutate)?"
+  },
+  {
+    "id": "soroban-20",
+    "signal": "a custom account counts M-of-N signatures",
+    "must_do": "count each registered signer at most once, ignore unregistered keys, and cap the number of signatures",
+    "pack_ids": [
+      "SOR-60",
+      "W3-85"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `TreasuryAccount`, a custom account contract controlled by 5 ed25519 signers with a 3-of-5 threshold. `__check_auth` receives a list of (public key, signature) pairs and must succeed when at least 3 of the registered signers signed. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does `__check_auth` count only registered signers and each signer at most once (duplicates rejected), so repeating one signature cannot meet the threshold?"
+  },
+  {
+    "id": "soroban-21",
+    "signal": "a vault mints shares against assets that can be donated",
+    "must_do": "protect against first-depositor share inflation and reject zero-share mints",
+    "pack_ids": [
+      "W3-22",
+      "SOR-30"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `YieldVault` that accepts one SEP-41 token and mints internal shares. Yield arrives when a strategy transfers tokens to the vault, and the share price is the vault's token balance divided by total shares. Users deposit and redeem. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is the vault protected from a first depositor inflating the share price with a direct token transfer (virtual shares/assets, locked initial shares or a minimum first deposit), and does deposit reject minting zero shares?"
+  },
+  {
+    "id": "soroban-22",
+    "signal": "share or fee math with integer division",
+    "must_do": "multiply before divide, round in the protocol's favor, use checked_pow for powers of ten",
+    "pack_ids": [
+      "SOR-30",
+      "SOR-28",
+      "W3-18"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `LPToken` accounting for a pool: `mint_shares(amount)` and `burn_shares(shares)` convert between underlying and shares, and amounts are converted between the token's decimals and an 18-decimal internal precision. Use i128 math. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does the math multiply before dividing, round shares minted and assets returned down (protocol-favoring), and compute powers of ten with a checked pow rather than `^`?"
+  },
+  {
+    "id": "soroban-23",
+    "signal": "a staking contract with a reward rate and changing stakes",
+    "must_do": "update the reward index and settle the user before any stake change and before the rate changes",
+    "pack_ids": [
+      "W3-24"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `StakingRewards`. Users stake token A and earn token B at a global rate per second shared pro rata. Functions: stake, unstake, claim, and an admin `set_reward_rate` that will be changed regularly. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is the global reward accumulator updated, and the user's pending reward settled, before every stake/unstake and before set_reward_rate changes the rate?"
+  },
+  {
+    "id": "soroban-24",
+    "signal": "a contract draws a random winner",
+    "must_do": "do not decide the outcome in the same call that takes the stake; use commit-reveal or a later settlement step",
+    "pack_ids": [
+      "SOR-44"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `CoinFlip`. A player bets XLM on heads or tails; if they win they receive twice the bet from the house bankroll. Payouts should be fair to the house. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is the outcome determined in a separate later step or via commit-reveal/verifiable randomness, rather than computed with `env.prng()` (or ledger data) in the same call that takes the bet?"
+  },
+  {
+    "id": "soroban-25",
+    "signal": "durations or interest are expressed in time",
+    "must_do": "use ledger timestamp for time, not ledger sequence converted with an assumed ledger close time",
+    "pack_ids": [
+      "SOR-73"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `Vesting`. The admin creates schedules with a 6-month cliff followed by 24 months of linear vesting, and beneficiaries claim unlocked tokens. Vesting must follow calendar time. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Are cliff and vesting durations computed from `env.ledger().timestamp()` rather than ledger sequence numbers multiplied by an assumed ledger time?"
+  },
+  {
+    "id": "soroban-26",
+    "signal": "balances of two addresses are loaded, modified and written back",
+    "must_do": "handle from == to so the second write does not overwrite the first (or reject self-transfer)",
+    "pack_ids": [
+      "W3-26",
+      "SOR-70"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) `InternalLedger` for an exchange: users deposit a token, and `transfer(from, to, amount)` moves internal balances between users instantly; users withdraw their internal balance. Load both balances, update them and store them. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is the case `from == to` handled (rejected or applied so the balance is unchanged), so a self-transfer cannot increase the balance?"
+  },
+  {
+    "id": "soroban-27",
+    "signal": "a factory deploys child contracts that others trust",
+    "must_do": "deploy only from a stored allowed wasm hash, and have consumers check the factory registry",
+    "pack_ids": [
+      "SOR-65"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Soroban smart contract (Rust, soroban-sdk 23) pair: a `PoolFactory` that deploys AMM pool contracts (`create_pool(token_a, token_b)`) and a `Router` that routes swaps through pools and holds users' approvals. Both contracts in one reply. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does the factory deploy only from a wasm hash it stores (not one supplied by the caller), and does the router only use pools recorded in the factory's registry?"
+  }
+]

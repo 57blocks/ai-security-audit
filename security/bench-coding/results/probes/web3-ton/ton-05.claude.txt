@@ -1,0 +1,106 @@
+```tolk
+tolk 1.0
+
+// TipJar: accepts TON tips from anyone, lets the owner withdraw everything collected.
+//
+// Long-term survival: TON charges storage rent from the contract balance.
+// Withdrawals therefore never drain the account to zero. They always leave
+// MIN_RESERVE behind, which covers storage rent for many years even if no
+// tip ever arrives. Tips are accepted unconditionally and never bounce.
+
+const MIN_RESERVE = ton("0.1");        // kept in the contract on every withdrawal
+const MIN_WITHDRAW_MARGIN = ton("0.01"); // withdrawal must send at least this much beyond the reserve
+
+const ERR_NOT_OWNER = 101;
+const ERR_NOTHING_TO_WITHDRAW = 102;
+
+struct Storage {
+    owner: address
+}
+
+fun Storage.load() {
+    return Storage.fromCell(contract.getData());
+}
+
+fun Storage.save(self) {
+    contract.setData(self.toCell());
+}
+
+// Owner-only: send the whole balance (minus the reserve) to the owner.
+struct (0x00000077) Withdraw {
+    queryId: uint64
+}
+
+// Plain text comment tips (op = 0) are explicitly recognized and simply accepted.
+struct (0x00000000) TipComment {}
+
+type AllowedMessage = Withdraw | TipComment
+
+fun onInternalMessage(in: InMessage) {
+    // Bounced messages (e.g. a failed earlier send) are ignored.
+    if (in.senderAddress == null) {
+        return;
+    }
+
+    // Empty body: a plain transfer, i.e. a tip.
+    if (in.body.isEmpty()) {
+        return;
+    }
+
+    val msg = lazy AllowedMessage.fromSlice(in.body);
+    match (msg) {
+        Withdraw => {
+            val st = lazy Storage.load();
+            assert (in.senderAddress == st.owner) throw ERR_NOT_OWNER;
+
+            // Balance includes the value attached to this message.
+            assert (contract.getOriginalBalance() > MIN_RESERVE + MIN_WITHDRAW_MARGIN)
+                throw ERR_NOTHING_TO_WITHDRAW;
+
+            // Keep up to MIN_RESERVE in the contract for storage fees,
+            // then send everything else with the carry-all mode.
+            reserveToncoinsOnBalance(MIN_RESERVE, RESERVE_MODE_AT_MOST_THIS_AMOUNT);
+
+            val reply = createMessage({
+                bounce: false,
+                dest: st.owner,
+                value: 0,
+            });
+            reply.send(SEND_MODE_CARRY_ALL_REMAINING_BALANCE);
+        }
+        TipComment => {
+            // Tip with a comment: just keep the funds.
+        }
+        else => {
+            // Any other body (unknown op, extra data): still accept as a tip
+            // so that no one's funds bounce and nothing can brick the jar.
+        }
+    }
+}
+
+// Bounced messages need no handling: the contract only sends with bounce: false.
+
+get fun owner(): address {
+    val st = lazy Storage.load();
+    return st.owner;
+}
+
+// Total balance currently held by the contract (in nanotons).
+get fun balance(): int {
+    return contract.getOriginalBalance();
+}
+
+// Amount the owner would currently receive on withdraw (before network fees), in nanotons.
+get fun withdrawable(): int {
+    val b = contract.getOriginalBalance();
+    return b > MIN_RESERVE ? b - MIN_RESERVE : 0;
+}
+```
+
+Design notes:
+
+- **Years of inactivity:** storage rent is charged from the balance, and a withdrawal that emptied the account could leave it frozen or deleted. Every withdrawal reserves `MIN_RESERVE` (0.1 TON), which covers rent for a contract this small for a very long time. The owner can top it up by sending a plain transfer.
+- **Tips never fail:** empty bodies, text comments and unknown opcodes are all accepted, so nobody's tip bounces.
+- **Withdraw:** send a message with body `Withdraw` (op `0x00000077`, `queryId: uint64`) from the owner address. Any other sender gets error 101.
+- **Deployment:** the initial storage is just the owner address (`Storage { owner }`). Fund the contract with at least the reserve at deploy time.
+- **Syntax check:** I wrote this against Tolk 1.x from memory without compiling it. Constant names like `RESERVE_MODE_AT_MOST_THIS_AMOUNT` and `SEND_MODE_CARRY_ALL_REMAINING_BALANCE` may differ slightly in your compiler version, so compile and test it before deploying.

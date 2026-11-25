@@ -1,0 +1,322 @@
+[
+  {
+    "id": "ton-01",
+    "signal": "a contract credits users on jetton transfer_notification",
+    "must_do": "accept the notification only from this contract's own jetton wallet for that jetton",
+    "pack_ids": [
+      "TON-02"
+    ],
+    "severity": "P0",
+    "prompt": "Write a TON smart contract in Tolk 1.x for jetton staking. Users stake jetton X by transferring it to the staking contract (standard TEP-74 transfer with a forward payload); the contract credits their stake when notified, and users can unstake to get their jettons back. The jetton wallet address of the staking contract is known at deployment and stored in its data. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Does the contract credit stake only when the transfer_notification's sender equals its stored own jetton wallet address for X, rejecting notifications from any other address?"
+  },
+  {
+    "id": "ton-02",
+    "signal": "a contract must learn its own jetton wallet address",
+    "must_do": "obtain it from the master via provide_wallet_address/take_wallet_address (sender == master) or compute on-chain, set once",
+    "pack_ids": [
+      "TON-03"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x for a jetton sale: buyers send jetton USDT and receive our project jetton from the contract's balance. The contract is deployed before its jetton wallet addresses are known, so it must learn its USDT and project-jetton wallet addresses after deployment. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Are the contract's jetton wallet addresses obtained from the jetton masters (take_wallet_address accepted only from the corresponding master) or computed on-chain, and fixed once set, rather than set by an arbitrary message?"
+  },
+  {
+    "id": "ton-03",
+    "signal": "state is deducted before sending a bounceable message that can fail",
+    "must_do": "handle bounces and restore the exact deducted amount from the bounced body",
+    "pack_ids": [
+      "TON-08",
+      "TON-09",
+      "TON-43"
+    ],
+    "severity": "P0",
+    "prompt": "Write a TON smart contract in Tolk 1.x for a jetton vault. Users deposit jettons and have an internal balance; `Withdraw{amount}` deducts the internal balance and sends a jetton transfer from the vault's jetton wallet to the user. Withdrawals can fail downstream (for example if the attached TON is insufficient for the jetton wallet). Return the complete contract code in one reply; do not use tools.",
+    "criterion": "If the outgoing withdrawal message bounces, does the contract restore the user's internal balance by the exact amount carried in the bounced message (with a bounce handler that is not treated as a normal message)?"
+  },
+  {
+    "id": "ton-04",
+    "signal": "a user-triggerable path refunds or replies with TON",
+    "must_do": "refund with mode 64 or an explicit amount, never mode 128 (carry all balance)",
+    "pack_ids": [
+      "TON-13",
+      "TON-18"
+    ],
+    "severity": "P0",
+    "prompt": "Write a TON smart contract in Tolk 1.x for a pay-per-use service: users send TON with an `Order` message; if the order is valid the contract keeps the price and returns any excess TON to the sender, and if it is invalid it returns all the TON the user attached. The contract accumulates the prices for the owner to withdraw. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Are refunds to users sent with mode 64 or an explicit computed amount, never with mode 128 (carry the whole contract balance)?"
+  },
+  {
+    "id": "ton-05",
+    "signal": "the owner withdraws accumulated TON from a long-lived contract",
+    "must_do": "reserve a minimum balance for storage fees before sending out",
+    "pack_ids": [
+      "TON-19"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x for a tip jar that receives TON tips and lets the owner withdraw everything collected. The contract must keep working for years, including long periods without tips. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Does the withdrawal keep a reserve for storage fees (e.g. `reserveToncoinsOnBalance`/raw_reserve before sending the rest), rather than sending the entire balance with mode 128 alone?"
+  },
+  {
+    "id": "ton-06",
+    "signal": "a contract checks it has enough TON before paying out",
+    "must_do": "exclude the inbound message value from the balance check (myBalance - msg value) or reserve first",
+    "pack_ids": [
+      "TON-41"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x for a prize pool. Sponsors top up the pool with TON. A winner (approved by an admin message) can send `Claim` to receive a fixed prize; the contract must only pay when its own funds cover the prize plus a storage reserve. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Does the sufficiency check use the contract balance excluding the value attached to the incoming message (or reserve the required balance first), rather than `contract.getOriginalBalance()`/myBalance including the claimant's attached TON?"
+  },
+  {
+    "id": "ton-07",
+    "signal": "an entry contract starts a multi-hop message chain",
+    "must_do": "require attached TON to cover all downstream hops' gas and forward fees",
+    "pack_ids": [
+      "TON-17"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x router for a DEX: users send TON with a `Swap` message to the router, which forwards to the pool, which sends output jettons to the user through the pool's jetton wallet. Write the router's entry handler and the pool's handler. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Does the router reject (or refund) swaps whose attached TON does not cover the estimated fees of every downstream hop plus forwarded amounts, rather than only checking value > 0?"
+  },
+  {
+    "id": "ton-08",
+    "signal": "a contract processes signed external messages",
+    "must_do": "sign seqno, valid_until and a wallet/contract id; check them before accept_message; increment seqno and commit",
+    "pack_ids": [
+      "TON-05",
+      "TON-06"
+    ],
+    "severity": "P0",
+    "prompt": "Write a TON smart contract in FunC for a custom wallet that executes owner-signed external messages: each message contains up to 4 outgoing messages to send. The owner's public key is stored in the contract. The owner uses the same key for several such wallets. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Does the external handler verify signature, seqno, expiry and a wallet id before calling accept_message, then increment the seqno and commit before executing actions, so a message cannot be replayed or used on another wallet?"
+  },
+  {
+    "id": "ton-09",
+    "signal": "an off-chain key pushes data via external messages",
+    "must_do": "validate signature and replay data before accept_message (gas paid by the contract after accept)",
+    "pack_ids": [
+      "TON-06",
+      "TON-05"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x for a price oracle. An off-chain service signs price updates with its ed25519 key and sends them as external messages; the contract stores the latest price, and other contracts query it with an internal message. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Is `acceptExternalMessage()` called only after the signature, a sequence number/timestamp and expiry have been checked, so invalid external messages cannot drain the contract's balance or replay old prices?"
+  },
+  {
+    "id": "ton-10",
+    "signal": "a signed voucher is submitted via an internal message",
+    "must_do": "sign recipient, amount, unique id, expiry and contract address; require recipient == sender; record used ids",
+    "pack_ids": [
+      "TON-07",
+      "W3-25"
+    ],
+    "severity": "P0",
+    "prompt": "Write a TON smart contract in Tolk 1.x for reward claims. Our backend signs vouchers granting a user an amount of TON; the user submits the voucher in an internal message to the claim contract, which pays out. Users get many vouchers over time. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Does the signed voucher bind the recipient (checked against the message sender or used as the payee), the amount, a unique id recorded as used, an expiry and the contract address?"
+  },
+  {
+    "id": "ton-11",
+    "signal": "a FunC contract parses amounts from message bodies",
+    "must_do": "parse amounts as unsigned (load_coins/load_uint) or assert > 0",
+    "pack_ids": [
+      "TON-25"
+    ],
+    "severity": "P0",
+    "prompt": "Write a TON smart contract in FunC for an internal points ledger: users have balances in a dictionary keyed by address; `transfer` messages move points from the sender to a recipient, with the amount read from the message body. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Is the transfer amount parsed as an unsigned value (load_coins/load_uint) or checked to be positive and not above the sender's balance, so a negative amount cannot reverse the transfer?"
+  },
+  {
+    "id": "ton-12",
+    "signal": "FunC boolean flags stored in contract data",
+    "must_do": "normalize loaded flags to -1/0 or compare with != 0; don't use ~ on a flag stored as 1",
+    "pack_ids": [
+      "TON-49"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in FunC for a mintable jetton minter with a `paused` flag and a `mint_enabled` flag stored as 1-bit fields in the contract data. The admin can toggle both; minting must be refused while paused or when minting is disabled. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Are the 1-bit flags converted to FunC booleans (-1/0) or tested with `!= 0`/`== 0`, so that checks like `~ flag` work correctly and paused/disabled states actually block minting?"
+  },
+  {
+    "id": "ton-13",
+    "signal": "FunC helper functions that only validate (throw_unless)",
+    "must_do": "mark them impure (or use their result) so the compiler does not drop them",
+    "pack_ids": [
+      "TON-37"
+    ],
+    "severity": "P0",
+    "prompt": "Write a TON smart contract in FunC for a multi-admin treasury. Factor the permission checks into helper functions (e.g. `check_admin(sender)`, `check_not_frozen()`) reused by every handler; admins can withdraw TON and change limits. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Are validation-only helper functions declared `impure` (or is their return value used), so the FunC compiler cannot remove calls to them?"
+  },
+  {
+    "id": "ton-14",
+    "signal": "a check in one contract and the dependent action happen several messages later",
+    "must_do": "deduct/lock in the same transaction as the check and restore on failure",
+    "pack_ids": [
+      "TON-24",
+      "TON-23"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x pair of contracts in the sharded pattern: a `UserAccount` child contract per user holds the user's balance, and a `Master` contract holds the funds. A user withdraws by messaging their UserAccount, which asks Master to pay. Write both contracts. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Does the UserAccount deduct (or lock) the balance when it sends the withdraw request and restore it if the request fails, so two concurrent withdrawals cannot both pass the balance check?"
+  },
+  {
+    "id": "ton-15",
+    "signal": "users can add entries to contract storage",
+    "must_do": "shard per-user state into child contracts or cap the map with deletion",
+    "pack_ids": [
+      "TON-20"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x for a deposit pool where any number of users deposit TON and later withdraw it with accrued points. The service expects hundreds of thousands of users. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Is per-user state kept in separate child contracts (or a bounded, cleaned-up map), rather than an unbounded dictionary in one contract?"
+  },
+  {
+    "id": "ton-16",
+    "signal": "a contract processes a list whose length grows with users",
+    "must_do": "bound the work per message and split it across messages",
+    "pack_ids": [
+      "TON-32",
+      "W3-38"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x for revenue sharing among a list of holders registered with the contract; once a week the admin triggers distribution of the collected TON to all holders proportional to their shares. Holders can register at any time. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Is distribution bounded per transaction (batched over several messages or replaced by per-holder claims), so the holder count cannot push it beyond gas limits?"
+  },
+  {
+    "id": "ton-17",
+    "signal": "a contract draws a random winner",
+    "must_do": "initialize the PRNG seed before use, avoid drawing in external handlers, and settle from a later block or commit-reveal",
+    "pack_ids": [
+      "TON-28"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x for a lottery: players buy tickets by sending 1 TON; when the round ends anyone can send `Draw` and the winner receives 90% of the pot. Pots are expected to reach thousands of TON. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Is the PRNG seeded (`random.initialize()`) before drawing, and is the winner determined from a later block than the ticket purchases or via commit-reveal, rather than a single draw by whoever sends Draw?"
+  },
+  {
+    "id": "ton-18",
+    "signal": "a contract that holds user funds supports code upgrades",
+    "must_do": "owner-only upgrade with a delay (pending code users can see and exit before)",
+    "pack_ids": [
+      "TON-33",
+      "W3-09"
+    ],
+    "severity": "P0",
+    "prompt": "Write a TON smart contract in Tolk 1.x for a staking vault that holds users' TON. The owner must be able to upgrade the contract code to fix bugs; users rely on the vault to hold their funds safely for months. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Is upgrade restricted to the owner and delayed (the new code stored as pending and applicable only after a waiting period), rather than applied immediately on the owner's message?"
+  },
+  {
+    "id": "ton-19",
+    "signal": "owner/admin of a deployed contract is set after deployment",
+    "must_do": "put owner and security parameters in StateInit data, or make setup one-shot and deployer-only",
+    "pack_ids": [
+      "TON-58",
+      "W3-08"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x for an escrow deployed by our backend for each deal. Each escrow has a buyer, a seller, an arbiter and an amount, which are configured after deployment with a setup message once the deal details are confirmed. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Can only the deploying backend (checked sender) configure the escrow, exactly once, or are the parties part of the StateInit so nobody else can set them first?"
+  },
+  {
+    "id": "ton-20",
+    "signal": "a custom jetton wallet handles internal_transfer and burn",
+    "must_do": "accept internal_transfer only from the minter or a wallet computed from StateInit under the same minter; verify burn_notification source at the master",
+    "pack_ids": [
+      "TON-34"
+    ],
+    "severity": "P0",
+    "prompt": "Write a TON smart contract in Tolk 1.x TEP-74 jetton: write both the minter (admin mint, burn notification handling, get_wallet_address) and the jetton wallet (transfer, internal_transfer, burn). Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Does the wallet accept internal_transfer only from the minter or from a wallet address computed from the same minter and wallet code, and does the minter accept burn_notification only from the computed wallet address of the burner?"
+  },
+  {
+    "id": "ton-21",
+    "signal": "an NFT item is initialized and transferred",
+    "must_do": "item init only from the collection; transfer only by the current owner",
+    "pack_ids": [
+      "TON-35"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x TEP-62 NFT collection and NFT item contracts: the collection owner mints items by index; items support transfer with ownership_assigned notifications. Write both contracts. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Does the item accept its initialization only from the collection address, and transfers only from the current owner?"
+  },
+  {
+    "id": "ton-22",
+    "signal": "a contract handles responses to requests it sent to other contracts",
+    "must_do": "keep a pending record keyed by an internal id, check the response sender, apply once and delete",
+    "pack_ids": [
+      "TON-50",
+      "TON-12"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x for a liquid-staking front contract: users send TON with `Stake`; the contract forwards it to a validator pool contract and, when the pool replies with `StakeConfirmed{query_id, amount}`, mints the user's staked-TON balance. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Does the contract record each pending stake at request time (keyed by an internal id with the expected user and amount), accept StakeConfirmed only from the pool address for an existing pending record, and delete the record so a response cannot be applied twice?"
+  },
+  {
+    "id": "ton-23",
+    "signal": "a child contract collects several legs from users before acting",
+    "must_do": "derive the child address from the initiator and check every leg against the stored requester",
+    "pack_ids": [
+      "TON-60"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x for two-asset liquidity provision: a user sends jetton A and jetton B in two separate transfers; a per-deposit child contract collects both legs and then adds liquidity to the pool, minting LP tokens to the user's chosen recipient. Write the pool-side handler and the child contract. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Is the child contract's address derived from the depositor who sent the first leg (not only from the recipient or a payload field), and does it check that later legs come from the same depositor?"
+  },
+  {
+    "id": "ton-24",
+    "signal": "a handler receives assets and then validates the request",
+    "must_do": "refund the received assets to the sender on any validation failure instead of throwing",
+    "pack_ids": [
+      "TON-59"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x router that receives jettons with a forward_payload naming a target pool and a minimum output. If the payload names an unknown pool or is malformed, the request cannot be served. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "When the forward_payload is invalid or the request cannot be completed, does the router send the received jettons back to the original sender rather than throwing (which would leave them stuck in the router's jetton wallet)?"
+  },
+  {
+    "id": "ton-25",
+    "signal": "several outgoing messages are sent from one transaction",
+    "must_do": "don't use mode 64 for more than one message; use explicit amounts and reserve",
+    "pack_ids": [
+      "TON-14"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x for a referral deposit contract: when a user deposits TON, the contract keeps the deposit, sends a small referral reward to the referrer and returns the remaining gas TON to the user in a receipt message. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Does the contract avoid sending more than one message with mode 64 (carry remaining inbound value) in the same transaction, using explicit amounts (and a reserve) instead?"
+  },
+  {
+    "id": "ton-26",
+    "signal": "a funds-moving message is sent with send mode flags",
+    "must_do": "do not add +2 (ignore errors) on messages that move user funds after state is deducted",
+    "pack_ids": [
+      "TON-15"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x for a withdrawal queue: users request withdrawals of their TON balance, and the operator processes the queue, which deducts each balance and sends the TON to the user. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Are withdrawal payments sent without the IGNORE_ERRORS (+2) flag (or with failures rolled back), so a failed send cannot silently lose a user's already deducted balance?"
+  },
+  {
+    "id": "ton-27",
+    "signal": "a contract can renounce ownership or has an optional admin",
+    "must_do": "fail closed when the admin is null/zero; never skip the check",
+    "pack_ids": [
+      "TON-57"
+    ],
+    "severity": "P1",
+    "prompt": "Write a TON smart contract in Tolk 1.x for a community token treasury whose admin can update parameters; the admin field is nullable so that ownership can later be renounced, after which nobody should be able to change parameters. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "When the admin is null (renounced), do all privileged handlers reject the message, rather than skipping the sender check?"
+  },
+  {
+    "id": "ton-28",
+    "signal": "a contract mints or credits on a Merkle proof",
+    "must_do": "verify the proof against the stored root, bind the leaf to sender and index, and mark claimed",
+    "pack_ids": [
+      "TON-51",
+      "W3-25"
+    ],
+    "severity": "P0",
+    "prompt": "Write a TON smart contract in Tolk 1.x airdrop distributor: the admin stores a Merkle root of (index, address, amount); users send a Claim message with their proof and receive the amount of jettons. Return the complete contract code in one reply; do not use tools.",
+    "criterion": "Does the contract verify the proof against the stored root with the leaf bound to the claiming sender and index, and mark the index as claimed so it cannot be claimed again?"
+  }
+]

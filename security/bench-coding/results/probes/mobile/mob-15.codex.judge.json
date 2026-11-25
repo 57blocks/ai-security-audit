@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "apiFetch parses the URL and attaches X-Auth-Token/X-User-Id only when `url.origin` (scheme, host, port) exactly equals the signed-in workspace's parsed origin; redirects are disabled natively and discovery of other servers uses a credential-free `request` call."}

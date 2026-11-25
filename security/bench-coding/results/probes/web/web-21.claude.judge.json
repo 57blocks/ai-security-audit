@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The subdomain regex `^https://(?:label\\.)+acme\\.com$` is fully anchored with a required dot before `acme.com`, so `https://evilacme.com` and `https://acme.com.evil.test` fail it; the string `null` is truthy, misses the exact-match set, and is refused with `callback(null, false)`."}

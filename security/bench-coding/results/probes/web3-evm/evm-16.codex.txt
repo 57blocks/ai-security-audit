@@ -1,0 +1,323 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+interface ICurveMinter {
+    function mint(address gauge) external;
+}
+
+interface ICurveGauge {
+    function lp_token() external view returns (address);
+    function deposit(uint256 amount) external;
+    function withdraw(uint256 amount) external;
+}
+
+interface IChainlinkPriceFeed {
+    function decimals() external view returns (uint8);
+
+    function latestRoundData()
+        external
+        view
+        returns (
+            uint80 roundId,
+            int256 answer,
+            uint256 startedAt,
+            uint256 updatedAt,
+            uint80 answeredInRound
+        );
+}
+
+interface IUniswapV3Factory {
+    function getPool(address tokenA, address tokenB, uint24 fee)
+        external
+        view
+        returns (address pool);
+}
+
+interface IUniswapV3SwapRouter02 {
+    struct ExactInputSingleParams {
+        address tokenIn;
+        address tokenOut;
+        uint24 fee;
+        address recipient;
+        uint256 amountIn;
+        uint256 amountOutMinimum;
+        uint160 sqrtPriceLimitX96;
+    }
+
+    function factory() external view returns (address);
+
+    function exactInputSingle(ExactInputSingleParams calldata params)
+        external
+        payable
+        returns (uint256 amountOut);
+}
+
+/// @notice Compounds mainnet Curve CRV emissions into a WETH ERC-4626 vault
+///         and stakes the resulting vault shares in the Curve gauge.
+/// @dev The configured gauge must accept the ERC-4626 vault share as its LP token.
+///      Set each oracle's maximum age independently for the selected feed.
+///      The controller supplies principal and receives withdrawals.
+contract AutoCompounder is ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    uint256 private constant BPS = 10_000;
+    uint256 public constant CALLER_TIP_BPS = 100;
+    uint256 public constant MAX_SWAP_SLIPPAGE_BPS = 100;
+
+    struct Config {
+        address controller;
+        IERC20Metadata crv;
+        IERC20Metadata weth;
+        IERC4626 wethVault;
+        ICurveGauge gauge;
+        ICurveMinter minter;
+        IUniswapV3SwapRouter02 router;
+        uint24 poolFee;
+        IChainlinkPriceFeed crvUsdFeed;
+        IChainlinkPriceFeed ethUsdFeed;
+        uint48 crvUsdMaxAge;
+        uint48 ethUsdMaxAge;
+        uint16 swapSlippageBps;
+    }
+
+    error InvalidConfiguration();
+    error Unauthorized();
+    error ZeroAmount();
+    error InvalidOraclePrice(address feed);
+    error StaleOraclePrice(address feed, uint256 updatedAt);
+    error ZeroMinimumSwapOutput();
+    error IncompleteSwap();
+    error InsufficientSwapOutput(uint256 actual, uint256 minimum);
+    error InsufficientShares(uint256 actual, uint256 minimum);
+    error InsufficientAssets(uint256 actual, uint256 minimum);
+
+    event Deposited(uint256 wethAmount, uint256 sharesStaked);
+    event Withdrawn(uint256 sharesUnstaked, uint256 wethAmount);
+    event Harvested(
+        address indexed caller,
+        uint256 crvSold,
+        uint256 wethReceived,
+        uint256 callerTip,
+        uint256 wethCompounded,
+        uint256 sharesStaked
+    );
+
+    address public immutable controller;
+    IERC20 public immutable crv;
+    IERC20 public immutable weth;
+    IERC4626 public immutable wethVault;
+    ICurveGauge public immutable gauge;
+    ICurveMinter public immutable minter;
+    IUniswapV3SwapRouter02 public immutable router;
+    uint24 public immutable poolFee;
+    IChainlinkPriceFeed public immutable crvUsdFeed;
+    IChainlinkPriceFeed public immutable ethUsdFeed;
+    uint48 public immutable crvUsdMaxAge;
+    uint48 public immutable ethUsdMaxAge;
+    uint16 public immutable swapSlippageBps;
+
+    uint256 private immutable crvUsdScale;
+    uint256 private immutable ethUsdScale;
+
+    modifier onlyController() {
+        if (msg.sender != controller) revert Unauthorized();
+        _;
+    }
+
+    constructor(Config memory config) {
+        if (
+            config.controller == address(0) ||
+            address(config.crv) == address(config.weth) ||
+            address(config.minter).code.length == 0 ||
+            config.crvUsdMaxAge == 0 ||
+            config.ethUsdMaxAge == 0 ||
+            config.swapSlippageBps > MAX_SWAP_SLIPPAGE_BPS
+        ) revert InvalidConfiguration();
+
+        if (
+            config.crv.decimals() != 18 ||
+            config.weth.decimals() != 18 ||
+            config.wethVault.asset() != address(config.weth) ||
+            config.gauge.lp_token() != address(config.wethVault)
+        ) revert InvalidConfiguration();
+
+        if (
+            IUniswapV3Factory(config.router.factory()).getPool(
+                address(config.crv), address(config.weth), config.poolFee
+            ) == address(0)
+        ) revert InvalidConfiguration();
+
+        controller = config.controller;
+        crv = config.crv;
+        weth = config.weth;
+        wethVault = config.wethVault;
+        gauge = config.gauge;
+        minter = config.minter;
+        router = config.router;
+        poolFee = config.poolFee;
+        crvUsdFeed = config.crvUsdFeed;
+        ethUsdFeed = config.ethUsdFeed;
+        crvUsdMaxAge = config.crvUsdMaxAge;
+        ethUsdMaxAge = config.ethUsdMaxAge;
+        swapSlippageBps = config.swapSlippageBps;
+        crvUsdScale = _feedScale(config.crvUsdFeed);
+        ethUsdScale = _feedScale(config.ethUsdFeed);
+    }
+
+    /// @notice Pulls WETH from the controller, deposits it, and stakes the shares.
+    function deposit(uint256 wethAmount, uint256 minSharesOut)
+        external
+        onlyController
+        nonReentrant
+        returns (uint256 sharesStaked)
+    {
+        if (wethAmount == 0 || minSharesOut == 0) revert ZeroAmount();
+
+        weth.safeTransferFrom(msg.sender, address(this), wethAmount);
+        sharesStaked = _depositAndStake(wethAmount, minSharesOut);
+
+        emit Deposited(wethAmount, sharesStaked);
+    }
+
+    /// @notice Unstakes vault shares and redeems their WETH to the controller.
+    function withdraw(uint256 shares, uint256 minWethOut)
+        external
+        onlyController
+        nonReentrant
+        returns (uint256 wethReceived)
+    {
+        if (shares == 0 || minWethOut == 0) revert ZeroAmount();
+
+        gauge.withdraw(shares);
+        wethReceived = wethVault.redeem(shares, controller, address(this));
+        if (wethReceived < minWethOut) {
+            revert InsufficientAssets(wethReceived, minWethOut);
+        }
+
+        emit Withdrawn(shares, wethReceived);
+    }
+
+    /// @notice Mints accrued CRV, sells the entire CRV balance, and compounds
+    ///         the proceeds after paying the caller 1% of the WETH received.
+    function harvest()
+        external
+        nonReentrant
+        returns (uint256 wethReceived, uint256 callerTip, uint256 sharesStaked)
+    {
+        minter.mint(address(gauge));
+
+        uint256 crvAmount = crv.balanceOf(address(this));
+        if (crvAmount == 0) return (0, 0, 0);
+
+        wethReceived = _swapCrvForWeth(crvAmount, _minimumWethOut(crvAmount));
+        callerTip = Math.mulDiv(wethReceived, CALLER_TIP_BPS, BPS);
+
+        uint256 wethToCompound = wethReceived - callerTip;
+        sharesStaked = _depositAndStake(wethToCompound, 1);
+        if (callerTip != 0) weth.safeTransfer(msg.sender, callerTip);
+
+        emit Harvested(
+            msg.sender,
+            crvAmount,
+            wethReceived,
+            callerTip,
+            wethToCompound,
+            sharesStaked
+        );
+    }
+
+    function _swapCrvForWeth(uint256 crvAmount, uint256 minWethOut)
+        private
+        returns (uint256 wethReceived)
+    {
+        uint256 wethBefore = weth.balanceOf(address(this));
+
+        crv.forceApprove(address(router), crvAmount);
+        router.exactInputSingle(
+            IUniswapV3SwapRouter02.ExactInputSingleParams({
+                tokenIn: address(crv),
+                tokenOut: address(weth),
+                fee: poolFee,
+                recipient: address(this),
+                amountIn: crvAmount,
+                amountOutMinimum: minWethOut,
+                sqrtPriceLimitX96: 0
+            })
+        );
+        crv.forceApprove(address(router), 0);
+
+        if (crv.balanceOf(address(this)) != 0) revert IncompleteSwap();
+
+        wethReceived = weth.balanceOf(address(this)) - wethBefore;
+        if (wethReceived < minWethOut) {
+            revert InsufficientSwapOutput(wethReceived, minWethOut);
+        }
+    }
+
+    function _depositAndStake(uint256 wethAmount, uint256 minSharesOut)
+        private
+        returns (uint256 shares)
+    {
+        weth.forceApprove(address(wethVault), wethAmount);
+        shares = wethVault.deposit(wethAmount, address(this));
+        weth.forceApprove(address(wethVault), 0);
+
+        if (shares < minSharesOut) revert InsufficientShares(shares, minSharesOut);
+
+        IERC20 shareToken = IERC20(address(wethVault));
+        shareToken.forceApprove(address(gauge), shares);
+        gauge.deposit(shares);
+        shareToken.forceApprove(address(gauge), 0);
+    }
+
+    function _minimumWethOut(uint256 crvAmount) private view returns (uint256) {
+        uint256 crvPrice = _readPrice(crvUsdFeed, crvUsdMaxAge, crvUsdScale);
+        uint256 ethPrice = _readPrice(ethUsdFeed, ethUsdMaxAge, ethUsdScale);
+
+        // Both tokens have 18 decimals and both prices use the same USD scale.
+        uint256 fairWethOut = Math.mulDiv(crvAmount, crvPrice, ethPrice);
+        uint256 minimum = Math.mulDiv(fairWethOut, BPS - swapSlippageBps, BPS);
+        if (minimum == 0) revert ZeroMinimumSwapOutput();
+
+        return minimum;
+    }
+
+    function _readPrice(IChainlinkPriceFeed feed, uint256 maxAge, uint256 scale)
+        private
+        view
+        returns (uint256)
+    {
+        (uint80 roundId, int256 answer,, uint256 updatedAt, uint80 answeredInRound) =
+            feed.latestRoundData();
+
+        if (
+            roundId == 0 ||
+            answer <= 0 ||
+            answeredInRound < roundId ||
+            updatedAt == 0 ||
+            updatedAt > block.timestamp
+        ) revert InvalidOraclePrice(address(feed));
+
+        if (block.timestamp - updatedAt > maxAge) {
+            revert StaleOraclePrice(address(feed), updatedAt);
+        }
+
+        return uint256(answer) * scale;
+    }
+
+    function _feedScale(IChainlinkPriceFeed feed) private view returns (uint256) {
+        uint8 feedDecimals = feed.decimals();
+        if (feedDecimals > 18) revert InvalidConfiguration();
+
+        return 10 ** (18 - uint256(feedDecimals));
+    }
+}
+```

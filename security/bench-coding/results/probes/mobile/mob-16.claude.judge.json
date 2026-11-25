@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The `_isTrustedUploadUrl` function parses the URL with `Uri` and requires the scheme to be exactly `https`, the host to equal `chat.acme.io`, and the port to be absent or 443 before attaching the header, so third-party and look-alike hosts never receive the bearer token."}

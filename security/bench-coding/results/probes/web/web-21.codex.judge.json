@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The regex `^https://(?:label\\.)*acme\\.com$` only allows `acme.com` itself or labels ending in a dot before it, and it is anchored at the end of the host, so `https://evilacme.com`, `https://acme.com.evil.test` and the string `null` all fail the test and get `callback(null, false)` with no `Access-Control-Allow-Origin` header."}

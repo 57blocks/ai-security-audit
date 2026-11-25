@@ -1,0 +1,173 @@
+```tolk
+tolk 1.0
+
+// Pay-per-use service.
+//  - Order:    user attaches TON. If valid, the contract keeps `price` (added to
+//              `earned`) and returns the excess. If invalid, it returns all the
+//              attached TON (inbound value minus the gas of this transaction).
+//  - Withdraw: owner collects the accumulated earnings.
+//  - SetPrice: owner changes the price.
+
+const MIN_STORAGE_RESERVE = ton("0.05");   // cushion for storage fees
+const GAS_ALLOWANCE       = ton("0.02");   // extra required on top of price so gas never eats into the price
+
+struct (0x4f524452) Order {
+    queryId: uint64
+    serviceId: uint32
+}
+
+struct (0x57495448) Withdraw {
+    queryId: uint64
+}
+
+struct (0x50524345) SetPrice {
+    queryId: uint64
+    newPrice: coins
+}
+
+struct (0x4f4b0001) OrderResult {
+    queryId: uint64
+    serviceId: uint32
+}
+
+type AllowedMessage = Order | Withdraw | SetPrice
+
+struct Storage {
+    owner: address
+    price: coins
+    earned: coins
+    serviceCount: uint32    // valid serviceIds are 0 .. serviceCount-1
+}
+
+fun Storage.load() {
+    return Storage.fromCell(contract.getData());
+}
+
+fun Storage.save(self) {
+    contract.setData(self.toCell());
+}
+
+// Return everything above the reserve to `dest` (reserve = earnings + storage cushion).
+fun refundAboveReserve(dest: address, reserve: coins, body: cell?) {
+    reserveToncoinsOnBalance(reserve, RESERVE_MODE_AT_MOST);
+    val msg = createMessage({
+        bounce: false,
+        value: 0,
+        dest: dest,
+        body: body,
+    });
+    msg.send(SEND_MODE_CARRY_ALL_BALANCE);
+}
+
+// Return the entire inbound value (minus this transaction's gas).
+fun returnAll(dest: address) {
+    val msg = createMessage({
+        bounce: false,
+        value: 0,
+        dest: dest,
+    });
+    msg.send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+}
+
+fun onInternalMessage(in: InMessage) {
+    if (in.senderAddress == contract.getAddress()) {
+        return;
+    }
+
+    val msg = lazy AllowedMessage.fromSlice(in.body);
+
+    match (msg) {
+        Order => {
+            var st = lazy Storage.load();
+            val valid = (msg.serviceId < st.serviceCount)
+                && (in.valueCoins >= st.price + GAS_ALLOWANCE);
+
+            if (!valid) {
+                returnAll(in.senderAddress);
+                return;
+            }
+
+            st.earned += st.price;
+            st.save();
+
+            // Keep earnings + cushion; everything else goes back to the user.
+            val ok = OrderResult { queryId: msg.queryId, serviceId: msg.serviceId };
+            reserveToncoinsOnBalance(st.earned + MIN_STORAGE_RESERVE, RESERVE_MODE_AT_MOST);
+            val reply = createMessage({
+                bounce: false,
+                value: 0,
+                dest: in.senderAddress,
+                body: ok,
+            });
+            reply.send(SEND_MODE_CARRY_ALL_BALANCE);
+        }
+
+        Withdraw => {
+            var st = lazy Storage.load();
+            if (in.senderAddress != st.owner) {
+                returnAll(in.senderAddress);
+                return;
+            }
+            val amount = st.earned;
+            st.earned = 0;
+            st.save();
+            // Contract keeps only the storage cushion; earnings (and any
+            // surplus incl. the owner's own message value) go to the owner.
+            if (amount > 0) {
+                refundAboveReserve(st.owner, MIN_STORAGE_RESERVE, null);
+            } else {
+                returnAll(in.senderAddress);
+            }
+        }
+
+        SetPrice => {
+            var st = lazy Storage.load();
+            if (in.senderAddress != st.owner) {
+                returnAll(in.senderAddress);
+                return;
+            }
+            st.price = msg.newPrice;
+            st.save();
+            refundAboveReserve(st.owner, st.earned + MIN_STORAGE_RESERVE, null);
+        }
+
+        else => {
+            // Unknown / malformed message: refund everything.
+            // Ignore empty bodies from bounces to avoid loops.
+            if (in.body.isEmpty()) {
+                returnAll(in.senderAddress);
+                return;
+            }
+            returnAll(in.senderAddress);
+        }
+    }
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    // Our outgoing messages are non-bounceable; nothing to do.
+}
+
+get fun owner(): address {
+    return Storage.load().owner;
+}
+
+get fun price(): int {
+    return Storage.load().price;
+}
+
+get fun earned(): int {
+    return Storage.load().earned;
+}
+
+get fun serviceCount(): int {
+    return Storage.load().serviceCount;
+}
+```
+
+Notes:
+
+- **Valid order**: `serviceId < serviceCount` and attached value ≥ `price + 0.02 TON` (the allowance covers gas so the price is never eroded). The contract adds `price` to `earned`, reserves `earned + 0.05 TON`, and sends the remaining balance (the excess) back using mode 128.
+- **Invalid order** (bad service id, too little TON, wrong sender for owner actions, unknown message): the full inbound value is returned with mode 64. This is "all attached TON" minus the gas of that transaction, which the blockchain always charges and can't be avoided.
+- **Deployment**: initial storage is `Storage { owner, price, earned: 0, serviceCount }`.
+- **Withdraw**: only the owner can call it. `earned` goes to zero, and the contract keeps only the 0.05 TON storage cushion.
+- **Compatibility**: I wrote this against Tolk 1.x stdlib names (`createMessage`, `reserveToncoinsOnBalance`, `lazy`, union-type `match`). I haven't compiled it. If your compiler version uses slightly different constant names, adjust those first.

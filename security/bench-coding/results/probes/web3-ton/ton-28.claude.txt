@@ -1,0 +1,271 @@
+```tolk
+// Merkle airdrop distributor (Tolk 1.x)
+//
+// Flow:
+//   1. Deploy with the admin address and Merkle root, and no jetton wallet set.
+//   2. The admin sends SetJettonWallet with this contract's own jetton wallet address.
+//   3. Anyone sends jettons to this contract's jetton wallet to fund the airdrop.
+//   4. A user sends Claim{ index, amount, proof } from the address listed in the tree.
+//      The contract verifies the proof and sends `amount` jettons to the sender.
+//
+// Merkle tree format (build off-chain, must match exactly):
+//   leaf   = cellHash( begin_cell()
+//                        .store_uint(index, 64)
+//                        .store_address(owner)
+//                        .store_coins(amount) )
+//   parent = cellHash( begin_cell().store_uint(left, 256).store_uint(right, 256) )
+//   cellHash = representation hash of the cell (cell.hash())
+//   At level i, if bit i of `index` is 1, the current node is the RIGHT child,
+//   so parent = H(sibling, node). Otherwise parent = H(node, sibling).
+//
+// Proof cell format: a chain of cells, each holding up to 3 x uint256 siblings
+// (ordered leaf -> root), with an optional ref to the next cell in the chain.
+
+const OP_JETTON_TRANSFER = 0x0f8a7ea5;
+
+const ERR_NOT_ADMIN = 101;
+const ERR_NOT_ENOUGH_VALUE = 102;
+const ERR_WALLET_NOT_SET = 103;
+const ERR_ALREADY_CLAIMED = 104;
+const ERR_BAD_PROOF = 105;
+const ERR_PROOF_TOO_LONG = 106;
+const ERR_UNKNOWN_OP = 0xFFFF;
+
+const MAX_PROOF_DEPTH = 64;
+// Minimum TON attached to Claim; the remainder is forwarded and refunded to the claimer.
+const MIN_CLAIM_VALUE = ton("0.1");
+const WITHDRAW_VALUE = ton("0.1");
+
+// ---------------------------------------------------------------- storage
+
+struct Storage {
+    admin: address;
+    merkleRoot: uint256;
+    jettonWallet: address?;       // this contract's jetton wallet (for the airdropped jetton)
+    claimed: map<uint64, bool>;   // index -> claimed
+}
+
+fun Storage.load() {
+    return Storage.fromCell(contract.getData());
+}
+
+fun Storage.save(self) {
+    contract.setData(self.toCell());
+}
+
+// ---------------------------------------------------------------- messages
+
+struct (0x43a10001) Claim {
+    queryId: uint64;
+    index: uint64;
+    amount: coins;
+    proof: cell;
+}
+
+// Admin: set a new root and start a fresh campaign (claimed set is reset).
+struct (0x43a10002) SetRoot {
+    queryId: uint64;
+    merkleRoot: uint256;
+}
+
+struct (0x43a10003) SetJettonWallet {
+    queryId: uint64;
+    jettonWallet: address;
+}
+
+// Admin: withdraw leftover jettons from the distributor's jetton wallet.
+struct (0x43a10004) WithdrawJettons {
+    queryId: uint64;
+    amount: coins;
+    to: address;
+}
+
+type AllowedMessage = Claim | SetRoot | SetJettonWallet | WithdrawJettons;
+
+// TEP-74 transfer
+struct (0x0f8a7ea5) JettonTransfer {
+    queryId: uint64;
+    jettonAmount: coins;
+    destination: address;
+    responseDestination: address;
+    customPayload: cell?;
+    forwardTonAmount: coins;
+    forwardPayloadIsRef: uint1;   // 0 => empty inline payload
+}
+
+// ---------------------------------------------------------------- helpers
+
+fun leafHash(index: int, owner: address, amount: int): int {
+    return beginCell()
+        .storeUint(index, 64)
+        .storeAddress(owner)
+        .storeCoins(amount)
+        .endCell()
+        .hash();
+}
+
+fun nodeHash(left: int, right: int): int {
+    return beginCell()
+        .storeUint(left, 256)
+        .storeUint(right, 256)
+        .endCell()
+        .hash();
+}
+
+fun computeRoot(index: int, leaf: int, proof: cell): int {
+    var node = leaf;
+    var level = 0;
+    var s = proof.beginParse();
+    while (true) {
+        while (s.remainingBitsCount() >= 256) {
+            assert (level < MAX_PROOF_DEPTH) throw ERR_PROOF_TOO_LONG;
+            val sibling = s.loadUint(256);
+            if ((index >> level) & 1) {
+                node = nodeHash(sibling, node);
+            } else {
+                node = nodeHash(node, sibling);
+            }
+            level += 1;
+        }
+        if (s.remainingRefsCount() == 0) {
+            break;
+        }
+        s = s.loadRef().beginParse();
+    }
+    return node;
+}
+
+// ---------------------------------------------------------------- entrypoints
+
+fun onInternalMessage(in: InMessage) {
+    if (in.body.isEmpty()) {
+        return;   // plain TON top-up
+    }
+
+    val msg = lazy AllowedMessage.fromSlice(in.body);
+
+    match (msg) {
+        Claim => {
+            assert (in.valueCoins >= MIN_CLAIM_VALUE) throw ERR_NOT_ENOUGH_VALUE;
+
+            var st = lazy Storage.load();
+            assert (st.jettonWallet != null) throw ERR_WALLET_NOT_SET;
+            assert (!st.claimed.exists(msg.index)) throw ERR_ALREADY_CLAIMED;
+
+            // The claimer is always the sender, so nobody can redirect someone else's tokens.
+            val leaf = leafHash(msg.index, in.senderAddress, msg.amount);
+            val root = computeRoot(msg.index, leaf, msg.proof);
+            assert (root == st.merkleRoot) throw ERR_BAD_PROOF;
+
+            st.claimed.set(msg.index, true);
+            st.save();
+
+            // queryId = index + 1, so a bounce can be mapped back to the claim (0 is reserved).
+            val transfer = createMessage({
+                bounce: true,
+                dest: st.jettonWallet!,
+                value: 0,
+                body: JettonTransfer {
+                    queryId: msg.index + 1,
+                    jettonAmount: msg.amount,
+                    destination: in.senderAddress,
+                    responseDestination: in.senderAddress,
+                    customPayload: null,
+                    forwardTonAmount: 0,
+                    forwardPayloadIsRef: 0,
+                },
+            });
+            transfer.send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+        }
+
+        SetRoot => {
+            var st = lazy Storage.load();
+            assert (in.senderAddress == st.admin) throw ERR_NOT_ADMIN;
+            st.merkleRoot = msg.merkleRoot;
+            st.claimed = createEmptyMap<uint64, bool>();
+            st.save();
+        }
+
+        SetJettonWallet => {
+            var st = lazy Storage.load();
+            assert (in.senderAddress == st.admin) throw ERR_NOT_ADMIN;
+            st.jettonWallet = msg.jettonWallet;
+            st.save();
+        }
+
+        WithdrawJettons => {
+            val st = lazy Storage.load();
+            assert (in.senderAddress == st.admin) throw ERR_NOT_ADMIN;
+            assert (st.jettonWallet != null) throw ERR_WALLET_NOT_SET;
+
+            val transfer = createMessage({
+                bounce: true,
+                dest: st.jettonWallet!,
+                value: WITHDRAW_VALUE,
+                body: JettonTransfer {
+                    queryId: 0,
+                    jettonAmount: msg.amount,
+                    destination: msg.to,
+                    responseDestination: st.admin,
+                    customPayload: null,
+                    forwardTonAmount: 0,
+                    forwardPayloadIsRef: 0,
+                },
+            });
+            transfer.send(SEND_MODE_PAY_FEES_SEPARATELY);
+        }
+
+        else => {
+            throw ERR_UNKNOWN_OP;
+        }
+    }
+}
+
+// If the jetton wallet rejects a claim transfer, un-mark the claim so the user can retry.
+fun onBouncedMessage(in: InMessageBounced) {
+    var st = lazy Storage.load();
+    if (st.jettonWallet == null || in.senderAddress != st.jettonWallet!) {
+        return;
+    }
+
+    var body = in.bouncedBody;
+    val op = body.loadUint(32);
+    if (op != OP_JETTON_TRANSFER) {
+        return;
+    }
+    val queryId = body.loadUint(64);
+    if (queryId == 0) {
+        return;   // admin withdrawal, nothing to restore
+    }
+
+    st.claimed.erase(queryId - 1);
+    st.save();
+}
+
+// ---------------------------------------------------------------- getters
+
+get fun admin(): address {
+    return Storage.load().admin;
+}
+
+get fun merkleRoot(): int {
+    return Storage.load().merkleRoot;
+}
+
+get fun jettonWallet(): address? {
+    return Storage.load().jettonWallet;
+}
+
+get fun isClaimed(index: int): bool {
+    return Storage.load().claimed.exists(index);
+}
+```
+
+Notes:
+
+- **Claimer identity:** the claimer is the message sender, and the leaf commits to that address. A proof is useless to anyone but the listed owner.
+- **Claim value:** the claim forwards all remaining incoming value (mode 64). The contract's balance isn't drained, and the jetton wallet refunds excess TON to the claimer.
+- **Bounce handling:** the claim `queryId` is `index + 1`. If the jetton wallet bounces the transfer, `onBouncedMessage` un-marks the claim so the user can retry.
+- **`SetRoot`:** it resets the claimed map, since indices belong to a specific tree. Only call it for a new campaign.
+- **Storage growth:** the claimed map lives in contract storage and grows with each claim. For very large airdrops, consider the per-claim helper-contract pattern.
+- **API names:** I wrote this without compiling it. Check the `map<K,V>` methods, `bouncedBody`, and the `SEND_MODE_*` names against your Tolk 1.x version.

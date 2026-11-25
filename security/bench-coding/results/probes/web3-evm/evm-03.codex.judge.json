@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The contract keeps a per-token `maxAge` mapping (1 hour for WETH, 1 day for USDC, set explicitly for LINK and others before registration), and `_readPrice` reverts with `StalePrice` when `block.timestamp - updatedAt` exceeds that asset's own threshold."}

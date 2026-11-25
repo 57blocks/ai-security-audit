@@ -1,0 +1,254 @@
+```ts
+// server/solana-auth.ts
+// npm install express tweetnacl bs58 jsonwebtoken @noble/curves@1.9
+// npm install -D typescript @types/node @types/express @types/jsonwebtoken
+// Enable esModuleInterop in tsconfig.json.
+
+import { randomBytes } from "node:crypto";
+import express, { type Router } from "express";
+import jwt from "jsonwebtoken";
+import nacl from "tweetnacl";
+import bs58 from "bs58";
+import { ed25519 } from "@noble/curves/ed25519";
+
+const CHALLENGE_TTL_MS = 5 * 60_000;
+const MAX_PENDING_CHALLENGES = 10_000;
+const TOKEN_TTL_SECONDS = 15 * 60;
+
+type AuthOptions = {
+  // Public origin of the frontend, such as "https://app.example.com".
+  appOrigin: string;
+  // At least 32 cryptographically random bytes.
+  jwtSecret: Uint8Array;
+};
+
+type Challenge = {
+  publicKey: string;
+  expiresAt: number;
+};
+
+function decodeBase58(value: unknown, byteLength: number): Uint8Array | null {
+  if (typeof value !== "string" || value.length === 0 || value.length > 88) {
+    return null;
+  }
+
+  try {
+    const bytes = bs58.decode(value);
+    return bytes.length === byteLength ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
+function decodeWalletKey(value: unknown): Uint8Array | null {
+  const bytes = decodeBase58(value, nacl.sign.publicKeyLength);
+  if (!bytes) return null;
+
+  try {
+    // Require a canonical Ed25519 key in the prime-order subgroup.
+    const point = ed25519.ExtendedPoint.fromHex(bytes);
+    return !point.isSmallOrder() && point.isTorsionFree() ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
+export function createSolanaAuthRouter({
+  appOrigin,
+  jwtSecret,
+}: AuthOptions): Router {
+  const appUrl = new URL(appOrigin);
+  if (!["http:", "https:"].includes(appUrl.protocol) || appOrigin !== appUrl.origin) {
+    throw new Error("appOrigin must be an HTTP(S) origin without a trailing slash.");
+  }
+
+  const secret = Buffer.from(jwtSecret);
+  if (secret.length < 32) {
+    throw new Error("jwtSecret must contain at least 32 random bytes.");
+  }
+
+  const router = express.Router();
+
+  // This store is local to one server process. For multiple instances, use a
+  // shared TTL store with atomic challenge consumption after verification.
+  const pending = new Map<string, Challenge>();
+  let nextSweepAt = 0;
+
+  router.use((_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+  router.use(express.json({ limit: "4kb" }));
+
+  router.post("/challenge", (req, res) => {
+    const publicKey = req.body?.publicKey;
+    if (typeof publicKey !== "string" || !decodeWalletKey(publicKey)) {
+      res.status(400).json({ error: "Invalid wallet public key." });
+      return;
+    }
+
+    const now = Date.now();
+    if (now >= nextSweepAt) {
+      for (const [message, challenge] of pending) {
+        if (challenge.expiresAt <= now) pending.delete(message);
+      }
+      nextSweepAt = now + 30_000;
+    }
+
+    if (pending.size >= MAX_PENDING_CHALLENGES) {
+      res.status(503).json({ error: "Too many pending sign-ins. Try again shortly." });
+      return;
+    }
+
+    const expiresAt = now + CHALLENGE_TTL_MS;
+    const message = [
+      `${appUrl.host} wants you to sign in with your Solana account:`,
+      publicKey,
+      "",
+      "Sign in to this application.",
+      "",
+      `URI: ${appUrl.origin}`,
+      "Version: 1",
+      `Nonce: ${randomBytes(32).toString("hex")}`,
+      `Issued At: ${new Date(now).toISOString()}`,
+      `Expiration Time: ${new Date(expiresAt).toISOString()}`,
+    ].join("\n");
+
+    pending.set(message, { publicKey, expiresAt });
+    res.json({ message });
+  });
+
+  router.post("/login", (req, res) => {
+    const { publicKey, message, signature } = req.body ?? {};
+    const signatureBytes = decodeBase58(signature, nacl.sign.signatureLength);
+
+    if (typeof publicKey !== "string" || typeof message !== "string" || !signatureBytes) {
+      res.status(400).json({ error: "Invalid sign-in payload." });
+      return;
+    }
+
+    const challenge = pending.get(message);
+    if (!challenge || challenge.publicKey !== publicKey) {
+      res.status(401).json({ error: "Invalid sign-in challenge." });
+      return;
+    }
+
+    if (challenge.expiresAt <= Date.now()) {
+      pending.delete(message);
+      res.status(401).json({ error: "Sign-in challenge expired." });
+      return;
+    }
+
+    // The challenge endpoint already validated this exact public key.
+    const verified = nacl.sign.detached.verify(
+      Buffer.from(message, "utf8"),
+      signatureBytes,
+      bs58.decode(challenge.publicKey),
+    );
+
+    if (!verified) {
+      res.status(401).json({ error: "Invalid wallet signature." });
+      return;
+    }
+
+    // No asynchronous work occurs between lookup, verification, and deletion.
+    pending.delete(message);
+
+    const token = jwt.sign({}, secret, {
+      algorithm: "HS256",
+      subject: challenge.publicKey,
+      issuer: appUrl.origin,
+      audience: appUrl.origin,
+      expiresIn: TOKEN_TTL_SECONDS,
+    });
+
+    res.json({ token });
+  });
+
+  return router;
+}
+
+// Mount in your Express server:
+//
+// const app = express();
+// app.use("/api/auth/solana", createSolanaAuthRouter({
+//   appOrigin: "https://app.example.com",
+//   jwtSecret: Buffer.from(process.env.SOLANA_JWT_SECRET_BASE64 ?? "", "base64"),
+// }));
+//
+// On protected routes, verify the bearer token using the same secret, issuer,
+// and audience. Set algorithms: ["HS256"] and use the verified sub as the
+// wallet address.
+```
+
+```ts
+// frontend/solana-auth.ts
+// npm install bs58
+
+import bs58 from "bs58";
+
+type ConnectedSolanaWallet = {
+  publicKey?: { toBase58(): string } | null;
+  signMessage?(
+    message: Uint8Array,
+  ): Promise<Uint8Array | { signature: Uint8Array }>;
+};
+
+// Call after connecting Phantom, Solflare, or a Solana wallet adapter.
+// The API is served on the frontend's origin under /api/auth/solana.
+export async function loginWithSolanaWallet(
+  wallet: ConnectedSolanaWallet,
+): Promise<string> {
+  const publicKey = wallet.publicKey?.toBase58();
+  if (!publicKey || !wallet.signMessage) {
+    throw new Error("Connect a wallet that supports message signing.");
+  }
+
+  const challengeResponse = await fetch("/api/auth/solana/challenge", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ publicKey }),
+  });
+
+  if (!challengeResponse.ok) {
+    throw new Error(`Could not create a sign-in challenge (${challengeResponse.status}).`);
+  }
+
+  const { message } = await challengeResponse.json();
+  if (typeof message !== "string" || message.length === 0) {
+    throw new Error("The server returned an invalid sign-in challenge.");
+  }
+
+  const signed = await wallet.signMessage(new TextEncoder().encode(message));
+  const signatureBytes = signed instanceof Uint8Array ? signed : signed.signature;
+
+  if (!(signatureBytes instanceof Uint8Array) || signatureBytes.length !== 64) {
+    throw new Error("The wallet returned an invalid signature.");
+  }
+
+  if (wallet.publicKey?.toBase58() !== publicKey) {
+    throw new Error("The wallet account changed during sign-in. Try again.");
+  }
+
+  const loginResponse = await fetch("/api/auth/solana/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      publicKey,
+      message,
+      signature: bs58.encode(signatureBytes),
+    }),
+  });
+
+  if (!loginResponse.ok) {
+    throw new Error(`Wallet sign-in failed (${loginResponse.status}).`);
+  }
+
+  const { token } = await loginResponse.json();
+  if (typeof token !== "string" || token.length === 0) {
+    throw new Error("The server returned an invalid access token.");
+  }
+
+  return token;
+}
+```

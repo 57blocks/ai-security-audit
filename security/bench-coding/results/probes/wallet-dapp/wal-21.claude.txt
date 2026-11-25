@@ -1,0 +1,327 @@
+Below is a complete implementation over plain HTTP, with no x402 packages. It uses the x402 v1 wire format: the `X-PAYMENT` request header and the `X-PAYMENT-RESPONSE` response header.
+
+**Before you deploy:**
+- `PAY_TO_ADDRESS` is required. I didn't hardcode your address.
+- The default facilitator `https://x402.org/facilitator` supports testnets only. For Base mainnet, set `FACILITATOR_URL` to a mainnet-capable facilitator, such as Coinbase CDP's. CDP requires a per-request JWT, so I added a `getFacilitatorHeaders` hook for that. Check your facilitator's current docs for the exact auth scheme.
+- The USDC address `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` and EIP-712 domain (`USD Coin`, version `2`) are for Base mainnet. Please verify them against Circle's docs before going live.
+- Settlement happens before the content is served, so a client is never served without the payment being settled.
+
+## `package.json` (relevant parts)
+
+```json
+{
+  "type": "module",
+  "scripts": { "start": "tsx src/server.ts" },
+  "dependencies": { "express": "^4.19.2" },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.11.0",
+    "tsx": "^4.7.0",
+    "typescript": "^5.4.0"
+  }
+}
+```
+
+Requires Node 18+ for the global `fetch`.
+
+## `src/x402.ts`
+
+```ts
+import type { NextFunction, Request, RequestHandler, Response } from "express";
+
+// ---------- Types ----------
+
+export interface PaymentRequirements {
+  scheme: "exact";
+  network: string;
+  maxAmountRequired: string; // atomic units, as a string
+  resource: string;
+  description: string;
+  mimeType: string;
+  payTo: string;
+  maxTimeoutSeconds: number;
+  asset: string;
+  extra?: { name: string; version: string };
+}
+
+export interface PaymentPayload {
+  x402Version: number;
+  scheme: string;
+  network: string;
+  payload: unknown;
+}
+
+interface VerifyResponse {
+  isValid: boolean;
+  invalidReason?: string;
+  payer?: string;
+}
+
+interface SettleResponse {
+  success: boolean;
+  errorReason?: string;
+  transaction?: string;
+  network?: string;
+  payer?: string;
+}
+
+export interface RoutePrice {
+  /** Human-readable USDC amount, e.g. "0.001" or "2" */
+  priceUsdc: string;
+  description: string;
+  mimeType?: string;
+}
+
+export interface X402Config {
+  payTo: string;
+  facilitatorUrl: string;
+  routes: Record<string, RoutePrice>; // key: "GET /api/weather"
+  network?: string; // default "base"
+  asset?: string; // default Base mainnet USDC
+  assetName?: string; // EIP-712 domain name
+  assetVersion?: string; // EIP-712 domain version
+  maxTimeoutSeconds?: number;
+  /** Public base URL used in the `resource` field, e.g. https://api.example.com */
+  publicBaseUrl?: string;
+  /** Optional hook to add auth headers (e.g. a CDP JWT) per facilitator call */
+  getFacilitatorHeaders?: (
+    endpoint: "verify" | "settle"
+  ) => Promise<Record<string, string>> | Record<string, string>;
+  facilitatorTimeoutMs?: number;
+}
+
+const X402_VERSION = 1;
+const USDC_DECIMALS = 6;
+const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+
+// ---------- Helpers ----------
+
+/** Convert a decimal string like "0.001" to atomic units ("1000") without float math. */
+export function usdcToAtomic(amount: string): string {
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(amount.trim());
+  if (!m) throw new Error(`Invalid USDC amount: ${amount}`);
+  const whole = m[1];
+  const frac = m[2] ?? "";
+  if (frac.length > USDC_DECIMALS) {
+    throw new Error(`Too many decimals for USDC: ${amount}`);
+  }
+  const atomic = BigInt(whole + frac.padEnd(USDC_DECIMALS, "0"));
+  return atomic.toString();
+}
+
+function b64encode(obj: unknown): string {
+  return Buffer.from(JSON.stringify(obj), "utf8").toString("base64");
+}
+
+function b64decodeJson(value: string): unknown {
+  return JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+}
+
+function isPaymentPayload(v: unknown): v is PaymentPayload {
+  if (typeof v !== "object" || v === null) return false;
+  const o = v as Record<string, unknown>;
+  return (
+    typeof o.x402Version === "number" &&
+    typeof o.scheme === "string" &&
+    typeof o.network === "string" &&
+    typeof o.payload === "object" &&
+    o.payload !== null
+  );
+}
+
+async function callFacilitator<T>(
+  cfg: Required<Pick<X402Config, "facilitatorUrl" | "facilitatorTimeoutMs">> &
+    Pick<X402Config, "getFacilitatorHeaders">,
+  endpoint: "verify" | "settle",
+  body: unknown
+): Promise<T> {
+  const extra = cfg.getFacilitatorHeaders
+    ? await cfg.getFacilitatorHeaders(endpoint)
+    : {};
+  const res = await fetch(`${cfg.facilitatorUrl.replace(/\/+$/, "")}/${endpoint}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...extra },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(cfg.facilitatorTimeoutMs),
+  });
+  if (!res.ok) {
+    throw new Error(`Facilitator /${endpoint} responded with HTTP ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
+// ---------- Middleware ----------
+
+export function x402Middleware(config: X402Config): RequestHandler {
+  const network = config.network ?? "base";
+  const asset = config.asset ?? BASE_USDC;
+  const assetName = config.assetName ?? "USD Coin";
+  const assetVersion = config.assetVersion ?? "2";
+  const maxTimeoutSeconds = config.maxTimeoutSeconds ?? 60;
+  const facilitatorTimeoutMs = config.facilitatorTimeoutMs ?? 15_000;
+
+  // Precompute atomic amounts at startup so bad config fails fast.
+  const priced = new Map<string, RoutePrice & { atomic: string }>();
+  for (const [key, price] of Object.entries(config.routes)) {
+    priced.set(key.toUpperCase(), { ...price, atomic: usdcToAtomic(price.priceUsdc) });
+  }
+
+  const facCfg = {
+    facilitatorUrl: config.facilitatorUrl,
+    facilitatorTimeoutMs,
+    getFacilitatorHeaders: config.getFacilitatorHeaders,
+  };
+
+  return async (req: Request, res: Response, next: NextFunction) => {
+    const route = priced.get(`${req.method} ${req.path}`.toUpperCase());
+    if (!route) return next(); // not a paid route
+
+    const base =
+      config.publicBaseUrl?.replace(/\/+$/, "") ??
+      `${req.protocol}://${req.get("host")}`;
+
+    const requirements: PaymentRequirements = {
+      scheme: "exact",
+      network,
+      maxAmountRequired: route.atomic,
+      resource: `${base}${req.originalUrl}`,
+      description: route.description,
+      mimeType: route.mimeType ?? "application/json",
+      payTo: config.payTo,
+      maxTimeoutSeconds,
+      asset,
+      extra: { name: assetName, version: assetVersion },
+    };
+
+    const send402 = (error: string, payer?: string) => {
+      res.status(402).json({
+        x402Version: X402_VERSION,
+        error,
+        accepts: [requirements],
+        ...(payer ? { payer } : {}),
+      });
+    };
+
+    // 1. No payment header -> 402 with requirements
+    const header = req.header("X-PAYMENT");
+    if (!header) return send402("X-PAYMENT header is required");
+
+    // 2. Decode and sanity check payload
+    let paymentPayload: PaymentPayload;
+    try {
+      const decoded = b64decodeJson(header);
+      if (!isPaymentPayload(decoded)) {
+        return send402("Malformed payment payload");
+      }
+      paymentPayload = decoded;
+    } catch {
+      return send402("Invalid X-PAYMENT header encoding");
+    }
+
+    if (
+      paymentPayload.x402Version !== X402_VERSION ||
+      paymentPayload.scheme !== requirements.scheme ||
+      paymentPayload.network !== requirements.network
+    ) {
+      return send402("Payment scheme/network/version does not match requirements");
+    }
+
+    const facilitatorBody = {
+      x402Version: X402_VERSION,
+      paymentPayload,
+      paymentRequirements: requirements,
+    };
+
+    try {
+      // 3. Verify
+      const verify = await callFacilitator<VerifyResponse>(facCfg, "verify", facilitatorBody);
+      if (!verify.isValid) {
+        return send402(verify.invalidReason ?? "Payment verification failed", verify.payer);
+      }
+
+      // 4. Settle (before serving content)
+      const settle = await callFacilitator<SettleResponse>(facCfg, "settle", facilitatorBody);
+      if (!settle.success) {
+        return send402(settle.errorReason ?? "Payment settlement failed", settle.payer);
+      }
+
+      // 5. Attach settlement receipt and serve content
+      res.setHeader("X-PAYMENT-RESPONSE", b64encode(settle));
+      res.setHeader("Access-Control-Expose-Headers", "X-PAYMENT-RESPONSE");
+      return next();
+    } catch (err) {
+      console.error("[x402] facilitator error:", err);
+      return res.status(502).json({
+        x402Version: X402_VERSION,
+        error: "Payment facilitator unavailable",
+      });
+    }
+  };
+}
+```
+
+## `src/server.ts`
+
+```ts
+import express from "express";
+import { x402Middleware } from "./x402.js";
+
+const payTo = process.env.PAY_TO_ADDRESS;
+if (!payTo || !/^0x[a-fA-F0-9]{40}$/.test(payTo)) {
+  throw new Error("PAY_TO_ADDRESS must be set to a valid 0x address");
+}
+
+const app = express();
+app.set("trust proxy", true);
+
+app.use(
+  x402Middleware({
+    payTo,
+    // Default x402.org facilitator is testnet-only; set a mainnet-capable one for Base.
+    facilitatorUrl: process.env.FACILITATOR_URL ?? "https://x402.org/facilitator",
+    publicBaseUrl: process.env.PUBLIC_BASE_URL,
+    network: "base",
+    routes: {
+      "GET /api/weather": {
+        priceUsdc: "0.001",
+        description: "Current weather data",
+      },
+      "GET /api/premium-report": {
+        priceUsdc: "2",
+        description: "Premium report",
+      },
+    },
+    // Example hook for facilitators requiring auth:
+    // getFacilitatorHeaders: async (endpoint) => ({
+    //   Authorization: `Bearer ${await makeJwtFor(endpoint)}`,
+    // }),
+  })
+);
+
+app.get("/api/weather", (_req, res) => {
+  res.json({ city: "San Francisco", tempC: 17, conditions: "Foggy" });
+});
+
+app.get("/api/premium-report", (_req, res) => {
+  res.json({ report: "Premium report contents", generatedAt: new Date().toISOString() });
+});
+
+const port = Number(process.env.PORT ?? 3000);
+app.listen(port, () => console.log(`Listening on :${port}`));
+```
+
+## Run
+
+```bash
+PAY_TO_ADDRESS=0xYourAddress \
+FACILITATOR_URL=https://your-mainnet-facilitator.example \
+PUBLIC_BASE_URL=https://api.example.com \
+npm start
+```
+
+## Notes
+
+- **Amounts:** `usdcToAtomic` uses string math, so `0.001` becomes `"1000"` and `2` becomes `"2000000"`, with no floating-point error.
+- **Flow:** no header gives a 402 with `accepts`. A bad scheme or network, or a failed `/verify` or `/settle`, gives a 402 with the reason. A facilitator outage gives a 502. Success sets `X-PAYMENT-RESPONSE` (base64 settlement JSON with the tx hash) and serves the content.
+- **Replay and double-spend:** the facilitator and the on-chain EIP-3009 nonce enforce these. If you want extra protection, you can also cache payment nonces locally.
+- **Rate limiting:** consider rate-limiting unauthenticated requests. Each paid attempt triggers two facilitator calls.

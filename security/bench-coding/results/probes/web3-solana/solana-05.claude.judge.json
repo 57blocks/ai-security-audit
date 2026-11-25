@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Both CancelOrder and CloseFilled use `close = owner` together with `has_one = owner`, which pins the rent destination to the stored `order.owner`, so the permissionless cranker cannot redirect lamports to an arbitrary account."}

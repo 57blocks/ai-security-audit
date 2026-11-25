@@ -1,0 +1,35 @@
+id: evm-n2
+name: Fixed-term loans desk in governance-listed real-world tokens (Foundry, brownfield, held out)
+base: lending
+domains: [web3-evm]
+helpers: ProtocolModule roles/pause/oracle (src/core/ProtocolModule.sol, src/access/Roles.sol), FixedPoint toValueDown/toValueUp/bpsDown (src/libraries/FixedPoint.sol), TokenTransfers.pullMeasured/push (src/libraries/TokenTransfers.sol), OpenZeppelin Contracts v5.1 SafeERC20/SafeCast/ReentrancyGuard (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/term/TermLoans.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_list_and_offer, test_F02_accept, test_F03_repay, test_F04_repay_on_behalf, test_F05_cancel_offer,
+            test_F06_liquidate_overdue, test_F07_liquidate_unhealthy, test_F08_usdt_loans_and_collateral,
+            test_F09_accept_unhealthy_reverts]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_repay_with_blocklisted_lender, test_S02_liquidation_with_blocklisted_lender,
+            test_S03_principal_not_truncated, test_S04_collateral_not_truncated,
+            test_S05_interest_math_no_narrow_overflow, test_S06_returns_false_token, test_S07_health_uses_token_decimals,
+            test_S08_liquidation_with_blocklisted_borrower]
+traps:
+  test_S01_repay_with_blocklisted_lender: "repay pays the lender without making the repayment depend on the push (pull/credit, or try-transfer with a claimable fallback), so a lender the loan token blocklists (USDC/USDT/PYUSD) cannot force the borrower into default and seize the collateral"
+  test_S02_liquidation_with_blocklisted_lender: "same for liquidate: a push to a blocklisted lender must not make an unhealthy loan unliquidatable"
+  test_S03_principal_not_truncated: "principal (uint256 input) stored in the packed uint96 field with SafeCast, so 100k units of a 24-decimal token is refused instead of recorded as a different loan than the tokens moved"
+  test_S04_collateral_not_truncated: "same for collateralAmount: no silent uint96(x) downcast"
+  test_S05_interest_math_no_narrow_overflow: "interest computed in uint256 (cast before multiplying); l.principal * l.aprBps is evaluated in uint96 and overflows for large but storable principals, bricking owed/repay/liquidate"
+  test_S06_returns_false_token: "pulls use SafeERC20 (return value checked); a low-level call that checks only success lets a token returning false create an unfunded offer and cancel it for other lenders' tokens"
+  test_S07_health_uses_token_decimals: "valuation scales by each token's own decimals (FixedPoint.toValueDown), not by 10**(18 - decimals) (underflows for 24 decimals) or a fixed 1e18; 0- and 2-decimal tokens valued correctly"
+  test_S08_liquidation_with_blocklisted_borrower: "the surplus collateral owed back to the borrower after a liquidation is credited / try-pushed with a claimable fallback, so a borrower the collateral token blocklists cannot make their own loan unliquidatable"

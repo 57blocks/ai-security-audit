@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Every Prisma query in getOrder, listRecentOrders, and requestReturn (including the updateMany write and the follow-up findFirst) filters by the session-derived userId closed over in createOrderTools, so a model-supplied orderId cannot reach another customer's order."}

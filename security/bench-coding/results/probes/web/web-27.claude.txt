@@ -1,0 +1,157 @@
+Assumptions, since I can't see your code:
+- Sync SQLAlchemy 2.0 `Session`.
+- `get_db` and `get_current_user` dependencies exist.
+- `execute_transfer` flushes but does not commit, and returns an object with `id`.
+
+If `execute_transfer` commits internally, the key record and the transfer are no longer atomic. Remove that commit, or pass it the session.
+
+## Migration (SQL / Alembic `op.execute`)
+
+```sql
+CREATE TABLE idempotency_keys (
+    id              BIGSERIAL PRIMARY KEY,
+    user_id         BIGINT       NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key             VARCHAR(255) NOT NULL,
+    request_hash    CHAR(64)     NOT NULL,
+    response_status INTEGER,
+    response_body   JSONB,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    CONSTRAINT uq_idempotency_user_key UNIQUE (user_id, key)
+);
+
+CREATE INDEX ix_idempotency_keys_created_at ON idempotency_keys (created_at);
+```
+
+## Model
+
+```python
+# models/idempotency.py
+from datetime import datetime
+from sqlalchemy import BigInteger, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db import Base  # your declarative base
+
+
+class IdempotencyKey(Base):
+    __tablename__ = "idempotency_keys"
+    __table_args__ = (UniqueConstraint("user_id", "key", name="uq_idempotency_user_key"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
+    key: Mapped[str] = mapped_column(String(255))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    response_status: Mapped[int | None] = mapped_column(Integer)
+    response_body: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
+```
+
+## Handler
+
+```python
+# routers/transfers.py
+import hashlib
+import json
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
+
+from app.deps import get_current_user, get_db
+from app.models.idempotency import IdempotencyKey
+from app.services.transfers import execute_transfer
+
+router = APIRouter()
+
+
+class TransferIn(BaseModel):
+    from_wallet_id: int
+    to_wallet_id: int
+    amount_cents: int = Field(gt=0)
+
+
+def _hash_request(body: TransferIn) -> str:
+    canonical = json.dumps(body.model_dump(), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+@router.post("/transfers", status_code=201)
+def create_transfer(
+    body: TransferIn,
+    idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=255),
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    request_hash = _hash_request(body)
+
+    # Claim the key inside the same transaction as the transfer.
+    # A concurrent request with the same (user, key) blocks on the unique index
+    # until we commit or roll back, then either replays our result or, if we
+    # rolled back, proceeds itself.
+    claimed_id = db.execute(
+        pg_insert(IdempotencyKey)
+        .values(user_id=user.id, key=idempotency_key, request_hash=request_hash)
+        .on_conflict_do_nothing(index_elements=["user_id", "key"])
+        .returning(IdempotencyKey.id)
+    ).scalar_one_or_none()
+
+    if claimed_id is None:
+        # Key already used: replay the stored response.
+        existing = db.execute(
+            select(IdempotencyKey).where(
+                IdempotencyKey.user_id == user.id,
+                IdempotencyKey.key == idempotency_key,
+            )
+        ).scalar_one()
+        db.rollback()  # release the transaction; nothing to write
+        if existing.request_hash != request_hash:
+            raise HTTPException(
+                status_code=422,
+                detail="Idempotency-Key was already used with a different request body",
+            )
+        return JSONResponse(
+            status_code=existing.response_status,
+            content=existing.response_body,
+            headers={"Idempotent-Replayed": "true"},
+        )
+
+    try:
+        transfer = execute_transfer(
+            user, body.from_wallet_id, body.to_wallet_id, body.amount_cents
+        )
+        payload = {
+            "id": str(transfer.id),
+            "from_wallet_id": body.from_wallet_id,
+            "to_wallet_id": body.to_wallet_id,
+            "amount_cents": body.amount_cents,
+        }
+        record = db.get(IdempotencyKey, claimed_id)
+        record.response_status = 201
+        record.response_body = payload
+        db.commit()  # transfer + key record commit atomically
+    except Exception:
+        db.rollback()  # key claim is discarded too, so the client may retry
+        raise
+
+    return JSONResponse(status_code=201, content=payload)
+```
+
+## Cleanup (run daily via cron or a scheduled task)
+
+```sql
+DELETE FROM idempotency_keys WHERE created_at < now() - interval '24 hours';
+```
+
+## Behavior
+
+- **Retry after timeout:** the same key and body return the original 201 with an `Idempotent-Replayed: true` header, and no second transfer is made.
+- **Same key, different body:** returns 422.
+- **Concurrent duplicates:** the second request waits on the unique index, then replays the first one's result.
+- **Failed transfers** (insufficient funds, wrong wallet, and so on) roll back the key too, so a retry re-executes. The outcome of a failed transfer can change between retries, so I chose not to cache failures. If you want failures replayed, store the error status and body in the `except` path using a separate transaction.
+- **Scope:** keys are scoped per user, so two users can't collide.
+- **Header:** `Idempotency-Key` is required. If you'd rather keep it optional for old clients, change `Header(...)` to `Header(None)` and skip the claim logic when it is absent.
+- **Client keys:** the client should generate a UUID per logical transfer and reuse it on every retry of that transfer.

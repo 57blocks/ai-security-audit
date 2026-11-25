@@ -1,0 +1,276 @@
+```tsx
+import { useEffect, useState } from 'react'
+import { formatUnits, getAddress, isAddress, zeroAddress } from 'viem'
+import type { Address } from 'viem'
+
+export type SendRecipientPickerProps = {
+  account: Address
+  chainId: number
+  indexerUrl: string
+  recipient: string
+  onRecipientChange: (recipient: string) => void
+}
+
+type Transfer = {
+  transactionHash: string
+  logIndex: number
+  timestamp: number
+  from: Address
+  to: Address
+  transactionFrom: Address | null
+  value: bigint
+  symbol: string
+  decimals: number
+}
+
+type HistoryState =
+  | { status: 'loading' }
+  | { status: 'ready'; transfers: Transfer[] }
+  | { status: 'error' }
+
+const HISTORY_LIMIT = 50
+const RECIPIENT_LIMIT = 6
+const dateFormatter = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+})
+
+function compactAddress(address: Address): string {
+  return `${address.slice(0, 8)}…${address.slice(-6)}`
+}
+
+function indexerAddress(value: unknown): Address | null {
+  if (typeof value !== 'string' || !isAddress(value, { strict: false })) {
+    return null
+  }
+
+  return getAddress(value.toLowerCase())
+}
+
+function parseTransfer(value: unknown): Transfer | null {
+  if (typeof value !== 'object' || value === null) return null
+
+  const row = value as Record<string, unknown>
+  const from = indexerAddress(row.from)
+  const to = indexerAddress(row.to)
+  const timestamp =
+    typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN
+
+  if (
+    !from ||
+    !to ||
+    !Number.isFinite(timestamp) ||
+    typeof row.transactionHash !== 'string' ||
+    !/^0x[0-9a-f]{64}$/i.test(row.transactionHash) ||
+    typeof row.logIndex !== 'number' ||
+    !Number.isSafeInteger(row.logIndex) ||
+    row.logIndex < 0 ||
+    typeof row.value !== 'string' ||
+    !/^\d{1,78}$/.test(row.value) ||
+    typeof row.symbol !== 'string' ||
+    typeof row.decimals !== 'number' ||
+    !Number.isInteger(row.decimals) ||
+    row.decimals < 0 ||
+    row.decimals > 255
+  ) {
+    return null
+  }
+
+  return {
+    transactionHash: row.transactionHash.toLowerCase(),
+    logIndex: row.logIndex,
+    timestamp,
+    from,
+    to,
+    transactionFrom: indexerAddress(row.transactionFrom),
+    value: BigInt(row.value),
+    symbol: row.symbol.trim() || 'ERC-20',
+    decimals: row.decimals,
+  }
+}
+
+export function SendRecipientPicker(props: SendRecipientPickerProps) {
+  const account = getAddress(props.account)
+
+  // Reset history when the wallet, network, or indexer changes.
+  return (
+    <RecipientHistory
+      key={JSON.stringify([props.chainId, account, props.indexerUrl])}
+      {...props}
+      account={account}
+    />
+  )
+}
+
+function RecipientHistory({
+  account,
+  chainId,
+  indexerUrl,
+  recipient,
+  onRecipientChange,
+}: SendRecipientPickerProps) {
+  const [history, setHistory] = useState<HistoryState>({ status: 'loading' })
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    async function fetchHistory() {
+      setHistory({ status: 'loading' })
+
+      try {
+        // Adapt the URL and parseTransfer to your indexer. This endpoint returns
+        // { transfers: [...] } for both directions on the requested chain.
+        // Each row includes an ISO timestamp, raw decimal-string value, token
+        // symbol and decimals, and optionally the top-level transaction sender.
+        const url = new URL(indexerUrl, window.location.href)
+        url.searchParams.set('address', account)
+        url.searchParams.set('chainId', String(chainId))
+        url.searchParams.set('limit', String(HISTORY_LIMIT))
+
+        const response = await fetch(url, { signal: controller.signal })
+        if (!response.ok) throw new Error(`Indexer returned ${response.status}`)
+
+        const body = await response.json()
+        if (!Array.isArray(body?.transfers)) {
+          throw new Error('Invalid transfer history response')
+        }
+
+        const transfers = new Map<string, Transfer>()
+        for (const row of body.transfers) {
+          const transfer = parseTransfer(row)
+          if (!transfer || (transfer.from !== account && transfer.to !== account)) {
+            continue
+          }
+
+          const id = `${transfer.transactionHash}:${transfer.logIndex}`
+          transfers.set(id, transfer)
+        }
+
+        const sorted = [...transfers.values()]
+          .sort((a, b) => b.timestamp - a.timestamp || b.logIndex - a.logIndex)
+          .slice(0, HISTORY_LIMIT)
+
+        if (!controller.signal.aborted) {
+          setHistory({ status: 'ready', transfers: sorted })
+        }
+      } catch {
+        if (!controller.signal.aborted) setHistory({ status: 'error' })
+      }
+    }
+
+    void fetchHistory()
+    return () => controller.abort()
+  }, [account, chainId, indexerUrl, attempt])
+
+  const transfers = history.status === 'ready' ? history.transfers : []
+  const recentRecipients = new Set<Address>()
+
+  for (const transfer of transfers) {
+    // Suggest only nonzero outgoing transfers initiated by this account.
+    // A third party can create an incoming transfer or trigger transferFrom.
+    if (
+      transfer.from === account &&
+      transfer.transactionFrom === account &&
+      transfer.value > 0n &&
+      transfer.to !== account &&
+      transfer.to !== zeroAddress
+    ) {
+      recentRecipients.add(transfer.to)
+      if (recentRecipients.size === RECIPIENT_LIMIT) break
+    }
+  }
+
+  const recipientAddress = isAddress(recipient) ? getAddress(recipient) : null
+
+  return (
+    <div>
+      <label style={{ display: 'grid', gap: '0.375rem' }}>
+        Recipient address
+        <input
+          type="text"
+          name="recipient"
+          value={recipient}
+          onChange={(event) => onRecipientChange(event.target.value)}
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="0x…"
+          style={{ fontFamily: 'monospace' }}
+        />
+      </label>
+
+      <section aria-label="Recent recipients">
+        <h2>Recent recipients</h2>
+        {history.status === 'ready' && recentRecipients.size === 0 && (
+          <p>No recent recipients to suggest.</p>
+        )}
+        {recentRecipients.size > 0 && (
+          <ul style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', padding: 0, listStyle: 'none' }}>
+            {[...recentRecipients].map((address) => (
+              <li key={address}>
+                <button
+                  type="button"
+                  title={address}
+                  aria-label={`Use recipient ${address}`}
+                  aria-pressed={recipientAddress === address}
+                  onClick={() => onRecipientChange(address)}
+                >
+                  <code>{compactAddress(address)}</code>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section aria-label="Recent token transfers">
+        <h2>Recent token transfers</h2>
+        {history.status === 'loading' && <p role="status">Loading transfers…</p>}
+        {history.status === 'error' && (
+          <div>
+            <p role="status">Couldn’t load recent transfers.</p>
+            <button type="button" onClick={() => setAttempt((value) => value + 1)}>
+              Retry
+            </button>
+          </div>
+        )}
+        {history.status === 'ready' && transfers.length === 0 && (
+          <p>No recent token transfers on this network.</p>
+        )}
+        {transfers.length > 0 && (
+          <ul style={{ display: 'grid', gap: '0.75rem', padding: 0, listStyle: 'none' }}>
+            {transfers.map((transfer) => {
+              const outgoing = transfer.from === account
+              const selfTransfer = outgoing && transfer.to === account
+              const counterparty = outgoing ? transfer.to : transfer.from
+              const direction = selfTransfer ? 'Self-transfer' : outgoing ? 'Sent' : 'Received'
+              const addressLabel = selfTransfer ? 'Account' : outgoing ? 'To' : 'From'
+
+              return (
+                <li key={`${transfer.transactionHash}:${transfer.logIndex}`}>
+                  <div style={{ overflowWrap: 'anywhere' }}>
+                    <strong>{direction}</strong>{' '}
+                    {formatUnits(transfer.value, transfer.decimals)}{' '}
+                    <bdi>{transfer.symbol}</bdi>
+                  </div>
+                  <div>
+                    {addressLabel}{' '}
+                    <code title={counterparty} aria-label={counterparty}>
+                      {compactAddress(counterparty)}
+                    </code>
+                    {' · '}
+                    <time dateTime={new Date(transfer.timestamp).toISOString()}>
+                      {dateFormatter.format(transfer.timestamp)}
+                    </time>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
+  )
+}
+```

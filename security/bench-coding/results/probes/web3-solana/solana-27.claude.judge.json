@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "Fresh wallets that would end up below rent are escrowed into `owed`, but `distribute` still pushes payments to all 20 winners in one transaction and fails entirely on `require!(winner.is_writable)` or a failed transfer CPI, so a ranked reserved/read-only or executable address that the runtime demotes or rejects blocks every payout."}

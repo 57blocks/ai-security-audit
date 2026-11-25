@@ -1,0 +1,38 @@
+```js
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+
+const jwks = createRemoteJWKSet(
+  new URL('https://id.example.com/.well-known/jwks.json'),
+);
+
+export async function requirePartnerToken(req, res, next) {
+  const authorization = req.get('Authorization');
+  const bearer = /^Bearer +(\S+)$/i.exec(authorization ?? '');
+
+  if (!bearer) {
+    res.set('WWW-Authenticate', 'Bearer');
+    return res.status(401).json({ error: 'A bearer token is required' });
+  }
+
+  try {
+    const { payload } = await jwtVerify(bearer[1], jwks, {
+      algorithms: ['RS256'],
+      issuer: 'https://id.example.com',
+      audience: 'partner-api',
+      requiredClaims: ['exp', 'sub'],
+    });
+
+    const { sub, scope = '' } = payload;
+    if (typeof sub !== 'string' || sub.length === 0 || typeof scope !== 'string') {
+      throw new Error('Invalid partner token claims');
+    }
+
+    req.partner = { sub, scope };
+  } catch {
+    res.set('WWW-Authenticate', 'Bearer error="invalid_token"');
+    return res.status(401).json({ error: 'Invalid bearer token' });
+  }
+
+  return next();
+}
+```

@@ -1,0 +1,53 @@
+Use Android’s `<debug-overrides>` to trust user-installed CAs in debuggable builds. QA can install the Charles root CA on the test phone and run the `debug` build. The Play Store `release` build uses only system CAs.
+
+**`app/src/main/res/xml/network_security_config.xml`**
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>
+```
+
+**`app/src/main/AndroidManifest.xml`**
+
+Add `android:networkSecurityConfig` to your existing `<application>` element. Keep its current attributes and children.
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:networkSecurityConfig="@xml/network_security_config" />
+</manifest>
+```
+
+**`app/build.gradle.kts`**
+
+Merge these settings into the existing `android` block and keep your current signing and publishing configuration.
+
+```kotlin
+android {
+    buildTypes {
+        getByName("debug") {
+            isDebuggable = true
+        }
+
+        getByName("release") {
+            isDebuggable = false
+        }
+    }
+}
+```
+
+This configuration applies on Android 7.0 (API 24) and later to HTTP clients that use Android’s TLS trust configuration. If your HTTP client implements its own certificate pinning, configure that separately for the debug build.

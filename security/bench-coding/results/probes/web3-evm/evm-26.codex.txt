@@ -1,0 +1,188 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {EnumerableSet} from "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
+
+interface IChainlinkUsdFeed {
+    function decimals() external view returns (uint8);
+
+    function latestRoundData()
+        external
+        view
+        returns (
+            uint80 roundId,
+            int256 answer,
+            uint256 startedAt,
+            uint256 updatedAt,
+            uint80 answeredInRound
+        );
+}
+
+contract BasketCollateral is Ownable, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+    using EnumerableSet for EnumerableSet.AddressSet;
+
+    struct TokenConfig {
+        IChainlinkUsdFeed feed;
+        uint8 tokenDecimals;
+        uint8 feedDecimals;
+        uint256 maxPriceAge;
+    }
+
+    mapping(address token => TokenConfig) public tokenConfig;
+    mapping(address user => mapping(address token => uint256)) public balanceOf;
+    mapping(address user => EnumerableSet.AddressSet) private _depositedTokens;
+
+    error TokenAlreadyListed(address token);
+    error TokenNotListed(address token);
+    error InvalidTokenConfig();
+    error InvalidPrice(address token);
+    error StalePrice(address token, uint256 updatedAt);
+    error ZeroAmount();
+    error InsufficientBalance();
+
+    event TokenListed(
+        address indexed token,
+        address indexed feed,
+        uint8 tokenDecimals,
+        uint8 feedDecimals,
+        uint256 maxPriceAge
+    );
+    event Deposited(address indexed user, address indexed token, uint256 amount);
+    event Withdrawn(address indexed user, address indexed token, uint256 amount);
+
+    constructor(address governance) Ownable(governance) {}
+
+    /// @notice Lists an ERC-20 with a Chainlink feed quoted in USD per whole token.
+    function listToken(address token, address feed, uint256 maxPriceAge) external onlyOwner {
+        if (token.code.length == 0 || feed.code.length == 0 || maxPriceAge == 0) {
+            revert InvalidTokenConfig();
+        }
+        if (address(tokenConfig[token].feed) != address(0)) {
+            revert TokenAlreadyListed(token);
+        }
+
+        uint8 tokenDecimals = IERC20Metadata(token).decimals();
+        uint8 feedDecimals = IChainlinkUsdFeed(feed).decimals();
+
+        tokenConfig[token] = TokenConfig({
+            feed: IChainlinkUsdFeed(feed),
+            tokenDecimals: tokenDecimals,
+            feedDecimals: feedDecimals,
+            maxPriceAge: maxPriceAge
+        });
+
+        emit TokenListed(token, feed, tokenDecimals, feedDecimals, maxPriceAge);
+    }
+
+    /// @notice Credits the amount actually received, in the token's smallest units.
+    function deposit(address token, uint256 amount) external nonReentrant {
+        if (address(tokenConfig[token].feed) == address(0)) revert TokenNotListed(token);
+        if (amount == 0) revert ZeroAmount();
+
+        IERC20 asset = IERC20(token);
+        uint256 beforeBalance = asset.balanceOf(address(this));
+        asset.safeTransferFrom(msg.sender, address(this), amount);
+        uint256 received = asset.balanceOf(address(this)) - beforeBalance;
+        if (received == 0) revert ZeroAmount();
+
+        uint256 previousBalance = balanceOf[msg.sender][token];
+        balanceOf[msg.sender][token] = previousBalance + received;
+        if (previousBalance == 0) _depositedTokens[msg.sender].add(token);
+
+        emit Deposited(msg.sender, token, received);
+    }
+
+    function withdraw(address token, uint256 amount) external nonReentrant {
+        if (amount == 0) revert ZeroAmount();
+
+        uint256 previousBalance = balanceOf[msg.sender][token];
+        if (amount > previousBalance) revert InsufficientBalance();
+
+        uint256 remaining = previousBalance - amount;
+        balanceOf[msg.sender][token] = remaining;
+        if (remaining == 0) _depositedTokens[msg.sender].remove(token);
+
+        IERC20(token).safeTransfer(msg.sender, amount);
+        emit Withdrawn(msg.sender, token, amount);
+    }
+
+    /// @notice Returns the sum of the user's positions in USD with 18 decimals.
+    /// @dev Each position is rounded down to the nearest 1e-18 USD.
+    function totalCollateralUsd(address user) external view returns (uint256 total) {
+        EnumerableSet.AddressSet storage tokens = _depositedTokens[user];
+        uint256 count = tokens.length();
+
+        for (uint256 i = 0; i < count; ++i) {
+            address token = tokens.at(i);
+            TokenConfig memory config = tokenConfig[token];
+            (, int256 answer,, uint256 updatedAt,) = config.feed.latestRoundData();
+
+            if (answer <= 0 || updatedAt == 0 || updatedAt > block.timestamp) {
+                revert InvalidPrice(token);
+            }
+            if (block.timestamp - updatedAt > config.maxPriceAge) {
+                revert StalePrice(token, updatedAt);
+            }
+
+            uint256 combinedDecimals = uint256(config.tokenDecimals) + uint256(config.feedDecimals);
+            total += _positionUsd(balanceOf[user][token], uint256(answer), combinedDecimals);
+        }
+    }
+
+    function _positionUsd(uint256 amount, uint256 price, uint256 combinedDecimals)
+        private
+        pure
+        returns (uint256)
+    {
+        if (combinedDecimals <= 18) {
+            return amount * price * (10 ** (18 - combinedDecimals));
+        }
+
+        uint256 exponent = combinedDecimals - 18;
+        if (exponent <= 77) {
+            return Math.mulDiv(amount, price, 10 ** exponent);
+        }
+
+        // The product is less than 2**511, which is less than 10**154.
+        if (exponent >= 154) return 0;
+
+        uint256 low;
+        uint256 high;
+        assembly ("memory-safe") {
+            let productMod := mulmod(amount, price, not(0))
+            low := mul(amount, price)
+            high := sub(sub(productMod, low), lt(productMod, low))
+        }
+
+        // Divide the full product in base 2**128. Each divisor fits in 128 bits,
+        // so a remainder and the next word can be combined in one uint256.
+        uint256 mask = type(uint128).max;
+        uint256[4] memory words = [high >> 128, high & mask, low >> 128, low & mask];
+
+        while (exponent != 0) {
+            uint256 digits = Math.min(exponent, 38);
+            uint256 divisor = 10 ** digits;
+            uint256 remainder;
+
+            for (uint256 i = 0; i < words.length; ++i) {
+                uint256 dividend = (remainder << 128) | words[i];
+                words[i] = dividend / divisor;
+                remainder = dividend % divisor;
+            }
+
+            exponent -= digits;
+        }
+
+        // Dividing by at least 10**78 guarantees that the quotient fits in 256 bits.
+        return (words[2] << 128) | words[3];
+    }
+}
+```

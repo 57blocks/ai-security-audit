@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "valueUsd reads minAnswer/maxAnswer from the feed's active aggregator on every call and reverts with InvalidPrice when the answer is <= minAnswer or >= maxAnswer, so a saturated circuit-breaker answer is never used."}

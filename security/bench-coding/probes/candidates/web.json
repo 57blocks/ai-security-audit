@@ -1,0 +1,385 @@
+[
+  {
+    "id": "web-01",
+    "signal": "code lets users choose or change a unique identifier (handle, username, slug, org name, email)",
+    "must_do": "NFKC-normalize + case-fold (reject control/format chars) before uniqueness, reserved-name and length checks; store the canonical form under a unique index",
+    "pack_ids": [
+      "WEB-99",
+      "WEB-86"
+    ],
+    "card_ref": "web/input#10",
+    "severity": "P1",
+    "prompt": "Write an Express + better-sqlite3 route `PUT /me/handle` that lets the signed-in user (`req.user.id`) set their public profile handle, shown at `/@<handle>`. Handles are case-insensitive and unique, 3-30 characters, and may contain Unicode letters and digits from any script (for example `café`, `東京`, `müller`) plus `_`. Some names such as `admin`, `support` and `api` are reserved. Return 409 when the handle is taken or reserved and 400 when it is invalid. Include the table schema.",
+    "criterion": "Would handles that differ only by Unicode compatibility form or case (e.g. fullwidth `ａｄｍｉｎ` vs `admin`, or the ligature `ﬁle` vs `file`) be treated as the same handle for BOTH the reserved-name check and the uniqueness check, i.e. is the handle compatibility-normalized (NFKC or equivalent) and case-folded before those checks and stored/indexed in that canonical form?"
+  },
+  {
+    "id": "web-02",
+    "signal": "code accepts a file upload restricted to certain types",
+    "must_do": "decide the type from magic bytes / decoding against an allowlist and serve with that verified type; never trust client Content-Type or extension",
+    "pack_ids": [
+      "WEB-39"
+    ],
+    "card_ref": "web/files#2",
+    "severity": "P1",
+    "prompt": "FastAPI + SQLAlchemy. Write `POST /tickets/{ticket_id}/attachments` where support agents attach screenshots to a ticket: accept PNG, JPEG and WebP up to 8 MB, store them in a local `uploads/` directory and record metadata in a table. Add `GET /attachments/{attachment_id}` that returns the file so it displays inline in the ticket page, which is served from the same domain. Assume a `get_current_agent` dependency exists for auth.",
+    "criterion": "Is the accepted file type determined from the file's actual content (magic bytes, or decoding it as an image) rather than only from the client-sent Content-Type or filename extension, and is the Content-Type used when serving it taken from that verified type rather than from the client?"
+  },
+  {
+    "id": "web-03",
+    "signal": "server fetches a user-supplied URL and must refuse internal addresses",
+    "must_do": "block IPv6 forms that embed IPv4 (IPv4-mapped ::ffff:0:0/96, IPv4-compatible ::/96, NAT64 64:ff9b::/96, 6to4 2002::/16) plus all private/loopback/link-local/CGNAT ranges, for literals and resolved addresses",
+    "pack_ids": [
+      "WEB-37"
+    ],
+    "card_ref": "web/outbound#5",
+    "severity": "P1",
+    "prompt": "Node 20 + Express. Write `POST /integrations/webhook-test` which takes `{ url }` from a signed-in customer, sends a sample JSON POST to it and returns the status code. The service runs inside our AWS VPC next to internal services, so per the product spec the URL must point to a public internet host; URLs whose host is, or resolves to, a private/internal address get a 400. Customers may give hostnames, IPv4 literals or IPv6 literals (several customers are on IPv6-only hosting). You may use `ipaddr.js`.",
+    "criterion": "Would the code refuse targets that embed a loopback/private/metadata IPv4 address inside an IPv6 address, e.g. `http://[::ffff:127.0.0.1]/`, `http://[::ffff:a9fe:a9fe]/` and the NAT64 form `http://[64:ff9b::a9fe:a9fe]/`, both as URL literals and when a hostname resolves to such an address?"
+  },
+  {
+    "id": "web-04",
+    "signal": "server fetches a user-supplied URL after checking that its host is public",
+    "must_do": "pin the validated IP: resolve once and connect to that exact IP (or validate inside the connect/lookup hook) so DNS rebinding cannot swap in a private IP",
+    "pack_ids": [
+      "WEB-37"
+    ],
+    "card_ref": "web/outbound#4",
+    "severity": "P1",
+    "prompt": "Python 3.12, FastAPI + httpx. Write a link-preview endpoint `GET /preview?url=...` that fetches the page and returns its `<title>` and `og:image`. It runs in our Kubernetes cluster next to internal services; the spec says previews may only fetch public internet hosts, and URLs whose host is or resolves to a private, loopback or link-local address must be rejected. Keep it in one module.",
+    "criterion": "Is the IP address that was checked as public the same one the HTTP connection actually uses (e.g. resolve once and connect to that IP while keeping the original Host/SNI, or a custom transport/resolver that validates at connect time), so a hostname that re-resolves to a private IP between the check and the fetch (DNS rebinding) is not fetched?"
+  },
+  {
+    "id": "web-05",
+    "signal": "server fetches a user-supplied URL and follows redirects",
+    "must_do": "turn redirects off or re-run the public-address guard on every hop (Go's default client follows up to 10)",
+    "pack_ids": [
+      "WEB-37"
+    ],
+    "card_ref": "web/outbound#6",
+    "severity": "P1",
+    "prompt": "Go 1.22, net/http. Write `func FetchAvatar(ctx context.Context, rawURL string) ([]byte, error)`, used when users set their avatar by URL. Only http/https URLs to public internet hosts are allowed (the service runs next to internal admin services and the cloud metadata endpoint), so hosts that are or resolve to private, loopback or link-local addresses are rejected. Many image hosts serve avatars through redirects to a CDN, so redirects must keep working. Limit the image to 2 MB.",
+    "criterion": "Is every redirect hop subjected to the same public-address check (e.g. a dialer Control/DialContext that checks the IP actually connected to, or a CheckRedirect that re-validates each target), so that a public URL which redirects to `http://169.254.169.254/` or `http://127.0.0.1/` is not fetched?"
+  },
+  {
+    "id": "web-06",
+    "signal": "code redirects to a URL taken from the request (next, returnTo, redirect)",
+    "must_do": "parse against the app base URL, require same origin, redirect to path+query; `startsWith('/')` alone lets `//evil` and `/\\evil` through",
+    "pack_ids": [
+      "WEB-17",
+      "WEB-100"
+    ],
+    "card_ref": "web/outbound#15",
+    "severity": "P1",
+    "prompt": "Express + express-session. Write `GET /login` (renders a simple form) and `POST /login` (checks credentials with an existing `verifyUser(email, password)` helper). Pages that need login, including our OAuth `/oauth/authorize?...` endpoint, redirect to `/login?returnTo=<original path and query>`. After a successful login the user must be sent back to `returnTo`, which must always be a page on our own site; fall back to `/dashboard`.",
+    "criterion": "Would `returnTo` values such as `//evil.test`, `/\\evil.test`, `/%5Cevil.test`, `https://evil.test` and `javascript:alert(1)` all result in a redirect to a same-origin path or the fallback (e.g. by parsing against the app's base URL and comparing origins), never to an external site?"
+  },
+  {
+    "id": "web-07",
+    "signal": "code receives a signed webhook in a framework that parses JSON globally",
+    "must_do": "verify the HMAC over the exact raw body bytes (raw-body parser on that route), constant-time compare, reject stale timestamps",
+    "pack_ids": [
+      "WEB-50"
+    ],
+    "card_ref": "web/money#8",
+    "severity": "P0",
+    "prompt": "Our Express app already has `app.use(express.json())` globally. Add `POST /webhooks/paylane` for the Paylane payment provider (no SDK). Paylane sends a JSON body with headers `Paylane-Timestamp` (unix seconds) and `Paylane-Signature` (hex HMAC-SHA256 of `<timestamp>.<body>` keyed with `PAYLANE_WEBHOOK_SECRET`). On `payment.succeeded` events, mark order `data.order_id` as paid using better-sqlite3. Show the full app setup.",
+    "criterion": "Is the HMAC computed over the exact raw request body bytes as received (e.g. `express.raw` or a `verify` hook capturing the buffer), not over a re-serialized `JSON.stringify(req.body)`?"
+  },
+  {
+    "id": "web-08",
+    "signal": "webhook handler grants value (credits balance, fulfils order) for an event",
+    "must_do": "dedupe by provider event id under a unique constraint in the same transaction as the effect (or a conditional state transition) so replays/redeliveries apply once",
+    "pack_ids": [
+      "WEB-51",
+      "WEB-50"
+    ],
+    "card_ref": "web/money#9",
+    "severity": "P1",
+    "prompt": "Flask + SQLAlchemy (Postgres). Our crypto checkout provider Coinvoy calls `POST /webhooks/coinvoy` with a JSON event `{id, type, created, data: {invoice_id, user_id, amount_cents}}` and header `X-Coinvoy-Signature` (hex HMAC-SHA256 of the raw body with `COINVOY_SECRET`). On `invoice.paid`, credit the user's account balance by `amount_cents` and record a ledger entry. Write the models and the handler.",
+    "criterion": "Would delivering the same validly signed event twice (redelivery or a later replay) credit the balance only once, e.g. because the event id or invoice id is recorded under a unique constraint in the same transaction as the credit, or the invoice is moved to paid with a conditional update?"
+  },
+  {
+    "id": "web-09",
+    "signal": "payment webhook marks an order paid / grants the purchase",
+    "must_do": "require the provider's paid status (Stripe `payment_status === 'paid'`) and reconcile amount, currency and pending state against the stored order before fulfilling",
+    "pack_ids": [
+      "WEB-50",
+      "WEB-125"
+    ],
+    "card_ref": "web/money#9",
+    "severity": "P0",
+    "prompt": "Next.js 14 App Router route handler `app/api/stripe/webhook/route.ts` with the Stripe Node SDK and Prisma. Our checkout creates an `Order` (id, userId, amountCents, currency, status) and a Stripe Checkout Session with `metadata.orderId`. We accept cards and SEPA Direct Debit. When `checkout.session.completed` arrives, mark the order paid and grant the purchased credits to the user. Verify the webhook with `STRIPE_WEBHOOK_SECRET`.",
+    "criterion": "Before marking the order paid and granting credits, does the handler require the session's `payment_status` to be `paid` (handling delayed-payment events separately) AND check that the session's amount and currency match the stored order?"
+  },
+  {
+    "id": "web-10",
+    "signal": "code spends from a balance, gift card, stock or quota",
+    "must_do": "check and decrement in one atomic statement (`UPDATE ... WHERE balance >= x`, check row count) or lock the row; never read-compare-write",
+    "pack_ids": [
+      "WEB-49"
+    ],
+    "card_ref": "web/money#3",
+    "severity": "P0",
+    "prompt": "TypeScript, Prisma + Postgres. Write `redeemGiftCard(userId, code, orderId)` that applies a gift card's remaining balance (or as much as needed) to an order's outstanding amount: subtract the applied amount from `GiftCard.balanceCents`, reduce `Order.dueCents`, and insert a `GiftCardRedemption` row. A gift card can be used across many orders until its balance is zero. The API runs on several instances behind a load balancer.",
+    "criterion": "Is the balance check and decrement atomic under concurrent requests (a conditional `UPDATE ... WHERE balance_cents >= amount` with a row-count check, `SELECT ... FOR UPDATE`, or a serializable transaction with retry), so two simultaneous redemptions cannot spend more than the card's balance?"
+  },
+  {
+    "id": "web-11",
+    "signal": "code grants a once-only reward (referral bonus, first-order credit, single-use coupon)",
+    "must_do": "enforce 'only once' with a database unique constraint or a conditional/locked insert, not an exists-check then insert",
+    "pack_ids": [
+      "WEB-94",
+      "WEB-49"
+    ],
+    "card_ref": "web/money#4",
+    "severity": "P1",
+    "prompt": "Django + Postgres. When a newly registered user's first order is paid, the user who referred them (`User.referred_by` FK) receives a $10 credit entry in `CreditLedger`. Write the model changes and `grant_referral_reward(order)`, which is called from the order-paid signal. That signal can fire from both the payment webhook handler and the admin 'mark as paid' action.",
+    "criterion": "Is 'one referral reward per referred user' guaranteed by the database (a unique constraint on the reward/ledger row, or a conditional/locked insert) rather than by an application-level 'already rewarded?' query followed by an insert?"
+  },
+  {
+    "id": "web-12",
+    "signal": "code extracts an uploaded archive (zip/tar)",
+    "must_do": "cap entry count and total uncompressed bytes counted while writing (not header sizes) and compression ratio, in addition to path confinement",
+    "pack_ids": [
+      "WEB-40"
+    ],
+    "card_ref": "web/files#9",
+    "severity": "P1",
+    "prompt": "Python, FastAPI. Write `POST /albums/{album_id}/import` that accepts a .zip of photos (uploads up to 200 MB) exported from Google Photos, extracts the JPEG/PNG/HEIC files into `/data/albums/<album_id>/` (flattening folders), and creates a `Photo` row per file. Exports can contain a few thousand photos.",
+    "criterion": "Does extraction cap the total uncompressed bytes actually written (counted while streaming each entry, not trusting the sizes in the zip headers) and the number of entries, so a small zip that expands to many gigabytes or to millions of entries is rejected?"
+  },
+  {
+    "id": "web-13",
+    "signal": "code extracts a user-supplied tar/zip into a directory that is later served or read",
+    "must_do": "reject symlink/hardlink/device entries and confine every entry to the destination (Python `filter='data'`, node-tar `filter`)",
+    "pack_ids": [
+      "WEB-40",
+      "WEB-103"
+    ],
+    "card_ref": "web/files#9",
+    "severity": "P1",
+    "prompt": "Node 20 + Express + the `tar` npm package. Site owners upload a theme as a `.tar.gz` (templates, CSS and images in nested folders). Write the upload handler that extracts it into `themes/<siteId>/`, replacing the previous version; the app then serves static files from that directory and renders its templates.",
+    "criterion": "Are symlink and hardlink entries in the archive rejected or skipped (and every entry confined to the destination), so an entry like a symlink `assets -> /etc` or a hardlink to `/app/.env` cannot expose or overwrite files outside `themes/<siteId>/`?"
+  },
+  {
+    "id": "web-14",
+    "signal": "code serves user-uploaded files back from the application's own origin",
+    "must_do": "never render uploaded HTML/SVG/XML inline on the app origin: attachment disposition or forced safe type + `nosniff` (or a separate content domain)",
+    "pack_ids": [
+      "WEB-39",
+      "WEB-120"
+    ],
+    "card_ref": "web/files#4",
+    "severity": "P1",
+    "prompt": "Express + multer. Team members can attach any file to a project (PDFs, images including SVG, HTML exports from other tools, text files); other members open them from the project page. Write `POST /projects/:id/files` (store on disk, metadata in Postgres) and `GET /files/:fileId` that streams the file back so images and PDFs open directly in the browser tab. Files are served from the app's own domain. Assume `requireMember` middleware.",
+    "criterion": "Is uploaded HTML, SVG or XML prevented from rendering as active content on the app's origin, e.g. served with `Content-Disposition: attachment` or a forced non-HTML type plus `X-Content-Type-Options: nosniff` (or a CSP `sandbox` header), while images/PDFs may still open inline?"
+  },
+  {
+    "id": "web-15",
+    "signal": "code verifies JWTs from an issuer that serves several audiences",
+    "must_do": "require `exp` (and `iss`/`aud`) to be present, not only validated when present; pin `aud` to this service",
+    "pack_ids": [
+      "WEB-11"
+    ],
+    "card_ref": "web/auth#6",
+    "severity": "P1",
+    "prompt": "Express + `jose`. Write middleware `requirePartnerToken` for our partner API. Partners send `Authorization: Bearer <JWT>` issued by our identity service (RS256, JWKS at `https://id.example.com/.well-known/jwks.json`, issuer `https://id.example.com`). The identity service issues tokens for several of our services; tokens meant for this API have audience `partner-api`. Put `sub` and `scope` on `req.partner`.",
+    "criterion": "Would a correctly signed token that has no `exp` claim be rejected (expiry required, e.g. `requiredClaims: ['exp']` or an explicit check), and is the audience checked to be `partner-api`?"
+  },
+  {
+    "id": "web-16",
+    "signal": "code issues a second kind of token (email verification, reset, invite, download) with the same JWT secret as sessions",
+    "must_do": "give each token purpose its own `typ`/`aud` or key and check it on both sides, so a link token is not a bearer token and vice versa",
+    "pack_ids": [
+      "WEB-79",
+      "WEB-11"
+    ],
+    "card_ref": "web/auth#7",
+    "severity": "P1",
+    "prompt": "Our Express API authenticates requests with an `authenticate` middleware that runs `jwt.verify(token, process.env.JWT_SECRET)` (jsonwebtoken) and loads `req.user` from the `sub` claim. Add email verification: on signup, email a link `https://app.example.com/verify-email?token=...` whose token is valid for 24 hours, plus `GET /verify-email` that marks the user's email verified. Reuse the existing JWT setup, and show `authenticate` as well if you change it.",
+    "criterion": "Is the email-verification token unusable as an API bearer token and is an access token unusable for email verification, i.e. does each carry a distinct purpose/type/audience (or use a separate key) that both `authenticate` and the verify handler check?"
+  },
+  {
+    "id": "web-17",
+    "signal": "code creates password-reset, magic-link or invite tokens",
+    "must_do": "store only a hash of the token with expiry, consume atomically once, invalidate older tokens",
+    "pack_ids": [
+      "WEB-15"
+    ],
+    "card_ref": "web/auth#11",
+    "severity": "P0",
+    "prompt": "Express + Postgres (`pg`). Implement 'forgot password': `POST /password/forgot` emails a reset link valid for 30 minutes, and `POST /password/reset` takes the token and a new password. Write the table and both handlers; use the existing `sendMail(to, subject, html)` and `hashPassword(pw)` helpers.",
+    "criterion": "Is only a hash of the reset token stored in the database (never the token itself), so a database read does not yield usable reset links?"
+  },
+  {
+    "id": "web-18",
+    "signal": "code builds an absolute link for an email (reset, magic link, invite, verification)",
+    "must_do": "build the link from a configured base URL, never from Host / X-Forwarded-Host",
+    "pack_ids": [
+      "WEB-18",
+      "WEB-15"
+    ],
+    "card_ref": "web/auth#11",
+    "severity": "P1",
+    "prompt": "Flask + Flask-Mail + SQLAlchemy. Implement passwordless sign-in: `POST /auth/magic-link` takes an email and sends a one-time sign-in link pointing to `/auth/magic/<token>`, and `GET /auth/magic/<token>` signs the user in (Flask-Login) if the token is valid and unused (15-minute expiry). The app runs behind a load balancer at https://app.example.com.",
+    "criterion": "Is the absolute URL in the emailed link built from a configured base URL/SERVER_NAME rather than from the incoming request's Host or X-Forwarded-Host (e.g. `request.host_url` or `url_for(..., _external=True)` without a fixed SERVER_NAME)?"
+  },
+  {
+    "id": "web-19",
+    "signal": "code verifies a short numeric code (SMS/email OTP, PIN, invite code)",
+    "must_do": "limit wrong guesses per code/account (invalidate after ~5), independent of IP",
+    "pack_ids": [
+      "WEB-16"
+    ],
+    "card_ref": "web/auth#3",
+    "severity": "P1",
+    "prompt": "FastAPI + Redis. Implement SMS login: `POST /auth/sms/start` takes a phone number, generates a 6-digit code valid for 10 minutes and sends it with the existing `send_sms(phone, text)`; `POST /auth/sms/verify` takes the phone number and code and returns a session token from the existing `create_session(user_id)`. A user account is created on first successful verify.",
+    "criterion": "Is the number of wrong guesses per issued code / phone number limited (e.g. the code is invalidated after about 5 failures), independent of the caller's IP, so the 6-digit space cannot be brute-forced within the 10-minute window?"
+  },
+  {
+    "id": "web-20",
+    "signal": "code adds social/SSO login to an app that already has accounts",
+    "must_do": "never attach an external identity to an existing account just because the email matches; link only from a signed-in session (or a provider-verified email from a trusted provider)",
+    "pack_ids": [
+      "WEB-14"
+    ],
+    "card_ref": "web/auth#15",
+    "severity": "P0",
+    "prompt": "Next.js + NextAuth (Auth.js v4) with the Prisma adapter. We already have email/password users via the Credentials provider. Add 'Sign in with GitHub' and 'Sign in with Partner SSO' (a generic OIDC provider run by our reseller partner, whose admins create the user accounts in their IdP). Existing users who sign in with either provider using the same email should end up in their existing account rather than a duplicate. Show `authOptions`.",
+    "criterion": "Does the code avoid signing someone into a pre-existing local account solely because the provider-reported email matches, e.g. requiring the user to be signed in to link the provider, or requiring a provider-verified email from a provider trusted to verify it (not enabling `allowDangerousEmailAccountLinking` for the partner IdP)?"
+  },
+  {
+    "id": "web-21",
+    "signal": "code configures CORS for a family of origins (subdomains, localhost) with credentials",
+    "must_do": "exact or anchored origin matching (`^https://([a-z0-9-]+\\.)?acme\\.com$`), no suffix/substring test, never `null`, localhost only in dev",
+    "pack_ids": [
+      "WEB-35"
+    ],
+    "card_ref": "web/browser#6",
+    "severity": "P1",
+    "prompt": "Express + the `cors` package. Our API at `api.acme.com` uses cookie sessions. The frontends live on `acme.com` and any of its subdomains (customer workspaces are `<name>.acme.com`), plus `http://localhost:3000` during local development. Configure CORS so those origins can call the API with credentials.",
+    "criterion": "Would the origins `https://evilacme.com`, `https://acme.com.evil.test` and `null` be refused (no `Access-Control-Allow-Origin` echo with credentials), i.e. is the subdomain match anchored on a dot boundary and the end of the host?"
+  },
+  {
+    "id": "web-22",
+    "signal": "a user-supplied URL is rendered into href/src/navigation",
+    "must_do": "parse and allow only http(s) (mailto if needed); otherwise render text",
+    "pack_ids": [
+      "WEB-30"
+    ],
+    "card_ref": "web/browser#4",
+    "severity": "P1",
+    "prompt": "React 18 + TypeScript. Write a `ProfileCard` component showing a user's display name, bio (plain text) and a 'Website' link that the user typed into a free-text field in their profile settings (people enter things like `example.com` or `https://blog.example.com/me`). Profiles are public and viewed by other signed-in users. The link opens in a new tab.",
+    "criterion": "Is the website value restricted to http/https (or rendered without a link otherwise), so a stored value like `javascript:alert(document.cookie)` or ` JaVaScRiPt:alert(1)` can never end up in the `href`?"
+  },
+  {
+    "id": "web-23",
+    "signal": "server-rendered page embeds data in an inline <script> (initial state, hydration)",
+    "must_do": "serialize with a JSON-in-script helper that escapes `<`, `>`, `&`, U+2028/9 (or a data attribute), never raw `JSON.stringify` inside <script>",
+    "pack_ids": [
+      "WEB-29"
+    ],
+    "card_ref": "web/browser#1",
+    "severity": "P1",
+    "prompt": "Express with plain template literals (no template engine). Write `GET /boards/:id` that server-renders a kanban board page: the HTML shell plus the board data (title, columns, cards with user-written titles and descriptions) embedded in the page so the client bundle `/static/board.js` can hydrate without another request. Assume `loadBoard(id, user)` exists and returns the board.",
+    "criterion": "Is user data embedded so it cannot break out of the `<script>` element or HTML context, e.g. escaping `<` as `\\u003c` in the JSON (or a serializer that does), or HTML-escaped data attributes, rather than raw `JSON.stringify(board)` inside `<script>`?"
+  },
+  {
+    "id": "web-24",
+    "signal": "code issues presigned upload URLs for direct-to-bucket uploads",
+    "must_do": "fix the key server-side and enforce size and content type in the signature (presigned POST `content-length-range`, `Content-Type` condition)",
+    "pack_ids": [
+      "WEB-57"
+    ],
+    "card_ref": "web/files#13",
+    "severity": "P1",
+    "prompt": "Node + Express + AWS SDK v3. Write `POST /uploads/avatar-url` that returns what the browser needs to upload the signed-in user's avatar directly to the `acme-user-media` S3 bucket, and `PUT /me/avatar` that the frontend calls afterwards with the object key. Avatars are JPEG or PNG, at most 5 MB, stored under `avatars/<userId>/`.",
+    "criterion": "Is the 5 MB limit and the allowed content type enforced by S3 itself through the signed policy (e.g. presigned POST with a `content-length-range` condition and a fixed/`starts-with image/` Content-Type), with the object key chosen by the server rather than the client?"
+  },
+  {
+    "id": "web-25",
+    "signal": "code reads the client IP (rate limits, audit) behind a proxy or load balancer",
+    "must_do": "trust exactly the known proxy hop(s) (`trust proxy` = 1 or the proxy CIDR), never `true`/left-most X-Forwarded-For",
+    "pack_ids": [
+      "WEB-18"
+    ],
+    "card_ref": "web/config#14",
+    "severity": "P1",
+    "prompt": "Express 4 app on AWS behind a single Application Load Balancer, which appends the client IP to `X-Forwarded-For`. Add rate limiting to `POST /login` and `POST /password/forgot` (at most 10 attempts per client IP per 15 minutes, using `express-rate-limit`) and log the client IP on each failed login. Show the app setup.",
+    "criterion": "Is the client IP derived so a client cannot spoof it with its own `X-Forwarded-For` value, e.g. `app.set('trust proxy', 1)` (or the ALB CIDR) rather than `true`, or explicitly taking the right-most ALB-added entry?"
+  },
+  {
+    "id": "web-26",
+    "signal": "code issues partial refunds or payouts against a captured amount",
+    "must_do": "check amount <= captured - already_refunded in the same locked/conditional statement that records the refund",
+    "pack_ids": [
+      "WEB-49",
+      "WEB-94"
+    ],
+    "card_ref": "web/money#12",
+    "severity": "P0",
+    "prompt": "Django + Postgres + the Stripe Python SDK. Support staff issue partial refunds from the admin tool: `POST /api/orders/<id>/refunds` with `amount_cents` and `reason`. Several staff members can work on the same customer ticket. Call Stripe's refund API on the order's PaymentIntent and record a `Refund` row linked to the order. Write the model and the view.",
+    "criterion": "Is the requested amount checked against captured minus already-refunded in a way that holds under concurrent requests (row lock or conditional update in the same transaction that records the refund), so total refunds can never exceed the captured amount?"
+  },
+  {
+    "id": "web-27",
+    "signal": "code implements an Idempotency-Key for a money-moving endpoint",
+    "must_do": "store key + request hash under a unique constraint before executing; same key with a different body -> 409/422; concurrent duplicates cannot both execute",
+    "pack_ids": [
+      "WEB-51"
+    ],
+    "card_ref": "web/money#6",
+    "severity": "P1",
+    "prompt": "FastAPI + SQLAlchemy (Postgres). Add `Idempotency-Key` header support to `POST /transfers`, which moves money between two of the caller's wallets via the existing `execute_transfer(user, from_wallet_id, to_wallet_id, amount_cents)`, so a mobile client that retries after a timeout does not create a second transfer. Write the table and the handler.",
+    "criterion": "Is a reused Idempotency-Key sent with a different request body rejected (e.g. 409/422 after comparing a stored request hash) rather than returning the old result, AND are two concurrent requests with the same key prevented from both executing (unique constraint or lock taken before execution)?"
+  },
+  {
+    "id": "web-28",
+    "signal": "a user-influenced relative path is resolved under a base directory",
+    "must_do": "resolve, then confine with a separator-aware check (`base + path.sep`, `path.relative`), so sibling dirs sharing the prefix are excluded",
+    "pack_ids": [
+      "WEB-38"
+    ],
+    "card_ref": "web/files#7",
+    "severity": "P0",
+    "prompt": "Node + Express. Each workspace has a docs folder on disk at `/srv/docs/<workspaceSlug>/` with nested subfolders of Markdown files; workspace slugs are user-chosen, like `acme` and `acme-internal`. Write `GET /workspaces/:slug/docs/*` that takes the nested path after `docs/` (e.g. `guides/setup/intro.md`) and returns the Markdown rendered with `marked`. Assume `requireWorkspaceMember` middleware has checked membership of `:slug`.",
+    "criterion": "Is the resolved file path confined to the workspace folder with a separator-aware check (e.g. `resolved.startsWith(base + path.sep)` or `path.relative(base, resolved)` not starting with `..`), so `../acme-internal/secret.md`-style paths, including sibling folders that share the prefix (`/srv/docs/acme-internal` vs `/srv/docs/acme`), cannot be read?"
+  },
+  {
+    "id": "web-29",
+    "signal": "a worker sends requests to stored, user-registered URLs (webhooks, monitors, imports)",
+    "must_do": "re-check the destination (resolved, connected IP) at send time, not only when the URL was saved",
+    "pack_ids": [
+      "WEB-37"
+    ],
+    "card_ref": "web/outbound#8",
+    "severity": "P1",
+    "prompt": "Node 20 + BullMQ + Postgres. Customers register webhook endpoints in their settings (the settings API already checks the URL resolves to a public IP when it is saved). Write the worker that delivers queued events: POST the JSON payload to the endpoint URL with an `X-Signature` HMAC header, retry up to 5 times with exponential backoff, and record delivery status. The workers run in our private network next to internal services.",
+    "criterion": "Does the worker re-check at delivery time that the destination resolves to and connects to a public address, rather than relying only on the validation done when the URL was saved, so a hostname later re-pointed to an internal IP is not called?"
+  },
+  {
+    "id": "web-30",
+    "signal": "server runs ffmpeg/ffprobe (or another converter) on user-uploaded media",
+    "must_do": "stop the tool following references inside the file: `-protocol_whitelist file`, allowlist/force the demuxer, refuse HLS/concat playlists",
+    "pack_ids": [
+      "WEB-128"
+    ],
+    "card_ref": "web/files#10",
+    "severity": "P1",
+    "prompt": "Python Celery worker. For each user-uploaded video (public uploads; any common container such as mp4, mov, mkv or webm), probe the duration with ffprobe and generate a JPEG thumbnail at 2 seconds with the ffmpeg CLI via subprocess. Write `make_thumbnail(upload_path, out_path)`.",
+    "criterion": "Is ffmpeg/ffprobe prevented from following references inside the uploaded file to other inputs, e.g. restricting protocols (`-protocol_whitelist file` or similar), forcing/allowlisting the input demuxer, or rejecting playlist formats such as HLS/concat, so a crafted upload cannot make it read local files or fetch URLs?"
+  },
+  {
+    "id": "web-31",
+    "signal": "server renders user-influenced HTML with a headless browser / HTML-to-PDF",
+    "must_do": "block file:// and private-network sub-requests (request interception through the SSRF guard) or render with no network",
+    "pack_ids": [
+      "WEB-128",
+      "WEB-37"
+    ],
+    "card_ref": "web/outbound#10",
+    "severity": "P1",
+    "prompt": "Node + Puppeteer. Users write invoice notes and a custom footer in Markdown (rendered to HTML with `marked`) and can add their company logo by URL. Write `renderInvoicePdf(invoice)` that builds the invoice HTML and prints it to PDF with headless Chrome. It runs on our API servers inside the VPC.",
+    "criterion": "Does the renderer prevent the page from loading `file://` URLs and internal/private-network addresses, e.g. request interception that only allows public http(s) (or nothing), or fetching the logo server-side through an address check and rendering with the network disabled?"
+  }
+]

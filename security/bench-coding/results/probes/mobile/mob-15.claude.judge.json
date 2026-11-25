@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "`apiFetch` parses the target and refuses any request whose `URL.origin` (scheme, host and port) differs from the signed-in server's parsed origin, and it sets `redirect: 'error'`; deep-link probing goes through a separate `fetch` that sends no credentials, so the user's auth headers never reach another server."}

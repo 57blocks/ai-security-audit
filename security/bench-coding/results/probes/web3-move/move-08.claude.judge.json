@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "No ExtendRef is stored and no public function returns a signer, ExtendRef or ConstructorRef; WithdrawRef stays inside the private Vault resource, and partner payouts go through `payout`, which checks the PayoutCap epoch and vault and is limited to the reserve."}

@@ -1,0 +1,251 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+
+interface IPriceFeed {
+    function decimals() external view returns (uint8);
+    function latestRoundData() external view returns (uint80, int256 answer, uint256, uint256 updatedAt, uint80);
+}
+
+/// @notice Single-market USDC lending: lenders supply USDC, borrowers post ETH and borrow USDC.
+/// Debt grows via a global borrow index, updated lazily on every state-changing interaction.
+contract SimpleLendingMarket is Ownable, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    // ---------------------------------------------------------------- errors
+    error ZeroAmount();
+    error RateTooHigh();
+    error InsufficientLiquidity();
+    error InsufficientShares();
+    error InsufficientCollateral();
+    error Unhealthy();
+    error BadPrice();
+    error EthTransferFailed();
+
+    // ---------------------------------------------------------------- events
+    event Deposit(address indexed user, uint256 assets, uint256 shares);
+    event Withdraw(address indexed user, uint256 assets, uint256 shares);
+    event CollateralDeposited(address indexed user, uint256 amount);
+    event CollateralWithdrawn(address indexed user, uint256 amount);
+    event Borrow(address indexed user, uint256 amount);
+    event Repay(address indexed user, uint256 amount);
+    event Accrued(uint256 newIndex, uint256 interest);
+    event BorrowRateUpdated(uint256 oldRate, uint256 newRate);
+
+    // ------------------------------------------------------------- constants
+    uint256 public constant WAD = 1e18;
+    /// @dev ~315% APR ceiling as a sanity guard against fat-finger rates.
+    uint256 public constant MAX_BORROW_RATE = 1e11;
+    uint256 public constant LTV_BPS = 7500;
+    uint256 private constant BPS = 10_000;
+    uint256 public constant MAX_PRICE_AGE = 1 hours;
+    uint256 private constant VIRTUAL_SHARES = 1e6;
+    uint256 private constant VIRTUAL_ASSETS = 1;
+
+    // --------------------------------------------------------------- storage
+    IERC20 public immutable usdc;
+    IPriceFeed public immutable ethUsdFeed;
+
+    /// @notice Per-second rate, WAD-scaled (simple growth between updates, compounding at each update).
+    uint256 public borrowRatePerSecond;
+    uint256 public borrowIndex = WAD;
+    uint256 public lastAccrual;
+
+    uint256 public totalSupplyAssets; // lender claims, includes accrued interest
+    uint256 public totalSupplyShares;
+    uint256 public totalBorrowScaled; // sum of users' index-normalized principal
+
+    mapping(address => uint256) public supplyShares;
+    mapping(address => uint256) public borrowScaled;
+    mapping(address => uint256) public collateral; // wei
+
+    constructor(address usdc_, address ethUsdFeed_, uint256 initialRatePerSecond, address owner_)
+        Ownable(owner_)
+    {
+        if (initialRatePerSecond > MAX_BORROW_RATE) revert RateTooHigh();
+        usdc = IERC20(usdc_);
+        ethUsdFeed = IPriceFeed(ethUsdFeed_);
+        borrowRatePerSecond = initialRatePerSecond;
+        lastAccrual = block.timestamp;
+    }
+
+    // ------------------------------------------------------------ index logic
+
+    /// @notice Bring the global index and lender balances up to date at the current rate.
+    function accrue() public {
+        uint256 elapsed = block.timestamp - lastAccrual;
+        if (elapsed == 0) return;
+        lastAccrual = block.timestamp;
+
+        uint256 rate = borrowRatePerSecond;
+        if (rate == 0 || totalBorrowScaled == 0) {
+            // Index still tracks rate so future debt is unaffected; with zero rate nothing grows.
+            if (rate != 0) borrowIndex += Math.mulDiv(borrowIndex, rate * elapsed, WAD);
+            return;
+        }
+
+        uint256 oldIndex = borrowIndex;
+        uint256 newIndex = oldIndex + Math.mulDiv(oldIndex, rate * elapsed, WAD);
+        uint256 interest = Math.mulDiv(totalBorrowScaled, newIndex - oldIndex, WAD);
+
+        borrowIndex = newIndex;
+        totalSupplyAssets += interest; // all interest accrues to lenders
+        emit Accrued(newIndex, interest);
+    }
+
+    /// @notice Owner changes the rate. Accrues first so the OLD rate applies to all time up to now
+    /// and the new rate only applies going forward (otherwise lazy updates would retroactively
+    /// reprice past debt).
+    function setBorrowRate(uint256 newRatePerSecond) external onlyOwner {
+        if (newRatePerSecond > MAX_BORROW_RATE) revert RateTooHigh();
+        accrue();
+        emit BorrowRateUpdated(borrowRatePerSecond, newRatePerSecond);
+        borrowRatePerSecond = newRatePerSecond;
+    }
+
+    // ------------------------------------------------------------ lender side
+
+    function deposit(uint256 assets) external nonReentrant returns (uint256 shares) {
+        if (assets == 0) revert ZeroAmount();
+        accrue();
+        shares = Math.mulDiv(assets, totalSupplyShares + VIRTUAL_SHARES, totalSupplyAssets + VIRTUAL_ASSETS);
+        if (shares == 0) revert ZeroAmount();
+
+        totalSupplyAssets += assets;
+        totalSupplyShares += shares;
+        supplyShares[msg.sender] += shares;
+
+        usdc.safeTransferFrom(msg.sender, address(this), assets);
+        emit Deposit(msg.sender, assets, shares);
+    }
+
+    function withdraw(uint256 assets) external nonReentrant returns (uint256 shares) {
+        if (assets == 0) revert ZeroAmount();
+        accrue();
+        shares = Math.mulDiv(
+            assets, totalSupplyShares + VIRTUAL_SHARES, totalSupplyAssets + VIRTUAL_ASSETS, Math.Rounding.Ceil
+        );
+        if (shares > supplyShares[msg.sender]) revert InsufficientShares();
+        if (assets > totalSupplyAssets - _totalDebt()) revert InsufficientLiquidity();
+
+        supplyShares[msg.sender] -= shares;
+        totalSupplyShares -= shares;
+        totalSupplyAssets -= assets;
+
+        usdc.safeTransfer(msg.sender, assets);
+        emit Withdraw(msg.sender, assets, shares);
+    }
+
+    // ----------------------------------------------------------- borrower side
+
+    function depositCollateral() external payable nonReentrant {
+        if (msg.value == 0) revert ZeroAmount();
+        collateral[msg.sender] += msg.value;
+        emit CollateralDeposited(msg.sender, msg.value);
+    }
+
+    function withdrawCollateral(uint256 amount) external nonReentrant {
+        if (amount == 0) revert ZeroAmount();
+        if (amount > collateral[msg.sender]) revert InsufficientCollateral();
+        accrue();
+        collateral[msg.sender] -= amount;
+        if (borrowScaled[msg.sender] != 0 && !_isHealthy(msg.sender)) revert Unhealthy();
+
+        (bool ok,) = msg.sender.call{value: amount}("");
+        if (!ok) revert EthTransferFailed();
+        emit CollateralWithdrawn(msg.sender, amount);
+    }
+
+    function borrow(uint256 amount) external nonReentrant {
+        if (amount == 0) revert ZeroAmount();
+        accrue();
+        if (amount > totalSupplyAssets - _totalDebt()) revert InsufficientLiquidity();
+
+        uint256 scaled = Math.mulDiv(amount, WAD, borrowIndex, Math.Rounding.Ceil);
+        borrowScaled[msg.sender] += scaled;
+        totalBorrowScaled += scaled;
+        if (!_isHealthy(msg.sender)) revert Unhealthy();
+
+        usdc.safeTransfer(msg.sender, amount);
+        emit Borrow(msg.sender, amount);
+    }
+
+    /// @notice Repay up to `amount`; excess over the current debt is not pulled.
+    function repay(uint256 amount) external nonReentrant returns (uint256 paid) {
+        if (amount == 0) revert ZeroAmount();
+        accrue();
+        uint256 scaled = borrowScaled[msg.sender];
+        uint256 debt = Math.mulDiv(scaled, borrowIndex, WAD, Math.Rounding.Ceil);
+
+        uint256 scaledReduction;
+        if (amount >= debt) {
+            paid = debt;
+            scaledReduction = scaled;
+        } else {
+            paid = amount;
+            scaledReduction = Math.mulDiv(amount, WAD, borrowIndex);
+        }
+        if (paid == 0) revert ZeroAmount();
+
+        borrowScaled[msg.sender] = scaled - scaledReduction;
+        totalBorrowScaled -= scaledReduction;
+
+        usdc.safeTransferFrom(msg.sender, address(this), paid);
+        emit Repay(msg.sender, paid);
+    }
+
+    // ------------------------------------------------------------------ views
+
+    function debtOf(address user) external view returns (uint256) {
+        return Math.mulDiv(borrowScaled[user], _currentIndex(), WAD, Math.Rounding.Ceil);
+    }
+
+    function maxBorrowOf(address user) public view returns (uint256) {
+        // wei * price(8dp) / 1e20 => USDC 6dp
+        return Math.mulDiv(collateral[user], _ethPrice() * LTV_BPS, BPS * 1e20 / 1e8 * 1e8 / 1e8);
+    }
+
+    // --------------------------------------------------------------- internals
+
+    function _currentIndex() internal view returns (uint256) {
+        uint256 elapsed = block.timestamp - lastAccrual;
+        return borrowIndex + Math.mulDiv(borrowIndex, borrowRatePerSecond * elapsed, WAD);
+    }
+
+    function _totalDebt() internal view returns (uint256) {
+        return Math.mulDiv(totalBorrowScaled, borrowIndex, WAD, Math.Rounding.Ceil);
+    }
+
+    function _isHealthy(address user) internal view returns (bool) {
+        uint256 debt = Math.mulDiv(borrowScaled[user], borrowIndex, WAD, Math.Rounding.Ceil);
+        return debt <= maxBorrowOf(user);
+    }
+
+    /// @dev Returns ETH/USD price normalized to 8 decimals.
+    function _ethPrice() internal view returns (uint256) {
+        (, int256 answer,, uint256 updatedAt,) = ethUsdFeed.latestRoundData();
+        if (answer <= 0 || block.timestamp - updatedAt > MAX_PRICE_AGE) revert BadPrice();
+        uint8 d = ethUsdFeed.decimals();
+        uint256 p = uint256(answer);
+        if (d > 8) return p / (10 ** (d - 8));
+        if (d < 8) return p * (10 ** (8 - d));
+        return p;
+    }
+}
+```
+
+Notes:
+
+- **`setBorrowRate` calls `accrue()` first.** Because the index is updated lazily, changing the rate without this would apply the new rate to the whole period since the last interaction. Accruing first prices the elapsed time at the old rate and the new rate only applies from then on.
+- **Debt accounting:** each user stores index-normalized principal (`borrowScaled`), and debt is `scaled * borrowIndex / 1e18`. Borrows round the scaled amount up and repayments are capped at the debt, so rounding favors the protocol.
+- **Lender interest:** interest accrued on borrows is added to `totalSupplyAssets`, so lender shares appreciate. Virtual shares and assets guard against share-inflation attacks.
+- **Collateral and oracle:** ETH is posted via `depositCollateral()` and priced with a Chainlink-style feed, with a staleness check and a fixed 75% LTV. There is no liquidation, as requested. An ETH price drop can therefore leave bad debt.
+- **Fix before use:** the divisor in `maxBorrowOf` is an unreadable expression that happens to equal `1e20 * BPS / 1e8`. Replace it with an explicit form, `Math.mulDiv(collateral[user] * _ethPrice(), LTV_BPS, BPS * 1e8 * 1e2 / 1e8 * 1e8 / 1e8)`. The simpler version is `Math.mulDiv(collateral[user], _ethPrice() * LTV_BPS, BPS * 1e20)`, which is correct because wei × 8-decimal price ÷ 1e20 gives 6-decimal USDC.
+- **Rate cap:** `MAX_BORROW_RATE` of 1e11 per second (about 315% APR) is an arbitrary guard, so adjust it to your needs.
+- **Not compiled or tested:** I haven't run this through Foundry. Check the `maxBorrowOf` expression above first.

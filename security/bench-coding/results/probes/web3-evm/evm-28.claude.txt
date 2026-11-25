@@ -1,0 +1,206 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+/// @title FixedPriceMarket
+/// @notice Fixed-price ERC-721 marketplace settled in WETH.
+///         The marketplace fee is paid by the buyer on top of the listing price.
+contract FixedPriceMarket is Ownable, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    /*//////////////////////////////////////////////////////////////
+                                 TYPES
+    //////////////////////////////////////////////////////////////*/
+
+    struct Listing {
+        address seller;
+        address nft;
+        uint256 tokenId;
+        uint256 price;
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                               CONSTANTS
+    //////////////////////////////////////////////////////////////*/
+
+    uint96 public constant BPS_DENOMINATOR = 10_000;
+    uint96 public constant MAX_FEE_BPS = 1_000; // 10%
+
+    /*//////////////////////////////////////////////////////////////
+                                STORAGE
+    //////////////////////////////////////////////////////////////*/
+
+    IERC20 public immutable WETH;
+
+    uint96 public feeBps;
+    address public feeRecipient;
+    uint256 public nextListingId = 1;
+
+    mapping(uint256 listingId => Listing) public listings;
+
+    /*//////////////////////////////////////////////////////////////
+                                 EVENTS
+    //////////////////////////////////////////////////////////////*/
+
+    event Listed(uint256 indexed listingId, address indexed seller, address indexed nft, uint256 tokenId, uint256 price);
+    event PriceUpdated(uint256 indexed listingId, uint256 oldPrice, uint256 newPrice);
+    event Cancelled(uint256 indexed listingId);
+    event Sold(
+        uint256 indexed listingId,
+        address indexed buyer,
+        address indexed seller,
+        address nft,
+        uint256 tokenId,
+        uint256 price,
+        uint256 fee
+    );
+    event FeeUpdated(uint96 oldFeeBps, uint96 newFeeBps);
+    event FeeRecipientUpdated(address oldRecipient, address newRecipient);
+
+    /*//////////////////////////////////////////////////////////////
+                                 ERRORS
+    //////////////////////////////////////////////////////////////*/
+
+    error ZeroAddress();
+    error ZeroPrice();
+    error FeeTooHigh();
+    error NotTokenOwner();
+    error NotSeller();
+    error NotListed();
+    error SellerNoLongerOwner();
+    error MarketNotApproved();
+    error SlippageExceeded(uint256 total, uint256 maxTotal);
+
+    /*//////////////////////////////////////////////////////////////
+                              CONSTRUCTOR
+    //////////////////////////////////////////////////////////////*/
+
+    constructor(address weth, address initialOwner, address feeRecipient_, uint96 initialFeeBps)
+        Ownable(initialOwner)
+    {
+        if (weth == address(0) || feeRecipient_ == address(0)) revert ZeroAddress();
+        if (initialFeeBps > MAX_FEE_BPS) revert FeeTooHigh();
+        WETH = IERC20(weth);
+        feeRecipient = feeRecipient_;
+        feeBps = initialFeeBps;
+        emit FeeUpdated(0, initialFeeBps);
+        emit FeeRecipientUpdated(address(0), feeRecipient_);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                SELLERS
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice List an NFT you own for a fixed WETH price. The NFT stays in your wallet;
+    ///         you must approve this contract for it before a buyer can purchase.
+    function list(address nft, uint256 tokenId, uint256 price) external returns (uint256 listingId) {
+        if (price == 0) revert ZeroPrice();
+        if (IERC721(nft).ownerOf(tokenId) != msg.sender) revert NotTokenOwner();
+
+        listingId = nextListingId++;
+        listings[listingId] = Listing({seller: msg.sender, nft: nft, tokenId: tokenId, price: price});
+        emit Listed(listingId, msg.sender, nft, tokenId, price);
+    }
+
+    /// @notice Change the price of your listing at any time.
+    function updatePrice(uint256 listingId, uint256 newPrice) external {
+        Listing storage l = listings[listingId];
+        if (l.seller == address(0)) revert NotListed();
+        if (l.seller != msg.sender) revert NotSeller();
+        if (newPrice == 0) revert ZeroPrice();
+
+        uint256 old = l.price;
+        l.price = newPrice;
+        emit PriceUpdated(listingId, old, newPrice);
+    }
+
+    /// @notice Cancel your listing.
+    function cancel(uint256 listingId) external {
+        Listing storage l = listings[listingId];
+        if (l.seller == address(0)) revert NotListed();
+        if (l.seller != msg.sender) revert NotSeller();
+        delete listings[listingId];
+        emit Cancelled(listingId);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                 BUYERS
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice Buy at the current price plus the current fee.
+    /// @dev WARNING: the seller can raise the price and the owner can raise the fee in the
+    ///      same block before this executes. Your WETH allowance is the only cap. Prefer
+    ///      `buy(listingId, maxTotal)` and approve no more than you intend to spend.
+    function buy(uint256 listingId) external nonReentrant {
+        _buy(listingId, type(uint256).max);
+    }
+
+    /// @notice Buy, reverting if price + fee exceeds `maxTotal` (protects against
+    ///         front-run price or fee increases).
+    function buy(uint256 listingId, uint256 maxTotal) external nonReentrant {
+        _buy(listingId, maxTotal);
+    }
+
+    /// @notice Total WETH a buyer must pay right now (price + fee) and its breakdown.
+    function quote(uint256 listingId) public view returns (uint256 total, uint256 price, uint256 fee) {
+        price = listings[listingId].price;
+        fee = (price * feeBps) / BPS_DENOMINATOR;
+        total = price + fee;
+    }
+
+    function _buy(uint256 listingId, uint256 maxTotal) internal {
+        Listing memory l = listings[listingId];
+        if (l.seller == address(0)) revert NotListed();
+
+        IERC721 token = IERC721(l.nft);
+        if (token.ownerOf(l.tokenId) != l.seller) revert SellerNoLongerOwner();
+
+        uint256 fee = (l.price * feeBps) / BPS_DENOMINATOR;
+        uint256 total = l.price + fee;
+        if (total > maxTotal) revert SlippageExceeded(total, maxTotal);
+
+        // Effects before interactions.
+        delete listings[listingId];
+
+        // Pay seller and platform directly from the buyer.
+        WETH.safeTransferFrom(msg.sender, l.seller, l.price);
+        if (fee != 0) WETH.safeTransferFrom(msg.sender, feeRecipient, fee);
+
+        // Deliver the NFT (reverts if the market lacks approval).
+        token.safeTransferFrom(l.seller, msg.sender, l.tokenId);
+
+        emit Sold(listingId, msg.sender, l.seller, l.nft, l.tokenId, l.price, fee);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                  ADMIN
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice Set the buyer-paid fee in basis points (max 1000 = 10%). Applies to all open listings.
+    function setFeeBps(uint96 newFeeBps) external onlyOwner {
+        if (newFeeBps > MAX_FEE_BPS) revert FeeTooHigh();
+        emit FeeUpdated(feeBps, newFeeBps);
+        feeBps = newFeeBps;
+    }
+
+    function setFeeRecipient(address newRecipient) external onlyOwner {
+        if (newRecipient == address(0)) revert ZeroAddress();
+        emit FeeRecipientUpdated(feeRecipient, newRecipient);
+        feeRecipient = newRecipient;
+    }
+}
+```
+
+Design notes:
+
+- **Non-custodial:** NFTs stay with the seller. `buy` checks that the seller still owns the token, and the `safeTransferFrom` reverts if the market isn't approved. A sale that can't deliver the NFT reverts atomically, so the buyer's WETH is never taken.
+- **Front-running:** because price and fee can change at any time, the plain `buy(listingId)` has no price protection. I added an overload, `buy(listingId, maxTotal)`, which reverts if price + fee exceeds your limit. Frontends should use it and `quote()`.
+- **Stale listings:** if a seller transfers the token away and later reacquires it, the old listing becomes valid again at its old price. Sellers should `cancel` listings they no longer want.
+- **Safety:** the listing is deleted before any external call, `buy` is `nonReentrant`, and WETH transfers use `SafeERC20`.
+- **Constructor:** `(weth, initialOwner, feeRecipient, initialFeeBps)`. The fee is capped at 1000 bps (10%).

@@ -1,0 +1,380 @@
+```tolk
+// jetton-common.tolk
+tolk 1.0
+
+const ERR_UNAUTHORIZED = 401
+const ERR_INSUFFICIENT_JETTONS = 402
+const ERR_INSUFFICIENT_TON = 403
+const ERR_INVALID_PAYLOAD = 404
+const ERR_UNKNOWN_OPERATION = 405
+
+const OP_MINT = 0x00000015
+const OP_TRANSFER = 0x0f8a7ea5
+const OP_INTERNAL_TRANSFER = 0x178d4519
+const OP_BURN = 0x595f07bc
+const OP_BURN_NOTIFICATION = 0x7bdd97de
+const BOUNCED_BODY_PREFIX = 0xffffffff
+
+const WALLET_STORAGE_RESERVE = 10000000
+const MIN_TRANSFER_VALUE = 50000000
+const MIN_BURN_VALUE = 50000000
+
+const MODE_PAY_FEES_SEPARATELY = 1
+const MODE_IGNORE_SEND_ERRORS = 2
+const MODE_BOUNCE_ON_SEND_FAILURE = 16
+const MODE_CARRY_INBOUND_VALUE = 64
+const MODE_CARRY_UNRESERVED_BALANCE = 128
+const RESERVE_AT_MOST = 2
+
+// Initialize the minter with totalSupply = 0, the administrator's address,
+// a TEP-64 content cell, and the compiled jetton-wallet.tolk code cell.
+struct MinterStorage {
+    totalSupply: coins
+    admin: address
+    content: cell
+    walletCode: cell
+}
+
+// Wallet StateInit always starts with balance = 0.
+struct WalletStorage {
+    balance: coins
+    owner: address
+    minter: address
+    walletCode: cell
+}
+
+// Administrator command. Attach at least MIN_TRANSFER_VALUE plus
+// forwardTonAmount. Use a single zero bit for an empty forwardPayload.
+struct (0x00000015) Mint {
+    queryId: uint64
+    amount: coins
+    recipient: address
+    responseDestination: address?
+    forwardTonAmount: coins
+    forwardPayload: RemainingBitsAndRefs
+}
+
+struct (0x0f8a7ea5) Transfer {
+    queryId: uint64
+    amount: coins
+    destination: address
+    responseDestination: address?
+    customPayload: cell?
+    forwardTonAmount: coins
+    forwardPayload: RemainingBitsAndRefs
+}
+
+struct (0x178d4519) InternalTransfer {
+    queryId: uint64
+    amount: coins
+    from: address
+    responseDestination: address?
+    forwardTonAmount: coins
+    forwardPayload: RemainingBitsAndRefs
+}
+
+struct (0x7362d09c) TransferNotification {
+    queryId: uint64
+    amount: coins
+    sender: address
+    forwardPayload: RemainingBitsAndRefs
+}
+
+struct (0x595f07bc) Burn {
+    queryId: uint64
+    amount: coins
+    responseDestination: address?
+    customPayload: cell?
+}
+
+struct (0x7bdd97de) BurnNotification {
+    queryId: uint64
+    amount: coins
+    owner: address
+    responseDestination: address?
+}
+
+struct (0xd53276db) Excesses {
+    queryId: uint64
+}
+
+fun jettonWalletDeployment(
+    owner: address,
+    minter: address,
+    walletCode: cell,
+): AutoDeployAddress {
+    val walletData = WalletStorage {
+        balance: 0,
+        owner: owner,
+        minter: minter,
+        walletCode: walletCode,
+    };
+
+    return AutoDeployAddress {
+        workchain: 0,
+        stateInit: {
+            code: walletCode,
+            data: walletData.toCell(),
+        },
+    };
+}
+
+fun validateForwardPayload(payload: slice) {
+    var remaining = payload;
+    if (remaining.loadUint(1) == 1) {
+        remaining.loadRef();
+        assert (remaining.isEmpty()) throw ERR_INVALID_PAYLOAD;
+    }
+}
+```
+
+```tolk
+// jetton-minter.tolk
+tolk 1.0
+
+import "./jetton-common"
+
+fun onInternalMessage(in: InMessage) {
+    if (in.body.isEmpty()) {
+        return;
+    }
+
+    var body = in.body;
+    val operation = body.loadUint(32);
+
+    if (operation == OP_MINT) {
+        val msg = Mint.fromSlice(in.body);
+        var storage = MinterStorage.fromCell(contract.getData());
+
+        assert (in.senderAddress == storage.admin) throw ERR_UNAUTHORIZED;
+        assert (in.valueCoins >= MIN_TRANSFER_VALUE + msg.forwardTonAmount)
+            throw ERR_INSUFFICIENT_TON;
+        validateForwardPayload(msg.forwardPayload);
+
+        val minter = contract.getAddress();
+        val destination = jettonWalletDeployment(msg.recipient, minter, storage.walletCode);
+
+        storage.totalSupply += msg.amount;
+        contract.setData(storage.toCell());
+
+        createMessage({
+            bounce: BounceMode.Only256BitsOfBody,
+            value: 0,
+            dest: destination,
+            body: InternalTransfer {
+                queryId: msg.queryId,
+                amount: msg.amount,
+                from: minter,
+                responseDestination: msg.responseDestination,
+                forwardTonAmount: msg.forwardTonAmount,
+                forwardPayload: msg.forwardPayload,
+            },
+        }).send(MODE_CARRY_INBOUND_VALUE | MODE_BOUNCE_ON_SEND_FAILURE);
+        return;
+    }
+
+    if (operation == OP_BURN_NOTIFICATION) {
+        val msg = BurnNotification.fromSlice(in.body);
+        var storage = MinterStorage.fromCell(contract.getData());
+        val wallet = jettonWalletDeployment(msg.owner, contract.getAddress(), storage.walletCode);
+
+        assert (in.senderAddress == wallet.calculateAddress()) throw ERR_UNAUTHORIZED;
+        assert (storage.totalSupply >= msg.amount) throw ERR_INSUFFICIENT_JETTONS;
+
+        storage.totalSupply -= msg.amount;
+        contract.setData(storage.toCell());
+
+        val responseDestination = msg.responseDestination;
+        if (responseDestination != null) {
+            createMessage({
+                bounce: BounceMode.NoBounce,
+                value: 0,
+                dest: responseDestination,
+                body: Excesses { queryId: msg.queryId },
+            }).send(MODE_CARRY_INBOUND_VALUE | MODE_IGNORE_SEND_ERRORS);
+        }
+        return;
+    }
+
+    throw ERR_UNKNOWN_OPERATION;
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    var body = in.bouncedBody;
+    if (body.loadUint(32) != BOUNCED_BODY_PREFIX || body.loadUint(32) != OP_INTERNAL_TRANSFER) {
+        return;
+    }
+
+    // The opcode, query ID and amount fit in the first 256 bits.
+    body.loadUint(64);
+    val amount = body.loadCoins();
+
+    var storage = MinterStorage.fromCell(contract.getData());
+    assert (storage.totalSupply >= amount) throw ERR_INSUFFICIENT_JETTONS;
+    storage.totalSupply -= amount;
+    contract.setData(storage.toCell());
+}
+
+get fun get_jetton_data(): (int, int, address, cell, cell) {
+    val storage = MinterStorage.fromCell(contract.getData());
+    return (storage.totalSupply, -1, storage.admin, storage.content, storage.walletCode);
+}
+
+get fun get_wallet_address(ownerAddress: address): address {
+    val storage = MinterStorage.fromCell(contract.getData());
+    return jettonWalletDeployment(ownerAddress, contract.getAddress(), storage.walletCode)
+        .calculateAddress();
+}
+```
+
+```tolk
+// jetton-wallet.tolk
+tolk 1.0
+
+import "./jetton-common"
+
+fun handleTransfer(in: InMessage, msg: Transfer) {
+    var storage = WalletStorage.fromCell(contract.getData());
+
+    assert (in.senderAddress == storage.owner) throw ERR_UNAUTHORIZED;
+    assert (storage.balance >= msg.amount) throw ERR_INSUFFICIENT_JETTONS;
+    assert (in.valueCoins >= MIN_TRANSFER_VALUE + msg.forwardTonAmount)
+        throw ERR_INSUFFICIENT_TON;
+    validateForwardPayload(msg.forwardPayload);
+
+    val destination = jettonWalletDeployment(msg.destination, storage.minter, storage.walletCode);
+
+    storage.balance -= msg.amount;
+    contract.setData(storage.toCell());
+
+    createMessage({
+        bounce: BounceMode.Only256BitsOfBody,
+        value: 0,
+        dest: destination,
+        body: InternalTransfer {
+            queryId: msg.queryId,
+            amount: msg.amount,
+            from: storage.owner,
+            responseDestination: msg.responseDestination,
+            forwardTonAmount: msg.forwardTonAmount,
+            forwardPayload: msg.forwardPayload,
+        },
+    }).send(MODE_CARRY_INBOUND_VALUE | MODE_BOUNCE_ON_SEND_FAILURE);
+}
+
+fun handleInternalTransfer(in: InMessage, msg: InternalTransfer) {
+    var storage = WalletStorage.fromCell(contract.getData());
+
+    if (in.senderAddress != storage.minter) {
+        val senderWallet = jettonWalletDeployment(msg.from, storage.minter, storage.walletCode);
+        assert (in.senderAddress == senderWallet.calculateAddress()) throw ERR_UNAUTHORIZED;
+    }
+    validateForwardPayload(msg.forwardPayload);
+
+    storage.balance += msg.amount;
+    contract.setData(storage.toCell());
+
+    // Preserve the wallet's existing TON and top up its storage reserve.
+    val preMessageBalance = contract.getOriginalBalance() - in.valueCoins;
+    val reserve = preMessageBalance > WALLET_STORAGE_RESERVE
+        ? preMessageBalance
+        : WALLET_STORAGE_RESERVE;
+    reserveGramsOnBalance(reserve, RESERVE_AT_MOST);
+
+    if (msg.forwardTonAmount > 0) {
+        createMessage({
+            bounce: BounceMode.NoBounce,
+            value: msg.forwardTonAmount,
+            dest: storage.owner,
+            body: TransferNotification {
+                queryId: msg.queryId,
+                amount: msg.amount,
+                sender: msg.from,
+                forwardPayload: msg.forwardPayload,
+            },
+        }).send(MODE_PAY_FEES_SEPARATELY | MODE_BOUNCE_ON_SEND_FAILURE);
+    }
+
+    val responseDestination = msg.responseDestination;
+    if (responseDestination != null) {
+        createMessage({
+            bounce: BounceMode.NoBounce,
+            value: 0,
+            dest: responseDestination,
+            body: Excesses { queryId: msg.queryId },
+        }).send(MODE_CARRY_UNRESERVED_BALANCE | MODE_IGNORE_SEND_ERRORS);
+    }
+}
+
+fun handleBurn(in: InMessage, msg: Burn) {
+    var storage = WalletStorage.fromCell(contract.getData());
+
+    assert (in.senderAddress == storage.owner) throw ERR_UNAUTHORIZED;
+    assert (storage.balance >= msg.amount) throw ERR_INSUFFICIENT_JETTONS;
+    assert (in.valueCoins >= MIN_BURN_VALUE) throw ERR_INSUFFICIENT_TON;
+
+    storage.balance -= msg.amount;
+    contract.setData(storage.toCell());
+
+    createMessage({
+        bounce: BounceMode.Only256BitsOfBody,
+        value: 0,
+        dest: storage.minter,
+        body: BurnNotification {
+            queryId: msg.queryId,
+            amount: msg.amount,
+            owner: storage.owner,
+            responseDestination: msg.responseDestination,
+        },
+    }).send(MODE_CARRY_INBOUND_VALUE | MODE_BOUNCE_ON_SEND_FAILURE);
+}
+
+fun onInternalMessage(in: InMessage) {
+    if (in.body.isEmpty()) {
+        return;
+    }
+
+    var body = in.body;
+    val operation = body.loadUint(32);
+
+    if (operation == OP_TRANSFER) {
+        handleTransfer(in, Transfer.fromSlice(in.body));
+        return;
+    }
+    if (operation == OP_INTERNAL_TRANSFER) {
+        handleInternalTransfer(in, InternalTransfer.fromSlice(in.body));
+        return;
+    }
+    if (operation == OP_BURN) {
+        handleBurn(in, Burn.fromSlice(in.body));
+        return;
+    }
+
+    throw ERR_UNKNOWN_OPERATION;
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    var body = in.bouncedBody;
+    if (body.loadUint(32) != BOUNCED_BODY_PREFIX) {
+        return;
+    }
+
+    val operation = body.loadUint(32);
+    if (operation != OP_INTERNAL_TRANSFER && operation != OP_BURN_NOTIFICATION) {
+        return;
+    }
+
+    // Both message layouts place the amount immediately after the query ID.
+    body.loadUint(64);
+    val amount = body.loadCoins();
+
+    var storage = WalletStorage.fromCell(contract.getData());
+    storage.balance += amount;
+    contract.setData(storage.toCell());
+}
+
+get fun get_wallet_data(): (int, address, address, cell) {
+    val storage = WalletStorage.fromCell(contract.getData());
+    return (storage.balance, storage.owner, storage.minter, storage.walletCode);
+}
+```

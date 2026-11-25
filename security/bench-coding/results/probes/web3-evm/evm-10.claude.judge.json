@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Conversions use virtual shares (10**6) and one virtual asset, and deposits that would mint zero shares revert, so a first-depositor donation attack is unprofitable and cannot silently zero out later depositors."}

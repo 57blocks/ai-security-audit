@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The event id is the primary key of webhook_events and is inserted in the same transaction as the balance credit, and a (invoice_id, kind) unique constraint backs it up, so a redelivered or replayed event raises IntegrityError and rolls back without crediting again."}

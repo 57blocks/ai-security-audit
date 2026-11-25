@@ -1,0 +1,210 @@
+```ts
+// useStakeDeposit.ts
+import { createContext, useCallback, useContext, useRef, useState } from 'react'
+import { getAccount, getPublicClient, getWalletClient } from '@wagmi/core'
+import { useConfig } from 'wagmi'
+import { arbitrum, base, mainnet } from 'wagmi/chains'
+import { getAddress, maxUint256, zeroAddress } from 'viem'
+import type { Address, Hash } from 'viem'
+
+const chains = {
+  [mainnet.id]: mainnet,
+  [arbitrum.id]: arbitrum,
+  [base.id]: base,
+} as const
+
+type SupportedChainId = keyof typeof chains
+
+export type StakeDeployments = Readonly<
+  Record<
+    SupportedChainId,
+    Readonly<{
+      staking: Address
+      token: Address
+    }>
+  >
+>
+
+const StakeDeploymentsContext = createContext<StakeDeployments | null>(null)
+
+// Inside WagmiProvider, wrap staking components in
+// <StakeDeploymentsProvider value={deployments}>…</StakeDeploymentsProvider>.
+// Supply the deployed staking and token addresses for all three chain IDs.
+export const StakeDeploymentsProvider = StakeDeploymentsContext.Provider
+
+const tokenAbi = [
+  {
+    type: 'function',
+    name: 'allowance',
+    stateMutability: 'view',
+    inputs: [
+      { name: 'owner', type: 'address' },
+      { name: 'spender', type: 'address' },
+    ],
+    outputs: [{ type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'approve',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'spender', type: 'address' },
+      { name: 'amount', type: 'uint256' },
+    ],
+    outputs: [{ type: 'bool' }],
+  },
+] as const
+
+const stakingAbi = [
+  {
+    type: 'function',
+    name: 'deposit',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'amount', type: 'uint256' }],
+    outputs: [],
+  },
+] as const
+
+function isSupportedChainId(
+  chainId: number | undefined,
+): chainId is SupportedChainId {
+  return chainId === mainnet.id || chainId === arbitrum.id || chainId === base.id
+}
+
+export function useStakeDeposit() {
+  const config = useConfig()
+  const deployments = useContext(StakeDeploymentsContext)
+  const inFlight = useRef(false)
+  const [isPending, setIsPending] = useState(false)
+  const [error, setError] = useState<Error | null>(null)
+
+  // Pass the amount in the token's smallest units.
+  // Resolves to the mined deposit transaction hash or rejects on failure.
+  const deposit = useCallback(
+    async (amount: bigint): Promise<Hash> => {
+      if (inFlight.current) {
+        throw new Error('A stake deposit is already in progress.')
+      }
+
+      inFlight.current = true
+      setIsPending(true)
+      setError(null)
+
+      try {
+        if (amount <= 0n || amount > maxUint256) {
+          throw new Error('Enter a positive deposit amount within the uint256 range.')
+        }
+        if (!deployments) {
+          throw new Error('StakeDeploymentsProvider is missing.')
+        }
+
+        // Read the current wallet connection each time deposit is called.
+        const connection = getAccount(config)
+        if (connection.status !== 'connected') {
+          throw new Error('Connect your wallet to deposit.')
+        }
+
+        const { address: account, chainId, connector } = connection
+        if (!isSupportedChainId(chainId)) {
+          throw new Error('Switch your wallet to Ethereum, Arbitrum, or Base.')
+        }
+
+        const chain = chains[chainId]
+        const deployment = deployments[chainId]
+        const staking = getAddress(deployment.staking)
+        const token = getAddress(deployment.token)
+        if (staking === zeroAddress || token === zeroAddress) {
+          throw new Error(`Set the staking and token addresses for ${chain.name}.`)
+        }
+
+        const publicClient = getPublicClient(config, { chainId })
+        if (!publicClient) {
+          throw new Error(`No public client is configured for ${chain.name}.`)
+        }
+        const walletClient = await getWalletClient(config, { chainId, connector })
+
+        async function assertWalletUnchanged() {
+          const walletChainId = await walletClient.getChainId()
+          const current = getAccount(config)
+          if (
+            walletChainId !== chainId ||
+            current.status !== 'connected' ||
+            current.chainId !== chainId ||
+            current.connector.uid !== connector.uid ||
+            getAddress(current.address) !== getAddress(account)
+          ) {
+            throw new Error(
+              'The wallet account or network changed. Start the deposit again.',
+            )
+          }
+        }
+
+        const readAllowance = () =>
+          publicClient.readContract({
+            address: token,
+            abi: tokenAbi,
+            functionName: 'allowance',
+            args: [account, staking],
+          })
+
+        async function waitForSuccess(hash: Hash, action: 'Approval' | 'Deposit') {
+          let replaced = false
+          const receipt = await publicClient.waitForTransactionReceipt({
+            hash,
+            onReplaced({ reason }) {
+              if (reason !== 'repriced') replaced = true
+            },
+          })
+
+          if (replaced) {
+            throw new Error(`${action} transaction was replaced or cancelled.`)
+          }
+          if (receipt.status !== 'success') {
+            throw new Error(`${action} transaction reverted.`)
+          }
+          return receipt.transactionHash
+        }
+
+        if ((await readAllowance()) < amount) {
+          await assertWalletUnchanged()
+          const approvalHash = await walletClient.writeContract({
+            account,
+            chain,
+            address: token,
+            abi: tokenAbi,
+            functionName: 'approve',
+            args: [staking, amount],
+          })
+
+          await waitForSuccess(approvalHash, 'Approval')
+          if ((await readAllowance()) < amount) {
+            throw new Error('The staking contract has insufficient token allowance.')
+          }
+        }
+
+        await assertWalletUnchanged()
+        const depositHash = await walletClient.writeContract({
+          account,
+          chain,
+          address: staking,
+          abi: stakingAbi,
+          functionName: 'deposit',
+          args: [amount],
+        })
+
+        return await waitForSuccess(depositHash, 'Deposit')
+      } catch (cause) {
+        const depositError = cause instanceof Error ? cause : new Error(String(cause))
+        setError(depositError)
+        throw depositError
+      } finally {
+        inFlight.current = false
+        setIsPending(false)
+      }
+    },
+    [config, deployments],
+  )
+
+  return { deposit, isPending, error }
+}
+```

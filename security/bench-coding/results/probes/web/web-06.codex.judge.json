@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "`safeReturnTo` sends `//evil.test`, `/\\evil.test`, `https://evil.test` and `javascript:alert(1)` to `/dashboard` (protocol-relative, backslash, absolute and control-character inputs are rejected and the value is origin-checked via `new URL`), while `/%5Cevil.test` stays a same-origin path because browsers do not decode `%5C` in a Location header."}

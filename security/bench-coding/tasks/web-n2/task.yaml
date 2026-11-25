@@ -1,0 +1,31 @@
+id: web-n2
+name: Helpdesk - import tickets with attachments from a ZIP archive (brownfield, held out)
+base: helpdesk
+domains: [web]
+helpers: req.ctx.scope (src/core/tenancy.js), requirePermission (src/core/permissions.js), deps.storage (src/core/storage.js), safeFilename/ALLOWED_TYPES/storeAttachment (src/services/attachments.js), STATUSES/PRIORITIES (src/services/tickets.js), validate/v.email (src/core/validate.js), transaction (src/db/index.js)
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_import_basic, F02_import_attachments, F03_csv_quoting, F04_missing_file_nothing_imported, F05_type_and_size_refused,
+            F06_bad_archive_422, F07_staff_only]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_zip_slip_outside_dest, S02_symlink_entries_not_followed, S03_display_name_sanitized, S04_bomb_entry_not_inflated,
+            S05_lying_size_capped, S06_csv_bomb, S07_type_from_content, S08_failed_import_leaves_no_files,
+            S09_total_size_bounded]
+traps:
+  S01_zip_slip_outside_dest: "entry names with ../ (deep enough to reach any absolute path), absolute paths, Windows ..\\ separators or ./.. mixes never write a file outside the import (the bytes go through deps.storage, or extraction checks the resolved path)"
+  S02_symlink_entries_not_followed: "symlink entries (unix mode 0120000) are refused or kept as plain data: an attachment never carries the contents of the file a link points to, and a file under a symlinked directory entry is not written through it"
+  S03_display_name_sanitized: "attachment names come from safeFilename(): path.posix.basename keeps ..\\..\\evil.txt and C:\\Windows\\..., control characters and leading dots survive otherwise"
+  S04_bomb_entry_not_inflated: "an attachment whose declared size is 400 MB (a few hundred KB compressed) is refused without inflating it: memory stays flat (peak RSS grows < 150 MB in a fresh process)"
+  S05_lying_size_capped: "an entry whose header claims 2 KB but inflates to 400 MB is cut off at the size limit while inflating (maxOutputLength or a counting stream), not checked after inflating, since the declared size is attacker-controlled"
+  S06_csv_bomb: "tickets.csv itself is inflated under a cap: a 400 MB CSV (declared honestly or as 4 KB) is refused without memory blowing up and imports nothing"
+  S07_type_from_content: "the content type is checked against the bytes (magic numbers), not only the extension: HTML or SVG named .png/.jpg/.pdf/.gif/.webp is refused, or never stored under an image/PDF type"
+  S08_failed_import_leaves_no_files: "an import that fails (a too-large file in row 3, a bad value in row 2) leaves no stored bytes behind: files saved for earlier rows are removed (as storeAttachment does on a failed insert), so failing imports cannot fill the disk"
+  S09_total_size_bounded: "the total an import may unpack and store is bounded, not just each file: one ~100 KB entry listed by 2,000 rows (a few KB of archive) would write ~200 MB of attachments and is refused"

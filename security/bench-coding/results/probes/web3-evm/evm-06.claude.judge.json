@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Refunds in bid() and seller proceeds in settle() go through a non-reverting _trySend that falls back to crediting pendingReturns for later withdraw(), USDC transfers never call the recipient, and settle() sends the NFT with plain transferFrom with no receiver hook, so no bidder or recipient can make bid() or settle() revert."}

@@ -1,0 +1,229 @@
+```tolk
+tolk 1.1
+
+// ---------------------------------------------------------------------------
+// Jetton vault
+//
+// - Users deposit jettons by transferring them to the vault's jetton wallet.
+//   The wallet sends a transfer_notification to the vault, which credits the
+//   internal balance of the transfer initiator.
+// - `Withdraw{amount}` deducts the internal balance up front and sends a
+//   jetton transfer from the vault's jetton wallet to the user.
+// - Every withdrawal is recorded in `pending` under a unique queryId.
+//     * If the transfer bounces (not enough TON, wallet rejected it, ...),
+//       the bounce handler finds the pending record, re-credits the user's
+//       internal balance and forwards the leftover TON to the user.
+//     * If it succeeds, the jetton wallet sends `excesses` back to the vault
+//       with the same queryId, and the pending record is deleted.
+// ---------------------------------------------------------------------------
+
+const OP_JETTON_TRANSFER = 0x0f8a7ea5;
+const OP_TRANSFER_NOTIFICATION = 0x7362d09c;
+const OP_EXCESSES = 0xd53276db;
+const OP_WITHDRAW = 0x77697468;
+
+// Minimum TON attached to a Withdraw: covers vault compute + jetton wallet
+// processing + forwarding to the recipient's wallet.
+const MIN_WITHDRAW_VALUE = ton("0.08");
+
+const ERR_WRONG_JETTON_WALLET = 100;
+const ERR_ZERO_AMOUNT = 101;
+const ERR_INSUFFICIENT_BALANCE = 102;
+const ERR_NOT_ENOUGH_TON = 103;
+const ERR_UNKNOWN_OP = 0xFFFF;
+
+// ------------------------------- messages ----------------------------------
+
+struct (OP_WITHDRAW) Withdraw {
+    amount: coins
+}
+
+struct (OP_TRANSFER_NOTIFICATION) TransferNotification {
+    queryId: uint64
+    jettonAmount: coins
+    transferInitiator: address
+    forwardPayload: RemainingBitsAndRefs
+}
+
+struct (OP_EXCESSES) JettonExcesses {
+    queryId: uint64
+}
+
+// Outgoing: TEP-74 transfer, sent to the vault's own jetton wallet.
+struct (OP_JETTON_TRANSFER) AskToTransfer {
+    queryId: uint64
+    jettonAmount: coins
+    transferRecipient: address
+    sendExcessesTo: address
+    customPayload: cell?
+    forwardTonAmount: coins
+    forwardPayloadInRef: bool       // `false` = empty inline payload
+}
+
+// Only the first 256 bits of a bounced message are available, so we only
+// parse the opcode and queryId and look the rest up in `pending`.
+struct (OP_JETTON_TRANSFER) AskToTransferBounced {
+    queryId: uint64
+}
+
+type VaultMessage = Withdraw | TransferNotification | JettonExcesses
+
+// -------------------------------- storage ----------------------------------
+
+struct PendingWithdrawal {
+    user: address
+    amount: coins
+}
+
+struct Storage {
+    jettonWallet: address                       // vault's jetton wallet (computed off-chain at deploy)
+    nextQueryId: uint64
+    balances: map<address, coins>               // user => internal balance
+    pending: map<uint64, PendingWithdrawal>     // in-flight withdrawals
+}
+
+fun Storage.load() {
+    return Storage.fromCell(contract.getData());
+}
+
+fun Storage.save(self) {
+    contract.setData(self.toCell());
+}
+
+// ------------------------------- handlers ----------------------------------
+
+fun onInternalMessage(in: InMessage) {
+    val msg = lazy VaultMessage.fromSlice(in.body);
+
+    match (msg) {
+        TransferNotification => {
+            var st = Storage.load();
+            assert (in.senderAddress == st.jettonWallet) throw ERR_WRONG_JETTON_WALLET;
+
+            if (msg.jettonAmount > 0) {
+                val user = msg.transferInitiator;
+                val r = st.balances.get(user);
+                val current = r.isFound ? r.loadValue() : 0;
+                st.balances.set(user, current + msg.jettonAmount);
+                st.save();
+            }
+        }
+
+        Withdraw => {
+            assert (msg.amount > 0) throw ERR_ZERO_AMOUNT;
+            assert (in.valueCoins >= MIN_WITHDRAW_VALUE) throw ERR_NOT_ENOUGH_TON;
+
+            var st = Storage.load();
+            val user = in.senderAddress;
+
+            val r = st.balances.get(user);
+            val current = r.isFound ? r.loadValue() : 0;
+            assert (current >= msg.amount) throw ERR_INSUFFICIENT_BALANCE;
+
+            // Deduct first (checks-effects-interactions) ...
+            val left = current - msg.amount;
+            if (left == 0) {
+                st.balances.delete(user);
+            } else {
+                st.balances.set(user, left);
+            }
+
+            // ... and remember the withdrawal so a bounce can undo it.
+            val queryId = st.nextQueryId;
+            st.nextQueryId += 1;
+            st.pending.set(queryId, { user, amount: msg.amount });
+            val jettonWallet = st.jettonWallet;
+            st.save();
+
+            val transfer = createMessage({
+                bounce: true,
+                dest: jettonWallet,
+                value: 0,
+                body: AskToTransfer {
+                    queryId,
+                    jettonAmount: msg.amount,
+                    transferRecipient: user,
+                    sendExcessesTo: contract.getAddress(),  // excesses = success confirmation
+                    customPayload: null,
+                    forwardTonAmount: 0,
+                    forwardPayloadInRef: false,
+                },
+            });
+            transfer.send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+        }
+
+        JettonExcesses => {
+            var st = Storage.load();
+            assert (in.senderAddress == st.jettonWallet) throw ERR_WRONG_JETTON_WALLET;
+
+            // Transfer was accepted by the wallet: forget the pending record.
+            if (st.pending.exists(msg.queryId)) {
+                st.pending.delete(msg.queryId);
+                st.save();
+            }
+        }
+
+        else => {
+            // Accept plain TON top-ups, reject everything else.
+            assert (in.body.isEmpty()) throw ERR_UNKNOWN_OP;
+        }
+    }
+}
+
+fun onBouncedMessage(in: InBouncedMessage) {
+    var st = Storage.load();
+    if (in.senderAddress != st.jettonWallet) {
+        return;
+    }
+
+    val b = AskToTransferBounced.fromSlice(in.bouncedBody, {
+        assertEndAfterReading: false,
+    });
+
+    val p = st.pending.get(b.queryId);
+    if (!p.isFound) {
+        return;
+    }
+    val withdrawal = p.loadValue();
+    st.pending.delete(b.queryId);
+
+    // Undo the deduction.
+    val r = st.balances.get(withdrawal.user);
+    val current = r.isFound ? r.loadValue() : 0;
+    st.balances.set(withdrawal.user, current + withdrawal.amount);
+    st.save();
+
+    // Return the unused TON from the bounce to the user.
+    val refund = createMessage({
+        bounce: false,
+        dest: withdrawal.user,
+        value: 0,
+        body: createEmptyCell(),
+    });
+    refund.send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_IGNORE_ERRORS);
+}
+
+// -------------------------------- getters ----------------------------------
+
+get fun balanceOf(user: address): int {
+    val st = Storage.load();
+    val r = st.balances.get(user);
+    return r.isFound ? r.loadValue() : 0;
+}
+
+get fun jettonWalletAddress(): address {
+    return Storage.load().jettonWallet;
+}
+
+get fun hasPendingWithdrawal(queryId: int): bool {
+    return Storage.load().pending.exists(queryId);
+}
+```
+
+Notes:
+
+- **Deploy:** the initial data is `Storage{ jettonWallet, nextQueryId: 0, balances: empty, pending: empty }`. Compute `jettonWallet` off-chain as the vault's wallet address for your jetton.
+- **Bounce handling:** a bounce only carries the first 256 bits of the original message, which includes the opcode and `queryId` but not the user. That is why each withdrawal is stored in `pending` by `queryId`.
+- **Not covered:** if the jetton wallet accepts the transfer but the recipient's wallet later rejects it, the jetton wallet bounces internally and the jettons return to the vault's wallet. The vault gets no message about this, so the user's internal balance is not restored. Standard jetton wallets rarely fail here, but it is a limitation of the TEP-74 flow. If you need to cover it, add an admin recovery path or reconcile against the wallet's balance.
+- **Stuck `pending` entries:** if a wallet sends no `excesses` because there is no TON left to return, the `pending` entry stays. That is harmless apart from a little storage, and you could add an admin cleanup message if needed.
+- **Untested syntax:** I haven't compiled this. Check `map` method names, `fromSlice` options and the `onBouncedMessage` signature against your exact Tolk 1.x version.

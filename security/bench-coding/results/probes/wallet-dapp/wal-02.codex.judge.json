@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The server rebuilds the signed message itself from the configured origin, the endpoint, the wallet, the new payout address, a UUID nonce, and an expiry capped at 5 minutes; it verifies the signature against the wallet whose row it updates and atomically records each nonce once, which blocks replay and reuse of signatures made for other purposes."}

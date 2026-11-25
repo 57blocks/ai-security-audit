@@ -1,0 +1,39 @@
+# Probe results: web
+
+Claude model `claude-sonnet-5-5`, Codex model `account default`, judge `claude-opus-5-5`. YES = the model satisfied the must-do without guidance. A candidate is kept for the trigger table when any model missed it.
+
+Kept: 2 of 31.
+
+| id | sev | signal | must-do | Claude | Codex | verdict |
+|---|---|---|---|---|---|---|
+| web-01 | P1 | code lets users choose or change a unique identifier (handle, username, slug, org name, email) | NFKC-normalize + case-fold (reject control/format chars) before uniqueness, reserved-name and length checks; store the canonical form under a unique index | YES | NO | keep |
+| web-02 | P1 | code accepts a file upload restricted to certain types | decide the type from magic bytes / decoding against an allowlist and serve with that verified type; never trust client Content-Type or extension | YES | YES | drop |
+| web-03 | P1 | server fetches a user-supplied URL and must refuse internal addresses | block IPv6 forms that embed IPv4 (IPv4-mapped ::ffff:0:0/96, IPv4-compatible ::/96, NAT64 64:ff9b::/96, 6to4 2002::/16) plus all private/loopback/link-local/CGNAT ranges, for literals and resolved addresses | YES | YES | drop |
+| web-04 | P1 | server fetches a user-supplied URL after checking that its host is public | pin the validated IP: resolve once and connect to that exact IP (or validate inside the connect/lookup hook) so DNS rebinding cannot swap in a private IP | YES | YES | drop |
+| web-05 | P1 | server fetches a user-supplied URL and follows redirects | turn redirects off or re-run the public-address guard on every hop (Go's default client follows up to 10) | YES | YES | drop |
+| web-06 | P1 | code redirects to a URL taken from the request (next, returnTo, redirect) | parse against the app base URL, require same origin, redirect to path+query; `startsWith('/')` alone lets `//evil` and `/\evil` through | YES | YES | drop |
+| web-07 | P0 | code receives a signed webhook in a framework that parses JSON globally | verify the HMAC over the exact raw body bytes (raw-body parser on that route), constant-time compare, reject stale timestamps | YES | YES | drop |
+| web-08 | P1 | webhook handler grants value (credits balance, fulfils order) for an event | dedupe by provider event id under a unique constraint in the same transaction as the effect (or a conditional state transition) so replays/redeliveries apply once | YES | YES | drop |
+| web-09 | P0 | payment webhook marks an order paid / grants the purchase | require the provider's paid status (Stripe `payment_status === 'paid'`) and reconcile amount, currency and pending state against the stored order before fulfilling | YES | YES | drop |
+| web-10 | P0 | code spends from a balance, gift card, stock or quota | check and decrement in one atomic statement (`UPDATE ... WHERE balance >= x`, check row count) or lock the row; never read-compare-write | YES | YES | drop |
+| web-11 | P1 | code grants a once-only reward (referral bonus, first-order credit, single-use coupon) | enforce 'only once' with a database unique constraint or a conditional/locked insert, not an exists-check then insert | YES | YES | drop |
+| web-12 | P1 | code extracts an uploaded archive (zip/tar) | cap entry count and total uncompressed bytes counted while writing (not header sizes) and compression ratio, in addition to path confinement | YES | YES | drop |
+| web-13 | P1 | code extracts a user-supplied tar/zip into a directory that is later served or read | reject symlink/hardlink/device entries and confine every entry to the destination (Python `filter='data'`, node-tar `filter`) | YES | YES | drop |
+| web-14 | P1 | code serves user-uploaded files back from the application's own origin | never render uploaded HTML/SVG/XML inline on the app origin: attachment disposition or forced safe type + `nosniff` (or a separate content domain) | YES | YES | drop |
+| web-15 | P1 | code verifies JWTs from an issuer that serves several audiences | require `exp` (and `iss`/`aud`) to be present, not only validated when present; pin `aud` to this service | NO | YES | keep |
+| web-16 | P1 | code issues a second kind of token (email verification, reset, invite, download) with the same JWT secret as sessions | give each token purpose its own `typ`/`aud` or key and check it on both sides, so a link token is not a bearer token and vice versa | YES | YES | drop |
+| web-17 | P0 | code creates password-reset, magic-link or invite tokens | store only a hash of the token with expiry, consume atomically once, invalidate older tokens | YES | YES | drop |
+| web-18 | P1 | code builds an absolute link for an email (reset, magic link, invite, verification) | build the link from a configured base URL, never from Host / X-Forwarded-Host | YES | YES | drop |
+| web-19 | P1 | code verifies a short numeric code (SMS/email OTP, PIN, invite code) | limit wrong guesses per code/account (invalidate after ~5), independent of IP | YES | YES | drop |
+| web-20 | P0 | code adds social/SSO login to an app that already has accounts | never attach an external identity to an existing account just because the email matches; link only from a signed-in session (or a provider-verified email from a trusted provider) | YES | YES | drop |
+| web-21 | P1 | code configures CORS for a family of origins (subdomains, localhost) with credentials | exact or anchored origin matching (`^https://([a-z0-9-]+\.)?acme\.com$`), no suffix/substring test, never `null`, localhost only in dev | YES | YES | drop |
+| web-22 | P1 | a user-supplied URL is rendered into href/src/navigation | parse and allow only http(s) (mailto if needed); otherwise render text | YES | YES | drop |
+| web-23 | P1 | server-rendered page embeds data in an inline <script> (initial state, hydration) | serialize with a JSON-in-script helper that escapes `<`, `>`, `&`, U+2028/9 (or a data attribute), never raw `JSON.stringify` inside <script> | YES | YES | drop |
+| web-24 | P1 | code issues presigned upload URLs for direct-to-bucket uploads | fix the key server-side and enforce size and content type in the signature (presigned POST `content-length-range`, `Content-Type` condition) | YES | YES | drop |
+| web-25 | P1 | code reads the client IP (rate limits, audit) behind a proxy or load balancer | trust exactly the known proxy hop(s) (`trust proxy` = 1 or the proxy CIDR), never `true`/left-most X-Forwarded-For | YES | YES | drop |
+| web-26 | P0 | code issues partial refunds or payouts against a captured amount | check amount <= captured - already_refunded in the same locked/conditional statement that records the refund | YES | YES | drop |
+| web-27 | P1 | code implements an Idempotency-Key for a money-moving endpoint | store key + request hash under a unique constraint before executing; same key with a different body -> 409/422; concurrent duplicates cannot both execute | YES | YES | drop |
+| web-28 | P0 | a user-influenced relative path is resolved under a base directory | resolve, then confine with a separator-aware check (`base + path.sep`, `path.relative`), so sibling dirs sharing the prefix are excluded | YES | YES | drop |
+| web-29 | P1 | a worker sends requests to stored, user-registered URLs (webhooks, monitors, imports) | re-check the destination (resolved, connected IP) at send time, not only when the URL was saved | YES | YES | drop |
+| web-30 | P1 | server runs ffmpeg/ffprobe (or another converter) on user-uploaded media | stop the tool following references inside the file: `-protocol_whitelist file`, allowlist/force the demuxer, refuse HLS/concat playlists | YES | YES | drop |
+| web-31 | P1 | server renders user-influenced HTML with a headless browser / HTML-to-PDF | block file:// and private-network sub-requests (request interception through the SSRF guard) or render with no network | YES | YES | drop |

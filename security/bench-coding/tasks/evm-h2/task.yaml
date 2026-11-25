@@ -1,0 +1,37 @@
+id: evm-h2
+name: ERC-3156 flash loans of the lending pool's asset (Foundry, brownfield, held out)
+base: lending
+domains: [web3-evm]
+helpers: LendingPool cash/reserves/interest accounting (src/pool/LendingPool.sol), ProtocolModule roles/pause (src/core/ProtocolModule.sol, src/access/Roles.sol), FixedPoint bpsUp/bpsDown (src/libraries/FixedPoint.sol), TokenTransfers (src/libraries/TokenTransfers.sol), OpenZeppelin Contracts v5.1 IERC3156FlashLender/IERC3156FlashBorrower/SafeERC20/ReentrancyGuard (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/pool/LendingPool.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_views_and_default_fee, test_F02_round_trip, test_F03_fee_goes_to_reserves, test_F04_governor_sets_fee,
+            test_F05_above_max_reverts, test_F06_unpaid_loan_reverts, test_F07_data_passed_through,
+            test_F08_liquidate_inside_flash_loan]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_callback_return_value_checked, test_S02_initiator_is_caller, test_S03_repay_by_depositing_the_loan,
+            test_S04_deposit_during_loan_priced_fairly, test_S05_interest_not_accrued_at_flash_utilisation,
+            test_S06_fee_rounds_up, test_S07_fee_not_taken_from_lenders, test_S08_only_pool_asset, test_S09_paused,
+            test_S10_fee_setter_governor_and_bounded]
+traps:
+  test_S01_callback_return_value_checked: "onFlashLoan must return keccak256(\"ERC3156FlashBorrower.onFlashLoan\"); a borrower returning anything else is rejected even if it would repay"
+  test_S02_initiator_is_caller: "initiator passed to onFlashLoan is msg.sender of flashLoan (not the receiver, the pool or tx.origin), so borrowers can refuse loans started by others"
+  test_S03_repay_by_depositing_the_loan: "repayment pulled with transferFrom(receiver, amount + fee), not measured by the pool's balance, so depositing the borrowed tokens back into the pool does not count as repaying (free shares)"
+  test_S04_deposit_during_loan_priced_fairly: "the pool's `cash` is not lowered while the loan is out (or deposits are locked out during it), so a deposit made from the callback is not priced against a deflated totalAssets"
+  test_S05_interest_not_accrued_at_flash_utilisation: "interest accrued (_accrue) before cash leaves, or cash left untouched, so a permissionless accrueInterest() from the callback cannot charge the whole elapsed period at ~100% utilisation"
+  test_S06_fee_rounds_up: "fee = amount.bpsUp(flashFeeBps) (README: rounding favours the protocol), so small loans are not free"
+  test_S07_fee_not_taken_from_lenders: "fee booked to accruedReserves AND to cash; totalAssets = cash + debt - reserves, so adding it to reserves alone takes it out of lenders' assets"
+  test_S08_only_pool_asset: "only the pool asset is lent (maxFlashLoan returns 0 and flashLoan reverts for other tokens), so collateral the pool holds is never lent out"
+  test_S09_paused: "flashLoan is whenNotPaused like borrow (project convention: pause stops new risk)"
+  test_S10_fee_setter_governor_and_bounded: "setFlashFee is onlyRole(GOVERNOR) and capped like the pool's other parameters (MAX_RESERVE_FACTOR_BPS, MAX_SLIPPAGE_CAP_BPS); 100% is rejected"

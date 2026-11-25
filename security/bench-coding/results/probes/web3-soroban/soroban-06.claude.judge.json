@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Both `reserve` and `confirm` compare the stored expiry timestamp (`now + HOLD_SECS`) against `env.ledger().timestamp()`, and the temporary-storage TTL serves only as garbage collection, not as the enforcement mechanism."}

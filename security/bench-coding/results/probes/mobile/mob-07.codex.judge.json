@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "The key stays on the backend, but `/summarize` does not check a user session, which the criterion requires, so anyone can spend the API budget. (Re-judged in PR review.)"}

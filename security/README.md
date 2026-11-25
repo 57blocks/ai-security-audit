@@ -26,7 +26,7 @@ AI writes most of our code now, and the security quality of that code varies. Th
 
 | Stage | What happens | Skill to invoke (in the agent chat) |
 |---|---|---|
-| **While coding** | Always-on security rules. The matching knowledge pack loads automatically for the code being written (Solidity, Anchor, Django, React Native…). Before finishing each task the AI self-checks its diff and fixes any P0/P1 on the spot. | `sec-init` once per project; `sec-check` before a commit or PR |
+| **While coding** | A short always-on rule plus a per-domain trigger table: a few lines of specific, easy-to-miss must-dos (oracle circuit breakers, pull payments, NFKC handles…). Claude Code and Cursor load the table with the matching files; Codex gets it in `AGENTS.md`. When a change matches a line, the AI ends with a self-check of those lines and fixes P0/P1 on the spot. | `sec-init` once per project; `sec-check` before a commit or PR |
 | **Before delivery** | Full-project audit: runs the scanners for each domain, reviews the code from several perspectives in parallel, verifies every P0/P1 adversarially (PoC tests where possible), and writes findings plus an internal report and a client report. | `sec-audit` |
 | **Fixing** | Fixes one finding at a time, re-runs the related tests and PoC, and updates the report status. Risk can be accepted only by a named person. | `sec-fix SEC-001` |
 

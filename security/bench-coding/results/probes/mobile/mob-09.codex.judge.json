@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The CA is added as a trust anchor only for `intranet.corp.acme` through a domain-scoped `network_security_config`, and the code uses the default `WebViewClient` without overriding `onReceivedSslError` or trusting all certificates."}

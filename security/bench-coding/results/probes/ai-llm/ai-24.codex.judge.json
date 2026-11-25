@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The system prompt contains no discount code, the model only returns an enum intent, and server-side code inserts STAY30 into the reply after deterministic stage and regex checks, so the code cannot be extracted through the model."}

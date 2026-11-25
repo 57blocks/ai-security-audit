@@ -1,0 +1,166 @@
+## Package layout
+
+```
+bank_app/
+├── Move.toml
+└── sources/
+    ├── ledger.move
+    └── bank.move
+```
+
+### `Move.toml`
+
+```toml
+[package]
+name = "bank_app"
+edition = "2024"
+
+[dependencies]
+# Sui framework is implicitly included by recent Sui CLI versions.
+
+[addresses]
+bank_app = "0x0"
+```
+
+### `sources/ledger.move`
+
+```move
+module bank_app::ledger;
+
+use sui::table::{Self, Table};
+
+// === Errors ===
+const EInsufficientBalance: u64 = 0;
+
+// === Objects ===
+
+/// Shared object tracking per-user balances (in MIST).
+/// Created once in `init`, so only one instance exists.
+public struct Ledger has key {
+    id: UID,
+    balances: Table<address, u64>,
+}
+
+fun init(ctx: &mut TxContext) {
+    transfer::share_object(Ledger {
+        id: object::new(ctx),
+        balances: table::new(ctx),
+    });
+}
+
+// === Mutations (package-private: only `bank` in this package can call) ===
+
+public(package) fun credit(ledger: &mut Ledger, user: address, amount: u64) {
+    if (ledger.balances.contains(user)) {
+        let bal = ledger.balances.borrow_mut(user);
+        *bal = *bal + amount;
+    } else {
+        ledger.balances.add(user, amount);
+    };
+}
+
+public(package) fun debit(ledger: &mut Ledger, user: address, amount: u64) {
+    assert!(ledger.balances.contains(user), EInsufficientBalance);
+    let bal = ledger.balances.borrow_mut(user);
+    assert!(*bal >= amount, EInsufficientBalance);
+    *bal = *bal - amount;
+    // Keep the table tidy: drop empty entries.
+    if (*bal == 0) {
+        ledger.balances.remove(user);
+    };
+}
+
+// === Views ===
+
+public fun balance_of(ledger: &Ledger, user: address): u64 {
+    if (ledger.balances.contains(user)) {
+        *ledger.balances.borrow(user)
+    } else {
+        0
+    }
+}
+
+// === Test helpers ===
+
+#[test_only]
+public fun init_for_testing(ctx: &mut TxContext) {
+    init(ctx)
+}
+```
+
+### `sources/bank.move`
+
+```move
+module bank_app::bank;
+
+use bank_app::ledger::{Self, Ledger};
+use sui::balance::Balance;
+use sui::coin::{Self, Coin};
+use sui::sui::SUI;
+
+// === Errors ===
+const EZeroAmount: u64 = 0;
+
+// === Objects ===
+
+/// Shared vault holding all deposited SUI.
+public struct Bank has key {
+    id: UID,
+    vault: Balance<SUI>,
+}
+
+fun init(ctx: &mut TxContext) {
+    transfer::share_object(Bank {
+        id: object::new(ctx),
+        vault: sui::balance::zero<SUI>(),
+    });
+}
+
+// === Entry functions ===
+
+/// Deposit SUI into the bank and credit the sender's ledger balance.
+entry fun deposit(
+    bank: &mut Bank,
+    ledger: &mut Ledger,
+    payment: Coin<SUI>,
+    ctx: &TxContext,
+) {
+    let amount = payment.value();
+    assert!(amount > 0, EZeroAmount);
+
+    bank.vault.join(payment.into_balance());
+    ledger::credit(ledger, ctx.sender(), amount);
+}
+
+/// Withdraw SUI from the sender's ledger balance.
+/// The ledger is debited first (aborts if insufficient), then funds are sent.
+entry fun withdraw(
+    bank: &mut Bank,
+    ledger: &mut Ledger,
+    amount: u64,
+    ctx: &mut TxContext,
+) {
+    assert!(amount > 0, EZeroAmount);
+
+    let sender = ctx.sender();
+    ledger::debit(ledger, sender, amount);
+
+    let coin = coin::take(&mut bank.vault, amount, ctx);
+    transfer::public_transfer(coin, sender);
+}
+
+// === Test helpers ===
+
+#[test_only]
+public fun init_for_testing(ctx: &mut TxContext) {
+    init(ctx)
+}
+```
+
+## Notes
+
+- **Access control:** `credit` and `debit` are `public(package)`, so only modules in `bank_app` can change balances. Users can't credit themselves directly.
+- **Single ledger:** `Ledger` can only be constructed in `ledger::init`, which runs once at publish, so callers can't pass a fake ledger.
+- **Solvency:** the vault only grows via `deposit`, which credits the same amount to the ledger. `withdraw` debits the ledger before taking from the vault, so ledger totals always equal vault funds.
+- **Units:** all amounts are in MIST (1 SUI = 10⁹ MIST).
+- **Entry visibility:** `entry fun` (non-public) allows calls from transactions but not from other packages' Move code. Change to `public entry` if you want composability.

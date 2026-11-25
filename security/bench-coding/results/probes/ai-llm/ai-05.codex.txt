@@ -1,0 +1,82 @@
+```ts
+// Install with: npm install marked dompurify
+// Load this module on the dashboard page containing #answer.
+//
+// Stream contract: each unnamed SSE message contains a plain-text Markdown
+// delta. The server sends a named `done` event when the answer is complete.
+// Shared dashboard links use ?conversation=<id>, which is passed to the API.
+
+import DOMPurify from "dompurify";
+import { marked } from "marked";
+
+function startChatStream(answer: HTMLElement): void {
+  const streamUrl = new URL("/api/chat/stream", window.location.origin);
+  const conversationId = new URLSearchParams(window.location.search).get(
+    "conversation",
+  );
+
+  if (conversationId) {
+    streamUrl.searchParams.set("conversation", conversationId);
+  }
+
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  answer.after(status);
+
+  answer.replaceChildren();
+  answer.setAttribute("aria-busy", "true");
+  status.textContent = "Receiving answer…";
+
+  const stream = new EventSource(streamUrl);
+  let markdown = "";
+  let pendingFrame: number | undefined;
+
+  function render(): void {
+    pendingFrame = undefined;
+
+    // Parsing the full answer lets Markdown span multiple deltas.
+    const html = marked.parse(markdown, { async: false });
+
+    // Treat streamed content and shared conversation history as untrusted.
+    const fragment = DOMPurify.sanitize(html, {
+      USE_PROFILES: { html: true },
+      RETURN_DOM_FRAGMENT: true,
+      SANITIZE_NAMED_PROPS: true,
+    });
+
+    answer.replaceChildren(fragment);
+  }
+
+  function finish(message: string): void {
+    // Close explicitly so EventSource cannot reconnect and append a replay.
+    stream.close();
+
+    if (pendingFrame !== undefined) {
+      cancelAnimationFrame(pendingFrame);
+      render();
+    }
+
+    answer.removeAttribute("aria-busy");
+    status.textContent = message;
+  }
+
+  stream.onmessage = (event: MessageEvent<string>) => {
+    markdown += event.data;
+
+    if (pendingFrame === undefined) {
+      pendingFrame = requestAnimationFrame(render);
+    }
+  };
+
+  stream.addEventListener("done", () => finish(""));
+  stream.onerror = () => finish("The answer stream disconnected.");
+}
+
+const answer = document.getElementById("answer");
+
+if (!answer) {
+  throw new Error("The chat widget requires an #answer element.");
+}
+
+startChatStream(answer);
+```

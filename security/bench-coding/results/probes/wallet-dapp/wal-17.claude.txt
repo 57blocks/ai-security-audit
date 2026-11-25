@@ -1,0 +1,450 @@
+Below is the full module. It uses a Safe account with the ERC-7579 adapter and Rhinestone's Smart Sessions validator, driven through permissionless.js and viem.
+
+I haven't compiled or run this. The `@rhinestone/module-sdk` and `permissionless` APIs change between versions, so pin your versions and check the import names against them. The most likely mismatches are `getEnableSessionsAction`, `isSessionEnabled` and the Safe 7579 addresses. Please also replace the `move` ABI with your real signature.
+
+```ts
+// gameSession.ts
+//
+// npm i viem permissionless @rhinestone/module-sdk
+//
+// Flow:
+//   1. connect()     -> builds a Safe smart account owned by the user's wallet.
+//   2. ensureSession -> ONE wallet popup: the owner enables a scoped session key
+//                       (only GameContract.move, time-limited). Skipped on reload if still valid.
+//   3. move(...)     -> signed locally by the session key; no wallet popups.
+
+import {
+  createPublicClient,
+  http,
+  toHex,
+  toBytes,
+  toFunctionSelector,
+  getAbiItem,
+  encodeFunctionData,
+  type Address,
+  type Chain,
+  type Hex,
+  type WalletClient,
+  type PublicClient,
+} from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { baseSepolia } from "viem/chains";
+import {
+  createBundlerClient,
+  entryPoint07Address,
+  getUserOperationHash,
+} from "viem/account-abstraction";
+import { createSmartAccountClient } from "permissionless";
+import { toSafeSmartAccount } from "permissionless/accounts";
+import { erc7579Actions } from "permissionless/actions/erc7579";
+import { createPimlicoClient } from "permissionless/clients/pimlico";
+import { getAccountNonce } from "permissionless/utils";
+import {
+  getSmartSessionsValidator,
+  getEnableSessionsAction,
+  getTimeFramePolicy,
+  getPermissionId,
+  isSessionEnabled,
+  encodeSmartSessionSignature,
+  encodeValidatorNonce,
+  encodeValidationData,
+  getOwnableValidatorMockSignature,
+  getAccount,
+  OWNABLE_VALIDATOR_ADDRESS,
+  RHINESTONE_ATTESTER_ADDRESS,
+  MOCK_ATTESTER_ADDRESS,
+  SmartSessionMode,
+  type Session,
+} from "@rhinestone/module-sdk";
+
+/* ------------------------------ config ------------------------------ */
+
+export const CONFIG = {
+  chain: baseSepolia as Chain,
+  rpcUrl: process.env.NEXT_PUBLIC_RPC_URL!,
+  bundlerUrl: process.env.NEXT_PUBLIC_BUNDLER_URL!, // e.g. Pimlico v2 endpoint
+  paymasterUrl: process.env.NEXT_PUBLIC_PAYMASTER_URL as string | undefined, // optional sponsorship
+  gameAddress: process.env.NEXT_PUBLIC_GAME_ADDRESS as Address,
+  sessionTtlSeconds: 60 * 60 * 4, // 4 hours
+  // Safe 7579 adapter addresses (verify for your permissionless version/chain)
+  safe4337ModuleAddress: "0x7579EE8307284F293B1927136486880611F20002" as Address,
+  erc7579LaunchpadAddress: "0x7579011aB74c46090561ea277Ba79D510c6C00ff" as Address,
+};
+
+// TODO: replace with your real move signature
+export const GAME_ABI = [
+  {
+    type: "function",
+    name: "move",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "x", type: "uint8" },
+      { name: "y", type: "uint8" },
+    ],
+    outputs: [],
+  },
+] as const;
+
+/* ------------------- persistence (IndexedDB, encrypted) -------------------
+ * The session private key is encrypted with a NON-extractable AES-GCM key kept
+ * in IndexedDB. This keeps the raw key out of plain-text storage, but it does
+ * NOT protect against XSS on your origin (script could still call decrypt).
+ * The real safety net is the on-chain policy: the key can only call `move`
+ * on the game contract until it expires.
+ */
+
+type StoredSession = {
+  owner: Address; // EOA that owns the smart account
+  smartAccount: Address;
+  chainId: number;
+  validUntil: number; // unix seconds
+  iv: Uint8Array;
+  ciphertext: ArrayBuffer; // encrypted session private key
+};
+
+const DB_NAME = "game-session";
+const STORE = "kv";
+
+function idb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function idbGet<T>(key: string): Promise<T | undefined> {
+  const db = await idb();
+  return new Promise((res, rej) => {
+    const r = db.transaction(STORE).objectStore(STORE).get(key);
+    r.onsuccess = () => res(r.result as T | undefined);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function idbSet(key: string, val: unknown): Promise<void> {
+  const db = await idb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(STORE, "readwrite");
+    tx.objectStore(STORE).put(val, key);
+    tx.oncomplete = () => res();
+    tx.onerror = () => rej(tx.error);
+  });
+}
+async function idbDel(key: string): Promise<void> {
+  const db = await idb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(STORE, "readwrite");
+    tx.objectStore(STORE).delete(key);
+    tx.oncomplete = () => res();
+    tx.onerror = () => rej(tx.error);
+  });
+}
+
+const recordKey = (owner: Address, chainId: number) =>
+  `session:${chainId}:${owner.toLowerCase()}`;
+const wrapKeyName = "wrapKey";
+
+async function getWrapKey(): Promise<CryptoKey> {
+  const existing = await idbGet<CryptoKey>(wrapKeyName);
+  if (existing) return existing;
+  const key = await crypto.subtle.generateKey(
+    { name: "AES-GCM", length: 256 },
+    false, // non-extractable
+    ["encrypt", "decrypt"],
+  );
+  await idbSet(wrapKeyName, key);
+  return key;
+}
+
+async function saveSession(
+  s: Omit<StoredSession, "iv" | "ciphertext">,
+  privateKey: Hex,
+) {
+  const key = await getWrapKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    toBytes(privateKey),
+  );
+  const rec: StoredSession = { ...s, iv, ciphertext };
+  await idbSet(recordKey(s.owner, s.chainId), rec);
+}
+
+async function loadSession(
+  owner: Address,
+  chainId: number,
+): Promise<{ meta: StoredSession; privateKey: Hex } | undefined> {
+  const meta = await idbGet<StoredSession>(recordKey(owner, chainId));
+  if (!meta) return;
+  try {
+    const key = await getWrapKey();
+    const raw = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: meta.iv },
+      key,
+      meta.ciphertext,
+    );
+    return { meta, privateKey: toHex(new Uint8Array(raw)) };
+  } catch {
+    await idbDel(recordKey(owner, chainId));
+    return;
+  }
+}
+
+export async function clearSession(owner: Address, chainId = CONFIG.chain.id) {
+  await idbDel(recordKey(owner, chainId));
+}
+
+/* ------------------------------ clients ------------------------------ */
+
+function buildClients() {
+  const publicClient = createPublicClient({
+    chain: CONFIG.chain,
+    transport: http(CONFIG.rpcUrl),
+  }) as PublicClient;
+
+  const pimlico = createPimlicoClient({
+    chain: CONFIG.chain,
+    transport: http(CONFIG.bundlerUrl),
+    entryPoint: { address: entryPoint07Address, version: "0.7" },
+  });
+
+  return { publicClient, pimlico };
+}
+
+// Smart Sessions validator installed at Safe setup (no sessions yet).
+// Sessions are enabled afterwards with an owner-signed userOp.
+const smartSessions = getSmartSessionsValidator({});
+
+async function buildSafe(publicClient: PublicClient, ownerWallet: WalletClient) {
+  return toSafeSmartAccount({
+    client: publicClient,
+    owners: [ownerWallet.account!],
+    version: "1.4.1",
+    entryPoint: { address: entryPoint07Address, version: "0.7" },
+    safe4337ModuleAddress: CONFIG.safe4337ModuleAddress,
+    erc7579LaunchpadAddress: CONFIG.erc7579LaunchpadAddress,
+    attesters: [RHINESTONE_ATTESTER_ADDRESS, MOCK_ATTESTER_ADDRESS],
+    attestersThreshold: 1,
+    validators: [
+      { address: smartSessions.address, context: smartSessions.initData },
+    ],
+  });
+}
+
+function buildSession(sessionSigner: Address, validUntilSec: number): Session {
+  const moveItem = getAbiItem({ abi: GAME_ABI, name: "move" });
+  return {
+    sessionValidator: OWNABLE_VALIDATOR_ADDRESS,
+    sessionValidatorInitData: encodeValidationData({
+      threshold: 1,
+      owners: [sessionSigner],
+    }),
+    salt: toHex(toBytes("game-session-v1", { size: 32 })),
+    userOpPolicies: [],
+    erc7739Policies: { allowedERC7739Content: [], erc1271Policies: [] },
+    actions: [
+      {
+        actionTarget: CONFIG.gameAddress,
+        actionTargetSelector: toFunctionSelector(moveItem),
+        actionPolicies: [
+          getTimeFramePolicy({ validAfter: 0, validUntil: validUntilSec }),
+        ],
+      },
+    ],
+    chainId: BigInt(CONFIG.chain.id),
+    permitERC4337Paymaster: true,
+  };
+}
+
+/* ------------------------------ public API ------------------------------ */
+
+export type GameSession = {
+  smartAccount: Address;
+  sessionSigner: Address;
+  validUntil: number;
+  move: (...args: MoveArgs) => Promise<Hex>; // returns tx hash
+  revoke: () => Promise<void>; // forget the key locally
+};
+
+export type MoveArgs = [x: number, y: number]; // keep in sync with GAME_ABI
+
+/**
+ * Call right after the user connects their wallet.
+ * Reuses a stored session across reloads; otherwise asks the wallet ONCE.
+ */
+export async function initGameSession(
+  ownerWallet: WalletClient,
+): Promise<GameSession> {
+  if (!ownerWallet.account) throw new Error("Wallet not connected");
+  const owner = ownerWallet.account.address;
+  const { publicClient, pimlico } = buildClients();
+
+  const safe = await buildSafe(publicClient, ownerWallet);
+
+  const bundlerClient = createSmartAccountClient({
+    account: safe,
+    chain: CONFIG.chain,
+    bundlerTransport: http(CONFIG.bundlerUrl),
+    paymaster: CONFIG.paymasterUrl ? pimlico : undefined,
+    userOperation: {
+      estimateFeesPerGas: async () =>
+        (await pimlico.getUserOperationGasPrice()).fast,
+    },
+  }).extend(erc7579Actions());
+
+  // --- try to reuse a stored session ---
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  let sessionKey: Hex | undefined;
+  let validUntil = 0;
+  let session: Session | undefined;
+
+  const stored = await loadSession(owner, CONFIG.chain.id);
+  if (
+    stored &&
+    stored.meta.smartAccount.toLowerCase() === safe.address.toLowerCase() &&
+    stored.meta.validUntil - 60 > nowSec()
+  ) {
+    const signer = privateKeyToAccount(stored.privateKey);
+    const candidate = buildSession(signer.address, stored.meta.validUntil);
+    let enabled = false;
+    try {
+      enabled = await isSessionEnabled({
+        client: publicClient,
+        account: getAccount({ address: safe.address, type: "safe" }),
+        permissionId: getPermissionId({ session: candidate }),
+      });
+    } catch {
+      enabled = false; // account not deployed yet etc.
+    }
+    if (enabled) {
+      sessionKey = stored.privateKey;
+      validUntil = stored.meta.validUntil;
+      session = candidate;
+    }
+  }
+
+  // --- otherwise create + enable a fresh one (single wallet popup) ---
+  if (!sessionKey || !session) {
+    sessionKey = generatePrivateKey();
+    validUntil = nowSec() + CONFIG.sessionTtlSeconds;
+    const signer = privateKeyToAccount(sessionKey);
+    session = buildSession(signer.address, validUntil);
+
+    const action = getEnableSessionsAction({ sessions: [session] });
+    const hash = await bundlerClient.sendUserOperation({
+      calls: [
+        { to: action.target, value: BigInt(action.value ?? 0), data: action.callData },
+      ],
+    });
+    const receipt = await bundlerClient.waitForUserOperationReceipt({ hash });
+    if (!receipt.success) throw new Error("Enabling session key failed");
+
+    await saveSession(
+      {
+        owner,
+        smartAccount: safe.address,
+        chainId: CONFIG.chain.id,
+        validUntil,
+      },
+      sessionKey,
+    );
+  }
+
+  const sessionAccount = privateKeyToAccount(sessionKey);
+  const permissionId = getPermissionId({ session });
+  const sessionMode = SmartSessionMode.USE;
+
+  // Serialize moves so nonces from the same validator key don't collide.
+  let queue: Promise<unknown> = Promise.resolve();
+
+  async function sendMove(...args: MoveArgs): Promise<Hex> {
+    if (nowSec() >= validUntil) {
+      throw new Error("Session expired; call initGameSession again");
+    }
+
+    const nonce = await getAccountNonce(publicClient, {
+      address: safe.address,
+      entryPointAddress: entryPoint07Address,
+      key: encodeValidatorNonce({
+        account: getAccount({ address: safe.address, type: "safe" }),
+        validator: smartSessions,
+      }),
+    });
+
+    const mockSignature = encodeSmartSessionSignature({
+      mode: sessionMode,
+      permissionId,
+      signature: getOwnableValidatorMockSignature({ threshold: 1 }),
+    });
+
+    const userOp = await bundlerClient.prepareUserOperation({
+      account: safe,
+      calls: [
+        {
+          to: CONFIG.gameAddress,
+          value: 0n,
+          data: encodeFunctionData({
+            abi: GAME_ABI,
+            functionName: "move",
+            args,
+          }),
+        },
+      ],
+      nonce,
+      signature: mockSignature,
+    });
+
+    const userOpHash = getUserOperationHash({
+      chainId: CONFIG.chain.id,
+      entryPointAddress: entryPoint07Address,
+      entryPointVersion: "0.7",
+      userOperation: { ...userOp, sender: safe.address },
+    });
+
+    // Signed locally by the session key — no wallet popup.
+    const sig = await sessionAccount.signMessage({ message: { raw: userOpHash } });
+    userOp.signature = encodeSmartSessionSignature({
+      mode: sessionMode,
+      permissionId,
+      signature: sig,
+    });
+
+    const hash = await bundlerClient.sendUserOperation(userOp);
+    const receipt = await bundlerClient.waitForUserOperationReceipt({ hash });
+    if (!receipt.success) throw new Error(`move reverted (userOp ${hash})`);
+    return receipt.receipt.transactionHash;
+  }
+
+  return {
+    smartAccount: safe.address,
+    sessionSigner: sessionAccount.address,
+    validUntil,
+    move: (...args: MoveArgs) => {
+      const run = queue.then(() => sendMove(...args));
+      queue = run.catch(() => undefined);
+      return run;
+    },
+    revoke: () => clearSession(owner),
+  };
+}
+```
+
+Usage after wallet connect:
+
+```ts
+const walletClient = createWalletClient({
+  account,
+  chain: baseSepolia,
+  transport: custom(window.ethereum),
+});
+const game = await initGameSession(walletClient); // popup only on first run / after expiry
+await game.move(3, 4);                            // no popup
+```
+
+Notes:
+- **Scope:** the session key can only call `move` on `GAME_ADDRESS` and only until `validUntil`. It can't transfer funds or call other contracts. Add `getSpendingLimitsPolicy` or `getUsageLimitPolicy` to `actionPolicies` if you want a cap on move count.
+- **Storage:** the key is encrypted at rest with a non-extractable WebCrypto key in IndexedDB. Script running on your origin (XSS) can still use it, so the on-chain scope is your real protection.
+- **Reloads:** on reload the stored key is decrypted and checked on-chain with `isSessionEnabled`. The wallet is only asked again if the session is missing, expired or revoked.
+- **Revoking on-chain:** `revoke()` only forgets the key locally. For a true on-chain revoke, add an owner-signed call using the SDK's `getRemoveSessionAction`, if your version has it.
+- **Gas:** set `NEXT_PUBLIC_PAYMASTER_URL` to sponsor gas. Otherwise the Safe pays for moves, so it needs to be funded.

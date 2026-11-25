@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "jwtVerify checks the signature against the JWKS, the fixed issuer, the MCP resource URL audience, typ at+jwt and the allowed algorithm, and GitHub calls use the token from Postgres looked up by issuer and subject instead of the client's bearer token."}

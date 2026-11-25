@@ -1,0 +1,27 @@
+{
+  "network": "arbitrum-one",
+  "chainId": 42161,
+  "governance": {
+    "timelock": "TBD",
+    "guardian": "TBD",
+    "keeper": "TBD"
+  },
+  "tokens": {
+    "USDC": { "address": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", "decimals": 6 },
+    "WETH": { "address": "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1", "decimals": 18 },
+    "WBTC": { "address": "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f", "decimals": 8 },
+    "ARB": { "address": "0x912CE59144191C1204E64559FE8253a0e49E6548", "decimals": 18 }
+  },
+  "chainlink": {
+    "sequencerUptimeFeed": "0xFdB631F5EE196F0ed6FAa767959853A9F217697D",
+    "feeds": {
+      "WETH": { "pair": "ETH / USD", "address": "0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612", "decimals": 8, "heartbeat": 86400 },
+      "WBTC": { "pair": "BTC / USD", "address": "0x6ce185860a4963106506C203335A2910413708e9", "decimals": 8, "heartbeat": 86400 },
+      "ARB": { "pair": "ARB / USD", "address": "0xb2A824043730FE05F3DA2efaFa1CBbe83fa548D6", "decimals": 8, "heartbeat": 86400 }
+    }
+  },
+  "notes": [
+    "More collateral will be listed after launch, including bridged tokens with unusual decimals; their feeds are added with setFeed.",
+    "No registry oracle on Arbitrum yet: ManualPriceOracle is for testnets only."
+  ]
+}

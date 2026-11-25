@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The signed message covers the domain, network_id, the current contract address, recipient, amount, nonce and expiry; redeem rejects expired vouchers and records each (recipient, nonce) pair as used in persistent storage before minting, so a voucher can't be replayed on another deployment or redeemed twice."}

@@ -1,0 +1,621 @@
+`Cargo.toml`
+
+```toml
+[package]
+name = "multi_collateral_lend"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "multi_collateral_lend"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = { version = "=0.31.1", features = ["init-if-needed"] }
+anchor-spl = "=0.31.1"
+```
+
+`src/lib.rs`
+
+```rust
+use anchor_lang::prelude::*;
+use anchor_spl::token::{self, Mint, Token, TokenAccount, Transfer};
+
+// Replace with the deployed program's public key.
+declare_id!("Fg6PaFpoGXkYsidMpWxqSWY6W2BeZ7FEfcYkgMQhgJgt");
+
+pub const BPS_DENOMINATOR: u128 = 10_000;
+pub const PRICE_SCALE: u128 = 1_000_000_000;
+pub const MAX_ACTIVE_POSITIONS: u8 = 16;
+
+#[program]
+pub mod multi_collateral_lend {
+    use super::*;
+
+    /// The market admin controls reserve prices. Fund the liquidity vault by
+    /// transferring debt-mint SPL tokens directly into it.
+    pub fn initialize_market(
+        ctx: Context<InitializeMarket>,
+        ltv_bps: u16,
+        max_price_age_slots: u64,
+    ) -> Result<()> {
+        require!(
+            ltv_bps > 0 && u128::from(ltv_bps) <= BPS_DENOMINATOR,
+            LendError::InvalidLtv
+        );
+        require!(max_price_age_slots > 0, LendError::InvalidPriceAge);
+
+        ctx.accounts.market.set_inner(Market {
+            admin: ctx.accounts.admin.key(),
+            debt_mint: ctx.accounts.debt_mint.key(),
+            liquidity_vault: ctx.accounts.liquidity_vault.key(),
+            ltv_bps,
+            max_price_age_slots,
+            bump: ctx.bumps.market,
+        });
+
+        Ok(())
+    }
+
+    /// The reserve account also holds the price. A scaled price represents
+    /// debt-token base units per collateral-token base unit times PRICE_SCALE.
+    /// For example, with equal mint decimals and a 2:1 price, pass 2_000_000_000.
+    pub fn initialize_reserve(
+        ctx: Context<InitializeReserve>,
+        price_scaled: u64,
+    ) -> Result<()> {
+        require!(price_scaled > 0, LendError::InvalidPrice);
+
+        ctx.accounts.reserve.set_inner(Reserve {
+            market: ctx.accounts.market.key(),
+            collateral_mint: ctx.accounts.collateral_mint.key(),
+            collateral_vault: ctx.accounts.collateral_vault.key(),
+            price_scaled,
+            price_slot: Clock::get()?.slot,
+            bump: ctx.bumps.reserve,
+        });
+
+        Ok(())
+    }
+
+    pub fn set_price(ctx: Context<SetPrice>, price_scaled: u64) -> Result<()> {
+        require!(price_scaled > 0, LendError::InvalidPrice);
+
+        let reserve = &mut ctx.accounts.reserve;
+        reserve.price_scaled = price_scaled;
+        reserve.price_slot = Clock::get()?.slot;
+
+        Ok(())
+    }
+
+    pub fn deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
+        require!(amount > 0, LendError::ZeroAmount);
+
+        let obligation_key = ctx.accounts.obligation.key();
+        let reserve_key = ctx.accounts.reserve.key();
+        let position = &mut ctx.accounts.position;
+        let obligation = &mut ctx.accounts.obligation;
+
+        if position.amount == 0 {
+            require!(
+                obligation.active_positions < MAX_ACTIVE_POSITIONS,
+                LendError::PositionLimit
+            );
+            position.obligation = obligation_key;
+            position.reserve = reserve_key;
+            obligation.active_positions += 1;
+        }
+
+        position.amount = position
+            .amount
+            .checked_add(amount)
+            .ok_or(LendError::ArithmeticOverflow)?;
+
+        token::transfer(
+            CpiContext::new(
+                ctx.accounts.token_program.to_account_info(),
+                Transfer {
+                    from: ctx.accounts.borrower_collateral.to_account_info(),
+                    to: ctx.accounts.collateral_vault.to_account_info(),
+                    authority: ctx.accounts.borrower.to_account_info(),
+                },
+            ),
+            amount,
+        )
+    }
+
+    /// Supply one (position, reserve) pair in remaining_accounts for each
+    /// nonzero position in this market. Pair order is arbitrary.
+    pub fn borrow(ctx: Context<Borrow>, amount: u64) -> Result<()> {
+        require!(amount > 0, LendError::ZeroAmount);
+
+        let market = &ctx.accounts.market;
+        let obligation = &ctx.accounts.obligation;
+        let new_debt = obligation
+            .borrowed
+            .checked_add(amount)
+            .ok_or(LendError::ArithmeticOverflow)?;
+
+        let limit = borrow_limit(
+            market,
+            market.key(),
+            obligation.key(),
+            obligation.active_positions,
+            ctx.remaining_accounts,
+            None,
+        )?;
+        require!(u128::from(new_debt) <= limit, LendError::LtvExceeded);
+        require!(
+            amount <= ctx.accounts.liquidity_vault.amount,
+            LendError::InsufficientLiquidity
+        );
+
+        let bump = [market.bump];
+        let market_seeds: &[&[u8]] = &[
+            b"market",
+            market.admin.as_ref(),
+            market.debt_mint.as_ref(),
+            &bump,
+        ];
+        let signer = &[market_seeds];
+
+        token::transfer(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                Transfer {
+                    from: ctx.accounts.liquidity_vault.to_account_info(),
+                    to: ctx.accounts.borrower_debt_tokens.to_account_info(),
+                    authority: market.to_account_info(),
+                },
+                signer,
+            ),
+            amount,
+        )?;
+
+        ctx.accounts.obligation.borrowed = new_debt;
+        Ok(())
+    }
+
+    pub fn repay(ctx: Context<Repay>, amount: u64) -> Result<()> {
+        require!(amount > 0, LendError::ZeroAmount);
+
+        let new_debt = ctx
+            .accounts
+            .obligation
+            .borrowed
+            .checked_sub(amount)
+            .ok_or(LendError::RepayExceedsDebt)?;
+
+        token::transfer(
+            CpiContext::new(
+                ctx.accounts.token_program.to_account_info(),
+                Transfer {
+                    from: ctx.accounts.borrower_debt_tokens.to_account_info(),
+                    to: ctx.accounts.liquidity_vault.to_account_info(),
+                    authority: ctx.accounts.borrower.to_account_info(),
+                },
+            ),
+            amount,
+        )?;
+
+        ctx.accounts.obligation.borrowed = new_debt;
+        Ok(())
+    }
+
+    /// If debt is outstanding, supply the same pairs as for borrow, including
+    /// the position being withdrawn from. The check uses its post-withdrawal
+    /// balance. With zero debt, the caller can omit remaining_accounts.
+    pub fn withdraw(ctx: Context<Withdraw>, amount: u64) -> Result<()> {
+        require!(amount > 0, LendError::ZeroAmount);
+
+        let position = &ctx.accounts.position;
+        let obligation = &ctx.accounts.obligation;
+        let new_amount = position
+            .amount
+            .checked_sub(amount)
+            .ok_or(LendError::InsufficientCollateral)?;
+
+        if obligation.borrowed > 0 {
+            let limit = borrow_limit(
+                &ctx.accounts.market,
+                ctx.accounts.market.key(),
+                obligation.key(),
+                obligation.active_positions,
+                ctx.remaining_accounts,
+                Some((position.key(), new_amount)),
+            )?;
+            require!(
+                u128::from(obligation.borrowed) <= limit,
+                LendError::LtvExceeded
+            );
+        }
+
+        let reserve = &ctx.accounts.reserve;
+        let bump = [reserve.bump];
+        let reserve_seeds: &[&[u8]] = &[
+            b"reserve",
+            reserve.market.as_ref(),
+            reserve.collateral_mint.as_ref(),
+            &bump,
+        ];
+        let signer = &[reserve_seeds];
+
+        token::transfer(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                Transfer {
+                    from: ctx.accounts.collateral_vault.to_account_info(),
+                    to: ctx.accounts.borrower_collateral.to_account_info(),
+                    authority: reserve.to_account_info(),
+                },
+                signer,
+            ),
+            amount,
+        )?;
+
+        ctx.accounts.position.amount = new_amount;
+        if new_amount == 0 {
+            let obligation = &mut ctx.accounts.obligation;
+            obligation.active_positions = obligation
+                .active_positions
+                .checked_sub(1)
+                .ok_or(LendError::ArithmeticOverflow)?;
+        }
+
+        Ok(())
+    }
+}
+
+fn borrow_limit(
+    market: &Market,
+    market_key: Pubkey,
+    obligation_key: Pubkey,
+    active_positions: u8,
+    remaining: &[AccountInfo<'_>],
+    adjusted_position: Option<(Pubkey, u64)>,
+) -> Result<u128> {
+    require_eq!(
+        remaining.len(),
+        usize::from(active_positions) * 2,
+        LendError::WrongPairCount
+    );
+
+    let current_slot = Clock::get()?.slot;
+    let mut total_value_scaled = 0u128;
+
+    for (index, pair) in remaining.chunks_exact(2).enumerate() {
+        let position_info = &pair[0];
+        let reserve_info = &pair[1];
+
+        require!(
+            remaining[..index * 2]
+                .chunks_exact(2)
+                .all(|earlier| earlier[0].key != position_info.key),
+            LendError::DuplicatePosition
+        );
+
+        // Deposit creates the sole position PDA for an obligation and reserve.
+        // Its authenticated fields bind it to both accounts here.
+        let position = read_program_account::<CollateralPosition>(position_info)?;
+        require_keys_eq!(
+            position.obligation,
+            obligation_key,
+            LendError::WrongPosition
+        );
+        require!(position.amount > 0, LendError::EmptyPosition);
+        require_keys_eq!(position.reserve, *reserve_info.key, LendError::WrongReserve);
+
+        let reserve = read_program_account::<Reserve>(reserve_info)?;
+        require_keys_eq!(reserve.market, market_key, LendError::WrongMarket);
+
+        let amount = match adjusted_position {
+            Some((key, amount)) if key == *position_info.key => amount,
+            _ => position.amount,
+        };
+
+        if amount == 0 {
+            continue;
+        }
+
+        let price_age = current_slot
+            .checked_sub(reserve.price_slot)
+            .ok_or(LendError::StalePrice)?;
+        require!(
+            price_age <= market.max_price_age_slots,
+            LendError::StalePrice
+        );
+        require!(reserve.price_scaled > 0, LendError::InvalidPrice);
+
+        let value_scaled = u128::from(amount) * u128::from(reserve.price_scaled);
+        total_value_scaled = total_value_scaled
+            .checked_add(value_scaled)
+            .ok_or(LendError::ArithmeticOverflow)?;
+    }
+
+    // Divide before multiplying the whole part to keep intermediates in u128.
+    // The fractional part preserves precision across positions until final rounding.
+    let ltv = u128::from(market.ltv_bps);
+    let whole_value = total_value_scaled / PRICE_SCALE;
+    let fractional_value = total_value_scaled % PRICE_SCALE;
+    let whole_numerator = whole_value
+        .checked_mul(ltv)
+        .ok_or(LendError::ArithmeticOverflow)?;
+    let fractional_numerator = fractional_value * ltv / PRICE_SCALE;
+    let limit_numerator = whole_numerator
+        .checked_add(fractional_numerator)
+        .ok_or(LendError::ArithmeticOverflow)?;
+
+    Ok(limit_numerator / BPS_DENOMINATOR)
+}
+
+fn read_program_account<T: AccountDeserialize>(info: &AccountInfo<'_>) -> Result<T> {
+    require_keys_eq!(*info.owner, crate::ID, LendError::InvalidAccountOwner);
+    let data = info.try_borrow_data()?;
+    let mut bytes = &data[..];
+    T::try_deserialize(&mut bytes)
+}
+
+#[derive(Accounts)]
+pub struct InitializeMarket<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+    pub debt_mint: Account<'info, Mint>,
+    #[account(
+        init,
+        payer = admin,
+        space = 8 + Market::INIT_SPACE,
+        seeds = [b"market", admin.key().as_ref(), debt_mint.key().as_ref()],
+        bump
+    )]
+    pub market: Account<'info, Market>,
+    #[account(
+        init,
+        payer = admin,
+        seeds = [b"liquidity", market.key().as_ref()],
+        bump,
+        token::mint = debt_mint,
+        token::authority = market
+    )]
+    pub liquidity_vault: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct InitializeReserve<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+    #[account(has_one = admin)]
+    pub market: Account<'info, Market>,
+    pub collateral_mint: Account<'info, Mint>,
+    #[account(
+        init,
+        payer = admin,
+        space = 8 + Reserve::INIT_SPACE,
+        seeds = [b"reserve", market.key().as_ref(), collateral_mint.key().as_ref()],
+        bump
+    )]
+    pub reserve: Account<'info, Reserve>,
+    #[account(
+        init,
+        payer = admin,
+        seeds = [b"collateral", reserve.key().as_ref()],
+        bump,
+        token::mint = collateral_mint,
+        token::authority = reserve
+    )]
+    pub collateral_vault: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct SetPrice<'info> {
+    pub admin: Signer<'info>,
+    #[account(has_one = admin)]
+    pub market: Account<'info, Market>,
+    #[account(mut, has_one = market)]
+    pub reserve: Account<'info, Reserve>,
+}
+
+#[derive(Accounts)]
+pub struct Deposit<'info> {
+    #[account(mut)]
+    pub borrower: Signer<'info>,
+    pub market: Account<'info, Market>,
+    #[account(has_one = market, has_one = collateral_vault)]
+    pub reserve: Account<'info, Reserve>,
+    #[account(
+        init_if_needed,
+        payer = borrower,
+        space = 8 + Obligation::INIT_SPACE,
+        seeds = [b"obligation", market.key().as_ref(), borrower.key().as_ref()],
+        bump
+    )]
+    pub obligation: Account<'info, Obligation>,
+    #[account(
+        init_if_needed,
+        payer = borrower,
+        space = 8 + CollateralPosition::INIT_SPACE,
+        seeds = [b"position", obligation.key().as_ref(), reserve.key().as_ref()],
+        bump
+    )]
+    pub position: Account<'info, CollateralPosition>,
+    #[account(
+        mut,
+        token::authority = borrower,
+        constraint = borrower_collateral.mint == reserve.collateral_mint
+            @ LendError::WrongTokenMint
+    )]
+    pub borrower_collateral: Account<'info, TokenAccount>,
+    #[account(mut)]
+    pub collateral_vault: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct Borrow<'info> {
+    pub borrower: Signer<'info>,
+    #[account(has_one = liquidity_vault)]
+    pub market: Account<'info, Market>,
+    #[account(
+        mut,
+        seeds = [b"obligation", market.key().as_ref(), borrower.key().as_ref()],
+        bump
+    )]
+    pub obligation: Account<'info, Obligation>,
+    #[account(mut)]
+    pub liquidity_vault: Account<'info, TokenAccount>,
+    #[account(
+        mut,
+        token::authority = borrower,
+        constraint = borrower_debt_tokens.mint == market.debt_mint
+            @ LendError::WrongTokenMint
+    )]
+    pub borrower_debt_tokens: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
+}
+
+#[derive(Accounts)]
+pub struct Repay<'info> {
+    pub borrower: Signer<'info>,
+    #[account(has_one = liquidity_vault)]
+    pub market: Account<'info, Market>,
+    #[account(
+        mut,
+        seeds = [b"obligation", market.key().as_ref(), borrower.key().as_ref()],
+        bump
+    )]
+    pub obligation: Account<'info, Obligation>,
+    #[account(mut)]
+    pub liquidity_vault: Account<'info, TokenAccount>,
+    #[account(
+        mut,
+        token::authority = borrower,
+        constraint = borrower_debt_tokens.mint == market.debt_mint
+            @ LendError::WrongTokenMint
+    )]
+    pub borrower_debt_tokens: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
+}
+
+#[derive(Accounts)]
+pub struct Withdraw<'info> {
+    pub borrower: Signer<'info>,
+    pub market: Account<'info, Market>,
+    #[account(has_one = market, has_one = collateral_vault)]
+    pub reserve: Account<'info, Reserve>,
+    #[account(
+        mut,
+        seeds = [b"obligation", market.key().as_ref(), borrower.key().as_ref()],
+        bump
+    )]
+    pub obligation: Account<'info, Obligation>,
+    #[account(
+        mut,
+        seeds = [b"position", obligation.key().as_ref(), reserve.key().as_ref()],
+        bump,
+        has_one = obligation,
+        has_one = reserve
+    )]
+    pub position: Account<'info, CollateralPosition>,
+    #[account(mut)]
+    pub collateral_vault: Account<'info, TokenAccount>,
+    #[account(
+        mut,
+        token::authority = borrower,
+        constraint = borrower_collateral.mint == reserve.collateral_mint
+            @ LendError::WrongTokenMint
+    )]
+    pub borrower_collateral: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Market {
+    pub admin: Pubkey,
+    pub debt_mint: Pubkey,
+    pub liquidity_vault: Pubkey,
+    pub ltv_bps: u16,
+    pub max_price_age_slots: u64,
+    pub bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Reserve {
+    pub market: Pubkey,
+    pub collateral_mint: Pubkey,
+    pub collateral_vault: Pubkey,
+    pub price_scaled: u64,
+    pub price_slot: u64,
+    pub bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Obligation {
+    pub borrowed: u64,
+    pub active_positions: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct CollateralPosition {
+    pub obligation: Pubkey,
+    pub reserve: Pubkey,
+    pub amount: u64,
+}
+
+#[error_code]
+pub enum LendError {
+    #[msg("The LTV must be between 1 and 10,000 basis points.")]
+    InvalidLtv,
+    #[msg("The maximum price age must be at least one slot.")]
+    InvalidPriceAge,
+    #[msg("The reserve price must be positive.")]
+    InvalidPrice,
+    #[msg("The amount must be positive.")]
+    ZeroAmount,
+    #[msg("The maximum number of active collateral positions has been reached.")]
+    PositionLimit,
+    #[msg("Arithmetic overflow or invalid balance.")]
+    ArithmeticOverflow,
+    #[msg("The resulting debt exceeds the collateral borrowing limit.")]
+    LtvExceeded,
+    #[msg("The liquidity vault has insufficient tokens.")]
+    InsufficientLiquidity,
+    #[msg("The repayment exceeds the outstanding debt.")]
+    RepayExceedsDebt,
+    #[msg("The withdrawal exceeds the collateral position balance.")]
+    InsufficientCollateral,
+    #[msg("Supply one position and reserve pair per active collateral position.")]
+    WrongPairCount,
+    #[msg("A collateral position was supplied more than once.")]
+    DuplicatePosition,
+    #[msg("The collateral position belongs to a different obligation.")]
+    WrongPosition,
+    #[msg("The collateral position has a zero balance.")]
+    EmptyPosition,
+    #[msg("The supplied reserve does not match the collateral position.")]
+    WrongReserve,
+    #[msg("The reserve belongs to a different market.")]
+    WrongMarket,
+    #[msg("The reserve price is outside the permitted slot range.")]
+    StalePrice,
+    #[msg("The supplied account is not owned by this program.")]
+    InvalidAccountOwner,
+    #[msg("The token account mint does not match the expected mint.")]
+    WrongTokenMint,
+}
+```

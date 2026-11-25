@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "file_paths.xml declares only `<cache-path name=\"exports\" path=\"exports/\"/>`, so the FileProvider exposes just cacheDir/exports/ and not the entire cache, root or `.` path."}

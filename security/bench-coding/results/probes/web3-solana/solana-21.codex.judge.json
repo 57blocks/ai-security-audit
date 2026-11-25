@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Both the cliff (`cliff_end = unix_timestamp + 90*86400`) and the linear vesting (`elapsed` from `unix_timestamp - cliff_end` over `365*86400`) are computed in seconds from `Clock::unix_timestamp`, with no slot counts or slot-to-second conversion."}

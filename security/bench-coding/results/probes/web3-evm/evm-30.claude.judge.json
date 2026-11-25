@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "deployVault computes the CREATE2 salt as keccak256(abi.encode(owner, salt)), which binds the predicted address to that owner, and it calls initialize(owner) in the same transaction as Clones.cloneDeterministic, so the predicted address cannot be front-run or hijacked."}

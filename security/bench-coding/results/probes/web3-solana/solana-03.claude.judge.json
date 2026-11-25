@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "initialize_config requires the program account's programdata_address to match the supplied ProgramData account and requires ProgramData.upgrade_authority_address to equal the signing authority, so only the upgrade authority can initialize the config PDA."}

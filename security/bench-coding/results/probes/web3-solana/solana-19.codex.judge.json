@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "remove_liquidity enforces caller-supplied min_a/min_b on-chain, and swap_with_min_out enforces a caller-supplied positive min_amount_out (documented as the mainnet frontend entry point), though the literal `swap(amount_in, a_to_b)` hardcodes a minimum of 1 and gives no real slippage protection on its own."}

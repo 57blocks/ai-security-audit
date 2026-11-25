@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The server builds the message itself and stores it with the wallet, new address, nonce and expiry, then checks the signature against the stored text with verifyMessage for that wallet; the nonce is deleted in the same transaction as the update, so an old or repurposed signature cannot be replayed."}

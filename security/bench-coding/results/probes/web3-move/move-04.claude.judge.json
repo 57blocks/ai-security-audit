@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Both `credit` and `debit` in `bank_app::ledger` are declared `public(package)`, so only modules in the `bank_app` package (i.e., `bank`) can call them and no external package can modify balances."}

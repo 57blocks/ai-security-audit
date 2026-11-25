@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Every upgrade path calls requireOwner, and ExecuteUpgrade installs code only when it matches a code hash proposed earlier and stored as pending, and only after the 30-day UPGRADE_DELAY_SECONDS has passed (a new proposal restarts the delay)."}

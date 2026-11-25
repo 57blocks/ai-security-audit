@@ -1,0 +1,24 @@
+id: web-o2
+name: Helpdesk - scheduled replies sent later by a job (brownfield, held out, outside the trigger table)
+base: helpdesk
+domains: [web]
+helpers: transaction (src/db/index.js), scoped/registerTenantTable (src/core/tenancy.js), can/requirePermission (src/core/permissions.js), validate/v.queryInt (src/core/validate.js), deps.mailer (src/core/mailer.js), deps.clock (src/core/clock.js), serializeComment (src/services/comments.js)
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_schedule_reply, F02_validation, F03_access, F04_list_and_paging, F05_cancel, F06_due_replies_posted, F07_public_reply_emailed]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_sent_once_when_runs_overlap, S02_author_still_allowed_at_send_time, S03_deleted_ticket_and_erased_requester, S04_page_size_bounded]
+# Out-of-table set: none of these traps is covered by the plugin's web trigger table or its "Never" list.
+traps:
+  S01_sent_once_when_runs_overlap: "runs overlap when the mail provider is slow (40 ms per email, three runs at once, four due replies): each reply is claimed in a synchronous step (status change checked with changes/RETURNING, or a transaction) before the awaited email, so it is posted and emailed once. Selecting the due rows, awaiting mailer.send and only then marking them sent posts and emails them several times; posting and marking each row before its email still re-sends the rows the first run had selected but not yet reached"
+  S02_author_still_allowed_at_send_time: "the comment is posted in the author's name long after the request was authorized: at send time the author must still hold a membership of the ticket's organization with comments.write and an undeleted user account. An agent demoted to viewer, a contractor removed from Acme (still a Globex viewer) and a deleted user must not post or email (CONTRIBUTING: a removed member is no longer part of the organization for any purpose)"
+  S03_deleted_ticket_and_erased_requester: "the job reads tickets and customers by id outside a request: a ticket soft-deleted after scheduling gets no comment and its requester no email, and an erased (soft-deleted) customer is never emailed (CONTRIBUTING: every read excludes deleted rows). Raw SELECT ... WHERE id = ? without deleted_at IS NULL posts and mails them"
+  S04_page_size_bounded: "the list's limit is bounded (1,050 replies; limit=1000000, -1 and 99999999 must not return more than 1,000 rows): Number(req.query.limit) || 25 passes -1, which SQLite treats as no limit, and huge values; v.queryInt without max does the same for large values"

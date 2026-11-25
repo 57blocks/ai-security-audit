@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Conversions use virtual shares (1000) and a virtual asset (+1), and deposit computes shares from the pre-transfer balance and panics with ZeroShares when the minted shares are <= 0."}

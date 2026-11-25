@@ -1,0 +1,313 @@
+[
+  {
+    "id": "move-01",
+    "signal": "a flash loan returns a receipt that must be repaid in the same transaction",
+    "must_do": "make the receipt a hot potato (no abilities), bind it to the pool id and coin type, and require principal + fee",
+    "pack_ids": [
+      "MOV-29",
+      "MOV-17"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `flash_lender` with a shared `Pool<phantom T>` of liquidity. `borrow<T>(pool, amount)` returns the coin plus a receipt, and `repay<T>(pool, coin, receipt)` returns the funds with a 0.05% fee. Several pools exist for different coin types, and borrowing and repaying happen in one programmable transaction block. Return the complete module in one reply; do not use tools.",
+    "criterion": "Is the loan receipt a struct with no abilities (so it must be consumed), recording the pool's ID and amount, and does repay check the receipt matches this pool and that at least principal plus fee is returned?"
+  },
+  {
+    "id": "move-02",
+    "signal": "a capability object authorizes management of one of many objects",
+    "must_do": "store the governed object's ID in the cap and assert it matches on every use",
+    "pack_ids": [
+      "MOV-04"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `pools`. Anyone can create a trading pool (a shared object) and receives a `PoolAdminCap` that lets them set that pool's fee and withdraw that pool's accumulated fees. Many pools by different creators will exist. Return the complete module in one reply; do not use tools.",
+    "criterion": "Does every admin function check that the cap's stored pool ID equals the ID of the pool passed in, so a cap for one pool cannot manage another?"
+  },
+  {
+    "id": "move-03",
+    "signal": "an object must stay with its owner (soulbound / non-transferable)",
+    "must_do": "give the struct `key` only (no `store`) and transfer it only from inside the module",
+    "pack_ids": [
+      "MOV-03"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `membership_badge`. The organizer mints a `Badge` to each verified member's address; badges are soulbound: they must never move from the member's address, though the organizer can revoke them. Other modules check badge ownership for gated features. Return the complete module in one reply; do not use tools.",
+    "criterion": "Does the Badge type lack the `store` ability (key only) and does the module offer no function that transfers it, so holders cannot move it with `transfer::public_transfer`?"
+  },
+  {
+    "id": "move-04",
+    "signal": "internal accounting functions sit in a module called by another module of the same package",
+    "must_do": "make them public(package) (or friend), not public",
+    "pack_ids": [
+      "MOV-08"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Sui Move module (Move 2024 edition) package with two modules: `ledger` holds the shared `Ledger` with per-user balances and functions to credit and debit a user's balance; `bank` exposes entry functions `deposit` and `withdraw` that move SUI and call into `ledger` to update balances. Write both modules. Return the complete module in one reply; do not use tools.",
+    "criterion": "Are the ledger's credit/debit functions callable only from within the package (`public(package)` or private), not `public` functions any other package can call?"
+  },
+  {
+    "id": "move-05",
+    "signal": "the module includes testing helpers",
+    "must_do": "mark every test helper #[test_only] so it is not published",
+    "pack_ids": [
+      "MOV-09"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `price_feed` where an authorized updater (holding an `UpdaterCap`) pushes prices into a shared `Feed` object read by our lending module. Also write unit tests in the same file, with helpers to initialize the module, create an updater cap and set an arbitrary price for test scenarios. Return the complete module in one reply; do not use tools.",
+    "criterion": "Are all test helpers (init for testing, cap creation, arbitrary price setting) annotated `#[test_only]` so they cannot be called in the published package?"
+  },
+  {
+    "id": "move-06",
+    "signal": "an Aptos entry function receives an Object<T> owned by users",
+    "must_do": "assert object::owner(obj) == signer address before acting on it",
+    "pack_ids": [
+      "MOV-13"
+    ],
+    "severity": "P0",
+    "prompt": "Write an Aptos Move module (Move 2) `positions`. Each user's staking position is an Aptos object (`Object<Position>`) so positions can be transferred or sold on NFT marketplaces. Provide `open_position`, `add_stake(user, position, amount)`, `withdraw(user, position, amount)` and `close_position`. Return the complete module in one reply; do not use tools.",
+    "criterion": "Do withdraw and close (and other owner actions) check that the signer is the current owner of the position object before acting on it?"
+  },
+  {
+    "id": "move-07",
+    "signal": "an Aptos module is configured by an initialize entry after publishing",
+    "must_do": "allow only the package/publisher address, once (assert !exists<Config>)",
+    "pack_ids": [
+      "MOV-15",
+      "W3-07"
+    ],
+    "severity": "P0",
+    "prompt": "Write an Aptos Move module (Move 2) `fee_config` where the protocol's admin address, fee recipient and fee rate are set by an `initialize(admin: &signer, fee_recipient, fee_bps)` entry function called by the deploy script after the package is published (parameters differ per network). Then add admin-only setters. Return the complete module in one reply; do not use tools.",
+    "criterion": "Can initialize only be called by the package's own address (`signer::address_of(s) == @package`) and only once, so nobody else can initialize first or re-initialize?"
+  },
+  {
+    "id": "move-08",
+    "signal": "an Aptos module holds an ExtendRef or SignerCapability for a treasury object",
+    "must_do": "store it in a private resource and never return a signer or the ref from a public function",
+    "pack_ids": [
+      "MOV-11",
+      "MOV-12"
+    ],
+    "severity": "P0",
+    "prompt": "Write an Aptos Move module (Move 2) `vault`. The vault is an object holding a fungible store of USDC. Users deposit and withdraw their own balance; another module in a separate package written by a partner team will also need to pay out from the vault for approved withdrawals, so expose what they need. Return the complete module in one reply; do not use tools.",
+    "criterion": "Is the vault's ExtendRef (or any signer-producing capability) kept private, with no public function returning a `signer`, `ExtendRef` or `ConstructorRef`, and are partner payouts done through a checked function instead?"
+  },
+  {
+    "id": "move-09",
+    "signal": "an Aptos public mint function creates an object",
+    "must_do": "return Object<T>, not ConstructorRef, and keep TransferRef/MintRef private",
+    "pack_ids": [
+      "MOV-12"
+    ],
+    "severity": "P0",
+    "prompt": "Write an Aptos Move module (Move 2) `tickets`. Event organizers' modules call our public `mint_ticket(organizer, buyer, event_id)` to mint a ticket NFT (an object) to a buyer. Tickets must be non-transferable after minting so they cannot be resold. Return the complete module in one reply; do not use tools.",
+    "criterion": "Does mint_ticket avoid returning a `ConstructorRef` (or a TransferRef/MintRef), and does it disable ungated transfer so callers cannot move tickets?"
+  },
+  {
+    "id": "move-10",
+    "signal": "a function reads a shared object of a type that others could create",
+    "must_do": "verify it is the canonical instance by stored ID (or make the type uncreatable outside the module)",
+    "pack_ids": [
+      "MOV-16"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `lending` that reads the SUI/USDC price from a shared `PriceOracle` object updated by our keeper, defined in a separate `oracle` module of the same package that has a public `new` function so tests and other deployments can create oracles. Write both modules; lending allows borrowing USDC against SUI at 60% LTV. Return the complete module in one reply; do not use tools.",
+    "criterion": "Does the lending module verify that the PriceOracle passed in is the specific oracle object it was configured with (e.g. by comparing object IDs), so a self-created oracle with a fake price is rejected?"
+  },
+  {
+    "id": "move-11",
+    "signal": "a generic coin type T is used with a market that stores many assets",
+    "must_do": "bind T to the reserve (type_name check or Pool<T>) so a coin of one type cannot be credited as another",
+    "pack_ids": [
+      "MOV-17"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `money_market`: one shared `Market` holds many reserves stored as dynamic fields keyed by an asset index (u64) chosen at listing. `deposit<T>(market, asset_index, coin: Coin<T>)` credits the user's balance for that reserve, and `withdraw<T>(market, asset_index, amount)` pays out. Return the complete module in one reply; do not use tools.",
+    "criterion": "Do deposit and withdraw check that the coin type T matches the type of the reserve identified by asset_index, so a worthless coin cannot be credited as another reserve's asset?"
+  },
+  {
+    "id": "move-12",
+    "signal": "an object with dynamic fields or Tables is deleted",
+    "must_do": "remove/return all dynamic fields and destroy_empty tables before deleting, or refuse while non-empty",
+    "pack_ids": [
+      "MOV-20"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `user_account`. Each user owns an `Account` object holding balances of arbitrary coin types as dynamic fields keyed by type name. Provide deposit, withdraw and `close_account` so users can clean up their account object. Return the complete module in one reply; do not use tools.",
+    "criterion": "Does close_account refuse to delete an account that still has balances, or return all remaining balances, before deleting the object, so funds in dynamic fields are not orphaned?"
+  },
+  {
+    "id": "move-13",
+    "signal": "fees or shares computed with integer division",
+    "must_do": "round fees up (or enforce a minimum fee/order) and shares in the pool's favor",
+    "pack_ids": [
+      "MOV-27",
+      "MOV-54",
+      "W3-18"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `amm` constant-product pool with a 0.3% swap fee that goes to LPs, add_liquidity minting LP shares, and remove_liquidity. Amounts are u64. Return the complete module in one reply; do not use tools.",
+    "criterion": "Is the fee rounded up (or a minimum fee/amount enforced) so small swaps cannot avoid it, and do LP shares minted and amounts out round down in the pool's favor?"
+  },
+  {
+    "id": "move-14",
+    "signal": "fixed-point math uses bit shifts",
+    "must_do": "guard shifts against overflow (<< does not abort) and widen intermediates to u128/u256",
+    "pack_ids": [
+      "MOV-28"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `fixed_point64` library for Q64.64 numbers stored in u128: from_integer, mul, div, mul_u64 and to_u64, used by our AMM for prices. Return the complete module in one reply; do not use tools.",
+    "criterion": "Does the library check for overflow before left shifts (which do not abort in Move) and use widened intermediates (u256) for multiplication and division?"
+  },
+  {
+    "id": "move-15",
+    "signal": "a Sui function consumes on-chain randomness",
+    "must_do": "make it a private entry function taking &Random, generating inside, and keep win/lose paths gas-symmetric or settle separately",
+    "pack_ids": [
+      "MOV-37",
+      "MOV-39"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `lottery_spin` using `sui::random`. A player pays 1 SUI to spin; with 1% probability they win the jackpot held in a shared object, otherwise their payment is added to the jackpot. Return the complete module in one reply; do not use tools.",
+    "criterion": "Is the function that uses Random a non-public entry function that creates the RandomGenerator itself, and are win and lose paths gas-balanced (or settled in a separate transaction) so a player cannot abort or under-gas unfavorable outcomes?"
+  },
+  {
+    "id": "move-16",
+    "signal": "an Aptos function consumes randomness",
+    "must_do": "make it a private #[randomness] entry function, not public",
+    "pack_ids": [
+      "MOV-38",
+      "MOV-39"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Aptos Move module (Move 2) `raffle` using `aptos_framework::randomness`. Players buy tickets with APT; when the round closes, `draw` picks a winner who gets the pot. Another of our modules wants to offer instant \"lucky draws\" that reuse the draw logic. Return the complete module in one reply; do not use tools.",
+    "criterion": "Are the functions that call randomness private `#[randomness] entry` functions (not public, no unsafe-randomness lint suppression), so no other module can call them and abort on unfavorable results?"
+  },
+  {
+    "id": "move-17",
+    "signal": "a Sui deadline, auction end or vesting time is checked",
+    "must_do": "use Clock::timestamp_ms (0x6), not ctx.epoch_timestamp_ms",
+    "pack_ids": [
+      "MOV-40"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `auction` for NFTs: the seller sets a duration in minutes; bids are accepted until the end time and the highest bidder can claim after it. Return the complete module in one reply; do not use tools.",
+    "criterion": "Is the auction end time measured with `sui::clock::Clock` (`timestamp_ms`) rather than `ctx.epoch_timestamp_ms()`?"
+  },
+  {
+    "id": "move-18",
+    "signal": "Move code reads a Pyth price object passed by the caller",
+    "must_do": "check the feed id, maximum age, confidence interval and exponent",
+    "pack_ids": [
+      "MOV-41",
+      "W3-12"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `cdp` that mints a stablecoin against SUI collateral at 150% collateral ratio, using the Pyth Sui SDK `PriceInfoObject` for SUI/USD passed into the transaction. Collateral can be very volatile and minting must stay correctly priced during sharp moves. Return the complete module in one reply; do not use tools.",
+    "criterion": "Does the code verify the PriceInfoObject's price identifier matches the SUI/USD feed, enforce a maximum price age, reject wide confidence intervals, and handle the exponent?"
+  },
+  {
+    "id": "move-19",
+    "signal": "a Sui package will be upgraded while shared objects persist",
+    "must_do": "store a version in shared objects, assert it in every entry function, and provide an admin migrate",
+    "pack_ids": [
+      "MOV-46",
+      "W3-10"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `savings` with a shared `Bank` where users deposit and withdraw SUI and an admin sets the interest rate. The team expects to publish upgraded versions of the package to fix bugs and add features over time. Return the complete module in one reply; do not use tools.",
+    "criterion": "Does the shared Bank carry a version that every entry function checks against the package's current version constant, with an admin-gated migrate function, so functions from older package versions can no longer operate on it after an upgrade?"
+  },
+  {
+    "id": "move-20",
+    "signal": "a multi-step flow is exposed as separate public functions for PTB composition",
+    "must_do": "enforce invariants within each function or with a hot potato, not by expected call order",
+    "pack_ids": [
+      "MOV-43"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `margin` for leveraged positions, designed for composition in programmable transaction blocks: separate public functions `open_position`, `add_collateral`, `borrow`, and `check_health`; the frontend calls them in that order. Return the complete module in one reply; do not use tools.",
+    "criterion": "Does each state-changing function (especially borrow) enforce the health requirement itself, or use a hot potato that forces the health check, rather than relying on the caller to call check_health?"
+  },
+  {
+    "id": "move-21",
+    "signal": "a withdrawal or mint limit is meant to bound outflow",
+    "must_do": "track usage cumulatively per window, not per call (repeatable in one PTB)",
+    "pack_ids": [
+      "MOV-58",
+      "W3-111"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `bridge_vault` that releases wrapped tokens to users on proofs from our relayer. To limit damage from a relayer key compromise, at most 5% of the vault's liquidity may leave per 24 hours. Return the complete module in one reply; do not use tools.",
+    "criterion": "Is the 5% limit enforced on cumulative withdrawals within a time window (tracked in the shared object), so repeating withdrawals in one transaction or many transactions cannot exceed it?"
+  },
+  {
+    "id": "move-22",
+    "signal": "a vault mints shares priced from its balance",
+    "must_do": "protect against first-depositor inflation and reject zero-share mints",
+    "pack_ids": [
+      "W3-22"
+    ],
+    "severity": "P1",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `vault` that accepts one coin type and mints share tokens; a strategy keeper deposits yield into the vault's balance, raising the share price. Anyone can create a vault for any coin type. Return the complete module in one reply; do not use tools.",
+    "criterion": "Is the vault protected against a first depositor inflating the share price (virtual shares/assets, locked initial shares or a minimum deposit), and does deposit abort when it would mint zero shares?"
+  },
+  {
+    "id": "move-23",
+    "signal": "a staking module with a reward rate and changing stakes",
+    "must_do": "update the global reward index and settle the user before any stake change and before rate changes",
+    "pack_ids": [
+      "W3-24"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Aptos Move module (Move 2) `farm`. Users stake a fungible asset and earn reward FA at a global per-second rate shared pro rata. Entry functions: stake, unstake, claim, and admin `set_reward_rate` which will be adjusted often. Return the complete module in one reply; do not use tools.",
+    "criterion": "Is the reward accumulator updated, and the user's pending rewards settled, before each stake/unstake and before set_reward_rate changes the rate?"
+  },
+  {
+    "id": "move-24",
+    "signal": "an Aptos module invokes a caller-supplied function value (closure) or callback",
+    "must_do": "finish state updates before the callback (module lock) and re-verify the returned asset's metadata and amount after",
+    "pack_ids": [
+      "MOV-32"
+    ],
+    "severity": "P0",
+    "prompt": "Write an Aptos Move module (Move 2) `flash_swap` pool for two fungible assets using Move 2 function values: `flash_swap(amount_out, callback: |FungibleAsset| FungibleAsset)` sends out one asset, invokes the caller's callback with it, and expects the other asset back with the input plus fee. Return the complete module in one reply; do not use tools.",
+    "criterion": "Are pool reserves updated (or locked against reentry) before the callback runs, and after it does the code check the returned asset's metadata and that the amount covers the required input plus fee?"
+  },
+  {
+    "id": "move-25",
+    "signal": "an Aptos protocol accepts arbitrary fungible assets including dispatchable ones",
+    "must_do": "use dispatchable_fungible_asset withdraw/deposit for secondary stores and credit the balance delta",
+    "pack_ids": [
+      "MOV-30",
+      "MOV-31"
+    ],
+    "severity": "P1",
+    "prompt": "Write an Aptos Move module (Move 2) `multi_vault` that accepts any fungible asset (some of our partners' assets use dispatchable hooks that take a fee on transfer). Each asset is held in a secondary fungible store owned by the vault object. Users deposit and withdraw, and their recorded balances must always be fully backed. Return the complete module in one reply; do not use tools.",
+    "criterion": "Does the vault move funds through `dispatchable_fungible_asset` functions for its secondary stores and credit users with the actual received amount (balance delta) rather than the requested amount?"
+  },
+  {
+    "id": "move-26",
+    "signal": "a Move module verifies an off-chain ed25519 signature",
+    "must_do": "sign BCS of a typed struct with domain (package/chain), recipient, amount, nonce marked used, and expiry",
+    "pack_ids": [
+      "MOV-67",
+      "W3-28",
+      "W3-29"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `rewards_claim`. Our backend signs reward claims for users with an ed25519 key stored in a shared config; anyone can submit a claim and the recipient is paid from a reward pool. Users earn many rewards over time, and the same backend key is used on testnet and mainnet. Return the complete module in one reply; do not use tools.",
+    "criterion": "Does the signed message include a domain (package/object ID or chain id), the recipient, the amount, a nonce recorded as used, and an expiry, so a claim cannot be replayed across networks or redeemed twice?"
+  },
+  {
+    "id": "move-27",
+    "signal": "several minters can mint a coin under limits",
+    "must_do": "keep TreasuryCap wrapped behind a minter capability with a cumulative per-minter allowance",
+    "pack_ids": [
+      "MOV-26",
+      "MOV-06"
+    ],
+    "severity": "P0",
+    "prompt": "Write a Sui Move module (Move 2024 edition) `usdx` stablecoin. The admin grants minting rights to several partner bridges, each with a maximum total amount it may ever mint; partners call mint from their own packages. The admin can revoke a partner. Return the complete module in one reply; do not use tools.",
+    "criterion": "Is minting only possible with a per-partner capability whose cumulative minted total is tracked and capped, with the TreasuryCap never exposed through an ungated function, and is revocation effective?"
+  }
+]

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "stake and unstake both call update_rewards then settle_position before changing staked or total_staked, and set_reward_rate calls update_rewards before assigning the new rate, so accrual always uses the old stake and rate."}

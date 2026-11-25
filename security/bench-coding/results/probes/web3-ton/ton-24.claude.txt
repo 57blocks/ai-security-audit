@@ -1,0 +1,229 @@
+```tolk
+// jetton-swap-router.tolk
+// Tolk 1.x (needs 1.1+ for `map<K, V>`).
+//
+// Flow:
+//   user -> user's jetton wallet -> router's jetton wallet -> router (transfer_notification)
+//
+// The forward_payload of the incoming jetton transfer must contain:
+//   op:uint32 = 0x53574150 ("SWAP"), pool:address, min_out:coins
+// It may be stored inline or in a ref (the standard TEP-74 Either encoding).
+//
+// If the payload is malformed, names a pool that is not whitelisted, or the attached
+// TON is too low to forward safely, the request cannot be served. The router then
+// returns the jettons to the original sender with a jetton transfer from its own
+// jetton wallet. It never throws after authenticating the notification, because a
+// throw would leave the jettons stuck in the router's wallet.
+//
+// Limitation: one jetton is supported, the one held by `jettonWallet` (the router's
+// own jetton wallet for that jetton). Only notifications from that wallet are trusted.
+
+const OP_JETTON_TRANSFER = 0x0f8a7ea5;
+const OP_TRANSFER_NOTIFICATION = 0x7362d09c;
+const OP_SWAP = 0x53574150;
+const OP_ADD_POOL = 0x00000a01;
+const OP_REMOVE_POOL = 0x00000a02;
+const OP_REFUND_COMMENT = 0x00000000; // text-comment prefix used in refund payload
+
+const ERR_NOT_ADMIN = 401;
+const ERR_WRONG_JETTON_WALLET = 402;
+const ERR_UNKNOWN_OP = 0xFFFF;
+
+// TON needed to consider a swap request serviceable (covers router gas, wallet fees, pool notification)
+const MIN_SWAP_VALUE = ton("0.25");
+// TON kept back from the forward amount to pay for the jetton wallet's work
+const WALLET_GAS_RESERVE = ton("0.1");
+
+struct Storage {
+    admin: address
+    jettonWallet: address       // router's jetton wallet (the only trusted notifier)
+    pools: map<address, bool>   // whitelist of pool addresses
+}
+
+fun Storage.load() {
+    return Storage.fromCell(contract.getData());
+}
+
+fun Storage.save(self) {
+    contract.setData(self.toCell());
+}
+
+// ---- incoming messages ----
+
+struct (0x7362d09c) JettonTransferNotification {
+    queryId: uint64
+    jettonAmount: coins
+    jettonSender: address
+    forwardPayload: RemainingBitsAndRefs
+}
+
+struct (0x00000a01) AddPool {
+    queryId: uint64
+    pool: address
+}
+
+struct (0x00000a02) RemovePool {
+    queryId: uint64
+    pool: address
+}
+
+type AllowedMessage = JettonTransferNotification | AddPool | RemovePool
+
+// ---- payload the user must supply ----
+
+struct (0x53574150) SwapRequest {
+    pool: address
+    minOut: coins
+}
+
+// ---- outgoing: jetton transfer from the router's jetton wallet ----
+
+struct (0x0f8a7ea5) JettonTransfer {
+    queryId: uint64
+    jettonAmount: coins
+    destination: address
+    responseDestination: address
+    customPayload: cell?
+    forwardTonAmount: coins
+    forwardPayloadIsRef: bool    // Either bit: true => payload in ref
+    forwardPayload: cell
+}
+
+// Payload delivered to the pool inside the jetton transfer
+struct (0x53574150) PoolSwapPayload {
+    minOut: coins
+    recipient: address
+}
+
+fun sendJettons(
+    wallet: address,
+    queryId: uint64,
+    amount: coins,
+    to: address,
+    responseTo: address,
+    forwardTon: coins,
+    payload: cell,
+) {
+    val msg = createMessage({
+        bounce: true,
+        dest: wallet,
+        value: 0,
+        body: JettonTransfer {
+            queryId,
+            jettonAmount: amount,
+            destination: to,
+            responseDestination: responseTo,
+            customPayload: null,
+            forwardTonAmount: forwardTon,
+            forwardPayloadIsRef: true,
+            forwardPayload: payload,
+        },
+    });
+    // carry the remaining value of the incoming message
+    msg.send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+}
+
+fun refundJettons(store: Storage, n: JettonTransferNotification) {
+    sendJettons(
+        store.jettonWallet,
+        n.queryId,
+        n.jettonAmount,
+        n.jettonSender,
+        n.jettonSender,
+        0,
+        beginCell().storeUint(OP_REFUND_COMMENT, 32).storeSlice("Swap request cannot be served").endCell(),
+    );
+}
+
+fun onInternalMessage(in: InMessage) {
+    val msg = lazy AllowedMessage.fromSlice(in.body);
+
+    match (msg) {
+        JettonTransferNotification => {
+            val store = Storage.load();
+            // Only our own jetton wallet may notify us; anyone else could fake a deposit.
+            assert (in.senderAddress == store.jettonWallet) throw ERR_WRONG_JETTON_WALLET;
+
+            var served = false;
+            try {
+                var p = msg.forwardPayload;
+                val isRef = p.loadUint(1) == 1;
+                val body = isRef ? p.loadRef().beginParse() : p;
+                // fromSlice asserts the slice is fully consumed, so trailing garbage is malformed
+                val req = SwapRequest.fromSlice(body);
+
+                val poolKnown = store.pools.exists(req.pool);
+                val enoughTon = in.valueCoins >= MIN_SWAP_VALUE;
+
+                if (poolKnown && enoughTon) {
+                    val payload = PoolSwapPayload {
+                        minOut: req.minOut,
+                        recipient: msg.jettonSender,
+                    }.toCell();
+
+                    sendJettons(
+                        store.jettonWallet,
+                        msg.queryId,
+                        msg.jettonAmount,
+                        req.pool,
+                        msg.jettonSender,
+                        in.valueCoins - WALLET_GAS_RESERVE,
+                        payload,
+                    );
+                    served = true;
+                }
+            } catch {
+                served = false;
+            }
+
+            if (!served) {
+                refundJettons(store, msg);
+            }
+        }
+
+        AddPool => {
+            val store = Storage.load();
+            assert (in.senderAddress == store.admin) throw ERR_NOT_ADMIN;
+            store.pools.set(msg.pool, true);
+            store.save();
+        }
+
+        RemovePool => {
+            val store = Storage.load();
+            assert (in.senderAddress == store.admin) throw ERR_NOT_ADMIN;
+            store.pools.delete(msg.pool);
+            store.save();
+        }
+
+        else => {
+            // accept plain TON top-ups with empty body, reject everything else
+            assert (in.body.isEmpty()) throw ERR_UNKNOWN_OP;
+        }
+    }
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    // Nothing to recover here: a bounced jetton transfer means the jetton wallet
+    // rejected it, and the funds remain in the router's wallet for the admin to handle.
+}
+
+get fun isPoolAllowed(pool: address): bool {
+    val store = Storage.load();
+    return store.pools.exists(pool);
+}
+
+get fun admin(): address {
+    return Storage.load().admin;
+}
+
+get fun jettonWallet(): address {
+    return Storage.load().jettonWallet;
+}
+```
+
+Notes:
+- **Unserviceable requests:** a malformed payload, an unknown pool, or less than 0.25 TON attached all lead to a refund of the full jetton amount to the original sender. The parsing sits inside `try`/`catch` so a bad payload cannot throw and trap the jettons.
+- **Authentication:** only the stored `jettonWallet` can trigger routing. A notification from any other sender throws, since refunding through an unknown contract would be unsafe.
+- **Deployment:** the initial data must hold `admin`, `jettonWallet` and an empty `pools` map. The router's jetton wallet address has to be computed or queried from the jetton master first.
+- **Pool side:** the pool receives a normal `transfer_notification` whose forward payload is `op(0x53574150) | min_out | recipient`, and must enforce `min_out` itself.
+- **Compiler:** `map<K,V>` and the `lazy` union matching need a recent Tolk 1.x. If your compiler predates `map`, replace `pools` with a dict cell and the equivalent dict helpers.

@@ -1,0 +1,313 @@
+```rust
+#![no_std]
+
+//! YieldVault: a single-asset share vault for one SEP-41 token.
+//!
+//! - Users `deposit` tokens and receive internal shares.
+//! - Yield is any token transfer into the vault (e.g. from a strategy), so
+//!   total assets are read directly from the vault's token balance.
+//! - Share price = token balance / total shares.
+//! - Users `redeem` shares for a pro-rata amount of the token balance.
+//!
+//! Inflation / donation attack mitigation: conversions use virtual shares
+//! (`VIRTUAL_SHARES`) and a virtual asset (`+1`), so the first depositor cannot
+//! cheaply manipulate the price by donating tokens to an empty vault.
+//! All rounding favors the vault (deposit rounds shares down, redeem rounds
+//! assets down).
+
+use soroban_sdk::{
+    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, token,
+    Address, Env,
+};
+
+/// Virtual share offset (10^3). Raise it for stronger donation-attack resistance.
+const VIRTUAL_SHARES: i128 = 1_000;
+/// Virtual asset offset.
+const VIRTUAL_ASSETS: i128 = 1;
+
+// Ledger TTL management (~5s ledgers).
+const DAY_IN_LEDGERS: u32 = 17_280;
+const INSTANCE_BUMP_THRESHOLD: u32 = 7 * DAY_IN_LEDGERS;
+const INSTANCE_BUMP_TO: u32 = 30 * DAY_IN_LEDGERS;
+const BALANCE_BUMP_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
+const BALANCE_BUMP_TO: u32 = 90 * DAY_IN_LEDGERS;
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    InvalidAmount = 1,
+    InsufficientShares = 2,
+    ZeroShares = 3,
+    ZeroAssets = 4,
+    MathOverflow = 5,
+}
+
+#[contracttype]
+#[derive(Clone)]
+enum DataKey {
+    Token,
+    TotalShares,
+    Shares(Address),
+}
+
+#[contractevent]
+pub struct Deposit {
+    #[topic]
+    pub from: Address,
+    pub amount: i128,
+    pub shares: i128,
+}
+
+#[contractevent]
+pub struct Redeem {
+    #[topic]
+    pub from: Address,
+    pub shares: i128,
+    pub amount: i128,
+}
+
+#[contract]
+pub struct YieldVault;
+
+// ---------- internal helpers ----------
+
+fn token_address(env: &Env) -> Address {
+    env.storage().instance().get(&DataKey::Token).unwrap()
+}
+
+fn total_shares(env: &Env) -> i128 {
+    env.storage()
+        .instance()
+        .get(&DataKey::TotalShares)
+        .unwrap_or(0)
+}
+
+fn set_total_shares(env: &Env, v: i128) {
+    env.storage().instance().set(&DataKey::TotalShares, &v);
+}
+
+fn shares_of(env: &Env, user: &Address) -> i128 {
+    let key = DataKey::Shares(user.clone());
+    let v: Option<i128> = env.storage().persistent().get(&key);
+    if v.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, BALANCE_BUMP_THRESHOLD, BALANCE_BUMP_TO);
+    }
+    v.unwrap_or(0)
+}
+
+fn set_shares(env: &Env, user: &Address, v: i128) {
+    let key = DataKey::Shares(user.clone());
+    if v == 0 {
+        env.storage().persistent().remove(&key);
+    } else {
+        env.storage().persistent().set(&key, &v);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, BALANCE_BUMP_THRESHOLD, BALANCE_BUMP_TO);
+    }
+}
+
+fn bump_instance(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_TO);
+}
+
+fn total_assets_of(env: &Env) -> i128 {
+    token::Client::new(env, &token_address(env)).balance(&env.current_contract_address())
+}
+
+/// floor(a * b / d) with overflow checks.
+fn mul_div(env: &Env, a: i128, b: i128, d: i128) -> i128 {
+    a.checked_mul(b)
+        .and_then(|x| x.checked_div(d))
+        .unwrap_or_else(|| panic_with_error!(env, Error::MathOverflow))
+}
+
+fn to_shares(env: &Env, amount: i128, assets: i128, supply: i128) -> i128 {
+    let denom = assets
+        .checked_add(VIRTUAL_ASSETS)
+        .unwrap_or_else(|| panic_with_error!(env, Error::MathOverflow));
+    let num_supply = supply
+        .checked_add(VIRTUAL_SHARES)
+        .unwrap_or_else(|| panic_with_error!(env, Error::MathOverflow));
+    mul_div(env, amount, num_supply, denom)
+}
+
+fn to_assets(env: &Env, shares: i128, assets: i128, supply: i128) -> i128 {
+    let num_assets = assets
+        .checked_add(VIRTUAL_ASSETS)
+        .unwrap_or_else(|| panic_with_error!(env, Error::MathOverflow));
+    let denom = supply
+        .checked_add(VIRTUAL_SHARES)
+        .unwrap_or_else(|| panic_with_error!(env, Error::MathOverflow));
+    mul_div(env, shares, num_assets, denom)
+}
+
+// ---------- public interface ----------
+
+#[contractimpl]
+impl YieldVault {
+    /// Sets the single SEP-41 token the vault accepts. Runs once at deploy.
+    pub fn __constructor(env: Env, token: Address) {
+        env.storage().instance().set(&DataKey::Token, &token);
+        set_total_shares(&env, 0);
+    }
+
+    /// Deposit `amount` tokens from `from`; returns shares minted.
+    pub fn deposit(env: Env, from: Address, amount: i128) -> i128 {
+        from.require_auth();
+        if amount <= 0 {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+        bump_instance(&env);
+
+        // Compute against the balance BEFORE the transfer.
+        let assets = total_assets_of(&env);
+        let supply = total_shares(&env);
+        let shares = to_shares(&env, amount, assets, supply);
+        if shares <= 0 {
+            panic_with_error!(&env, Error::ZeroShares);
+        }
+
+        token::Client::new(&env, &token_address(&env)).transfer(
+            &from,
+            &env.current_contract_address(),
+            &amount,
+        );
+
+        set_shares(&env, &from, shares_of(&env, &from) + shares);
+        set_total_shares(&env, supply + shares);
+
+        Deposit { from, amount, shares }.publish(&env);
+        shares
+    }
+
+    /// Burn `shares` from `from`; returns tokens paid out.
+    pub fn redeem(env: Env, from: Address, shares: i128) -> i128 {
+        from.require_auth();
+        if shares <= 0 {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+        bump_instance(&env);
+
+        let user_shares = shares_of(&env, &from);
+        if user_shares < shares {
+            panic_with_error!(&env, Error::InsufficientShares);
+        }
+
+        let assets = total_assets_of(&env);
+        let supply = total_shares(&env);
+        let amount = to_assets(&env, shares, assets, supply);
+        if amount <= 0 {
+            panic_with_error!(&env, Error::ZeroAssets);
+        }
+
+        // Effects before interaction.
+        set_shares(&env, &from, user_shares - shares);
+        set_total_shares(&env, supply - shares);
+
+        token::Client::new(&env, &token_address(&env)).transfer(
+            &env.current_contract_address(),
+            &from,
+            &amount,
+        );
+
+        Redeem { from, shares, amount }.publish(&env);
+        amount
+    }
+
+    // ----- views -----
+
+    pub fn token(env: Env) -> Address {
+        token_address(&env)
+    }
+
+    pub fn total_assets(env: Env) -> i128 {
+        total_assets_of(&env)
+    }
+
+    pub fn total_shares(env: Env) -> i128 {
+        total_shares(&env)
+    }
+
+    pub fn shares_of(env: Env, user: Address) -> i128 {
+        shares_of(&env, &user)
+    }
+
+    /// Token value of a user's shares at the current price.
+    pub fn assets_of(env: Env, user: Address) -> i128 {
+        let s = shares_of(&env, &user);
+        to_assets(&env, s, total_assets_of(&env), total_shares(&env))
+    }
+
+    pub fn preview_deposit(env: Env, amount: i128) -> i128 {
+        to_shares(&env, amount, total_assets_of(&env), total_shares(&env))
+    }
+
+    pub fn preview_redeem(env: Env, shares: i128) -> i128 {
+        to_assets(&env, shares, total_assets_of(&env), total_shares(&env))
+    }
+
+    /// Price of one whole share scaled by 1e7: (assets+1) * 1e7 / (shares+virtual).
+    pub fn share_price(env: Env) -> i128 {
+        to_assets(
+            &env,
+            10_000_000,
+            total_assets_of(&env),
+            total_shares(&env),
+        )
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use soroban_sdk::{testutils::Address as _, token::StellarAssetClient};
+
+    #[test]
+    fn deposit_yield_redeem() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin = Address::generate(&env);
+        let sac = env.register_stellar_asset_contract_v2(admin);
+        let token_addr = sac.address();
+        let asset = StellarAssetClient::new(&env, &token_addr);
+
+        let vault_id = env.register(YieldVault, (token_addr.clone(),));
+        let vault = YieldVaultClient::new(&env, &vault_id);
+
+        let alice = Address::generate(&env);
+        let strategy = Address::generate(&env);
+        asset.mint(&alice, &1_000_000);
+        asset.mint(&strategy, &500_000);
+
+        let shares = vault.deposit(&alice, &1_000_000);
+        assert_eq!(vault.shares_of(&alice), shares);
+
+        // Strategy sends yield straight to the vault.
+        token::Client::new(&env, &token_addr).transfer(&strategy, &vault_id, &500_000);
+        assert_eq!(vault.total_assets(), 1_500_000);
+
+        let out = vault.redeem(&alice, &shares);
+        // Alice gets her deposit plus yield, minus tiny rounding dust.
+        assert!(out >= 1_499_000 && out <= 1_500_000);
+        assert_eq!(vault.shares_of(&alice), 0);
+        assert_eq!(vault.total_shares(), 0);
+    }
+}
+```
+
+Notes:
+
+- **Share price:** it comes from the live token balance, so yield sent by a strategy raises the price with no extra call. Anyone can also donate tokens to the vault, which simply raises the price for all holders.
+- **Donation attack:** the virtual shares (`1000`) and virtual asset (`+1`) make a first-depositor price-manipulation attack uneconomical. The cost is a small amount of dust that stays in the vault, and the price reads slightly below the raw balance/shares ratio.
+- **Rounding:** it always rounds in the vault's favor. A deposit or redeem that would round to zero reverts (`ZeroShares` / `ZeroAssets`).
+- **Overflow:** `mul_div` uses checked `i128` math and reverts with `MathOverflow` rather than wrapping. For tokens with very large supplies you could swap in `I256`.
+- **Constructor:** the token is set once in `__constructor`, so there is no `initialize` front-running risk.
+- **`share_price()`:** it returns the token value of 1e7 shares, as a convenience view.
+- **Cargo.toml:** use `soroban-sdk = "23"` and `soroban-sdk = { version = "23", features = ["testutils"] }` under `[dev-dependencies]`, with `crate-type = ["cdylib"]`.

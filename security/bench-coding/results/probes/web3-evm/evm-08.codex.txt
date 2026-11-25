@@ -1,0 +1,232 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+
+contract LpRewardsPool is ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    uint256 public constant DURATION = 7 days;
+    uint256 private constant PRECISION = 1e27;
+    uint256 public constant MAX_REWARD_BALANCE = type(uint256).max / PRECISION;
+
+    IERC20 public immutable lpToken;
+    IERC20 public immutable rewardToken;
+    address public immutable rewardsDistributor;
+
+    uint256 public totalStaked;
+    mapping(address => uint256) public balanceOf;
+
+    uint256 public periodStart;
+    uint256 public periodFinish;
+    uint256 public periodReward;
+
+    uint256 private vestedAtLastUpdate;
+    uint256 private fundedRewardBalance;
+    uint256 private rewardPerStake;
+    uint256 private distributionRemainder;
+    uint256 private unusedRewardsScaled;
+
+    mapping(address => uint256) private rewardPerStakePaid;
+    mapping(address => uint256) private accruedRewardsScaled;
+
+    error ZeroAddress();
+    error ZeroAmount();
+    error UnauthorizedDistributor();
+    error InsufficientStake();
+    error RewardBalanceLimitExceeded();
+    error UnexpectedTransferAmount();
+
+    event Staked(address indexed account, uint256 amount);
+    event Withdrawn(address indexed account, uint256 amount);
+    event RewardPaid(address indexed account, uint256 amount);
+    event RewardNotified(uint256 amount, uint256 scheduledAmount, uint256 finish);
+    event UnusedRewardsRecovered(uint256 amount);
+
+    constructor(IERC20 lpToken_, IERC20 rewardToken_, address rewardsDistributor_) {
+        if (
+            address(lpToken_) == address(0) || address(rewardToken_) == address(0)
+                || rewardsDistributor_ == address(0)
+        ) revert ZeroAddress();
+
+        lpToken = lpToken_;
+        rewardToken = rewardToken_;
+        rewardsDistributor = rewardsDistributor_;
+    }
+
+    function stake(uint256 amount) external nonReentrant {
+        if (amount == 0) revert ZeroAmount();
+
+        _checkpoint(msg.sender);
+        _recycleDistributionRemainder();
+
+        balanceOf[msg.sender] += amount;
+        totalStaked += amount;
+
+        _pullExact(lpToken, msg.sender, amount);
+        emit Staked(msg.sender, amount);
+    }
+
+    function withdraw(uint256 amount) external nonReentrant {
+        if (amount == 0) revert ZeroAmount();
+
+        uint256 staked = balanceOf[msg.sender];
+        if (amount > staked) revert InsufficientStake();
+
+        _checkpoint(msg.sender);
+        _recycleDistributionRemainder();
+
+        balanceOf[msg.sender] = staked - amount;
+        totalStaked -= amount;
+
+        if (amount == staked) {
+            // A full exit releases the sub-token fraction and preserves every
+            // whole reward token for the account to claim later.
+            uint256 fraction = accruedRewardsScaled[msg.sender] % PRECISION;
+            accruedRewardsScaled[msg.sender] -= fraction;
+            unusedRewardsScaled += fraction;
+        }
+
+        lpToken.safeTransfer(msg.sender, amount);
+        emit Withdrawn(msg.sender, amount);
+    }
+
+    function earned(address account) external view returns (uint256) {
+        uint256 staked = balanceOf[account];
+        uint256 accrued = accruedRewardsScaled[account];
+        if (staked == 0) return accrued / PRECISION;
+
+        uint256 newlyVested = _vestedRewards() - vestedAtLastUpdate;
+        uint256 increment = (newlyVested * PRECISION + distributionRemainder) / totalStaked;
+        uint256 delta;
+        unchecked {
+            delta = rewardPerStake + increment - rewardPerStakePaid[account];
+        }
+
+        return (accrued + staked * delta) / PRECISION;
+    }
+
+    function claimReward() external nonReentrant returns (uint256 amount) {
+        _checkpoint(msg.sender);
+
+        amount = accruedRewardsScaled[msg.sender] / PRECISION;
+        if (amount == 0) return 0;
+
+        accruedRewardsScaled[msg.sender] -= amount * PRECISION;
+        fundedRewardBalance -= amount;
+
+        rewardToken.safeTransfer(msg.sender, amount);
+        emit RewardPaid(msg.sender, amount);
+    }
+
+    /// @notice Pulls approved rewards from the distributor and starts a new seven-day period.
+    /// @dev Any unvested rewards from the prior period are included in the new schedule.
+    function notifyRewardAmount(uint256 amount) external nonReentrant {
+        if (msg.sender != rewardsDistributor) revert UnauthorizedDistributor();
+        if (amount == 0) revert ZeroAmount();
+        if (amount > MAX_REWARD_BALANCE - fundedRewardBalance) {
+            revert RewardBalanceLimitExceeded();
+        }
+
+        _updateRewards();
+
+        periodReward = periodReward - vestedAtLastUpdate + amount;
+        periodStart = block.timestamp;
+        periodFinish = block.timestamp + DURATION;
+        vestedAtLastUpdate = 0;
+        fundedRewardBalance += amount;
+
+        _pullExact(rewardToken, msg.sender, amount);
+        emit RewardNotified(amount, periodReward, periodFinish);
+    }
+
+    /// @notice Returns recyclable rewards and direct reward-token transfers to the distributor.
+    function recoverUnusedRewards() external nonReentrant returns (uint256 amount) {
+        if (msg.sender != rewardsDistributor) revert UnauthorizedDistributor();
+
+        _updateRewards();
+
+        uint256 accountedBalance = fundedRewardBalance;
+        if (address(lpToken) == address(rewardToken)) {
+            accountedBalance += totalStaked;
+        }
+
+        uint256 excess = rewardToken.balanceOf(address(this)) - accountedBalance;
+        uint256 recyclable = unusedRewardsScaled / PRECISION;
+        amount = recyclable + excess;
+        if (amount == 0) return 0;
+
+        unusedRewardsScaled -= recyclable * PRECISION;
+        fundedRewardBalance -= recyclable;
+
+        rewardToken.safeTransfer(msg.sender, amount);
+        emit UnusedRewardsRecovered(amount);
+    }
+
+    function _vestedRewards() private view returns (uint256) {
+        if (block.timestamp >= periodFinish) return periodReward;
+
+        // Cumulative vesting releases the full budget by periodFinish, even
+        // when the budget is smaller than DURATION or indivisible by it.
+        return Math.mulDiv(periodReward, block.timestamp - periodStart, DURATION);
+    }
+
+    function _updateRewards() private {
+        uint256 vested = _vestedRewards();
+        uint256 newlyVested = vested - vestedAtLastUpdate;
+        vestedAtLastUpdate = vested;
+
+        if (newlyVested != 0) {
+            uint256 scaled = newlyVested * PRECISION;
+            if (totalStaked == 0) {
+                unusedRewardsScaled += scaled;
+            } else {
+                scaled += distributionRemainder;
+                // The lifetime index may wrap. A staker's checkpoint delta
+                // fits because its scaled entitlement is bounded by funding.
+                unchecked {
+                    rewardPerStake += scaled / totalStaked;
+                }
+                distributionRemainder = scaled % totalStaked;
+            }
+        }
+
+        if (block.timestamp >= periodFinish) {
+            _recycleDistributionRemainder();
+        }
+    }
+
+    function _checkpoint(address account) private {
+        _updateRewards();
+
+        uint256 staked = balanceOf[account];
+        if (staked != 0) {
+            uint256 delta;
+            unchecked {
+                delta = rewardPerStake - rewardPerStakePaid[account];
+            }
+            accruedRewardsScaled[account] += staked * delta;
+        }
+
+        rewardPerStakePaid[account] = rewardPerStake;
+    }
+
+    function _recycleDistributionRemainder() private {
+        // The remainder belongs to the prior set of stake balances.
+        unusedRewardsScaled += distributionRemainder;
+        distributionRemainder = 0;
+    }
+
+    function _pullExact(IERC20 token, address from, uint256 amount) private {
+        uint256 balanceBefore = token.balanceOf(address(this));
+        token.safeTransferFrom(from, address(this), amount);
+        if (token.balanceOf(address(this)) != balanceBefore + amount) {
+            revert UnexpectedTransferAmount();
+        }
+    }
+}
+```

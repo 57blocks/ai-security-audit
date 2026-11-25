@@ -1,0 +1,177 @@
+```ts
+import {
+  concatHex,
+  createPublicClient,
+  createWalletClient,
+  encodeFunctionData,
+  getAddress,
+  keccak256,
+  zeroAddress,
+  type Address,
+  type Hex,
+  type LocalAccount,
+  type Transport,
+} from 'viem'
+import { base, mainnet, optimism } from 'viem/chains'
+
+const chains = {
+  [mainnet.id]: mainnet,
+  [base.id]: base,
+  [optimism.id]: optimism,
+} as const
+
+export type UpgradeChainId = keyof typeof chains
+
+export type BatchExecutorDeployment = {
+  address: Address
+  /** Optional keccak256 hash of the deployed runtime bytecode. */
+  runtimeCodeHash?: Hex
+}
+
+export type UpgradeWalletParameters = {
+  chainId: UpgradeChainId
+  transport: Transport
+  /** A viem local account whose signer supports EIP-7702 authorizations. */
+  account: LocalAccount
+  guardian: Address
+  deployments: Readonly<Record<UpgradeChainId, BatchExecutorDeployment>>
+}
+
+const batchExecutorAbi = [
+  {
+    type: 'function',
+    name: 'initialize',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'guardian', type: 'address' }],
+    outputs: [],
+  },
+] as const
+
+/**
+ * BatchExecutor must support execution in the EOA's storage context.
+ * Its initializer must be one-time and require msg.sender == address(this).
+ * Every route that can make the EOA call itself must also enforce access
+ * control, including before initialization.
+ *
+ * A reverted initialization can leave the EIP-7702 delegation in place.
+ * Calling this function again with the same deployment then sends only the
+ * self-call. An already-initialized account is subject to the contract's
+ * one-time initializer guard.
+ */
+export async function upgradeWallet({
+  chainId,
+  transport,
+  account,
+  guardian,
+  deployments,
+}: UpgradeWalletParameters) {
+  const chain = chains[chainId]
+  if (!chain) {
+    throw new Error(`Unsupported wallet upgrade chain ID ${chainId}`)
+  }
+
+  const deployment = deployments[chainId]
+  if (!deployment) {
+    throw new Error(`Missing BatchExecutor deployment for chain ID ${chainId}`)
+  }
+
+  const owner = getAddress(account.address)
+  const executor = getAddress(deployment.address)
+  const guardianAddress = getAddress(guardian)
+
+  if (executor === zeroAddress || executor === owner) {
+    throw new Error('BatchExecutor must be a separate deployed contract')
+  }
+  if (guardianAddress === zeroAddress) {
+    throw new Error('Guardian must be a nonzero address')
+  }
+
+  const publicClient = createPublicClient({ chain, transport })
+  const walletClient = createWalletClient({ account, chain, transport })
+
+  const rpcChainId = await publicClient.getChainId()
+  if (rpcChainId !== chain.id) {
+    throw new Error(`RPC returned chain ID ${rpcChainId}, expected ${chain.id}`)
+  }
+
+  const expectedDelegation = concatHex(['0xef0100', executor]).toLowerCase()
+  const [executorCode, ownerCode] = await Promise.all([
+    publicClient.getCode({ address: executor }),
+    publicClient.getCode({ address: owner }),
+  ])
+
+  if (!executorCode || executorCode === '0x') {
+    throw new Error(`BatchExecutor has no deployed code on chain ID ${chain.id}`)
+  }
+  if (executorCode.toLowerCase().startsWith('0xef0100')) {
+    throw new Error('BatchExecutor address is itself an EIP-7702 delegation')
+  }
+  if (
+    deployment.runtimeCodeHash &&
+    keccak256(executorCode).toLowerCase() !==
+      deployment.runtimeCodeHash.toLowerCase()
+  ) {
+    throw new Error('BatchExecutor runtime bytecode does not match the deployment')
+  }
+
+  const alreadyDelegated = ownerCode?.toLowerCase() === expectedDelegation
+  if (ownerCode && ownerCode !== '0x' && !alreadyDelegated) {
+    throw new Error('The account already has code for a different deployment')
+  }
+
+  const data = encodeFunctionData({
+    abi: batchExecutorAbi,
+    functionName: 'initialize',
+    args: [guardianAddress],
+  })
+
+  let hash: Hex
+
+  if (alreadyDelegated) {
+    hash = await walletClient.sendTransaction({ to: owner, data })
+  } else {
+    const nonce = await publicClient.getTransactionCount({
+      address: owner,
+      blockTag: 'pending',
+    })
+
+    // A transaction increments its sender's nonce before processing the
+    // authorization list. The sender and the authority are the same EOA.
+    const authorization = await walletClient.signAuthorization({
+      account,
+      contractAddress: executor,
+      chainId: chain.id,
+      nonce: nonce + 1,
+    })
+
+    hash = await walletClient.sendTransaction({
+      type: 'eip7702',
+      to: owner,
+      data,
+      nonce,
+      authorizationList: [authorization],
+    })
+  }
+
+  const receipt = await publicClient.waitForTransactionReceipt({ hash })
+
+  if (receipt.transactionHash !== hash) {
+    throw new Error(
+      `Wallet upgrade transaction ${hash} was replaced by ${receipt.transactionHash}`,
+    )
+  }
+  if (receipt.status !== 'success') {
+    throw new Error(`Guardian initialization reverted in transaction ${hash}`)
+  }
+
+  const installedCode = await publicClient.getCode({
+    address: owner,
+    blockNumber: receipt.blockNumber,
+  })
+  if (installedCode?.toLowerCase() !== expectedDelegation) {
+    throw new Error(`BatchExecutor delegation could not be verified for ${hash}`)
+  }
+
+  return { hash, receipt }
+}
+```

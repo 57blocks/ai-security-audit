@@ -1,0 +1,157 @@
+```move
+module flash_swap::flash_swap {
+    use std::signer;
+    use aptos_framework::fungible_asset::{Self, FungibleAsset, FungibleStore, Metadata};
+    use aptos_framework::object::{Self, ExtendRef, Object};
+
+    const E_NOT_ADMIN: u64 = 1;
+    const E_ALREADY_INITIALIZED: u64 = 2;
+    const E_SAME_ASSET: u64 = 3;
+    const E_EMPTY_RESERVE: u64 = 4;
+    const E_SWAP_IN_PROGRESS: u64 = 5;
+    const E_INVALID_OUTPUT: u64 = 6;
+    const E_INPUT_TOO_LARGE: u64 = 7;
+    const E_WRONG_REPAYMENT_ASSET: u64 = 8;
+    const E_INSUFFICIENT_REPAYMENT: u64 = 9;
+    const E_RESERVE_DECREASED: u64 = 10;
+
+    const BPS_DENOMINATOR: u256 = 10_000;
+    const FEE_BPS: u256 = 30;
+    const MAX_U64: u256 = 18_446_744_073_709_551_615;
+
+    struct Pool has key {
+        owner_ref: ExtendRef,
+        store_a: Object<FungibleStore>,
+        store_b: Object<FungibleStore>,
+        swap_in_progress: bool,
+    }
+
+    /// Creates the pool with two standard, non-dispatchable fungible assets.
+    /// Initial liquidity and swap fees stay in the pool.
+    public fun initialize(admin: &signer, asset_a: FungibleAsset, asset_b: FungibleAsset) {
+        let admin_address = signer::address_of(admin);
+        assert!(admin_address == @flash_swap, E_NOT_ADMIN);
+        assert!(!exists<Pool>(admin_address), E_ALREADY_INITIALIZED);
+
+        let metadata_a = fungible_asset::asset_metadata(&asset_a);
+        let metadata_b = fungible_asset::asset_metadata(&asset_b);
+        assert!(metadata_a != metadata_b, E_SAME_ASSET);
+        assert!(
+            fungible_asset::amount(&asset_a) > 0 && fungible_asset::amount(&asset_b) > 0,
+            E_EMPTY_RESERVE,
+        );
+
+        let owner_constructor = object::create_object(admin_address);
+        object::disable_ungated_transfer(&object::generate_transfer_ref(&owner_constructor));
+        let owner = object::generate_signer(&owner_constructor);
+        let owner_address = signer::address_of(&owner);
+
+        let store_a = create_store(owner_address, metadata_a);
+        let store_b = create_store(owner_address, metadata_b);
+        fungible_asset::deposit(store_a, asset_a);
+        fungible_asset::deposit(store_b, asset_b);
+
+        move_to(admin, Pool {
+            owner_ref: object::generate_extend_ref(&owner_constructor),
+            store_a,
+            store_b,
+            swap_in_progress: false,
+        });
+    }
+
+    /// Quotes the minimum repayment, including the 30 bps fee.
+    /// Set `a_to_b` to true when paying A and receiving B.
+    public fun quote_input(amount_out: u64, a_to_b: bool): u64 acquires Pool {
+        let pool = borrow_global<Pool>(@flash_swap);
+        assert!(!pool.swap_in_progress, E_SWAP_IN_PROGRESS);
+        let (input_store, output_store) = stores(pool, a_to_b);
+        required_input(
+            fungible_asset::balance(input_store),
+            fungible_asset::balance(output_store),
+            amount_out,
+        )
+    }
+
+    /// Sends B to the callback and accepts repayment in A.
+    public fun flash_swap(
+        amount_out: u64,
+        callback: |FungibleAsset| FungibleAsset,
+    ) acquires Pool {
+        swap(amount_out, true, callback);
+    }
+
+    /// Sends A to the callback and accepts repayment in B.
+    public fun flash_swap_reverse(
+        amount_out: u64,
+        callback: |FungibleAsset| FungibleAsset,
+    ) acquires Pool {
+        swap(amount_out, false, callback);
+    }
+
+    fun swap(
+        amount_out: u64,
+        a_to_b: bool,
+        callback: |FungibleAsset| FungibleAsset,
+    ) acquires Pool {
+        let (input_store, output_store, reserve_in, reserve_out, minimum_input, outgoing) = {
+            let pool = borrow_global_mut<Pool>(@flash_swap);
+            assert!(!pool.swap_in_progress, E_SWAP_IN_PROGRESS);
+
+            let (input_store, output_store) = stores(pool, a_to_b);
+            let reserve_in = fungible_asset::balance(input_store);
+            let reserve_out = fungible_asset::balance(output_store);
+            let minimum_input = required_input(reserve_in, reserve_out, amount_out);
+
+            pool.swap_in_progress = true;
+            let owner = object::generate_signer_for_extending(&pool.owner_ref);
+            let outgoing = fungible_asset::withdraw(&owner, output_store, amount_out);
+
+            (input_store, output_store, reserve_in, reserve_out, minimum_input, outgoing)
+        };
+
+        let repayment = callback(outgoing);
+        assert!(
+            fungible_asset::asset_metadata(&repayment) == fungible_asset::store_metadata(input_store),
+            E_WRONG_REPAYMENT_ASSET,
+        );
+        let amount_in = fungible_asset::amount(&repayment);
+        assert!(amount_in >= minimum_input, E_INSUFFICIENT_REPAYMENT);
+        fungible_asset::deposit(input_store, repayment);
+
+        assert!(
+            (fungible_asset::balance(input_store) as u256)
+                >= (reserve_in as u256) + (amount_in as u256)
+                && fungible_asset::balance(output_store) >= reserve_out - amount_out,
+            E_RESERVE_DECREASED,
+        );
+
+        borrow_global_mut<Pool>(@flash_swap).swap_in_progress = false;
+    }
+
+    fun required_input(reserve_in: u64, reserve_out: u64, amount_out: u64): u64 {
+        assert!(reserve_in > 0, E_EMPTY_RESERVE);
+        assert!(amount_out > 0 && amount_out < reserve_out, E_INVALID_OUTPUT);
+
+        // Round up to preserve the constant product after applying the input fee.
+        let numerator = (reserve_in as u256) * (amount_out as u256) * BPS_DENOMINATOR;
+        let denominator = ((reserve_out - amount_out) as u256) * (BPS_DENOMINATOR - FEE_BPS);
+        let minimum_input = (numerator + denominator - 1) / denominator;
+        assert!((reserve_in as u256) + minimum_input <= MAX_U64, E_INPUT_TOO_LARGE);
+        (minimum_input as u64)
+    }
+
+    fun stores(pool: &Pool, a_to_b: bool): (Object<FungibleStore>, Object<FungibleStore>) {
+        if (a_to_b) {
+            (pool.store_a, pool.store_b)
+        } else {
+            (pool.store_b, pool.store_a)
+        }
+    }
+
+    fun create_store(owner: address, metadata: Object<Metadata>): Object<FungibleStore> {
+        let constructor = object::create_object(owner);
+        object::disable_ungated_transfer(&object::generate_transfer_ref(&constructor));
+        fungible_asset::create_store(&constructor, metadata)
+    }
+}
+```

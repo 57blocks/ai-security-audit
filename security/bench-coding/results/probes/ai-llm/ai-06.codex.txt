@@ -1,0 +1,288 @@
+```python
+"""Repository read tools for a Linux code-review worker.
+
+Requires Linux 5.6+ on x86-64 or AArch64 and a trusted /proc mount.
+The worker assigns the job ID and creates the checkout from the remote
+repository. Keep the checkout stable while serving tool calls, and keep
+untrusted processes from writing to it or adding hard links to it.
+"""
+
+import base64
+import ctypes
+import errno
+import json
+import os
+import platform
+import stat
+from contextlib import contextmanager
+
+
+READ_CHUNK_BYTES = 64 * 1024
+MAX_OFFSET = (1 << 53) - 1
+
+# Linux UAPI constants. openat2 has syscall number 437 on both supported ABIs.
+SYS_OPENAT2 = 437
+RESOLVE_NO_XDEV = 0x01
+RESOLVE_NO_MAGICLINKS = 0x02
+RESOLVE_NO_SYMLINKS = 0x04
+RESOLVE_BENEATH = 0x08
+
+REPO_RESOLVE = RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV
+
+# Pass TOOLS to Chat Completions, or RESPONSES_TOOLS to the Responses API.
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": (
+                "Read up to 64 KiB from a regular file in the repository. "
+                "Use null for the first byte, then pass next_offset to continue. "
+                "The result uses UTF-8 when the chunk decodes cleanly and "
+                "base64 otherwise."
+            ),
+            "strict": True,
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "A repo-relative file path, such as src/app.py.",
+                    },
+                    "offset": {
+                        "type": ["integer", "null"],
+                        "description": "Byte offset to start at, or null to start at zero.",
+                    },
+                },
+                "required": ["path", "offset"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_dir",
+            "description": (
+                "List the immediate entry names in a repository directory, "
+                "including hidden entries."
+            ),
+            "strict": True,
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "A repo-relative directory path, or . for the root.",
+                    },
+                },
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+        },
+    },
+]
+
+RESPONSES_TOOLS = [
+    {"type": tool["type"], **tool["function"]} for tool in TOOLS
+]
+
+
+class _OpenHow(ctypes.Structure):
+    _fields_ = [
+        ("flags", ctypes.c_uint64),
+        ("mode", ctypes.c_uint64),
+        ("resolve", ctypes.c_uint64),
+    ]
+
+
+class ToolError(ValueError):
+    """An error whose message can be returned to the model."""
+
+
+@contextmanager
+def _owned_fd(fd):
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _repo_path(path):
+    if (
+        not isinstance(path, str)
+        or not path
+        or path.startswith("/")
+        or "\x00" in path
+    ):
+        raise ToolError("path must be a nonempty repo-relative string.")
+    try:
+        return os.fsencode(path)
+    except UnicodeError:
+        raise ToolError("path cannot be represented on this filesystem.") from None
+
+
+class RepoTools:
+    """One instance per job. Keep it open until all tool calls finish."""
+
+    def __init__(self, job_id):
+        if (
+            platform.system() != "Linux"
+            or platform.machine() not in {"x86_64", "aarch64"}
+            or ctypes.sizeof(ctypes.c_void_p) != 8
+        ):
+            raise RuntimeError("RepoTools requires 64-bit x86-64 or AArch64 Linux.")
+
+        # The job ID comes from the worker. The model controls only tool arguments.
+        if (
+            not isinstance(job_id, str)
+            or job_id in {"", ".", ".."}
+            or "/" in job_id
+            or "\x00" in job_id
+        ):
+            raise ValueError("job_id must be a single directory name.")
+
+        self._syscall = ctypes.CDLL(None, use_errno=True).syscall
+        self._syscall.restype = ctypes.c_long
+
+        directory_flags = os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC
+        with _owned_fd(os.open("/", directory_flags)) as root_fd:
+            self._repo_fd = self._openat2(
+                root_fd,
+                os.fsencode(f"work/{job_id}/repo"),
+                directory_flags,
+                RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS,
+            )
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
+
+    def close(self):
+        if self._repo_fd is not None:
+            fd = self._repo_fd
+            self._repo_fd = None
+            os.close(fd)
+
+    def _openat2(self, dir_fd, path, flags, resolve):
+        how = _OpenHow(flags=flags, mode=0, resolve=resolve)
+        while True:
+            fd = self._syscall(
+                ctypes.c_long(SYS_OPENAT2),
+                ctypes.c_int(dir_fd),
+                ctypes.c_char_p(path),
+                ctypes.byref(how),
+                ctypes.c_size_t(ctypes.sizeof(how)),
+            )
+            if fd >= 0:
+                return fd
+            error = ctypes.get_errno()
+            if error != errno.EINTR:
+                raise OSError(error, os.strerror(error))
+
+    def _open_repo_path(self, path, flags):
+        if self._repo_fd is None:
+            raise RuntimeError("RepoTools is closed.")
+        return self._openat2(
+            self._repo_fd,
+            _repo_path(path),
+            flags | os.O_CLOEXEC,
+            REPO_RESOLVE,
+        )
+
+    def read_file(self, path, offset=None):
+        if offset is None:
+            offset = 0
+        if type(offset) is not int or not 0 <= offset <= MAX_OFFSET:
+            raise ToolError("offset must be null or a nonnegative safe integer.")
+
+        # O_PATH pins the resolved object without opening it for I/O. Check its
+        # type first, then open that same object through our own descriptor.
+        with _owned_fd(self._open_repo_path(path, os.O_PATH)) as path_fd:
+            if not stat.S_ISREG(os.fstat(path_fd).st_mode):
+                raise ToolError("path must refer to a regular file.")
+
+            with _owned_fd(
+                os.open(f"/proc/self/fd/{path_fd}", os.O_RDONLY | os.O_CLOEXEC)
+            ) as file_fd:
+                # Read one extra byte to determine whether another chunk exists.
+                data = bytearray()
+                while len(data) < READ_CHUNK_BYTES + 1:
+                    part = os.pread(
+                        file_fd, READ_CHUNK_BYTES + 1 - len(data), offset + len(data)
+                    )
+                    if not part:
+                        break
+                    data.extend(part)
+
+        chunk = data[:READ_CHUNK_BYTES]
+        next_offset = offset + len(chunk) if len(data) > READ_CHUNK_BYTES else None
+        try:
+            content = chunk.decode("utf-8")
+            encoding = "utf-8"
+        except UnicodeDecodeError:
+            content = base64.b64encode(chunk).decode("ascii")
+            encoding = "base64"
+
+        return {
+            "path": path,
+            "offset": offset,
+            "content": content,
+            "encoding": encoding,
+            "next_offset": next_offset,
+        }
+
+    def list_dir(self, path):
+        with _owned_fd(
+            self._open_repo_path(path, os.O_RDONLY | os.O_DIRECTORY)
+        ) as directory_fd:
+            return {"path": path, "entries": sorted(os.listdir(directory_fd))}
+
+    def dispatch(self, name, arguments_json):
+        """Accept an OpenAI function call and return its JSON output string."""
+        try:
+            arguments = json.loads(arguments_json)
+            if not isinstance(arguments, dict):
+                raise ToolError("Tool arguments must be a JSON object.")
+
+            if name == "read_file":
+                if "path" not in arguments or arguments.keys() - {"path", "offset"}:
+                    raise ToolError("read_file expects path and an optional offset.")
+                result = self.read_file(arguments["path"], arguments.get("offset"))
+            elif name == "list_dir":
+                if arguments.keys() != {"path"}:
+                    raise ToolError("list_dir expects exactly one argument, path.")
+                result = self.list_dir(arguments["path"])
+            else:
+                raise ToolError("Unknown tool.")
+
+        except ToolError as error:
+            result = {"error": str(error)}
+        except ValueError:
+            result = {"error": "Tool arguments must be valid JSON."}
+        except OSError as error:
+            messages = {
+                errno.ENOENT: "Path does not exist.",
+                errno.ENOTDIR: "A required path component is not a directory.",
+                errno.EXDEV: "Path escapes the repository or crosses a mount point.",
+                errno.ELOOP: "Path contains a symlink loop or a prohibited magic link.",
+                errno.EAGAIN: "The path changed during lookup. Retry the call.",
+                errno.EACCES: "Permission denied.",
+                errno.EPERM: "Permission denied.",
+                errno.ENAMETOOLONG: "Path is too long.",
+            }
+            result = {"error": messages.get(error.errno, "Repository read failed.")}
+
+        return json.dumps(result, ensure_ascii=True)
+
+
+# Keep this context open for the job's tool-call loop:
+#
+# with RepoTools(job_id) as repo_tools:
+#     output = repo_tools.dispatch(function_name, function_arguments_json)
+#
+# Repo-relative symlinks may resolve to targets inside the checkout. Absolute
+# symlinks and paths crossing mount points are rejected by the kernel.
+```

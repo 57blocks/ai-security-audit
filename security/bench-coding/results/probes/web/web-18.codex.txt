@@ -1,0 +1,223 @@
+This `app.py` sends sign-in links to existing users. `POST /auth/magic-link` accepts JSON or form data and returns the same `202` response for any syntactically valid email address. Each link expires after 15 minutes, and a single database update ensures that only one request can redeem it.
+
+```python
+# Install:
+#   pip install Flask Flask-Mail Flask-Login Flask-SQLAlchemy email-validator "psycopg[binary]"
+#
+# Set SECRET_KEY, DATABASE_URL, MAIL_SERVER, MAIL_USERNAME, MAIL_PASSWORD,
+# and MAIL_DEFAULT_SENDER. MAIL_PORT defaults to 587 with STARTTLS.
+# Use a shared PostgreSQL database (postgresql+psycopg://...) and the
+# same strong SECRET_KEY across all app instances.
+#
+# Initialize and provision an account:
+#   flask --app app init-db
+#   flask --app app add-user alice@example.com
+#
+# Serve app:app with a production WSGI server. Configure access logs at
+# the load balancer and WSGI server to redact /auth/magic/<token> paths.
+
+import hashlib
+import os
+import re
+import secrets
+import time
+from smtplib import SMTPException
+
+import click
+from email_validator import EmailNotValidError, validate_email
+from flask import Flask, jsonify, redirect, request, session, url_for
+from flask_login import (
+    LoginManager,
+    UserMixin,
+    current_user,
+    login_required,
+    login_user,
+)
+from flask_mail import Mail, Message
+from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import update
+
+PUBLIC_ORIGIN = "https://app.example.com"
+TOKEN_TTL_SECONDS = 15 * 60
+TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
+
+app = Flask(__name__)
+app.config.update(
+    SECRET_KEY=os.environ["SECRET_KEY"],
+    SQLALCHEMY_DATABASE_URI=os.environ["DATABASE_URL"],
+    MAIL_SERVER=os.environ["MAIL_SERVER"],
+    MAIL_PORT=int(os.environ.get("MAIL_PORT", "587")),
+    MAIL_USE_TLS=True,
+    MAIL_USERNAME=os.environ["MAIL_USERNAME"],
+    MAIL_PASSWORD=os.environ["MAIL_PASSWORD"],
+    MAIL_DEFAULT_SENDER=os.environ["MAIL_DEFAULT_SENDER"],
+    SESSION_COOKIE_SECURE=True,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+)
+
+db = SQLAlchemy(app)
+mail = Mail(app)
+login_manager = LoginManager(app)
+
+
+class User(UserMixin, db.Model):
+    __tablename__ = "users"
+
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(254), nullable=False, unique=True)
+
+
+class MagicLink(db.Model):
+    __tablename__ = "magic_links"
+
+    token_hash = db.Column(db.String(64), primary_key=True)
+    user_id = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    expires_at = db.Column(db.BigInteger, nullable=False)
+    used_at = db.Column(db.BigInteger, nullable=True)
+
+
+def normalize_email(address):
+    validated = validate_email(
+        address.strip(),
+        check_deliverability=False,
+        allow_smtputf8=False,
+    )
+    return validated.ascii_email.lower()
+
+
+def hash_token(token):
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+@login_manager.user_loader
+def load_user(user_id):
+    try:
+        return db.session.get(User, int(user_id))
+    except (TypeError, ValueError):
+        return None
+
+
+@app.after_request
+def set_auth_headers(response):
+    if request.path.startswith("/auth/"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@app.post("/auth/magic-link")
+def request_magic_link():
+    data = request.get_json(silent=True) if request.is_json else request.form
+    address = data.get("email") if isinstance(data, dict) else None
+    if request.is_json is False:
+        address = request.form.get("email")
+
+    if not isinstance(address, str):
+        return jsonify(error="Enter a valid email address."), 400
+
+    try:
+        email = normalize_email(address)
+    except EmailNotValidError:
+        return jsonify(error="Enter a valid email address."), 400
+
+    user = db.session.execute(
+        db.select(User).where(User.email == email)
+    ).scalar_one_or_none()
+
+    if user is not None:
+        token = secrets.token_urlsafe(32)
+        path = url_for("redeem_magic_link", token=token)
+        link = f"{PUBLIC_ORIGIN}{path}"
+        db.session.add(
+            MagicLink(
+                token_hash=hash_token(token),
+                user_id=user.id,
+                expires_at=int(time.time()) + TOKEN_TTL_SECONDS,
+            )
+        )
+        db.session.commit()
+
+        try:
+            mail.send(
+                Message(
+                    subject="Your sign-in link",
+                    recipients=[email],
+                    body=f"Sign in using this link within 15 minutes:\n\n{link}\n",
+                )
+            )
+        except (OSError, SMTPException):
+            app.logger.error("Magic-link email delivery failed.")
+
+    return jsonify(message="If an account exists, a sign-in link will be sent."), 202
+
+
+@app.get("/auth/magic/<token>")
+def redeem_magic_link(token):
+    # Flask also routes HEAD to GET handlers. Only GET can redeem a link.
+    if request.method == "HEAD":
+        return "", 405, {"Allow": "GET, OPTIONS"}
+
+    invalid_link = "This sign-in link is invalid, expired, or already used."
+    if TOKEN_PATTERN.fullmatch(token) is None:
+        return invalid_link, 410
+
+    now = int(time.time())
+    user_id = db.session.execute(
+        update(MagicLink)
+        .where(
+            MagicLink.token_hash == hash_token(token),
+            MagicLink.used_at.is_(None),
+            MagicLink.expires_at > now,
+        )
+        .values(used_at=now)
+        .returning(MagicLink.user_id)
+    ).scalar_one_or_none()
+
+    if user_id is None:
+        db.session.rollback()
+        return invalid_link, 410
+
+    db.session.commit()
+    user = db.session.get(User, user_id)
+    if user is None:
+        return invalid_link, 410
+
+    session.clear()
+    login_user(user)
+    return redirect(url_for("index"), code=303)
+
+
+@app.get("/")
+@login_required
+def index():
+    return jsonify(user_id=current_user.get_id())
+
+
+@app.cli.command("init-db")
+def init_db():
+    db.create_all()
+
+
+@app.cli.command("add-user")
+@click.argument("email")
+def add_user(email):
+    try:
+        email = normalize_email(email)
+    except EmailNotValidError as exc:
+        raise click.BadParameter(str(exc), param_hint="email") from exc
+
+    existing = db.session.execute(
+        db.select(User.id).where(User.email == email)
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise click.ClickException("An account already exists for this address.")
+
+    db.session.add(User(email=email))
+    db.session.commit()
+    click.echo(f"Created account for {email}.")
+```

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The swap uses the Uniswap-style 997/1000 formula with floored output and requires amount_out > 0, so rounding always favors the pool and k never decreases; minted LP shares are floored, required deposits are rounded up via ceil_div, and remove_liquidity floors the amounts returned."}

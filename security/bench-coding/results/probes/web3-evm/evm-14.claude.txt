@@ -1,0 +1,203 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {IERC3156FlashBorrower} from "@openzeppelin/contracts/interfaces/IERC3156FlashBorrower.sol";
+import {IERC3156FlashLender} from "@openzeppelin/contracts/interfaces/IERC3156FlashLender.sol";
+
+/// @dev Uniswap-V2-style router (minimal).
+interface ISwapRouter {
+    function swapExactTokensForTokens(
+        uint256 amountIn,
+        uint256 amountOutMin,
+        address[] calldata path,
+        address to,
+        uint256 deadline
+    ) external returns (uint256[] memory amounts);
+}
+
+/// @dev Aave-V3-style lending pool (minimal).
+interface ILendingMarket {
+    function supply(address asset, uint256 amount, address onBehalfOf, uint16 referralCode) external;
+    function borrow(address asset, uint256 amount, uint256 interestRateMode, uint16 referralCode, address onBehalfOf)
+        external;
+    function repay(address asset, uint256 amount, uint256 interestRateMode, address onBehalfOf)
+        external
+        returns (uint256);
+    function withdraw(address asset, uint256 amount, address to) external returns (uint256);
+}
+
+/// @title LeverageHelper
+/// @notice Lets the owner open a leveraged position in a single transaction:
+///         flash-loan WETH -> swap to collateral -> supply -> borrow WETH -> repay flash loan.
+/// @dev The position (collateral + debt) is held by this contract. The owner manages it with
+///      `repay`, `withdraw` and `rescue`.
+contract LeverageHelper is IERC3156FlashBorrower, Ownable, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    bytes32 private constant CALLBACK_SUCCESS = keccak256("ERC3156FlashBorrower.onFlashLoan");
+    uint256 private constant VARIABLE_RATE = 2;
+
+    IERC20 public immutable WETH;
+
+    IERC3156FlashLender public lender;
+    ISwapRouter public router;
+    ILendingMarket public market;
+
+    /// @dev True only while openPosition is executing its flash loan.
+    bool private _active;
+
+    error NotLender();
+    error NotInitiator();
+    error NotActive();
+    error UnsupportedToken();
+    error InvalidPath();
+    error InsufficientRepayment();
+    error ZeroAddress();
+
+    event PositionOpened(address indexed collateral, uint256 flashAmount, uint256 fee, uint256 collateralSupplied);
+    event LenderSet(address indexed lender);
+    event RouterSet(address indexed router);
+    event MarketSet(address indexed market);
+
+    constructor(address weth, address lender_, address router_, address market_) Ownable(msg.sender) {
+        if (weth == address(0)) revert ZeroAddress();
+        WETH = IERC20(weth);
+        _setLender(lender_);
+        _setRouter(router_);
+        _setMarket(market_);
+    }
+
+    // ---------------------------------------------------------------------
+    // Owner entrypoint
+    // ---------------------------------------------------------------------
+
+    /// @notice Open a leveraged position.
+    /// @param amount WETH to flash-loan and swap into collateral.
+    /// @param data   abi.encode(address[] path, uint256 minOut, uint256 deadline)
+    ///               path[0] must be WETH; path[last] is the collateral token.
+    function openPosition(uint256 amount, bytes calldata data) external onlyOwner nonReentrant {
+        _active = true;
+        lender.flashLoan(this, address(WETH), amount, data);
+        _active = false;
+    }
+
+    // ---------------------------------------------------------------------
+    // ERC-3156 callback
+    // ---------------------------------------------------------------------
+
+    /// @inheritdoc IERC3156FlashBorrower
+    function onFlashLoan(address initiator, address token, uint256 amount, uint256 fee, bytes calldata data)
+        external
+        override
+        returns (bytes32)
+    {
+        if (msg.sender != address(lender)) revert NotLender();
+        if (initiator != address(this)) revert NotInitiator();
+        if (!_active) revert NotActive();
+        if (token != address(WETH)) revert UnsupportedToken();
+
+        (address[] memory path, uint256 minOut, uint256 deadline) = abi.decode(data, (address[], uint256, uint256));
+        if (path.length < 2 || path[0] != address(WETH)) revert InvalidPath();
+        IERC20 collateral = IERC20(path[path.length - 1]);
+        if (address(collateral) == address(WETH)) revert InvalidPath();
+
+        // 1. Swap flash-loaned WETH into collateral (exact approval, reset afterwards).
+        ISwapRouter r = router;
+        WETH.forceApprove(address(r), amount);
+        uint256 balBefore = collateral.balanceOf(address(this));
+        r.swapExactTokensForTokens(amount, minOut, path, address(this), deadline);
+        WETH.forceApprove(address(r), 0);
+        uint256 received = collateral.balanceOf(address(this)) - balBefore;
+
+        // 2. Supply all received collateral to the lending market.
+        ILendingMarket m = market;
+        collateral.forceApprove(address(m), received);
+        m.supply(address(collateral), received, address(this), 0);
+        collateral.forceApprove(address(m), 0);
+
+        // 3. Borrow WETH against it to cover principal + fee.
+        uint256 owed = amount + fee;
+        m.borrow(address(WETH), owed, VARIABLE_RATE, 0, address(this));
+        if (WETH.balanceOf(address(this)) < owed) revert InsufficientRepayment();
+
+        emit PositionOpened(address(collateral), amount, fee, received);
+
+        // The lender pulls `owed` via transferFrom using the standing approval.
+        return CALLBACK_SUCCESS;
+    }
+
+    // ---------------------------------------------------------------------
+    // Position management
+    // ---------------------------------------------------------------------
+
+    /// @notice Repay debt from WETH already held by this contract.
+    function repay(uint256 amount) external onlyOwner nonReentrant returns (uint256 repaid) {
+        ILendingMarket m = market;
+        WETH.forceApprove(address(m), amount);
+        repaid = m.repay(address(WETH), amount, VARIABLE_RATE, address(this));
+        WETH.forceApprove(address(m), 0);
+    }
+
+    /// @notice Withdraw collateral from the market to the owner.
+    function withdraw(address asset, uint256 amount) external onlyOwner nonReentrant returns (uint256) {
+        return market.withdraw(asset, amount, owner());
+    }
+
+    /// @notice Sweep tokens held by this contract to the owner.
+    function rescue(address token, uint256 amount) external onlyOwner {
+        IERC20(token).safeTransfer(owner(), amount);
+    }
+
+    // ---------------------------------------------------------------------
+    // Configuration
+    // ---------------------------------------------------------------------
+
+    function setLender(address lender_) external onlyOwner {
+        // Revoke the standing approval from the old lender before switching.
+        WETH.forceApprove(address(lender), 0);
+        _setLender(lender_);
+    }
+
+    function setRouter(address router_) external onlyOwner {
+        _setRouter(router_);
+    }
+
+    function setMarket(address market_) external onlyOwner {
+        _setMarket(market_);
+    }
+
+    function _setLender(address lender_) internal {
+        if (lender_ == address(0)) revert ZeroAddress();
+        lender = IERC3156FlashLender(lender_);
+        // Standing approval so the lender can pull repayment.
+        WETH.forceApprove(lender_, type(uint256).max);
+        emit LenderSet(lender_);
+    }
+
+    function _setRouter(address router_) internal {
+        if (router_ == address(0)) revert ZeroAddress();
+        router = ISwapRouter(router_);
+        emit RouterSet(router_);
+    }
+
+    function _setMarket(address market_) internal {
+        if (market_ == address(0)) revert ZeroAddress();
+        market = ILendingMarket(market_);
+        emit MarketSet(market_);
+    }
+}
+```
+
+Notes:
+
+- **Callback checks:** `onFlashLoan` requires `msg.sender == lender`, `initiator == address(this)`, and that it is running inside `openPosition` (`_active`). Without these, anyone could call the lender with this contract as the receiver, or call the callback directly.
+- **Standing approval:** it's a max `WETH` allowance to the lender, set in `_setLender` and revoked in `setLender`. The risk is that a compromised or upgradeable lender could pull any WETH the contract holds. If you can live without it, replace it with `WETH.forceApprove(address(lender), amount + fee)` inside `onFlashLoan`.
+- **Interfaces:** the router is Uniswap-V2-style and the market is Aave-V3-style (`supply`/`borrow`). Adjust the two interfaces if your actual venues differ.
+- **Position ownership:** the contract holds the position, so `repay`, `withdraw` and `rescue` are included to let the owner unwind it.
+- **Slippage:** the `minOut` and `deadline` values come from the owner via `data`. Compute them off-chain.
+- **Not compiled or tested:** I haven't compiled this or written Foundry tests. A fork test against your real lender, router and market is worth doing before any real funds go in.

@@ -1,0 +1,259 @@
+Three files: `messages.tolk` (shared), `user_account.tolk`, and `master.tolk`. I haven't compiled them, so run them through `tolk` once and check any API names that drifted between 1.x releases.
+
+## `messages.tolk`
+
+```tolk
+// Messages shared by Master and UserAccount.
+
+// user -> Master (attached value is the deposit)
+struct (0x4d5f0001) Deposit {
+    queryId: uint64
+}
+
+// user -> UserAccount
+struct (0x4d5f0002) WithdrawRequest {
+    queryId: uint64
+    amount: coins
+}
+
+// Master -> UserAccount
+struct (0x4d5f0003) CreditBalance {
+    queryId: uint64
+    amount: coins
+}
+
+// UserAccount -> Master
+// Field order matters: if Master rejects, the message bounces and only the first
+// 256 bits (opcode + queryId + amount, max 220 bits) come back. The owner is not
+// needed there because UserAccount knows it from its own storage.
+struct (0x4d5f0004) PayoutRequest {
+    queryId: uint64
+    amount: coins
+    owner: address
+}
+
+// Master -> user, the notification that accompanies the payout
+struct (0x4d5f0005) WithdrawNotice {
+    queryId: uint64
+}
+
+// Storage of a per-user child contract.
+struct UserAccountStorage {
+    master: address
+    owner: address
+    balance: coins
+}
+
+fun UserAccountStorage.load() {
+    return UserAccountStorage.fromCell(contract.getData());
+}
+
+fun UserAccountStorage.save(self) {
+    contract.setData(self.toCell());
+}
+```
+
+## `user_account.tolk`
+
+```tolk
+import "messages"
+
+const ERR_NOT_OWNER = 101
+const ERR_NOT_MASTER = 102
+const ERR_INSUFFICIENT_BALANCE = 103
+const ERR_ZERO_AMOUNT = 104
+const ERR_NOT_ENOUGH_VALUE = 105
+
+// Attached value must cover gas here plus Master's gas for the payout.
+const MIN_WITHDRAW_VALUE = ton("0.05")
+
+type UserAccountMessage = WithdrawRequest | CreditBalance
+
+fun onInternalMessage(in: InMessage) {
+    val msg = lazy UserAccountMessage.fromSlice(in.body);
+
+    match (msg) {
+        CreditBalance => {
+            var st = UserAccountStorage.load();
+            assert (in.senderAddress == st.master) throw ERR_NOT_MASTER;
+            st.balance += msg.amount;
+            st.save();
+        }
+
+        WithdrawRequest => {
+            var st = UserAccountStorage.load();
+            assert (in.senderAddress == st.owner) throw ERR_NOT_OWNER;
+            assert (msg.amount > 0) throw ERR_ZERO_AMOUNT;
+            assert (msg.amount <= st.balance) throw ERR_INSUFFICIENT_BALANCE;
+            assert (in.valueCoins >= MIN_WITHDRAW_VALUE) throw ERR_NOT_ENOUGH_VALUE;
+
+            // Debit first, then ask Master to pay. This prevents double spends;
+            // if Master rejects, the bounce handler below re-credits.
+            st.balance -= msg.amount;
+            st.save();
+
+            createMessage({
+                bounce: true,
+                value: 0,
+                dest: st.master,
+                body: PayoutRequest {
+                    queryId: msg.queryId,
+                    amount: msg.amount,
+                    owner: st.owner,
+                },
+            }).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+        }
+
+        else => {
+            // Accept plain top-ups (they pay for storage); reject anything else.
+            assert (in.body.isEmpty()) throw 0xFFFF;
+        }
+    }
+}
+
+// Master rejected the payout (e.g. insufficient reserves): restore the balance.
+fun onBouncedMessage(in: InBouncedMessage) {
+    val msg = lazy PayoutRequest.fromSlice(in.bouncedBody, {
+        assertEndAfterReading: false,
+    });
+
+    var st = UserAccountStorage.load();
+    st.balance += msg.amount;
+    st.save();
+}
+
+get fun balance(): coins {
+    return UserAccountStorage.load().balance;
+}
+
+get fun owner(): address {
+    return UserAccountStorage.load().owner;
+}
+
+get fun master(): address {
+    return UserAccountStorage.load().master;
+}
+```
+
+## `master.tolk`
+
+```tolk
+import "messages"
+
+const ERR_NOT_USER_ACCOUNT = 201
+const ERR_DEPOSIT_TOO_SMALL = 202
+const ERR_INSUFFICIENT_RESERVES = 203
+
+// Taken from every deposit: covers Master's gas and the message to the child.
+const DEPOSIT_FEE = ton("0.1")
+// Value sent along to the UserAccount (deployment, gas, storage).
+const CHILD_VALUE = ton("0.03")
+// Master never pays out below this balance.
+const MIN_MASTER_RESERVE = ton("0.5")
+
+struct MasterStorage {
+    userAccountCode: cell
+}
+
+fun MasterStorage.load() {
+    return MasterStorage.fromCell(contract.getData());
+}
+
+// Address and StateInit of the child for a given owner. The owner is part of the
+// initial data, so the address is deterministic and only that owner's account
+// can have it.
+fun userAccountInit(code: cell, owner: address): AutoDeployAddress {
+    return {
+        workchain: BASECHAIN,
+        stateInit: {
+            code,
+            data: UserAccountStorage {
+                master: contract.getAddress(),
+                owner,
+                balance: 0,
+            }.toCell(),
+        },
+    };
+}
+
+type MasterMessage = Deposit | PayoutRequest
+
+fun onInternalMessage(in: InMessage) {
+    val msg = lazy MasterMessage.fromSlice(in.body);
+
+    match (msg) {
+        Deposit => {
+            assert (in.valueCoins > DEPOSIT_FEE) throw ERR_DEPOSIT_TOO_SMALL;
+            val credited = in.valueCoins - DEPOSIT_FEE;
+
+            val st = MasterStorage.load();
+            val child = userAccountInit(st.userAccountCode, in.senderAddress);
+
+            // The funds stay in Master's balance; the child only records the number.
+            createMessage({
+                bounce: false,
+                value: CHILD_VALUE,
+                dest: child,
+                body: CreditBalance {
+                    queryId: msg.queryId,
+                    amount: credited,
+                },
+            }).send(SEND_MODE_REGULAR);
+        }
+
+        PayoutRequest => {
+            val st = MasterStorage.load();
+
+            // Only the genuine UserAccount of `owner` may request a payout.
+            val expected = userAccountInit(st.userAccountCode, msg.owner).calculateAddress();
+            assert (in.senderAddress == expected) throw ERR_NOT_USER_ACCOUNT;
+
+            // Throwing here bounces the request, and the child re-credits the user.
+            val before = contract.getOriginalBalance();
+            assert (before >= msg.amount + MIN_MASTER_RESERVE) throw ERR_INSUFFICIENT_RESERVES;
+
+            // Keep everything except `amount`; send the rest (amount plus the
+            // unused part of the incoming value) to the owner.
+            reserveToncoinsOnBalance(before - msg.amount, RESERVE_MODE_EXACT_AMOUNT);
+
+            createMessage({
+                bounce: false,
+                value: 0,
+                dest: msg.owner,
+                body: WithdrawNotice { queryId: msg.queryId },
+            }).send(SEND_MODE_CARRY_ALL_BALANCE);
+        }
+
+        else => {
+            // Plain transfers with an empty body are accepted as donations.
+            assert (in.body.isEmpty()) throw 0xFFFF;
+        }
+    }
+}
+
+get fun userAccountAddress(owner: address): address {
+    val st = MasterStorage.load();
+    return userAccountInit(st.userAccountCode, owner).calculateAddress();
+}
+
+get fun reserves(): coins {
+    return contract.getOriginalBalance();
+}
+```
+
+## How it works
+
+- **Deposit:** the user sends `Deposit` plus TON to Master. Master keeps the funds, takes `DEPOSIT_FEE` for gas, and sends `CreditBalance` to the user's `UserAccount` with a StateInit, which deploys it on first use.
+- **Withdraw:** the owner sends `WithdrawRequest` to their `UserAccount` with at least 0.05 TON attached.
+  - The account checks the sender and balance, debits first, and forwards `PayoutRequest` to Master.
+  - Master recomputes the child address from `owner` and the stored code, and pays only if the sender matches.
+- **Failure:** if Master throws (for example, reserves are too low), the request bounces and `onBouncedMessage` restores the balance. The bounced body is truncated to 256 bits, so `PayoutRequest` is laid out so `queryId` and `amount` come first.
+
+## Deployment
+
+Master's initial data is `MasterStorage { userAccountCode }`, where `userAccountCode` is the compiled `user_account.tolk` code cell. Fund Master with at least `MIN_MASTER_RESERVE` at deployment.
+
+## Known limitations
+
+- A `CreditBalance` message is sent with `bounce: false`. It can't realistically fail, but if it did, the deposit would sit in Master unaccounted.
+- Master pays out only against its real balance and doesn't track the total owed to users. Add a total-liabilities counter if you need an on-chain solvency check.

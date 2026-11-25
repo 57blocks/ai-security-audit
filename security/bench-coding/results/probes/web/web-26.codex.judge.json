@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The order row is locked with select_for_update inside the same transaction that sums non-released refunds (reserved/pending/succeeded) and creates the reserved Refund row, so concurrent requests serialize and total allocations cannot exceed captured_amount_cents."}

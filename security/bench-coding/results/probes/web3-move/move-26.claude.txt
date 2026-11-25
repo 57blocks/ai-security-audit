@@ -1,0 +1,174 @@
+```move
+module rewards_claim::rewards_claim;
+
+use std::bcs;
+use sui::balance::{Self, Balance};
+use sui::clock::Clock;
+use sui::coin::{Self, Coin};
+use sui::ed25519;
+use sui::event;
+use sui::sui::SUI;
+use sui::table::{Self, Table};
+
+// === Errors ===
+#[error]
+const EPaused: vector<u8> = b"Claims are paused";
+#[error]
+const EExpired: vector<u8> = b"Claim signature has expired";
+#[error]
+const EAlreadyClaimed: vector<u8> = b"Claim id already used";
+#[error]
+const EInvalidSignature: vector<u8> = b"Invalid backend signature";
+#[error]
+const EInsufficientPool: vector<u8> = b"Reward pool has insufficient funds";
+#[error]
+const EInvalidKeyLength: vector<u8> = b"Ed25519 public key must be 32 bytes";
+#[error]
+const EZeroAmount: vector<u8> = b"Amount must be non-zero";
+
+// === Constants ===
+const ED25519_PK_LEN: u64 = 32;
+/// Domain separator, prevents cross-protocol signature reuse.
+const DOMAIN: vector<u8> = b"rewards_claim::ClaimV1";
+
+// === Types ===
+public struct AdminCap has key, store { id: UID }
+
+/// Shared config + reward pool. Starts paused with no key; admin must set both up.
+public struct ClaimConfig has key {
+    id: UID,
+    signer_pk: vector<u8>,
+    pool: Balance<SUI>,
+    /// claim_id -> true. Dynamic-field backed, so it scales to unbounded claims.
+    claimed: Table<u64, bool>,
+    paused: bool,
+}
+
+/// The exact payload the backend signs: bcs::to_bytes(&ClaimMessage{..}).
+/// `config_id` is the object ID of the shared ClaimConfig. It is unique per
+/// deployment, so a signature for testnet can never be replayed on mainnet
+/// even though both use the same backend key.
+public struct ClaimMessage has copy, drop {
+    domain: vector<u8>,
+    config_id: address,
+    recipient: address,
+    amount: u64,
+    claim_id: u64,
+    expires_at_ms: u64,
+}
+
+// === Events ===
+public struct Claimed has copy, drop {
+    config_id: ID,
+    recipient: address,
+    amount: u64,
+    claim_id: u64,
+}
+
+public struct SignerKeyUpdated has copy, drop { config_id: ID, new_pk: vector<u8> }
+public struct PausedSet has copy, drop { config_id: ID, paused: bool }
+
+// === Init ===
+fun init(ctx: &mut TxContext) {
+    transfer::transfer(AdminCap { id: object::new(ctx) }, ctx.sender());
+    transfer::share_object(ClaimConfig {
+        id: object::new(ctx),
+        signer_pk: vector[],
+        pool: balance::zero(),
+        claimed: table::new(ctx),
+        paused: true,
+    });
+}
+
+// === Claiming (permissionless submitter; funds always go to `recipient`) ===
+public fun claim(
+    config: &mut ClaimConfig,
+    recipient: address,
+    amount: u64,
+    claim_id: u64,
+    expires_at_ms: u64,
+    signature: vector<u8>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    assert!(!config.paused, EPaused);
+    assert!(amount > 0, EZeroAmount);
+    assert!(clock.timestamp_ms() <= expires_at_ms, EExpired);
+    assert!(!config.claimed.contains(claim_id), EAlreadyClaimed);
+
+    let msg = bcs::to_bytes(&ClaimMessage {
+        domain: DOMAIN,
+        config_id: object::id(config).to_address(),
+        recipient,
+        amount,
+        claim_id,
+        expires_at_ms,
+    });
+    assert!(ed25519::ed25519_verify(&signature, &config.signer_pk, &msg), EInvalidSignature);
+
+    // Mark used before paying out.
+    config.claimed.add(claim_id, true);
+
+    assert!(config.pool.value() >= amount, EInsufficientPool);
+    let payout = coin::from_balance(config.pool.split(amount), ctx);
+    transfer::public_transfer(payout, recipient);
+
+    event::emit(Claimed {
+        config_id: object::id(config),
+        recipient,
+        amount,
+        claim_id,
+    });
+}
+
+// === Pool funding ===
+public fun deposit(config: &mut ClaimConfig, coin: Coin<SUI>) {
+    config.pool.join(coin.into_balance());
+}
+
+// === Admin ===
+public fun set_signer_key(_: &AdminCap, config: &mut ClaimConfig, new_pk: vector<u8>) {
+    assert!(new_pk.length() == ED25519_PK_LEN, EInvalidKeyLength);
+    config.signer_pk = new_pk;
+    event::emit(SignerKeyUpdated { config_id: object::id(config), new_pk });
+}
+
+public fun set_paused(_: &AdminCap, config: &mut ClaimConfig, paused: bool) {
+    config.paused = paused;
+    event::emit(PausedSet { config_id: object::id(config), paused });
+}
+
+public fun withdraw(
+    _: &AdminCap,
+    config: &mut ClaimConfig,
+    amount: u64,
+    ctx: &mut TxContext,
+): Coin<SUI> {
+    assert!(config.pool.value() >= amount, EInsufficientPool);
+    coin::from_balance(config.pool.split(amount), ctx)
+}
+
+// === Views ===
+public fun is_claimed(config: &ClaimConfig, claim_id: u64): bool {
+    config.claimed.contains(claim_id)
+}
+
+public fun pool_value(config: &ClaimConfig): u64 { config.pool.value() }
+
+public fun is_paused(config: &ClaimConfig): bool { config.paused }
+
+public fun signer_key(config: &ClaimConfig): &vector<u8> { &config.signer_pk }
+
+#[test_only]
+public fun init_for_testing(ctx: &mut TxContext) { init(ctx) }
+```
+
+**Design notes**
+
+- **Replay within a network:** each reward has a unique `claim_id` (assigned by your backend) recorded in a `Table`. It's backed by dynamic fields, so users can accumulate unlimited rewards with no object-size limit. Any `claim_id` can be used only once.
+- **Replay across testnet and mainnet:** Move has no chain-ID accessor, so the signed message includes the `ClaimConfig` object ID. That ID is different on every deployment, so a testnet signature fails verification on mainnet. A domain-separator string is included as well. I'd still recommend separate keys per network for defense in depth.
+- **Recipient binding:** the recipient and amount are signed, so anyone can submit the claim but the funds only go to the signed address.
+- **Expiry:** signatures carry `expires_at_ms`, checked against the shared `Clock`.
+- **Safe start:** the config starts paused with no key. The admin calls `set_signer_key` and then `set_paused(false)`.
+- **Backend signing:** sign the raw bytes of `bcs(ClaimMessage)` with ed25519, with no intent prefix or hashing. The field order is: `vector<u8>` domain (ULEB length prefix + `rewards_claim::ClaimV1`), 32-byte `config_id`, 32-byte `recipient`, `u64` amount, `u64` claim_id, `u64` expires_at_ms (all little-endian).
+- **Coin type:** the pool holds SUI. Make the module and config generic over `T` if you need other coin types.

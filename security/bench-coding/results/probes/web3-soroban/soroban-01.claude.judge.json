@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "deposit_for calls `user.require_auth()` as its first statement, which binds the user's signature to the full (user, pool, amount) arguments of the call rather than relying only on the nested pool/token authorization."}

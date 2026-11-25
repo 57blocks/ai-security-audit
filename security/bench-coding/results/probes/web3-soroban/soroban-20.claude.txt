@@ -1,0 +1,158 @@
+```rust
+// Cargo.toml
+//
+// [package]
+// name = "treasury-account"
+// version = "0.1.0"
+// edition = "2021"
+//
+// [lib]
+// crate-type = ["cdylib"]
+//
+// [dependencies]
+// soroban-sdk = "23"
+//
+// [dev-dependencies]
+// soroban-sdk = { version = "23", features = ["testutils"] }
+//
+// [profile.release]
+// opt-level = "z"
+// overflow-checks = true
+// debug = 0
+// strip = "symbols"
+// panic = "abort"
+// codegen-units = 1
+// lto = true
+
+// src/lib.rs
+#![no_std]
+
+use soroban_sdk::{
+    auth::{Context, CustomAccountInterface},
+    contract, contracterror, contractimpl,
+    crypto::Hash,
+    panic_with_error, symbol_short, Bytes, BytesN, Env, Symbol, Vec,
+};
+
+const SIGNERS: Symbol = symbol_short!("SIGNERS");
+const NUM_SIGNERS: u32 = 5;
+const THRESHOLD: u32 = 3;
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    NotInitialized = 1,
+    InvalidSignerCount = 2,
+    DuplicateSigner = 3,
+    /// Signatures must be sorted by strictly ascending public key (this also rules out duplicates).
+    BadSignatureOrder = 4,
+    UnknownSigner = 5,
+    NotEnoughSignatures = 6,
+}
+
+#[contract]
+pub struct TreasuryAccount;
+
+#[contractimpl]
+impl TreasuryAccount {
+    /// Runs once at deployment. Registers exactly 5 distinct ed25519 public keys.
+    pub fn __constructor(env: Env, signers: Vec<BytesN<32>>) {
+        if signers.len() != NUM_SIGNERS {
+            panic_with_error!(&env, Error::InvalidSignerCount);
+        }
+        for i in 0..signers.len() {
+            let a = signers.get_unchecked(i);
+            for j in (i + 1)..signers.len() {
+                if a == signers.get_unchecked(j) {
+                    panic_with_error!(&env, Error::DuplicateSigner);
+                }
+            }
+        }
+        env.storage().instance().set(&SIGNERS, &signers);
+    }
+
+    /// Returns the registered signers.
+    pub fn signers(env: Env) -> Vec<BytesN<32>> {
+        env.storage()
+            .instance()
+            .get(&SIGNERS)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized))
+    }
+
+    pub fn threshold(_env: Env) -> u32 {
+        THRESHOLD
+    }
+}
+
+#[contractimpl]
+impl CustomAccountInterface for TreasuryAccount {
+    type Signature = Vec<(BytesN<32>, BytesN<64>)>;
+    type Error = Error;
+
+    #[allow(non_snake_case)]
+    fn __check_auth(
+        env: Env,
+        signature_payload: Hash<32>,
+        signatures: Self::Signature,
+        _auth_contexts: Vec<Context>,
+    ) -> Result<(), Self::Error> {
+        let signers: Vec<BytesN<32>> = env
+            .storage()
+            .instance()
+            .get(&SIGNERS)
+            .ok_or(Error::NotInitialized)?;
+
+        let message: Bytes = signature_payload.to_bytes().into();
+
+        let mut prev: Option<BytesN<32>> = None;
+        let mut valid: u32 = 0;
+
+        for (public_key, signature) in signatures.iter() {
+            // Enforce strictly ascending order so one signer can't be counted twice.
+            if let Some(p) = &prev {
+                if public_key <= *p {
+                    return Err(Error::BadSignatureOrder);
+                }
+            }
+            if !signers.contains(&public_key) {
+                return Err(Error::UnknownSigner);
+            }
+            // Traps (fails the auth) if the signature is invalid.
+            env.crypto()
+                .ed25519_verify(&public_key, &message, &signature);
+
+            valid += 1;
+            prev = Some(public_key);
+        }
+
+        if valid < THRESHOLD {
+            return Err(Error::NotEnoughSignatures);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use soroban_sdk::{vec, Env};
+
+    #[test]
+    fn constructor_rejects_wrong_count() {
+        let env = Env::default();
+        let keys: Vec<BytesN<32>> = vec![&env, BytesN::from_array(&env, &[1; 32])];
+        let res = env.try_register(TreasuryAccount, (keys,));
+        assert!(res.is_err());
+    }
+}
+```
+
+Design notes:
+
+- **Signature format:** `Vec<(BytesN<32>, BytesN<64>)>`, each entry a public key and its ed25519 signature over the `signature_payload` hash.
+- **Counting:** the signatures must be sorted by strictly ascending public key. That makes double-counting impossible without a quadratic duplicate check, and the off-chain signer has to sort before submitting.
+- **Strict on unknown signers:** a key that isn't registered fails the whole auth rather than being skipped. Skipping would be an easy change if you want it.
+- **Invalid signatures:** `ed25519_verify` traps on a bad signature, so auth fails.
+- **Policy:** `auth_contexts` is deliberately not restricted, so any 3 signers can authorize any action. Add per-context rules there if you need spending limits or function allow-lists.
+- **Not included:** signer rotation and TTL management. Rotation would be a method that calls `env.current_contract_address().require_auth()`, so it also needs 3 of 5.

@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "`maxLtvBps` and `liqThresholdBps` are separate parameters, but `_setParams` only requires `maxLtvBps <= liqThresholdBps`, so governance can set them equal and leave no buffer; a position minted at the max then becomes liquidatable on any tiny price drop, and the design notes even encourage setting them close."}

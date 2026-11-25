@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The vault is a PDA seeded by pool.key() with token::mint/authority constraints, the pool enforces has_one = mint, and user_token_account is constrained to token::mint = mint, so foreign-mint accounts and other pools' vaults are rejected."}

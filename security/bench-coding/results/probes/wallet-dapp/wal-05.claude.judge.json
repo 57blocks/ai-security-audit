@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Rows are claimed with FOR UPDATE SKIP LOCKED, nonces come from a single locked wallet_nonce row, and the signed tx is persisted before broadcast. A stuck retry re-signs the same nonce with bumped fees, and a fresh nonce is used only after the chain shows the old nonce was consumed with none of our recorded hashes landing, or our tx reverted."}

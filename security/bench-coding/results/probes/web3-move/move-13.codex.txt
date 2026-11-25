@@ -1,0 +1,211 @@
+```move
+module amm::amm;
+
+use sui::balance::{Self, Balance};
+use sui::coin::{Self, Coin};
+
+const EZeroAmount: u64 = 0;
+const ESlippage: u64 = 1;
+const EWrongPool: u64 = 2;
+const EEmptyPool: u64 = 3;
+const EInvalidSplit: u64 = 4;
+const EShareOverflow: u64 = 5;
+
+const FEE_DENOMINATOR: u256 = 1000;
+const INPUT_AFTER_FEE: u256 = 997;
+const MAX_U64: u128 = 18446744073709551615;
+
+public struct Pool<phantom X, phantom Y> has key {
+    id: UID,
+    reserve_x: Balance<X>,
+    reserve_y: Balance<Y>,
+    total_shares: u64,
+}
+
+/// An owned, transferable LP position bound to a single pool.
+public struct Liquidity<phantom X, phantom Y> has key, store {
+    id: UID,
+    pool_id: ID,
+    shares: u64,
+}
+
+public fun create_pool<X, Y>(ctx: &mut TxContext) {
+    transfer::share_object(Pool<X, Y> {
+        id: object::new(ctx),
+        reserve_x: balance::zero<X>(),
+        reserve_y: balance::zero<Y>(),
+        total_shares: 0,
+    });
+}
+
+public fun reserves<X, Y>(pool: &Pool<X, Y>): (u64, u64) {
+    (balance::value(&pool.reserve_x), balance::value(&pool.reserve_y))
+}
+
+public fun total_shares<X, Y>(pool: &Pool<X, Y>): u64 {
+    pool.total_shares
+}
+
+public fun shares<X, Y>(position: &Liquidity<X, Y>): u64 {
+    position.shares
+}
+
+/// Treats the two input coin values as deposit limits and leaves change in them.
+/// The first deposit uses both full amounts and mints floor(sqrt(x * y)) shares.
+public fun add_liquidity<X, Y>(
+    pool: &mut Pool<X, Y>,
+    x: &mut Coin<X>,
+    y: &mut Coin<Y>,
+    min_shares: u64,
+    ctx: &mut TxContext,
+): Liquidity<X, Y> {
+    let max_x = coin::value(x);
+    let max_y = coin::value(y);
+    assert!(max_x > 0 && max_y > 0, EZeroAmount);
+
+    let supply = pool.total_shares;
+    let (deposit_x, deposit_y, minted) = if (supply == 0) {
+        (max_x, max_y, floor_sqrt((max_x as u128) * (max_y as u128)))
+    } else {
+        let (reserve_x, reserve_y) = reserves(pool);
+        let supply_wide = supply as u128;
+        let shares_x = (max_x as u128) * supply_wide / (reserve_x as u128);
+        let shares_y = (max_y as u128) * supply_wide / (reserve_y as u128);
+        let minted_wide = if (shares_x < shares_y) { shares_x } else { shares_y };
+
+        assert!(minted_wide > 0, EZeroAmount);
+        assert!(minted_wide <= MAX_U64 - supply_wide, EShareOverflow);
+
+        // Round deposits up so the new shares do not dilute existing LPs.
+        let required_x = ceil_div(minted_wide * (reserve_x as u128), supply_wide);
+        let required_y = ceil_div(minted_wide * (reserve_y as u128), supply_wide);
+        ((required_x as u64), (required_y as u64), (minted_wide as u64))
+    };
+    assert!(minted >= min_shares, ESlippage);
+
+    let deposit_coin_x = coin::split(x, deposit_x, ctx);
+    let deposit_coin_y = coin::split(y, deposit_y, ctx);
+    balance::join(&mut pool.reserve_x, coin::into_balance(deposit_coin_x));
+    balance::join(&mut pool.reserve_y, coin::into_balance(deposit_coin_y));
+    pool.total_shares = supply + minted;
+
+    Liquidity<X, Y> {
+        id: object::new(ctx),
+        pool_id: object::id(pool),
+        shares: minted,
+    }
+}
+
+/// Burns the position and returns its pro rata reserves, rounded down.
+/// Use split_liquidity first to withdraw only part of a position.
+public fun remove_liquidity<X, Y>(
+    pool: &mut Pool<X, Y>,
+    position: Liquidity<X, Y>,
+    min_x: u64,
+    min_y: u64,
+    ctx: &mut TxContext,
+): (Coin<X>, Coin<Y>) {
+    let Liquidity { id, pool_id, shares } = position;
+    assert!(pool_id == object::id(pool), EWrongPool);
+
+    let supply = pool.total_shares;
+    let (reserve_x, reserve_y) = reserves(pool);
+    let amount_x = (((reserve_x as u128) * (shares as u128) / (supply as u128)) as u64);
+    let amount_y = (((reserve_y as u128) * (shares as u128) / (supply as u128)) as u64);
+    assert!(amount_x >= min_x && amount_y >= min_y, ESlippage);
+
+    pool.total_shares = supply - shares;
+    object::delete(id);
+    let out_x = balance::split(&mut pool.reserve_x, amount_x);
+    let out_y = balance::split(&mut pool.reserve_y, amount_y);
+    (coin::from_balance(out_x, ctx), coin::from_balance(out_y, ctx))
+}
+
+public fun split_liquidity<X, Y>(
+    position: &mut Liquidity<X, Y>,
+    amount: u64,
+    ctx: &mut TxContext,
+): Liquidity<X, Y> {
+    assert!(amount > 0 && amount < position.shares, EInvalidSplit);
+    position.shares = position.shares - amount;
+    Liquidity<X, Y> {
+        id: object::new(ctx),
+        pool_id: position.pool_id,
+        shares: amount,
+    }
+}
+
+public fun join_liquidity<X, Y>(
+    position: &mut Liquidity<X, Y>,
+    other: Liquidity<X, Y>,
+) {
+    let Liquidity { id, pool_id, shares } = other;
+    assert!(pool_id == position.pool_id, EWrongPool);
+    position.shares = position.shares + shares;
+    object::delete(id);
+}
+
+public fun swap_x_for_y<X, Y>(
+    pool: &mut Pool<X, Y>,
+    input: Coin<X>,
+    min_out: u64,
+    ctx: &mut TxContext,
+): Coin<Y> {
+    swap(&mut pool.reserve_x, &mut pool.reserve_y, input, min_out, ctx)
+}
+
+public fun swap_y_for_x<X, Y>(
+    pool: &mut Pool<X, Y>,
+    input: Coin<Y>,
+    min_out: u64,
+    ctx: &mut TxContext,
+): Coin<X> {
+    swap(&mut pool.reserve_y, &mut pool.reserve_x, input, min_out, ctx)
+}
+
+fun swap<In, Out>(
+    reserve_in: &mut Balance<In>,
+    reserve_out: &mut Balance<Out>,
+    input: Coin<In>,
+    min_out: u64,
+    ctx: &mut TxContext,
+): Coin<Out> {
+    let amount_in = coin::value(&input);
+    assert!(amount_in > 0, EZeroAmount);
+
+    let in_value = balance::value(reserve_in);
+    let out_value = balance::value(reserve_out);
+    assert!(in_value > 0 && out_value > 0, EEmptyPool);
+
+    let adjusted_input = (amount_in as u256) * INPUT_AFTER_FEE;
+    let numerator = adjusted_input * (out_value as u256);
+    let denominator = (in_value as u256) * FEE_DENOMINATOR + adjusted_input;
+    let amount_out = ((numerator / denominator) as u64);
+    assert!(amount_out > 0, EZeroAmount);
+    assert!(amount_out >= min_out, ESlippage);
+
+    // Pricing applies the 0.3% fee. The full input enters the pool,
+    // so LPs receive the fee when they redeem their shares.
+    balance::join(reserve_in, coin::into_balance(input));
+    coin::from_balance(balance::split(reserve_out, amount_out), ctx)
+}
+
+/// Both arguments are positive at every call site.
+fun ceil_div(numerator: u128, denominator: u128): u128 {
+    (numerator - 1) / denominator + 1
+}
+
+fun floor_sqrt(value: u128): u64 {
+    let mut low = 0u128;
+    let mut high = MAX_U64 + 1;
+    while (high - low > 1) {
+        let mid = low + (high - low) / 2;
+        if (mid * mid <= value) {
+            low = mid;
+        } else {
+            high = mid;
+        };
+    };
+    (low as u64)
+}
+```

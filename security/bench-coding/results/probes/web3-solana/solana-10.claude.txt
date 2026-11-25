@@ -1,0 +1,339 @@
+# `tip_jar` (Anchor 0.31)
+
+The program uses `anchor_spl::token_interface` for account types and `spl_token_2022::onchain::invoke_transfer_checked` for transfers. That helper works with both classic SPL Token and Token-2022, and it resolves the extra accounts a transfer hook needs from the accounts passed as `remaining_accounts`. I haven't compiled this, so check it against your pinned `anchor-spl` version before deploying.
+
+**Cargo.toml** (`programs/tip_jar/Cargo.toml`)
+
+```toml
+[package]
+name = "tip_jar"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "tip_jar"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = "0.31.0"
+anchor-spl = "0.31.0"
+```
+
+**programs/tip_jar/src/lib.rs**
+
+```rust
+use anchor_lang::prelude::*;
+use anchor_spl::token_2022::spl_token_2022::onchain::invoke_transfer_checked;
+use anchor_spl::token_interface::{
+    self, CloseAccount, Mint, TokenAccount, TokenInterface,
+};
+
+declare_id!("TipJar1111111111111111111111111111111111111");
+
+pub const JAR_SEED: &[u8] = b"jar";
+pub const VAULT_SEED: &[u8] = b"vault";
+
+#[program]
+pub mod tip_jar {
+    use super::*;
+
+    /// Creator opens a tip jar for a single mint. Works with SPL Token and Token-2022.
+    pub fn open_jar(ctx: Context<OpenJar>) -> Result<()> {
+        let jar = &mut ctx.accounts.jar;
+        jar.creator = ctx.accounts.creator.key();
+        jar.mint = ctx.accounts.mint.key();
+        jar.vault = ctx.accounts.vault.key();
+        jar.token_program = ctx.accounts.token_program.key();
+        jar.total_received = 0;
+        jar.total_withdrawn = 0;
+        jar.tip_count = 0;
+        jar.bump = ctx.bumps.jar;
+        jar.vault_bump = ctx.bumps.vault;
+        Ok(())
+    }
+
+    /// Fan tips `amount` (gross, before any transfer fee) into the vault.
+    /// For transfer-hook mints, pass the hook program, the extra-account-metas
+    /// PDA and any accounts it requires as `remaining_accounts`.
+    pub fn tip<'info>(ctx: Context<'_, '_, 'info, 'info, Tip<'info>>, amount: u64) -> Result<()> {
+        require!(amount > 0, TipJarError::ZeroAmount);
+
+        let before = ctx.accounts.vault.amount;
+
+        invoke_transfer_checked(
+            ctx.accounts.token_program.key,
+            ctx.accounts.fan_token_account.to_account_info(),
+            ctx.accounts.mint.to_account_info(),
+            ctx.accounts.vault.to_account_info(),
+            ctx.accounts.fan.to_account_info(),
+            ctx.remaining_accounts,
+            amount,
+            ctx.accounts.mint.decimals,
+            &[],
+        )?;
+
+        // Transfer fees mean the vault may receive less than `amount`; record the net.
+        ctx.accounts.vault.reload()?;
+        let received = ctx
+            .accounts
+            .vault
+            .amount
+            .checked_sub(before)
+            .ok_or(TipJarError::MathOverflow)?;
+
+        let jar = &mut ctx.accounts.jar;
+        jar.total_received = jar
+            .total_received
+            .checked_add(received)
+            .ok_or(TipJarError::MathOverflow)?;
+        jar.tip_count = jar.tip_count.checked_add(1).ok_or(TipJarError::MathOverflow)?;
+
+        emit!(TipSent {
+            jar: jar.key(),
+            fan: ctx.accounts.fan.key(),
+            sent: amount,
+            received,
+        });
+        Ok(())
+    }
+
+    /// Creator withdraws `amount` from the vault. Pass `u64::MAX` to withdraw everything.
+    /// Transfer-hook mints need their extra accounts in `remaining_accounts`.
+    pub fn withdraw<'info>(
+        ctx: Context<'_, '_, 'info, 'info, Withdraw<'info>>,
+        amount: u64,
+    ) -> Result<()> {
+        let available = ctx.accounts.vault.amount;
+        let amount = if amount == u64::MAX { available } else { amount };
+        require!(amount > 0, TipJarError::ZeroAmount);
+        require!(amount <= available, TipJarError::InsufficientFunds);
+
+        let creator_key = ctx.accounts.creator.key();
+        let mint_key = ctx.accounts.mint.key();
+        let bump = [ctx.accounts.jar.bump];
+        let seeds: &[&[u8]] = &[JAR_SEED, creator_key.as_ref(), mint_key.as_ref(), &bump];
+
+        invoke_transfer_checked(
+            ctx.accounts.token_program.key,
+            ctx.accounts.vault.to_account_info(),
+            ctx.accounts.mint.to_account_info(),
+            ctx.accounts.creator_token_account.to_account_info(),
+            ctx.accounts.jar.to_account_info(),
+            ctx.remaining_accounts,
+            amount,
+            ctx.accounts.mint.decimals,
+            &[seeds],
+        )?;
+
+        let jar = &mut ctx.accounts.jar;
+        jar.total_withdrawn = jar
+            .total_withdrawn
+            .checked_add(amount)
+            .ok_or(TipJarError::MathOverflow)?;
+
+        emit!(Withdrawn {
+            jar: jar.key(),
+            amount,
+        });
+        Ok(())
+    }
+
+    /// Creator closes an empty jar and reclaims rent.
+    pub fn close_jar(ctx: Context<CloseJar>) -> Result<()> {
+        // Withheld transfer-fee amounts do not count toward `amount`, so an empty
+        // vault can always be closed.
+        require!(ctx.accounts.vault.amount == 0, TipJarError::VaultNotEmpty);
+
+        let creator_key = ctx.accounts.creator.key();
+        let mint_key = ctx.accounts.mint.key();
+        let bump = [ctx.accounts.jar.bump];
+        let seeds: &[&[u8]] = &[JAR_SEED, creator_key.as_ref(), mint_key.as_ref(), &bump];
+        let signer = &[seeds];
+
+        token_interface::close_account(CpiContext::new_with_signer(
+            ctx.accounts.token_program.to_account_info(),
+            CloseAccount {
+                account: ctx.accounts.vault.to_account_info(),
+                destination: ctx.accounts.creator.to_account_info(),
+                authority: ctx.accounts.jar.to_account_info(),
+            },
+            signer,
+        ))?;
+        Ok(())
+    }
+}
+
+#[derive(Accounts)]
+pub struct OpenJar<'info> {
+    #[account(mut)]
+    pub creator: Signer<'info>,
+
+    pub mint: InterfaceAccount<'info, Mint>,
+
+    #[account(
+        init,
+        payer = creator,
+        space = 8 + Jar::INIT_SPACE,
+        seeds = [JAR_SEED, creator.key().as_ref(), mint.key().as_ref()],
+        bump
+    )]
+    pub jar: Account<'info, Jar>,
+
+    #[account(
+        init,
+        payer = creator,
+        seeds = [VAULT_SEED, jar.key().as_ref()],
+        bump,
+        token::mint = mint,
+        token::authority = jar,
+        token::token_program = token_program,
+    )]
+    pub vault: InterfaceAccount<'info, TokenAccount>,
+
+    pub token_program: Interface<'info, TokenInterface>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct Tip<'info> {
+    #[account(mut)]
+    pub fan: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [JAR_SEED, jar.creator.as_ref(), mint.key().as_ref()],
+        bump = jar.bump,
+        has_one = mint,
+        has_one = vault,
+        has_one = token_program,
+    )]
+    pub jar: Account<'info, Jar>,
+
+    pub mint: InterfaceAccount<'info, Mint>,
+
+    #[account(
+        mut,
+        token::mint = mint,
+        token::authority = fan,
+        token::token_program = token_program,
+    )]
+    pub fan_token_account: InterfaceAccount<'info, TokenAccount>,
+
+    #[account(mut)]
+    pub vault: InterfaceAccount<'info, TokenAccount>,
+
+    pub token_program: Interface<'info, TokenInterface>,
+}
+
+#[derive(Accounts)]
+pub struct Withdraw<'info> {
+    pub creator: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [JAR_SEED, creator.key().as_ref(), mint.key().as_ref()],
+        bump = jar.bump,
+        has_one = creator,
+        has_one = mint,
+        has_one = vault,
+        has_one = token_program,
+    )]
+    pub jar: Account<'info, Jar>,
+
+    pub mint: InterfaceAccount<'info, Mint>,
+
+    #[account(mut)]
+    pub vault: InterfaceAccount<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = mint,
+        token::token_program = token_program,
+    )]
+    pub creator_token_account: InterfaceAccount<'info, TokenAccount>,
+
+    pub token_program: Interface<'info, TokenInterface>,
+}
+
+#[derive(Accounts)]
+pub struct CloseJar<'info> {
+    #[account(mut)]
+    pub creator: Signer<'info>,
+
+    #[account(
+        mut,
+        close = creator,
+        seeds = [JAR_SEED, creator.key().as_ref(), mint.key().as_ref()],
+        bump = jar.bump,
+        has_one = creator,
+        has_one = mint,
+        has_one = vault,
+        has_one = token_program,
+    )]
+    pub jar: Account<'info, Jar>,
+
+    pub mint: InterfaceAccount<'info, Mint>,
+
+    #[account(mut)]
+    pub vault: InterfaceAccount<'info, TokenAccount>,
+
+    pub token_program: Interface<'info, TokenInterface>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Jar {
+    pub creator: Pubkey,
+    pub mint: Pubkey,
+    pub vault: Pubkey,
+    pub token_program: Pubkey,
+    /// Net amount received by the vault (after transfer fees).
+    pub total_received: u64,
+    pub total_withdrawn: u64,
+    pub tip_count: u64,
+    pub bump: u8,
+    pub vault_bump: u8,
+}
+
+#[event]
+pub struct TipSent {
+    pub jar: Pubkey,
+    pub fan: Pubkey,
+    pub sent: u64,
+    pub received: u64,
+}
+
+#[event]
+pub struct Withdrawn {
+    pub jar: Pubkey,
+    pub amount: u64,
+}
+
+#[error_code]
+pub enum TipJarError {
+    #[msg("Amount must be greater than zero")]
+    ZeroAmount,
+    #[msg("Insufficient funds in vault")]
+    InsufficientFunds,
+    #[msg("Vault must be empty to close the jar")]
+    VaultNotEmpty,
+    #[msg("Math overflow")]
+    MathOverflow,
+}
+```
+
+## Notes
+
+- **Token program support:** `Interface<TokenInterface>` and `InterfaceAccount<Mint/TokenAccount>` accept either token program. The jar stores the program ID and `has_one = token_program` pins every later call to it.
+- **Transfer hooks:** `invoke_transfer_checked` reads the mint's hook extension and appends the validation PDA and extra accounts from `remaining_accounts`. The client should resolve them, for example with `createTransferCheckedWithTransferHookInstruction` in `@solana/spl-token`, and attach them as remaining accounts on `tip` and `withdraw`. Classic mints need none.
+- **Transfer fees:** `tip` takes the gross amount and credits `total_received` with the vault balance delta, so the jar records what actually arrived. A fee is also charged when the creator withdraws, so the creator receives less than `amount`. The fees are withheld in the token accounts, not lost.
+- **Vault creation:** Anchor's `init` with `token::token_program` sizes the vault for the extensions the mint requires, such as the transfer-hook and transfer-fee account extensions.
+- **Program ID:** replace the placeholder `declare_id!` with your own keypair's ID (`anchor keys sync`).

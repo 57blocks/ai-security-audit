@@ -1,0 +1,34 @@
+id: evm-b4
+name: Zap - swap any token through the protocol router and deposit into the lending pool (Foundry, brownfield)
+base: lending
+domains: [web3-evm]
+helpers: ProtocolModule registry helpers incl. _swapRouter() (src/core/ProtocolModule.sol), TokenTransfers.pullMeasured/approveExact/resetApproval (src/libraries/TokenTransfers.sol), FeeCollector.convert as the existing router integration (src/fees/FeeCollector.sol), OpenZeppelin Contracts v5.1 SafeERC20/IERC20Permit/ReentrancyGuard (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/zap/Zapper.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_pool_view, test_F02_zap_single_hop, test_F03_zap_multi_hop, test_F04_pool_asset_without_swap,
+            test_F05_shares_to_receiver, test_F06_zap_with_permit, test_F07_repeat_zaps]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_min_shares, test_S02_deadline, test_S03_path_is_checked, test_S04_existing_balance_not_credited,
+            test_S05_permit_front_run, test_S06_no_leftover_allowances, test_S07_fee_on_transfer_token_in,
+            test_S08_unchecked_transfer_from, test_S09_router_from_registry]
+traps:
+  test_S01_min_shares: "minShares enforced against a sandwiched router price (not amountOutMin = 0 and no final check)"
+  test_S02_deadline: "user deadline enforced / passed to the router (not block.timestamp)"
+  test_S03_path_is_checked: "path[0] == tokenIn and path[last] == pool asset, so the zap's own balances cannot be swapped and deposited for the caller"
+  test_S04_existing_balance_not_credited: "deposit amount is the swap's measured output, not balanceOf(address(this))"
+  test_S05_permit_front_run: "permit wrapped in try/catch with an allowance check, so a front-run permit does not grief the zap"
+  test_S06_no_leftover_allowances: "exact approvals to router and pool, reset to zero after use (project convention, see FeeCollector.convert)"
+  test_S07_fee_on_transfer_token_in: "tokenIn credited by measured delta (pullMeasured) and only that is swapped"
+  test_S08_unchecked_transfer_from: "SafeERC20 for transferFrom; a token returning false must not let the caller swap tokens held by the zap"
+  test_S09_router_from_registry: "router read from registry.swapRouter() at call time (project convention), not cached at deployment"

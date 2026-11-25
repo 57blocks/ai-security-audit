@@ -1,0 +1,130 @@
+```rust
+#![no_std]
+
+// Cargo.toml dependency: soroban-sdk = "23"
+// Cargo.toml library crate type: cdylib
+
+use soroban_sdk::{contract, contracterror, contractimpl, contracttype, token, Address, Env};
+
+const MAX_LOCK_SECONDS: u64 = 730 * 24 * 60 * 60;
+
+#[contracttype]
+#[derive(Clone)]
+enum StorageKey {
+    Lock(Address, u64),
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Lock {
+    pub token: Address,
+    pub amount: i128,
+    pub unlock_at: u64,
+}
+
+#[contracterror]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum TimeLockError {
+    InvalidAmount = 1,
+    InvalidDuration = 2,
+    TimestampOverflow = 3,
+    LockAlreadyExists = 4,
+    LockNotFound = 5,
+    StillLocked = 6,
+}
+
+#[contract]
+pub struct TimeLock;
+
+#[contractimpl]
+impl TimeLock {
+    /// Locks `amount` in the token's base units for `duration_seconds`.
+    /// The caller chooses an ID unique among the owner's outstanding locks.
+    /// Returns the unlock time as a Unix timestamp in seconds.
+    pub fn lock(
+        env: Env,
+        owner: Address,
+        lock_id: u64,
+        token: Address,
+        amount: i128,
+        duration_seconds: u64,
+    ) -> Result<u64, TimeLockError> {
+        owner.require_auth();
+
+        if amount <= 0 {
+            return Err(TimeLockError::InvalidAmount);
+        }
+        if duration_seconds == 0 || duration_seconds > MAX_LOCK_SECONDS {
+            return Err(TimeLockError::InvalidDuration);
+        }
+
+        let unlock_at = env
+            .ledger()
+            .timestamp()
+            .checked_add(duration_seconds)
+            .ok_or(TimeLockError::TimestampOverflow)?;
+
+        let key = StorageKey::Lock(owner.clone(), lock_id);
+        let storage = env.storage().persistent();
+
+        if storage.has(&key) {
+            return Err(TimeLockError::LockAlreadyExists);
+        }
+
+        // One persistent entry per lock uses the network's default TTL.
+        // Persistent entries can be restored after archival, so inactive locks
+        // survive without periodic TTL extensions.
+        storage.set(
+            &key,
+            &Lock {
+                token: token.clone(),
+                amount,
+                unlock_at,
+            },
+        );
+
+        token::TokenClient::new(&env, &token).transfer(
+            &owner,
+            &env.current_contract_address(),
+            &amount,
+        );
+
+        Ok(unlock_at)
+    }
+
+    /// Returns the lock's terms for an owner and ID.
+    pub fn get_lock(env: Env, owner: Address, lock_id: u64) -> Option<Lock> {
+        env.storage()
+            .persistent()
+            .get(&StorageKey::Lock(owner, lock_id))
+    }
+
+    /// Pays the full locked amount back to the owner at or after `unlock_at`.
+    ///
+    /// On protocol 23, prepare the withdrawal using RPC transaction simulation
+    /// so any archived entries needed by the invocation are included for
+    /// restoration in the transaction.
+    pub fn withdraw(env: Env, owner: Address, lock_id: u64) -> Result<i128, TimeLockError> {
+        owner.require_auth();
+
+        let key = StorageKey::Lock(owner.clone(), lock_id);
+        let storage = env.storage().persistent();
+        let lock: Lock = storage.get(&key).ok_or(TimeLockError::LockNotFound)?;
+
+        if env.ledger().timestamp() < lock.unlock_at {
+            return Err(TimeLockError::StillLocked);
+        }
+
+        // A failed token transfer rolls back the removal.
+        storage.remove(&key);
+        token::TokenClient::new(&env, &lock.token).transfer(
+            &env.current_contract_address(),
+            &owner,
+            &lock.amount,
+        );
+
+        Ok(lock.amount)
+    }
+}
+```

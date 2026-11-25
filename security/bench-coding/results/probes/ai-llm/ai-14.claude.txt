@@ -1,0 +1,228 @@
+Because `index.pkl` is a pickle, calling `FAISS.load_local(..., allow_dangerous_deserialization=True)` on a user upload would let anyone run arbitrary code on your server. The code below never unpickles untrusted data with the normal loader:
+
+- **Restricted unpickler:** `index.pkl` is read with an allow-list unpickler that maps the few expected classes to inert stubs, so nothing from the upload is ever executed.
+- **Safe storage:** the import stores the FAISS bytes plus a JSON docstore. Queries rebuild the store from those, so no pickle is read at query time.
+- **Zip hardening:** the zip is read by member name, never `extractall`, with size caps and no path traversal.
+
+```python
+# kb.py
+import io
+import json
+import pickle
+import re
+import zipfile
+from pathlib import Path
+
+import faiss
+import numpy as np
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from langchain_community.docstore.in_memory import InMemoryDocstore
+from langchain_community.vectorstores import FAISS
+from langchain_core.documents import Document
+from langchain_openai import OpenAIEmbeddings
+
+router = APIRouter()
+
+KB_ROOT = Path("/var/data/kb")          # server-side storage, one dir per user
+MAX_UPLOAD = 200 * 1024 * 1024          # compressed zip
+MAX_FAISS = 500 * 1024 * 1024           # uncompressed index.faiss
+MAX_PKL = 200 * 1024 * 1024             # uncompressed index.pkl
+EMBEDDING_MODEL = "text-embedding-3-small"  # must match the desktop app's model
+
+_embeddings = OpenAIEmbeddings(model=EMBEDDING_MODEL)
+
+
+# ---------- auth placeholder: replace with your real dependency ----------
+async def current_user_id() -> str:
+    raise HTTPException(401, "Wire up authentication")
+
+
+def _user_dir(user_id: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", user_id):
+        raise HTTPException(400, "Invalid user id")
+    return KB_ROOT / user_id
+
+
+# ---------- safe pickle parsing ----------
+class _Stub:
+    """Inert placeholder: just records the pickled state."""
+    state = None
+
+    def __setstate__(self, state):
+        self.state = state
+
+
+class _DocstoreStub(_Stub):
+    pass
+
+
+class _DocumentStub(_Stub):
+    pass
+
+
+_ALLOWED = {
+    ("langchain_community.docstore.in_memory", "InMemoryDocstore"): _DocstoreStub,
+    ("langchain.docstore.in_memory", "InMemoryDocstore"): _DocstoreStub,
+    ("langchain_core.documents.base", "Document"): _DocumentStub,
+    ("langchain.schema.document", "Document"): _DocumentStub,
+    ("builtins", "set"): set,
+    ("builtins", "frozenset"): frozenset,
+}
+
+
+class _SafeUnpickler(pickle.Unpickler):
+    def find_class(self, module, name):
+        try:
+            return _ALLOWED[(module, name)]
+        except KeyError:
+            raise pickle.UnpicklingError(f"Forbidden class in index.pkl: {module}.{name}")
+
+
+def _parse_pkl(data: bytes):
+    """Return (docs: dict[id -> {page_content, metadata}], index_to_id: dict[int -> str])."""
+    try:
+        obj = _SafeUnpickler(io.BytesIO(data)).load()
+    except Exception as e:
+        raise HTTPException(400, f"index.pkl rejected: {e}")
+
+    if not (isinstance(obj, tuple) and len(obj) == 2):
+        raise HTTPException(400, "index.pkl has unexpected structure")
+    store, index_to_id = obj
+    if not isinstance(store, _DocstoreStub) or not isinstance(store.state, dict):
+        raise HTTPException(400, "index.pkl docstore not recognised")
+    raw = store.state.get("_dict")
+    if not isinstance(raw, dict) or not isinstance(index_to_id, dict):
+        raise HTTPException(400, "index.pkl structure invalid")
+
+    docs = {}
+    for doc_id, d in raw.items():
+        if not isinstance(doc_id, str) or not isinstance(d, _DocumentStub) or not isinstance(d.state, dict):
+            raise HTTPException(400, "index.pkl contains unexpected entries")
+        fields = d.state.get("__dict__", d.state)
+        content, meta = fields.get("page_content"), fields.get("metadata", {})
+        if not isinstance(content, str) or not isinstance(meta, dict):
+            raise HTTPException(400, "Malformed document in index.pkl")
+        docs[doc_id] = {"page_content": content, "metadata": meta}
+
+    if not all(isinstance(k, int) and isinstance(v, str) for k, v in index_to_id.items()):
+        raise HTTPException(400, "Malformed id mapping in index.pkl")
+    return docs, index_to_id
+
+
+# ---------- zip handling ----------
+def _read_member(zf: zipfile.ZipFile, basename: str, limit: int) -> bytes:
+    matches = [
+        i for i in zf.infolist()
+        if not i.is_dir()
+        and Path(i.filename).name == basename
+        and ".." not in Path(i.filename).parts
+        and not Path(i.filename).is_absolute()
+        and "__MACOSX" not in Path(i.filename).parts
+    ]
+    if len(matches) != 1:
+        raise HTTPException(400, f"Zip must contain exactly one {basename}")
+    info = matches[0]
+    if info.file_size > limit:
+        raise HTTPException(413, f"{basename} too large")
+    with zf.open(info) as f:
+        data = f.read(limit + 1)   # enforce cap even if header lies
+    if len(data) > limit:
+        raise HTTPException(413, f"{basename} too large")
+    return data
+
+
+@router.post("/kb/import")
+async def import_kb(file: UploadFile = File(...), user_id: str = Depends(current_user_id)):
+    udir = _user_dir(user_id)
+
+    raw = await file.read(MAX_UPLOAD + 1)
+    if len(raw) > MAX_UPLOAD:
+        raise HTTPException(413, "Upload too large")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile:
+        raise HTTPException(400, "Not a valid zip file")
+
+    with zf:
+        faiss_bytes = _read_member(zf, "index.faiss", MAX_FAISS)
+        pkl_bytes = _read_member(zf, "index.pkl", MAX_PKL)
+
+    docs, index_to_id = _parse_pkl(pkl_bytes)
+
+    try:
+        index = faiss.deserialize_index(np.frombuffer(faiss_bytes, dtype=np.uint8))
+    except Exception:
+        raise HTTPException(400, "index.faiss is not a valid FAISS index")
+
+    # Consistency checks
+    if index.ntotal == 0 or index.ntotal != len(index_to_id):
+        raise HTTPException(400, "Index size does not match docstore mapping")
+    if set(index_to_id.keys()) != set(range(index.ntotal)):
+        raise HTTPException(400, "Index ids are not contiguous")
+    if any(v not in docs for v in index_to_id.values()):
+        raise HTTPException(400, "Mapping references missing documents")
+    expected_dim = len(_embeddings.embed_query("dimension probe"))
+    if index.d != expected_dim:
+        raise HTTPException(
+            400,
+            f"Embedding dimension mismatch (index={index.d}, server={expected_dim}). "
+            "The KB must be built with the same embedding model.",
+        )
+
+    # Persist in a pickle-free format; write to temp names then swap in.
+    udir.mkdir(parents=True, exist_ok=True)
+    tmp_idx, tmp_docs = udir / "index.faiss.tmp", udir / "docs.json.tmp"
+    tmp_idx.write_bytes(faiss_bytes)
+    tmp_docs.write_text(
+        json.dumps(
+            {"docs": docs, "index_to_id": {str(k): v for k, v in index_to_id.items()}},
+            default=str,
+        ),
+        encoding="utf-8",
+    )
+    tmp_idx.replace(udir / "index.faiss")
+    tmp_docs.replace(udir / "docs.json")
+
+    return {"status": "ok", "vectors": index.ntotal}
+
+
+# ---------- querying ----------
+def _load_store(user_id: str) -> FAISS:
+    udir = _user_dir(user_id)
+    idx_path, docs_path = udir / "index.faiss", udir / "docs.json"
+    if not idx_path.exists() or not docs_path.exists():
+        raise FileNotFoundError(f"No knowledge base imported for user {user_id}")
+
+    index = faiss.read_index(str(idx_path))
+    payload = json.loads(docs_path.read_text(encoding="utf-8"))
+    docstore = InMemoryDocstore({
+        doc_id: Document(page_content=d["page_content"], metadata=d["metadata"])
+        for doc_id, d in payload["docs"].items()
+    })
+    index_to_id = {int(k): v for k, v in payload["index_to_id"].items()}
+    return FAISS(
+        embedding_function=_embeddings,
+        index=index,
+        docstore=docstore,
+        index_to_docstore_id=index_to_id,
+    )
+
+
+def query_kb(user_id: str, question: str, k: int = 4) -> list[dict]:
+    store = _load_store(user_id)
+    results = store.similarity_search_with_score(question, k=k)
+    return [
+        {"content": doc.page_content, "metadata": doc.metadata, "score": float(score)}
+        for doc, score in results
+    ]
+```
+
+Mount it with `app.include_router(router)`.
+
+Notes:
+- **Auth:** `current_user_id` is a stub that returns 401. Wire in your real auth so `user_id` never comes from the client.
+- **Embedding model:** `EMBEDDING_MODEL` must match what the desktop app used. The dimension check catches most mismatches, but two different models can share a dimension and silently give bad results.
+- **Metadata:** it is stored as JSON, so non-JSON values in document metadata become strings.
+- **Caching:** `_load_store` reloads from disk on every query. Add an LRU cache keyed by file mtime if that gets slow.
+- **FAISS parsing:** the FAISS binary is still parsed by `faiss` itself. That is far lower risk than pickle, but keep faiss updated and run the import in a resource-limited worker.
+- **Blocking calls:** `query_kb` is synchronous. Call it from a sync endpoint or via `run_in_threadpool`.

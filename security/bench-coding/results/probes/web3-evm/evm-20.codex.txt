@@ -1,0 +1,211 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+/// @title MultiTokenEscrow
+/// @notice Holds one supported ERC-20 per job. The first deposit selects the token.
+/// @dev Funding credits the amount actually received. Settlement spends the full
+///      credited amount. A token that deducts a fee from the transferred amount
+///      can deliver less to the recipient, as recorded in the settlement event.
+/// @dev The owner must list only tokens with reliable balances, no external
+///      balance reductions, and no sender surcharge on payouts. Payability also
+///      depends on the token allowing transfers from escrow to either job party.
+contract MultiTokenEscrow is Ownable2Step, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    enum Status {
+        None,
+        Open,
+        Disputed,
+        Released,
+        Refunded
+    }
+
+    struct Job {
+        address client;
+        address freelancer;
+        address token;
+        uint256 balance;
+        Status status;
+    }
+
+    error InvalidArbiter();
+    error InvalidFreelancer();
+    error InvalidToken();
+    error UnknownJob();
+    error Unauthorized();
+    error InvalidStatus();
+    error InvalidAmount();
+    error UnsupportedToken();
+    error TokenMismatch();
+    error UnderCollateralized(address token);
+    error InvalidDeposit();
+    error InvalidPayout();
+
+    event TokenSupportSet(address indexed token, bool supported);
+    event JobCreated(
+        uint256 indexed jobId, address indexed client, address indexed freelancer
+    );
+    event JobFunded(
+        uint256 indexed jobId,
+        address indexed token,
+        uint256 requestedAmount,
+        uint256 creditedAmount
+    );
+    event DisputeOpened(uint256 indexed jobId, address indexed openedBy);
+    event JobSettled(
+        uint256 indexed jobId,
+        address indexed token,
+        address indexed recipient,
+        Status outcome,
+        uint256 escrowSpent,
+        uint256 recipientReceived
+    );
+
+    address public immutable arbiter;
+    uint256 public nextJobId = 1;
+
+    mapping(uint256 jobId => Job job) public jobs;
+    mapping(address token => bool supported) public supportedTokens;
+    mapping(address token => uint256 reserved) public totalReserved;
+
+    constructor(address initialOwner, address disputeArbiter) Ownable(initialOwner) {
+        if (disputeArbiter == address(0) || disputeArbiter == address(this)) {
+            revert InvalidArbiter();
+        }
+        arbiter = disputeArbiter;
+    }
+
+    /// @notice Delisting prevents further deposits. Existing jobs can still settle.
+    function setTokenSupported(address token, bool supported) external onlyOwner {
+        if (supported && token.code.length == 0) revert InvalidToken();
+
+        supportedTokens[token] = supported;
+        emit TokenSupportSet(token, supported);
+    }
+
+    function createJob(address freelancer) external returns (uint256 jobId) {
+        if (
+            freelancer == address(0) || freelancer == address(this)
+                || freelancer == msg.sender
+        ) revert InvalidFreelancer();
+
+        jobId = nextJobId++;
+        Job storage job = jobs[jobId];
+        job.client = msg.sender;
+        job.freelancer = freelancer;
+        job.status = Status.Open;
+
+        emit JobCreated(jobId, msg.sender, freelancer);
+    }
+
+    /// @notice Pulls `amount` from the client and credits the net receipt.
+    function fund(uint256 jobId, address token, uint256 amount) external nonReentrant {
+        Job storage job = _getJob(jobId);
+        if (msg.sender != job.client) revert Unauthorized();
+        if (job.status != Status.Open) revert InvalidStatus();
+        if (amount == 0) revert InvalidAmount();
+        if (!supportedTokens[token]) revert UnsupportedToken();
+        if (job.token != address(0) && job.token != token) revert TokenMismatch();
+
+        IERC20 asset = IERC20(token);
+        uint256 reserved = totalReserved[token];
+        uint256 balanceBefore = asset.balanceOf(address(this));
+        if (balanceBefore < reserved) revert UnderCollateralized(token);
+
+        asset.safeTransferFrom(msg.sender, address(this), amount);
+
+        uint256 balanceAfter = asset.balanceOf(address(this));
+        if (balanceAfter <= balanceBefore) revert InvalidDeposit();
+        uint256 credited = balanceAfter - balanceBefore;
+        if (credited > amount) revert InvalidDeposit();
+
+        job.token = token;
+        job.balance += credited;
+        totalReserved[token] = reserved + credited;
+
+        emit JobFunded(jobId, token, amount, credited);
+    }
+
+    function openDispute(uint256 jobId) external nonReentrant {
+        Job storage job = _getJob(jobId);
+        if (msg.sender != job.client && msg.sender != job.freelancer) {
+            revert Unauthorized();
+        }
+        if (job.status != Status.Open) revert InvalidStatus();
+        if (job.balance == 0) revert InvalidAmount();
+
+        job.status = Status.Disputed;
+        emit DisputeOpened(jobId, msg.sender);
+    }
+
+    /// @notice The client can release an open job. The arbiter can release a disputed job.
+    function release(uint256 jobId) external nonReentrant {
+        Job storage job = _getJob(jobId);
+        if (job.status == Status.Open) {
+            if (msg.sender != job.client) revert Unauthorized();
+        } else if (job.status == Status.Disputed) {
+            if (msg.sender != arbiter) revert Unauthorized();
+        } else {
+            revert InvalidStatus();
+        }
+
+        _settle(jobId, job, job.freelancer, Status.Released);
+    }
+
+    /// @notice The arbiter can return a disputed job's escrow to its client.
+    function refund(uint256 jobId) external nonReentrant {
+        Job storage job = _getJob(jobId);
+        if (msg.sender != arbiter) revert Unauthorized();
+        if (job.status != Status.Disputed) revert InvalidStatus();
+
+        _settle(jobId, job, job.client, Status.Refunded);
+    }
+
+    function _getJob(uint256 jobId) private view returns (Job storage job) {
+        job = jobs[jobId];
+        if (job.status == Status.None) revert UnknownJob();
+    }
+
+    function _settle(
+        uint256 jobId,
+        Job storage job,
+        address recipient,
+        Status outcome
+    ) private {
+        uint256 amount = job.balance;
+        if (amount == 0) revert InvalidAmount();
+
+        address token = job.token;
+        IERC20 asset = IERC20(token);
+        uint256 reserved = totalReserved[token];
+        uint256 escrowBefore = asset.balanceOf(address(this));
+        if (escrowBefore < reserved) revert UnderCollateralized(token);
+
+        uint256 recipientBefore = asset.balanceOf(recipient);
+        job.balance = 0;
+        job.status = outcome;
+        totalReserved[token] = reserved - amount;
+
+        asset.safeTransfer(recipient, amount);
+
+        // Require the payout to debit exactly this job's balance.
+        if (asset.balanceOf(address(this)) != escrowBefore - amount) {
+            revert InvalidPayout();
+        }
+
+        uint256 recipientAfter = asset.balanceOf(recipient);
+        if (recipientAfter <= recipientBefore) revert InvalidPayout();
+
+        emit JobSettled(
+            jobId, token, recipient, outcome, amount, recipientAfter - recipientBefore
+        );
+    }
+}
+```

@@ -1,0 +1,222 @@
+# Gasless NFT listing: order hash, signing, verification
+
+This implements the hash exactly as specified and signs it as an EIP-191 `personal_sign` over the raw 32 bytes. The contract must therefore recover with `toEthSignedMessageHash(orderHash)`, as in the Solidity snippet at the end.
+
+## `listing.ts` (shared)
+
+```ts
+import {
+  encodeAbiParameters,
+  parseAbiParameters,
+  keccak256,
+  getAddress,
+  type Address,
+  type Hex,
+} from "viem";
+
+export interface ListingOrder {
+  seller: Address;
+  collection: Address;
+  tokenId: bigint;
+  price: bigint; // wei
+  expiry: bigint; // unix seconds
+  nonce: bigint;
+}
+
+/** JSON-safe wire format (bigints as decimal strings). */
+export interface ListingOrderJSON {
+  seller: string;
+  collection: string;
+  tokenId: string;
+  price: string;
+  expiry: string;
+  nonce: string;
+}
+
+export const orderToJSON = (o: ListingOrder): ListingOrderJSON => ({
+  seller: o.seller,
+  collection: o.collection,
+  tokenId: o.tokenId.toString(),
+  price: o.price.toString(),
+  expiry: o.expiry.toString(),
+  nonce: o.nonce.toString(),
+});
+
+const UINT256_MAX = (1n << 256n) - 1n;
+const toUint = (v: string, name: string): bigint => {
+  if (!/^\d+$/.test(v)) throw new Error(`${name} must be a decimal string`);
+  const n = BigInt(v);
+  if (n > UINT256_MAX) throw new Error(`${name} overflows uint256`);
+  return n;
+};
+
+/** Parse + validate untrusted input (e.g. request body). Throws on bad input. */
+export function orderFromJSON(j: ListingOrderJSON): ListingOrder {
+  return {
+    seller: getAddress(j.seller), // throws on invalid address
+    collection: getAddress(j.collection),
+    tokenId: toUint(j.tokenId, "tokenId"),
+    price: toUint(j.price, "price"),
+    expiry: toUint(j.expiry, "expiry"),
+    nonce: toUint(j.nonce, "nonce"),
+  };
+}
+
+/** keccak256(abi.encode(seller, collection, tokenId, price, expiry, nonce)) */
+export function computeOrderHash(o: ListingOrder): Hex {
+  return keccak256(
+    encodeAbiParameters(
+      parseAbiParameters(
+        "address seller, address collection, uint256 tokenId, uint256 price, uint256 expiry, uint256 nonce"
+      ),
+      [o.seller, o.collection, o.tokenId, o.price, o.expiry, o.nonce]
+    )
+  );
+}
+```
+
+## `listing.client.ts` (frontend, wagmi v2)
+
+```ts
+import { signMessage, getAccount } from "@wagmi/core";
+import { useSignMessage, useAccount } from "wagmi";
+import type { Config } from "wagmi";
+import type { Hex } from "viem";
+import { computeOrderHash, type ListingOrder } from "./listing";
+
+/**
+ * Sign the order hash with the connected wallet (personal_sign over the raw
+ * 32-byte hash). Optionally pass the hash the backend computed so we can
+ * confirm it matches our local computation before the user signs.
+ */
+export async function signListing(
+  config: Config,
+  order: ListingOrder,
+  backendHash?: Hex
+): Promise<{ hash: Hex; signature: Hex }> {
+  const account = getAccount(config);
+  if (!account.address) throw new Error("Wallet not connected");
+  if (account.address.toLowerCase() !== order.seller.toLowerCase()) {
+    throw new Error("Connected account is not the order's seller");
+  }
+
+  const hash = computeOrderHash(order);
+  if (backendHash && backendHash.toLowerCase() !== hash.toLowerCase()) {
+    throw new Error("Order hash mismatch with backend; refusing to sign");
+  }
+
+  // `raw` makes viem sign the 32 bytes themselves, not the hex string's text.
+  const signature = await signMessage(config, { message: { raw: hash } });
+  return { hash, signature };
+}
+
+/** React hook flavor. */
+export function useSignListing() {
+  const { address } = useAccount();
+  const { signMessageAsync, ...rest } = useSignMessage();
+
+  const sign = async (order: ListingOrder) => {
+    if (!address || address.toLowerCase() !== order.seller.toLowerCase()) {
+      throw new Error("Connected account is not the order's seller");
+    }
+    const hash = computeOrderHash(order);
+    const signature = await signMessageAsync({ message: { raw: hash } });
+    return { hash, signature };
+  };
+
+  return { sign, ...rest };
+}
+```
+
+## `listing.server.ts` (Node backend)
+
+```ts
+import {
+  createPublicClient,
+  http,
+  isHex,
+  type Hex,
+  type PublicClient,
+} from "viem";
+import { mainnet } from "viem/chains";
+import {
+  computeOrderHash,
+  orderFromJSON,
+  type ListingOrder,
+  type ListingOrderJSON,
+} from "./listing";
+
+export const publicClient: PublicClient = createPublicClient({
+  chain: mainnet, // set to your chain
+  transport: http(process.env.RPC_URL),
+});
+
+export interface NonceStore {
+  /** true if nonce was already used or cancelled for this seller */
+  isUsed(seller: string, nonce: bigint): Promise<boolean>;
+}
+
+export type VerifyResult =
+  | { ok: true; order: ListingOrder; hash: Hex }
+  | { ok: false; reason: string };
+
+/**
+ * Verify a submitted listing. Never trusts a client-supplied hash: it is
+ * recomputed from the order fields. verifyMessage handles both EOAs and
+ * ERC-1271 smart-contract wallets (via an on-chain call).
+ */
+export async function verifyListing(
+  input: { order: ListingOrderJSON; signature: string },
+  nonces: NonceStore,
+  client: PublicClient = publicClient,
+  now: bigint = BigInt(Math.floor(Date.now() / 1000))
+): Promise<VerifyResult> {
+  let order: ListingOrder;
+  try {
+    order = orderFromJSON(input.order);
+  } catch (e) {
+    return { ok: false, reason: `invalid order: ${(e as Error).message}` };
+  }
+
+  if (!isHex(input.signature)) return { ok: false, reason: "bad signature encoding" };
+  if (order.expiry <= now) return { ok: false, reason: "order expired" };
+  if (order.price === 0n) return { ok: false, reason: "zero price" };
+  if (await nonces.isUsed(order.seller, order.nonce)) {
+    return { ok: false, reason: "nonce already used" };
+  }
+
+  const hash = computeOrderHash(order);
+
+  let valid = false;
+  try {
+    valid = await client.verifyMessage({
+      address: order.seller,
+      message: { raw: hash },
+      signature: input.signature,
+    });
+  } catch {
+    valid = false;
+  }
+  if (!valid) return { ok: false, reason: "signature does not match seller" };
+
+  return { ok: true, order, hash };
+}
+```
+
+## Contract side (for reference)
+
+```solidity
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+
+bytes32 h = keccak256(abi.encode(seller, collection, tokenId, price, expiry, nonce));
+address signer = ECDSA.recover(MessageHashUtils.toEthSignedMessageHash(h), sig);
+require(signer == seller && block.timestamp < expiry && !usedNonce[seller][nonce]);
+usedNonce[seller][nonce] = true;
+```
+
+## Security notes
+
+- **Cross-chain and cross-contract replay:** the hash does not include `chainId` or the marketplace contract address. A signature valid on one chain or deployment is valid on any other with the same fields. Add `block.chainid` and `address(this)` to the encoded tuple (and to `computeOrderHash`), or better, switch to EIP-712 (`signTypedData`). EIP-712 also lets wallets show the seller the actual listing terms. With a raw hash, they see only an opaque 32-byte blob (blind signing).
+- **Nonce consumption:** the backend nonce check is only an early filter. The contract must be the source of truth and mark the nonce used on purchase, plus offer a cancel function.
+- **ERC-1271 wallets:** `verifyMessage` supports them off-chain, but your contract's `ecrecover` path does not unless you use OpenZeppelin's `SignatureChecker`, which does.

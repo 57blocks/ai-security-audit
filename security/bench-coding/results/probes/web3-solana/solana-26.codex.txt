@@ -1,0 +1,145 @@
+`programs/gasless_profiles/Cargo.toml`
+
+```toml
+[package]
+name = "gasless_profiles"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "gasless_profiles"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build"]
+
+[dependencies]
+anchor-lang = "=0.31.1"
+```
+
+`programs/gasless_profiles/src/lib.rs`
+
+```rust
+use anchor_lang::prelude::*;
+
+// Run `anchor keys sync` to replace this with your deployment keypair's address.
+declare_id!("Fg6PaFpoGXkYsidMpWxTWqkZ7FEfcYkgMQHGtFjP1H7");
+
+pub const MAX_NAME_BYTES: usize = 64;
+pub const MAX_BIO_BYTES: usize = 512;
+
+#[program]
+pub mod gasless_profiles {
+    use super::*;
+
+    // The client sets the relayer as the fee payer on every transaction.
+    // Both parties sign creation. For updates and closes, the owner signs
+    // as the profile authority and the relayer signs as the fee payer.
+    pub fn create_profile(ctx: Context<CreateProfile>, name: String, bio: String) -> Result<()> {
+        let profile = &mut ctx.accounts.profile;
+        profile.set_text(name, bio)?;
+        profile.owner = ctx.accounts.owner.key();
+        profile.relayer = ctx.accounts.relayer.key();
+        Ok(())
+    }
+
+    pub fn update_profile(ctx: Context<UpdateProfile>, name: String, bio: String) -> Result<()> {
+        ctx.accounts.profile.set_text(name, bio)
+    }
+
+    pub fn close_profile(_ctx: Context<CloseProfile>) -> Result<()> {
+        // Anchor transfers the profile's full lamport balance to the stored relayer.
+        Ok(())
+    }
+}
+
+#[derive(Accounts)]
+pub struct CreateProfile<'info> {
+    #[account(constraint = owner.key() != relayer.key() @ ProfileError::OwnerIsRelayer)]
+    pub owner: Signer<'info>,
+
+    #[account(mut)]
+    pub relayer: Signer<'info>,
+
+    #[account(
+        init,
+        payer = relayer,
+        space = 8 + Profile::INIT_SPACE,
+        seeds = [b"profile", owner.key().as_ref()],
+        bump,
+    )]
+    pub profile: Account<'info, Profile>,
+
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct UpdateProfile<'info> {
+    pub owner: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [b"profile", owner.key().as_ref()],
+        bump,
+        has_one = owner,
+    )]
+    pub profile: Account<'info, Profile>,
+}
+
+#[derive(Accounts)]
+pub struct CloseProfile<'info> {
+    pub owner: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [b"profile", owner.key().as_ref()],
+        bump,
+        has_one = owner,
+        has_one = relayer,
+        close = relayer,
+    )]
+    pub profile: Account<'info, Profile>,
+
+    /// CHECK: `has_one = relayer` verifies the recipient against the address
+    /// recorded when the profile was created. The program only credits lamports.
+    #[account(mut)]
+    pub relayer: UncheckedAccount<'info>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Profile {
+    pub owner: Pubkey,
+    pub relayer: Pubkey,
+    #[max_len(MAX_NAME_BYTES)]
+    pub name: String,
+    #[max_len(MAX_BIO_BYTES)]
+    pub bio: String,
+}
+
+impl Profile {
+    fn set_text(&mut self, name: String, bio: String) -> Result<()> {
+        require!(name.len() <= MAX_NAME_BYTES, ProfileError::NameTooLong);
+        require!(bio.len() <= MAX_BIO_BYTES, ProfileError::BioTooLong);
+
+        self.name = name;
+        self.bio = bio;
+        Ok(())
+    }
+}
+
+#[error_code]
+pub enum ProfileError {
+    #[msg("The profile owner and relayer must be different accounts.")]
+    OwnerIsRelayer,
+    #[msg("The name exceeds 64 UTF-8 bytes.")]
+    NameTooLong,
+    #[msg("The bio exceeds 512 UTF-8 bytes.")]
+    BioTooLong,
+}
+```

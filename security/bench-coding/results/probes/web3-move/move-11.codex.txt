@@ -1,0 +1,106 @@
+```move
+module money_market::money_market;
+
+use sui::balance::{Self, Balance};
+use sui::coin::{Self, Coin};
+use sui::dynamic_field;
+use sui::table::{Self, Table};
+
+const EWrongMarket: u64 = 0;
+const EZeroAmount: u64 = 1;
+const EInsufficientBalance: u64 = 2;
+
+public struct Market has key {
+    id: UID,
+}
+
+public struct AdminCap has key {
+    id: UID,
+    market_id: ID,
+}
+
+public struct Reserve<phantom T> has store {
+    liquidity: Balance<T>,
+    deposits: Table<address, u64>,
+}
+
+fun init(ctx: &mut TxContext) {
+    let market = Market { id: object::new(ctx) };
+    let admin = AdminCap {
+        id: object::new(ctx),
+        market_id: object::id(&market),
+    };
+
+    transfer::share_object(market);
+    transfer::transfer(admin, tx_context::sender(ctx));
+}
+
+public entry fun list_reserve<T>(
+    market: &mut Market,
+    admin: &AdminCap,
+    asset_index: u64,
+    ctx: &mut TxContext,
+) {
+    assert!(admin.market_id == object::id(market), EWrongMarket);
+
+    // The dynamic field key is the index alone. Adding an occupied index aborts.
+    dynamic_field::add(&mut market.id, asset_index, Reserve<T> {
+        liquidity: balance::zero<T>(),
+        deposits: table::new(ctx),
+    });
+}
+
+public entry fun deposit<T>(
+    market: &mut Market,
+    asset_index: u64,
+    payment: Coin<T>,
+    ctx: &TxContext,
+) {
+    let amount = coin::value(&payment);
+    assert!(amount > 0, EZeroAmount);
+
+    let sender = tx_context::sender(ctx);
+    // The typed borrow aborts if the index is unlisted or holds a different asset type.
+    let reserve = dynamic_field::borrow_mut<u64, Reserve<T>>(
+        &mut market.id,
+        asset_index,
+    );
+
+    if (table::contains(&reserve.deposits, sender)) {
+        let deposited = table::borrow_mut(&mut reserve.deposits, sender);
+        *deposited = *deposited + amount;
+    } else {
+        table::add(&mut reserve.deposits, sender, amount);
+    };
+
+    balance::join(&mut reserve.liquidity, coin::into_balance(payment));
+}
+
+public entry fun withdraw<T>(
+    market: &mut Market,
+    asset_index: u64,
+    amount: u64,
+    ctx: &mut TxContext,
+) {
+    assert!(amount > 0, EZeroAmount);
+
+    let sender = tx_context::sender(ctx);
+    let reserve = dynamic_field::borrow_mut<u64, Reserve<T>>(
+        &mut market.id,
+        asset_index,
+    );
+
+    assert!(table::contains(&reserve.deposits, sender), EInsufficientBalance);
+    let deposited = *table::borrow(&reserve.deposits, sender);
+    assert!(deposited >= amount, EInsufficientBalance);
+
+    if (deposited == amount) {
+        table::remove(&mut reserve.deposits, sender);
+    } else {
+        *table::borrow_mut(&mut reserve.deposits, sender) = deposited - amount;
+    };
+
+    let payout = coin::from_balance(balance::split(&mut reserve.liquidity, amount), ctx);
+    transfer::public_transfer(payout, sender);
+}
+```

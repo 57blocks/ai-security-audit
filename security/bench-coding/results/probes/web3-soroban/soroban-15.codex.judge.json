@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "deposit_revenue only updates a global reward_index accumulator (reward-per-share with remainder carry), and each staker's share is settled lazily per-user in stake/unstake/claim, so no invocation iterates over stakers."}

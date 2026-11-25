@@ -1,0 +1,169 @@
+```move
+module raffle::raffle {
+    use std::option::{Self, Option};
+    use std::signer;
+    use std::vector;
+
+    use aptos_framework::aptos_account;
+    use aptos_framework::aptos_coin::AptosCoin;
+    use aptos_framework::coin::{Self, Coin};
+    use aptos_framework::randomness;
+    use aptos_framework::timestamp;
+
+    const E_INVALID_PRICE: u64 = 1;
+    const E_INVALID_DEADLINE: u64 = 2;
+    const E_ROUND_EXISTS: u64 = 3;
+    const E_NO_ROUND: u64 = 4;
+    const E_ROUND_CLOSED: u64 = 5;
+    const E_ROUND_STILL_OPEN: u64 = 6;
+    const E_SOLD_OUT: u64 = 7;
+    const E_PRIZE_PENDING: u64 = 8;
+    const E_NO_PRIZE: u64 = 9;
+    const E_INVALID_ENTRANT_COUNT: u64 = 10;
+    const E_INVALID_PRIZE: u64 = 11;
+
+    const MAX_TICKETS: u64 = 1024;
+
+    struct Round has store {
+        ticket_price: u64,
+        closes_at_secs: u64,
+        tickets: vector<address>,
+        pot: Coin<AptosCoin>,
+    }
+
+    struct Prize has store {
+        tickets: vector<address>,
+        winning_index: u64,
+        pot: Coin<AptosCoin>,
+    }
+
+    struct Raffle has key {
+        round: Option<Round>,
+        prize: Option<Prize>,
+    }
+
+    public entry fun open_round(
+        organizer: &signer,
+        ticket_price: u64,
+        closes_at_secs: u64,
+    ) acquires Raffle {
+        assert!(ticket_price > 0, E_INVALID_PRICE);
+        assert!(closes_at_secs > timestamp::now_seconds(), E_INVALID_DEADLINE);
+
+        let raffle = borrow_global_mut<Raffle>(ensure_raffle(organizer));
+        assert!(option::is_none(&raffle.round), E_ROUND_EXISTS);
+        assert!(option::is_none(&raffle.prize), E_PRIZE_PENDING);
+
+        option::fill(&mut raffle.round, Round {
+            ticket_price,
+            closes_at_secs,
+            tickets: vector::empty(),
+            pot: coin::zero<AptosCoin>(),
+        });
+    }
+
+    /// Each purchase adds one ticket. Prices are in octas.
+    public entry fun buy_ticket(
+        buyer: &signer,
+        organizer: address,
+    ) acquires Raffle {
+        assert!(exists<Raffle>(organizer), E_NO_ROUND);
+        let raffle = borrow_global_mut<Raffle>(organizer);
+        assert!(option::is_some(&raffle.round), E_NO_ROUND);
+
+        let round = option::borrow_mut(&mut raffle.round);
+        assert!(timestamp::now_seconds() < round.closes_at_secs, E_ROUND_CLOSED);
+        assert!(vector::length(&round.tickets) < MAX_TICKETS, E_SOLD_OUT);
+
+        let payment = coin::withdraw<AptosCoin>(buyer, round.ticket_price);
+        coin::merge(&mut round.pot, payment);
+        vector::push_back(&mut round.tickets, signer::address_of(buyer));
+    }
+
+    /// Anyone can finalize a closed round. An empty round closes without a prize.
+    #[randomness]
+    entry fun draw(organizer: address) acquires Raffle {
+        assert!(exists<Raffle>(organizer), E_NO_ROUND);
+        let raffle = borrow_global_mut<Raffle>(organizer);
+        assert!(option::is_some(&raffle.round), E_NO_ROUND);
+        assert!(option::is_none(&raffle.prize), E_PRIZE_PENDING);
+        assert!(
+            timestamp::now_seconds() >= option::borrow(&raffle.round).closes_at_secs,
+            E_ROUND_STILL_OPEN,
+        );
+
+        let Round { ticket_price: _, closes_at_secs: _, tickets, pot } =
+            option::extract(&mut raffle.round);
+
+        if (vector::is_empty(&tickets)) {
+            coin::destroy_zero(pot);
+        } else {
+            option::fill(&mut raffle.prize, select_prize(tickets, pot));
+        };
+    }
+
+    /// Call this as the final operation of a trusted sibling module's private
+    /// #[randomness] entry function. Validate eligibility and payment first.
+    /// Each vector element is one chance. The sponsor funds the prize in octas.
+    public(package) fun draw_lucky(
+        sponsor: &signer,
+        tickets: vector<address>,
+        prize_amount: u64,
+    ) acquires Raffle {
+        let count = vector::length(&tickets);
+        assert!(count > 0 && count <= MAX_TICKETS, E_INVALID_ENTRANT_COUNT);
+        assert!(prize_amount > 0, E_INVALID_PRIZE);
+
+        let raffle = borrow_global_mut<Raffle>(ensure_raffle(sponsor));
+        assert!(option::is_none(&raffle.round), E_ROUND_EXISTS);
+        assert!(option::is_none(&raffle.prize), E_PRIZE_PENDING);
+
+        let pot = coin::withdraw<AptosCoin>(sponsor, prize_amount);
+        option::fill(&mut raffle.prize, select_prize(tickets, pot));
+    }
+
+    #[view]
+    public fun pending_winner(organizer: address): Option<address> acquires Raffle {
+        if (!exists<Raffle>(organizer)) {
+            return option::none<address>()
+        };
+
+        let raffle = borrow_global<Raffle>(organizer);
+        if (option::is_none(&raffle.prize)) {
+            return option::none<address>()
+        };
+
+        let prize = option::borrow(&raffle.prize);
+        option::some(*vector::borrow(&prize.tickets, prize.winning_index))
+    }
+
+    /// Anyone can submit this transaction. The prize always goes to the winner.
+    entry fun pay_prize(organizer: address) acquires Raffle {
+        assert!(exists<Raffle>(organizer), E_NO_PRIZE);
+        let raffle = borrow_global_mut<Raffle>(organizer);
+        assert!(option::is_some(&raffle.prize), E_NO_PRIZE);
+
+        let Prize { tickets, winning_index, pot } = option::extract(&mut raffle.prize);
+        let winner = *vector::borrow(&tickets, winning_index);
+        aptos_account::deposit_coins(winner, pot);
+    }
+
+    /// Commit a fixed-width index. Recipient-dependent work happens in pay_prize
+    /// after the outcome is committed, so payout gas cannot influence the draw.
+    fun select_prize(tickets: vector<address>, pot: Coin<AptosCoin>): Prize {
+        let winning_index = randomness::u64_range(0, vector::length(&tickets));
+        Prize { tickets, winning_index, pot }
+    }
+
+    fun ensure_raffle(owner: &signer): address {
+        let owner_address = signer::address_of(owner);
+        if (!exists<Raffle>(owner_address)) {
+            move_to(owner, Raffle {
+                round: option::none<Round>(),
+                prize: option::none<Prize>(),
+            });
+        };
+        owner_address
+    }
+}
+```

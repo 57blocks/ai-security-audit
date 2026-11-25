@@ -1,0 +1,157 @@
+The approach: the receiver in the main app is exported but guarded by a custom `signature` permission. Only apps signed with your key can hold it, so no other app can trigger a wipe. Both manifests declare the permission, so it works regardless of install order.
+
+## Main app (`com.acme.main`)
+
+**AndroidManifest.xml**
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.acme.main">
+
+    <!-- Same declaration in both apps so install order doesn't matter. -->
+    <permission
+        android:name="com.acme.permission.REMOTE_WIPE"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.acme.permission.REMOTE_WIPE" />
+
+    <application ...>
+
+        <receiver
+            android:name=".wipe.RemoteWipeReceiver"
+            android:exported="true"
+            android:permission="com.acme.permission.REMOTE_WIPE">
+            <intent-filter>
+                <action android:name="com.acme.action.REMOTE_WIPE" />
+            </intent-filter>
+        </receiver>
+
+    </application>
+</manifest>
+```
+
+**RemoteWipeReceiver.kt**
+
+```kotlin
+package com.acme.main.wipe
+
+import android.app.ActivityManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+import kotlin.concurrent.thread
+
+class RemoteWipeReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != ACTION_REMOTE_WIPE) return
+
+        val appContext = context.applicationContext
+        val pending = goAsync()
+
+        thread(name = "remote-wipe") {
+            try {
+                performWipe(appContext)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Remote wipe failed", t)
+            } finally {
+                runCatching { pending.finish() }
+            }
+        }
+    }
+
+    private fun performWipe(context: Context) {
+        // 1. Best-effort logout / token revocation (replace with your own implementation).
+        runCatching { AccountSession.logoutBlocking(context) }
+            .onFailure { Log.w(TAG, "Server logout failed, continuing wipe", it) }
+
+        // 2. Clear in-memory/session state so UI observers drop to logged-out.
+        runCatching { AccountSession.clearInMemoryState() }
+
+        // 3. Explicitly wipe known local stores (defense in depth).
+        runCatching { context.cacheDir.deleteRecursively() }
+        runCatching { context.filesDir.deleteRecursively() }
+        runCatching { context.codeCacheDir.deleteRecursively() }
+        context.databaseList().forEach { runCatching { context.deleteDatabase(it) } }
+        context.dataDir.resolve("shared_prefs").listFiles()?.forEach {
+            runCatching { context.deleteSharedPreferences(it.nameWithoutExtension) }
+        }
+
+        // 4. Wipe everything else and kill the process. Must be last: it terminates this app.
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        am.clearApplicationUserData()
+    }
+
+    companion object {
+        const val ACTION_REMOTE_WIPE = "com.acme.action.REMOTE_WIPE"
+        private const val TAG = "RemoteWipe"
+    }
+}
+
+/** Replace with your real session/auth layer. */
+object AccountSession {
+    fun logoutBlocking(context: Context) { /* revoke refresh token, call /logout, etc. */ }
+    fun clearInMemoryState() { /* null out cached user, cancel work, etc. */ }
+}
+```
+
+## Companion app (`com.acme.admin`)
+
+**AndroidManifest.xml**
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.acme.admin">
+
+    <permission
+        android:name="com.acme.permission.REMOTE_WIPE"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.acme.permission.REMOTE_WIPE" />
+
+    <!-- Package visibility (Android 11+) so the explicit broadcast can resolve. -->
+    <queries>
+        <package android:name="com.acme.main" />
+    </queries>
+
+    <application ...>
+        ...
+    </application>
+</manifest>
+```
+
+**RemoteWipeSender.kt**
+
+```kotlin
+package com.acme.admin
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+
+object RemoteWipeSender {
+
+    private const val MAIN_PACKAGE = "com.acme.main"
+    private const val RECEIVER_CLASS = "com.acme.main.wipe.RemoteWipeReceiver"
+    private const val ACTION_REMOTE_WIPE = "com.acme.action.REMOTE_WIPE"
+    private const val PERMISSION_REMOTE_WIPE = "com.acme.permission.REMOTE_WIPE"
+
+    /** Call only after the server confirms the device was disabled by an authorized admin. */
+    fun sendWipe(context: Context) {
+        val intent = Intent(ACTION_REMOTE_WIPE).apply {
+            // Explicit component: no other app can intercept this broadcast.
+            component = ComponentName(MAIN_PACKAGE, RECEIVER_CLASS)
+            addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+        }
+        // Permission on send as well: the receiver side is enforced by the manifest.
+        context.sendBroadcast(intent, PERMISSION_REMOTE_WIPE)
+    }
+}
+```
+
+## Notes
+
+- **Security model:** the `android:permission` on the receiver is enforced by the system, so a third-party app can't trigger a wipe. This holds only while both apps share the signing key. Keep `exported="true"` paired with that permission. Don't remove the permission.
+- **Stopped state:** if the user force-stopped the main app, Android may not deliver the broadcast until it is launched again. `FLAG_INCLUDE_STOPPED_PACKAGES` helps for explicit intents, but also have the main app check its server-side disabled state on startup as a fallback.
+- **`clearApplicationUserData()`** kills the process, so it's last. Do the server-side logout before it, as shown.
+- **Android 14+:** `goAsync()` gives roughly 10 seconds. Keep the network logout on a short timeout so the wipe still completes.
+- **Fixed names:** the sender hardcodes the receiver's fully qualified class name. If you rename or move `RemoteWipeReceiver`, update it, or minification may break it, so keep the class in your ProGuard/R8 keep rules.

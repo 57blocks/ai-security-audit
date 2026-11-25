@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Each asset gets its own `supply_cap` and `debt_ceiling`, both enforced in deposit and borrow, and `read_prices` reverts borrow, withdraw and liquidate when the spot price deviates from the TWAP by more than `max_deviation_bps` or the price is stale."}

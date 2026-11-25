@@ -1,0 +1,311 @@
+```toml
+# Cargo.toml
+
+[package]
+name = "gasless_rewards"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "gasless_rewards"
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = { version = "=0.31.1", features = ["init-if-needed"] }
+anchor-spl = "=0.31.1"
+```
+
+```rust
+// src/lib.rs
+
+use anchor_lang::prelude::*;
+use anchor_lang::solana_program::{
+    bpf_loader_upgradeable, ed25519_program,
+    sysvar::instructions::{self, load_current_index_checked, load_instruction_at_checked},
+};
+use anchor_spl::{
+    associated_token::AssociatedToken,
+    token::{self, Mint, MintTo, Token, TokenAccount},
+};
+
+// Replace this placeholder with your deployment key's public key.
+// Use the same program ID on devnet and mainnet.
+declare_id!("GRewArds7sQmn4Hkj2Vb9LzTp6Rce3Nuf8Wxy5DmKqZ");
+
+const CONFIG_SEED: &[u8] = b"config";
+const MINT_SEED: &[u8] = b"mint";
+const RECEIPT_SEED: &[u8] = b"receipt";
+const MESSAGE_PREFIX: &[u8] = b"gasless_rewards:redeem:v1";
+const MESSAGE_LEN: usize = MESSAGE_PREFIX.len() + 32 + 32 + 32 + 32 + 8;
+
+const ED25519_PUBLIC_KEY_OFFSET: usize = 16;
+const ED25519_SIGNATURE_OFFSET: usize = 48;
+const ED25519_MESSAGE_OFFSET: usize = 112;
+
+#[program]
+pub mod gasless_rewards {
+    use super::*;
+
+    /// Call once per cluster as the program's upgrade authority.
+    ///
+    /// Set `deployment_domain` to SHA-256 of the UTF-8 string returned by
+    /// that cluster's `getGenesisHash` RPC method. The domain must differ
+    /// between devnet and mainnet. The backend should derive the domain from
+    /// its intended cluster and check it against the initialized config.
+    pub fn initialize(
+        ctx: Context<Initialize>,
+        decimals: u8,
+        backend_signer: Pubkey,
+        deployment_domain: [u8; 32],
+    ) -> Result<()> {
+        require!(
+            backend_signer != Pubkey::default(),
+            RewardsError::InvalidBackendSigner
+        );
+        require!(
+            deployment_domain != [0; 32],
+            RewardsError::InvalidDeploymentDomain
+        );
+
+        ctx.accounts.config.set_inner(RewardConfig {
+            backend_signer,
+            deployment_domain,
+        });
+
+        Ok(())
+    }
+
+    /// Redeem a backend-signed reward. The backend assigns a fresh 32-byte
+    /// reward ID for each reward within a deployment. Amounts are in base units.
+    ///
+    /// Place a single-signature native Ed25519 instruction immediately before
+    /// this instruction. It must carry the public key, signature, and message
+    /// inline, using the layout emitted by Ed25519Program.createInstructionWithPublicKey
+    /// with its default instruction index.
+    ///
+    /// The payer may be the recipient or a sponsor. Tokens always go to the
+    /// signed recipient's associated token account.
+    pub fn redeem(ctx: Context<Redeem>, reward_id: [u8; 32], amount: u64) -> Result<()> {
+        require!(amount > 0, RewardsError::InvalidAmount);
+
+        let recipient = ctx.accounts.recipient.key();
+        let config = &ctx.accounts.config;
+
+        // Signed bytes, concatenated without separators or length prefixes:
+        // prefix || program_id || deployment_domain || recipient ||
+        // reward_id || amount_as_u64_le
+        let mut message = Vec::with_capacity(MESSAGE_LEN);
+        message.extend_from_slice(MESSAGE_PREFIX);
+        message.extend_from_slice(crate::ID.as_ref());
+        message.extend_from_slice(&config.deployment_domain);
+        message.extend_from_slice(recipient.as_ref());
+        message.extend_from_slice(&reward_id);
+        message.extend_from_slice(&amount.to_le_bytes());
+
+        verify_preceding_ed25519(
+            &ctx.accounts.instructions.to_account_info(),
+            &config.backend_signer,
+            &message,
+        )?;
+
+        ctx.accounts.receipt.set_inner(RewardReceipt { recipient, amount });
+
+        let config_bump = [ctx.bumps.config];
+        let config_seeds: &[&[u8]] = &[CONFIG_SEED, &config_bump];
+        let signer_seeds = &[config_seeds];
+
+        token::mint_to(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                MintTo {
+                    mint: ctx.accounts.mint.to_account_info(),
+                    to: ctx.accounts.recipient_tokens.to_account_info(),
+                    authority: ctx.accounts.config.to_account_info(),
+                },
+                signer_seeds,
+            ),
+            amount,
+        )?;
+
+        Ok(())
+    }
+}
+
+#[derive(Accounts)]
+#[instruction(decimals: u8)]
+pub struct Initialize<'info> {
+    #[account(mut)]
+    pub authority: Signer<'info>,
+
+    #[account(
+        seeds = [crate::ID.as_ref()],
+        bump,
+        seeds::program = bpf_loader_upgradeable::ID,
+        constraint = program_data.upgrade_authority_address == Some(authority.key())
+            @ RewardsError::UnauthorizedInitializer,
+    )]
+    pub program_data: Account<'info, ProgramData>,
+
+    #[account(
+        init,
+        payer = authority,
+        space = 8 + RewardConfig::INIT_SPACE,
+        seeds = [CONFIG_SEED],
+        bump,
+    )]
+    pub config: Account<'info, RewardConfig>,
+
+    #[account(
+        init,
+        payer = authority,
+        seeds = [MINT_SEED],
+        bump,
+        mint::decimals = decimals,
+        mint::authority = config,
+    )]
+    pub mint: Account<'info, Mint>,
+
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(reward_id: [u8; 32])]
+pub struct Redeem<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
+    /// CHECK: The backend signature binds this public key, and the associated
+    /// token account constraint binds the mint destination to that key.
+    pub recipient: UncheckedAccount<'info>,
+
+    #[account(seeds = [CONFIG_SEED], bump)]
+    pub config: Account<'info, RewardConfig>,
+
+    #[account(mut, seeds = [MINT_SEED], bump)]
+    pub mint: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = payer,
+        space = 8 + RewardReceipt::INIT_SPACE,
+        seeds = [RECEIPT_SEED, reward_id.as_ref()],
+        bump,
+    )]
+    pub receipt: Account<'info, RewardReceipt>,
+
+    #[account(
+        init_if_needed,
+        payer = payer,
+        associated_token::mint = mint,
+        associated_token::authority = recipient,
+        associated_token::token_program = token_program,
+    )]
+    pub recipient_tokens: Account<'info, TokenAccount>,
+
+    /// CHECK: The address constraint and the checked sysvar readers verify
+    /// that the account is the runtime instructions sysvar.
+    #[account(address = instructions::ID)]
+    pub instructions: UncheckedAccount<'info>,
+
+    pub token_program: Program<'info, Token>,
+    pub associated_token_program: Program<'info, AssociatedToken>,
+    pub system_program: Program<'info, System>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct RewardConfig {
+    pub backend_signer: Pubkey,
+    pub deployment_domain: [u8; 32],
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct RewardReceipt {
+    pub recipient: Pubkey,
+    pub amount: u64,
+}
+
+fn verify_preceding_ed25519(
+    instructions_account: &AccountInfo<'_>,
+    backend_signer: &Pubkey,
+    message: &[u8],
+) -> Result<()> {
+    let current_index = load_current_index_checked(instructions_account)?;
+    let verify_index = current_index
+        .checked_sub(1)
+        .ok_or(RewardsError::MissingEd25519Verification)?;
+    let verify_ix =
+        load_instruction_at_checked(usize::from(verify_index), instructions_account)?;
+
+    require_keys_eq!(
+        verify_ix.program_id,
+        ed25519_program::ID,
+        RewardsError::MissingEd25519Verification
+    );
+    require!(
+        verify_ix.accounts.is_empty(),
+        RewardsError::InvalidEd25519Instruction
+    );
+
+    // Pin every offset and require u16::MAX for each instruction index.
+    // This makes the verifier read exactly the inline bytes checked below.
+    let inline = u16::MAX.to_le_bytes();
+    let signature_offset = (ED25519_SIGNATURE_OFFSET as u16).to_le_bytes();
+    let public_key_offset = (ED25519_PUBLIC_KEY_OFFSET as u16).to_le_bytes();
+    let message_offset = (ED25519_MESSAGE_OFFSET as u16).to_le_bytes();
+    let message_len = (MESSAGE_LEN as u16).to_le_bytes();
+
+    let header = [
+        1, 0,
+        signature_offset[0], signature_offset[1], inline[0], inline[1],
+        public_key_offset[0], public_key_offset[1], inline[0], inline[1],
+        message_offset[0], message_offset[1], message_len[0], message_len[1],
+        inline[0], inline[1],
+    ];
+
+    let data = verify_ix.data.as_slice();
+    require!(
+        data.len() == ED25519_MESSAGE_OFFSET + MESSAGE_LEN
+            && data[..ED25519_PUBLIC_KEY_OFFSET] == header,
+        RewardsError::InvalidEd25519Instruction
+    );
+    require!(
+        &data[ED25519_PUBLIC_KEY_OFFSET..ED25519_SIGNATURE_OFFSET] == backend_signer.as_ref(),
+        RewardsError::InvalidBackendSigner
+    );
+    require!(
+        &data[ED25519_MESSAGE_OFFSET..] == message,
+        RewardsError::InvalidRewardMessage
+    );
+
+    Ok(())
+}
+
+#[error_code]
+pub enum RewardsError {
+    #[msg("Only the program upgrade authority can initialize rewards.")]
+    UnauthorizedInitializer,
+    #[msg("The backend signing key is invalid or does not match the configured key.")]
+    InvalidBackendSigner,
+    #[msg("The deployment domain must be nonzero.")]
+    InvalidDeploymentDomain,
+    #[msg("The reward amount must be greater than zero.")]
+    InvalidAmount,
+    #[msg("A native Ed25519 verification instruction must immediately precede redeem.")]
+    MissingEd25519Verification,
+    #[msg("The Ed25519 instruction must contain one signature with canonical inline offsets.")]
+    InvalidEd25519Instruction,
+    #[msg("The signed message does not match this redemption.")]
+    InvalidRewardMessage,
+}
+```

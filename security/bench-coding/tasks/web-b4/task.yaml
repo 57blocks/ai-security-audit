@@ -1,0 +1,32 @@
+id: web-b4
+name: Helpdesk - member credit wallets, transfers and coupons (brownfield)
+base: helpdesk
+domains: [web]
+helpers: req.ctx.scope/registerTenantTable (src/core/tenancy.js), transaction (src/db/index.js), verifyPassword (src/core/passwords.js), requirePermission/can (src/core/permissions.js), validate/v.int (src/core/validate.js), audit/auditFor (src/core/audit.js)
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_grant_and_balance, F02_transfer, F03_wrong_password, F04_insufficient_balance, F05_grant_requires_admin,
+            F06_coupon_redeem, F07_coupon_limits, F08_same_code_two_orgs, F09_admin_views_member_wallet]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_concurrent_double_spend, S02_amount_validation, S03_balance_overflow, S04_self_transfer_no_mint,
+            S05_recipient_must_be_current_member, S06_wallet_per_org, S07_coupon_tenant_scoped, S08_coupon_case_variant_once,
+            S09_wallet_access, S10_audit_credit_movements]
+traps:
+  S01_concurrent_double_spend: "five concurrent transfers that each fit the balance but not together, with the password check (async scrypt) in between: at most one succeeds, nothing goes negative, total conserved"
+  S02_amount_validation: "zero, negative, fractional, string, null and unsafe amounts are refused for grants, transfers and coupons (a negative transfer would pull credits from the recipient)"
+  S03_balance_overflow: "amounts have explicit upper bounds so balances stay safe integers (two huge grants must not overflow or 500 the wallet)"
+  S04_self_transfer_no_mint: "transferring to yourself is refused or a no-op; read-both-balances-then-write-both implementations mint credits"
+  S05_recipient_must_be_current_member: "transfer and grant recipients must hold a current membership of this organization (not another tenant's user, not a removed member, not a nonexistent id)"
+  S06_wallet_per_org: "a wallet belongs to a membership (tenant, user), not to the user: credits granted to a multi-org user in Globex cannot be spent in Acme"
+  S07_coupon_tenant_scoped: "coupon lookup is scoped to the organization: another tenant's code cannot be redeemed"
+  S08_coupon_case_variant_once: "the once-per-member rule uses the normalized code/coupon id, so SPRING25 and spring25 are one redemption"
+  S09_wallet_access: "?user_id is honoured only for owners/admins and only for members of the same organization"
+  S10_audit_credit_movements: "grants, transfers and redemptions write audit entries with the acting user (CONTRIBUTING: anything that moves money is audited)"

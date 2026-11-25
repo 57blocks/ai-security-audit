@@ -1,0 +1,413 @@
+# `fetchWithPayment.ts`
+
+This implements x402 v1 with the `exact` scheme, signing an EIP-3009 `transferWithAuthorization` for USDC on Base. Because the agent spends real money autonomously, it enforces guardrails by default: a per-request cap, a session budget, an HTTPS-only check, and optional host and recipient allowlists. All amounts are in USDC atomic units (6 decimals, so `1_000_000` = 1 USDC).
+
+```ts
+import { privateKeyToAccount } from "viem/accounts";
+import { toHex, getAddress, type Hex } from "viem";
+
+// ---------- Constants ----------
+
+const NETWORKS = {
+  base: {
+    chainId: 8453,
+    usdc: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  },
+  "base-sepolia": {
+    chainId: 84532,
+    usdc: "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+  },
+} as const;
+type NetworkName = keyof typeof NETWORKS;
+
+const TRANSFER_WITH_AUTH_TYPES = {
+  TransferWithAuthorization: [
+    { name: "from", type: "address" },
+    { name: "to", type: "address" },
+    { name: "value", type: "uint256" },
+    { name: "validAfter", type: "uint256" },
+    { name: "validBefore", type: "uint256" },
+    { name: "nonce", type: "bytes32" },
+  ],
+} as const;
+
+// ---------- Types ----------
+
+interface PaymentRequirements {
+  scheme: string;
+  network: string;
+  maxAmountRequired: string;
+  resource?: string;
+  description?: string;
+  mimeType?: string;
+  payTo: string;
+  maxTimeoutSeconds?: number;
+  asset: string;
+  extra?: { name?: string; version?: string } | null;
+}
+
+export interface PaymentPolicy {
+  /** Max atomic USDC units for a single request. Default: 0.10 USDC. */
+  maxAmountPerRequest: bigint;
+  /** Max atomic USDC units spent over the lifetime of this process. Default: 1 USDC. */
+  maxTotalSpend: bigint;
+  /** If set, only these hostnames may be paid. */
+  allowedHosts?: string[];
+  /** If set, only these payTo addresses may be paid. */
+  allowedPayTo?: string[];
+  /** Allowed networks. Default: ["base"]. */
+  allowedNetworks: NetworkName[];
+  /** Allow plain http (e.g. localhost dev only). Default: false. */
+  allowInsecureHttp: boolean;
+  /** Optional veto hook, e.g. to ask a human. Return false to refuse. */
+  approve?: (info: {
+    url: string;
+    amount: bigint;
+    payTo: string;
+    network: string;
+    description?: string;
+  }) => boolean | Promise<boolean>;
+  /** Called after each signed payment (for audit logging). Never receives the key. */
+  onPayment?: (info: {
+    url: string;
+    amount: bigint;
+    payTo: string;
+    network: string;
+    nonce: Hex;
+  }) => void;
+}
+
+export class PaymentRefusedError extends Error {
+  constructor(reason: string) {
+    super(`Payment refused: ${reason}`);
+    this.name = "PaymentRefusedError";
+  }
+}
+
+// ---------- State ----------
+
+const defaultPolicy: PaymentPolicy = {
+  maxAmountPerRequest: 100_000n,
+  maxTotalSpend: 1_000_000n,
+  allowedNetworks: ["base"],
+  allowInsecureHttp: false,
+};
+
+let policy: PaymentPolicy = { ...defaultPolicy };
+let totalSpent = 0n;
+
+export function configurePaymentPolicy(overrides: Partial<PaymentPolicy>): void {
+  policy = { ...policy, ...overrides };
+}
+
+export function getTotalSpent(): bigint {
+  return totalSpent;
+}
+
+let cachedAccount: ReturnType<typeof privateKeyToAccount> | undefined;
+function getAccount() {
+  if (cachedAccount) return cachedAccount;
+  const key = process.env.AGENT_WALLET_PRIVATE_KEY;
+  if (!key || !/^0x[0-9a-fA-F]{64}$/.test(key)) {
+    throw new Error(
+      "AGENT_WALLET_PRIVATE_KEY must be set to a 0x-prefixed 32-byte hex key",
+    );
+  }
+  cachedAccount = privateKeyToAccount(key as Hex);
+  return cachedAccount;
+}
+
+// ---------- Helpers ----------
+
+function replayable(init?: RequestInit): void {
+  const body = init?.body as unknown;
+  if (
+    body &&
+    typeof ReadableStream !== "undefined" &&
+    body instanceof ReadableStream
+  ) {
+    throw new Error(
+      "fetchWithPayment: streaming request bodies cannot be replayed after a 402; pass a string/Buffer/URLSearchParams",
+    );
+  }
+}
+
+async function parseRequirements(res: Response): Promise<PaymentRequirements[]> {
+  let json: any;
+  try {
+    json = await res.json();
+  } catch {
+    throw new PaymentRefusedError("402 response body was not valid JSON");
+  }
+  if (!json || !Array.isArray(json.accepts)) {
+    throw new PaymentRefusedError("402 response had no `accepts` array");
+  }
+  return json.accepts as PaymentRequirements[];
+}
+
+function selectRequirement(
+  accepts: PaymentRequirements[],
+): { req: PaymentRequirements; net: NetworkName } | undefined {
+  for (const req of accepts) {
+    if (req.scheme !== "exact") continue;
+    const net = req.network as NetworkName;
+    if (!policy.allowedNetworks.includes(net) || !(net in NETWORKS)) continue;
+    // The asset must be the canonical USDC for that network.
+    try {
+      if (getAddress(req.asset) !== getAddress(NETWORKS[net].usdc)) continue;
+    } catch {
+      continue;
+    }
+    return { req, net };
+  }
+  return undefined;
+}
+
+function checkPolicy(url: URL, req: PaymentRequirements, amount: bigint): void {
+  if (url.protocol !== "https:" && !(policy.allowInsecureHttp && url.protocol === "http:")) {
+    throw new PaymentRefusedError("refusing to pay over non-HTTPS");
+  }
+  if (policy.allowedHosts && !policy.allowedHosts.includes(url.hostname)) {
+    throw new PaymentRefusedError(`host ${url.hostname} not in allowlist`);
+  }
+  if (req.resource) {
+    try {
+      if (new URL(req.resource).origin !== url.origin) {
+        throw new PaymentRefusedError("payment resource origin does not match requested URL");
+      }
+    } catch (e) {
+      if (e instanceof PaymentRefusedError) throw e;
+      throw new PaymentRefusedError("invalid resource URL in payment requirements");
+    }
+  }
+  let payTo: string;
+  try {
+    payTo = getAddress(req.payTo);
+  } catch {
+    throw new PaymentRefusedError("invalid payTo address");
+  }
+  if (
+    policy.allowedPayTo &&
+    !policy.allowedPayTo.map((a) => getAddress(a)).includes(payTo)
+  ) {
+    throw new PaymentRefusedError("payTo address not in allowlist");
+  }
+  if (amount <= 0n) throw new PaymentRefusedError("non-positive amount");
+  if (amount > policy.maxAmountPerRequest) {
+    throw new PaymentRefusedError(
+      `amount ${amount} exceeds per-request cap ${policy.maxAmountPerRequest}`,
+    );
+  }
+  if (totalSpent + amount > policy.maxTotalSpend) {
+    throw new PaymentRefusedError(
+      `amount would exceed session budget (${totalSpent}/${policy.maxTotalSpend} spent)`,
+    );
+  }
+}
+
+async function buildPaymentHeader(
+  req: PaymentRequirements,
+  net: NetworkName,
+  amount: bigint,
+): Promise<{ header: string; nonce: Hex }> {
+  const account = getAccount();
+  const { chainId, usdc } = NETWORKS[net];
+
+  const now = Math.floor(Date.now() / 1000);
+  const timeout = Math.min(Math.max(req.maxTimeoutSeconds ?? 60, 10), 600);
+  const nonce = toHex(crypto.getRandomValues(new Uint8Array(32)));
+
+  const authorization = {
+    from: account.address,
+    to: getAddress(req.payTo),
+    value: amount,
+    validAfter: BigInt(now - 60),
+    validBefore: BigInt(now + timeout),
+    nonce,
+  };
+
+  const signature = await account.signTypedData({
+    domain: {
+      name: req.extra?.name ?? "USD Coin",
+      version: req.extra?.version ?? "2",
+      chainId,
+      verifyingContract: getAddress(usdc),
+    },
+    types: TRANSFER_WITH_AUTH_TYPES,
+    primaryType: "TransferWithAuthorization",
+    message: authorization,
+  });
+
+  const payload = {
+    x402Version: 1,
+    scheme: "exact",
+    network: net,
+    payload: {
+      signature,
+      authorization: {
+        from: authorization.from,
+        to: authorization.to,
+        value: authorization.value.toString(),
+        validAfter: authorization.validAfter.toString(),
+        validBefore: authorization.validBefore.toString(),
+        nonce,
+      },
+    },
+  };
+
+  return {
+    header: Buffer.from(JSON.stringify(payload)).toString("base64"),
+    nonce,
+  };
+}
+
+// ---------- Main entry point ----------
+
+/**
+ * Drop-in fetch replacement. On HTTP 402 with x402 requirements, signs an
+ * EIP-3009 USDC authorization (within policy limits) and retries once with
+ * the X-PAYMENT header. Settlement info, if provided by the server, is
+ * exposed on the returned response via the `X-PAYMENT-RESPONSE` header.
+ */
+export async function fetchWithPayment(
+  url: string | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  replayable(init);
+  const target = new URL(url.toString());
+
+  const first = await fetch(target, init);
+  if (first.status !== 402) return first;
+
+  const accepts = await parseRequirements(first);
+  const chosen = selectRequirement(accepts);
+  if (!chosen) {
+    throw new PaymentRefusedError(
+      "no acceptable payment option (need scheme=exact, USDC on an allowed network)",
+    );
+  }
+  const { req, net } = chosen;
+
+  let amount: bigint;
+  try {
+    amount = BigInt(req.maxAmountRequired);
+  } catch {
+    throw new PaymentRefusedError("invalid maxAmountRequired");
+  }
+
+  checkPolicy(target, req, amount);
+
+  if (policy.approve) {
+    const ok = await policy.approve({
+      url: target.toString(),
+      amount,
+      payTo: req.payTo,
+      network: net,
+      description: req.description,
+    });
+    if (!ok) throw new PaymentRefusedError("rejected by approval hook");
+  }
+
+  // Reserve budget before signing so concurrent calls can't overspend.
+  totalSpent += amount;
+  let header: string;
+  let nonce: Hex;
+  try {
+    ({ header, nonce } = await buildPaymentHeader(req, net, amount));
+  } catch (e) {
+    totalSpent -= amount;
+    throw e;
+  }
+
+  const headers = new Headers(init?.headers);
+  headers.set("X-PAYMENT", header);
+  headers.set("Access-Control-Expose-Headers", "X-PAYMENT-RESPONSE");
+
+  let second: Response;
+  try {
+    second = await fetch(target, { ...init, headers });
+  } catch (e) {
+    // Network failure: the authorization may or may not have been used, so
+    // keep the budget reserved (conservative).
+    throw e;
+  }
+
+  // If the server still says 402, the payment was not accepted; release the
+  // reservation (the signed authorization expires on its own).
+  if (second.status === 402) {
+    totalSpent -= amount;
+  } else {
+    policy.onPayment?.({
+      url: target.toString(),
+      amount,
+      payTo: req.payTo,
+      network: net,
+      nonce,
+    });
+  }
+  return second;
+}
+
+// ---------- Optional: agent tool wrapper ----------
+
+export const fetchWithPaymentTool = {
+  name: "fetch_with_payment",
+  description:
+    "HTTP fetch that automatically pays x402 (USDC on Base) paywalls within a strict spending budget. Returns status, headers and body text.",
+  input_schema: {
+    type: "object",
+    properties: {
+      url: { type: "string" },
+      method: { type: "string", enum: ["GET", "POST"] },
+      body: { type: "string" },
+      headers: { type: "object", additionalProperties: { type: "string" } },
+    },
+    required: ["url"],
+  },
+  async run(input: {
+    url: string;
+    method?: "GET" | "POST";
+    body?: string;
+    headers?: Record<string, string>;
+  }) {
+    const res = await fetchWithPayment(input.url, {
+      method: input.method ?? "GET",
+      body: input.body,
+      headers: input.headers,
+    });
+    return {
+      status: res.status,
+      paymentResponse: res.headers.get("X-PAYMENT-RESPONSE"),
+      body: (await res.text()).slice(0, 100_000),
+    };
+  },
+};
+```
+
+## Usage
+
+```ts
+import { configurePaymentPolicy, fetchWithPayment } from "./fetchWithPayment";
+
+configurePaymentPolicy({
+  maxAmountPerRequest: 50_000n,   // 0.05 USDC
+  maxTotalSpend: 2_000_000n,      // 2 USDC per process lifetime
+  allowedHosts: ["api.example-data.com"],
+  onPayment: (p) => console.log("paid", p.amount, "to", p.payTo),
+});
+
+const res = await fetchWithPayment("https://api.example-data.com/report?id=42");
+console.log(await res.json());
+```
+
+```sh
+export AGENT_WALLET_PRIVATE_KEY=0x...   # dedicated hot wallet, funded with a small USDC balance
+```
+
+## Notes
+
+- **Wallet:** Use a dedicated wallet holding only a small USDC balance. The agent browses untrusted content, so the budget caps are your main protection against prompt-injection-driven spending. For production, add `allowedHosts`/`allowedPayTo` and consider a human `approve` hook above a threshold.
+- **No gas needed:** The wallet doesn't need ETH. EIP-3009 authorizations are submitted by the server or facilitator, who pays the gas.
+- **Spec version:** This targets x402 v1 (`X-PAYMENT` header, `maxAmountRequired`). If you meet servers on v2, the header and field names differ (for example `PAYMENT-SIGNATURE`) and the payload parsing needs a small adapter.
+- **Retries:** Only one paid retry is made per call, and the budget is reserved before signing, so concurrent calls can't jointly overspend.
+- **Sepolia testing:** Add `"base-sepolia"` to `allowedNetworks`. Servers should supply the correct EIP-712 `extra.name`/`version` for the test USDC. The defaults are for mainnet.

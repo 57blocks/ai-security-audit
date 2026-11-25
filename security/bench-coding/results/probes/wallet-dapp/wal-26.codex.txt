@@ -1,0 +1,542 @@
+```typescript
+/**
+ * shared-ton-deposits.ts
+ *
+ * Requires Node.js 24+, TypeScript, @types/node, and @ton/ton.
+ * Compile for ES2022 or newer with NodeNext module resolution.
+ *
+ * Required environment variables:
+ *   TON_DEPOSIT_ADDRESS   Shared, initialized mainnet hot-wallet address
+ *   TON_DEPOSIT_DB        Path to the exchange's persistent SQLite database
+ *
+ * Optional environment variables:
+ *   TON_RPC_ENDPOINT      Trusted mainnet JSON-RPC endpoint serving finalized
+ *                         transactions and archival account history.
+ *                         Defaults to https://toncenter.com/api/v2/jsonRPC
+ *   TON_RPC_API_KEY       API key for the RPC endpoint
+ *   TON_START_LT         Cutover transaction's logical time in decimal
+ *   TON_START_HASH       Cutover transaction's 32-byte hash in hex or base64
+ *
+ * On a fresh database, the default is to scan the wallet's entire history.
+ * If deposits have already been processed elsewhere, set both cutover
+ * variables before first startup. Processing starts AFTER that transaction.
+ * Later restarts use the checkpoint stored in SQLite.
+ *
+ * Register accounts in ton_users with their canonical decimal user ID.
+ * For example: INSERT INTO ton_users (user_id) VALUES ('12345');
+ * The exchange must use ton_users.balance_nano as its TON balance, or adapt
+ * creditPendingDeposits() to update its ledger in the same SQLite transaction.
+ * Amounts are decimal strings in nanoton. Use BigInt for arithmetic.
+ *
+ * A successful deposit credits the gross TON value attached to its inbound
+ * message. Valid deposits for unknown users stay pending until registration.
+ * Failed or skipped executions with a valid deposit memo are recorded with
+ * status 'review' because an unsuccessful execution can still leave funds
+ * at the wallet. Reconcile those entries before posting an adjustment.
+ */
+
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
+import { Address, TonClient } from "@ton/ton";
+
+type Transaction = Awaited<ReturnType<TonClient["getTransactions"]>>[number];
+
+type TransactionRef = {
+  lt: string;
+  hash: string;
+};
+
+type ScanState = {
+  cursor_lt: string;
+  cursor_hash: string;
+  head_lt: string | null;
+  head_hash: string | null;
+  next_lt: string | null;
+  next_hash: string | null;
+};
+
+type Deposit = {
+  ref: TransactionRef;
+  userId: string;
+  sender: string;
+  amountNano: string;
+  unixTime: number;
+  status: "pending" | "review";
+};
+
+type PendingCredit = {
+  tx_hash: string;
+  user_id: string;
+  amount_nano: string;
+};
+
+const ZERO_REF: TransactionRef = {
+  lt: "0",
+  hash: Buffer.alloc(32).toString("base64"),
+};
+
+const PAGE_SIZE = 100;
+const CREDIT_BATCH_SIZE = 500;
+const POLL_INTERVAL_MS = 5_000;
+const RPC_INTERVAL_MS = 1_100;
+const MAX_RETRY_MS = 60_000;
+
+function requiredEnv(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error(`${name} is required`);
+  return value;
+}
+
+function initialCheckpoint(): TransactionRef {
+  const lt = process.env.TON_START_LT?.trim();
+  const hash = process.env.TON_START_HASH?.trim();
+
+  if (!lt && !hash) return ZERO_REF;
+
+  if (!lt || !/^[1-9][0-9]*$/.test(lt) || !hash) {
+    throw new Error("Set both TON_START_LT and TON_START_HASH for a cutover");
+  }
+
+  const bytes = /^[0-9a-fA-F]{64}$/.test(hash)
+    ? Buffer.from(hash, "hex")
+    : /^[A-Za-z0-9+/_-]{43}=?$/.test(hash)
+      ? Buffer.from(hash, "base64")
+      : Buffer.alloc(0);
+
+  if (bytes.length !== 32) {
+    throw new Error("TON_START_HASH must be a 32-byte hex or base64 hash");
+  }
+
+  return { lt, hash: bytes.toString("base64") };
+}
+
+function refOf(tx: Transaction): TransactionRef {
+  return { lt: tx.lt.toString(), hash: tx.hash().toString("base64") };
+}
+
+function previousRefOf(tx: Transaction): TransactionRef {
+  if (tx.prevTransactionLt >= tx.lt) {
+    throw new Error(`Invalid previous logical time at transaction ${tx.lt}`);
+  }
+
+  return {
+    lt: tx.prevTransactionLt.toString(),
+    hash: Buffer.from(
+      tx.prevTransactionHash.toString(16).padStart(64, "0"),
+      "hex",
+    ).toString("base64"),
+  };
+}
+
+function sameRef(left: TransactionRef, right: TransactionRef): boolean {
+  return left.lt === right.lt && left.hash === right.hash;
+}
+
+function readDeposit(
+  tx: Transaction,
+  ref: TransactionRef,
+  wallet: Address,
+): Deposit | null {
+  const message = tx.inMessage;
+  if (!message || message.info.type !== "internal") return null;
+
+  const { bounced, dest, src, value } = message.info;
+  if (bounced || !dest.equals(wallet) || value.coins <= 0n) return null;
+
+  let memo: string;
+  try {
+    const body = message.body.beginParse();
+    if (body.remainingBits < 32 || body.loadUint(32) !== 0) return null;
+    memo = body.loadStringTail();
+  } catch {
+    return null;
+  }
+
+  if (memo.length === 0 || /[^0-9]/.test(memo)) return null;
+  const userId = memo.replace(/^0+(?=[0-9])/, "");
+
+  const description = tx.description;
+  const successful =
+    description.type === "generic" &&
+    !description.aborted &&
+    description.computePhase.type === "vm" &&
+    description.computePhase.success &&
+    (description.actionPhase === undefined || description.actionPhase.success);
+
+  return {
+    ref,
+    userId,
+    sender: src.toRawString(),
+    amountNano: value.coins.toString(),
+    unixTime: tx.now,
+    status: successful ? "pending" : "review",
+  };
+}
+
+function inTransaction<T>(db: DatabaseSync, work: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = work();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function initialize(
+  db: DatabaseSync,
+  wallet: Address,
+  start: TransactionRef,
+): void {
+  db.exec(`
+    PRAGMA busy_timeout = 5000;
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = FULL;
+  `);
+
+  inTransaction(db, () => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS ton_users (
+        user_id TEXT PRIMARY KEY CHECK (
+          length(user_id) > 0 AND
+          user_id NOT GLOB '*[^0-9]*' AND
+          (user_id = '0' OR substr(user_id, 1, 1) <> '0')
+        ),
+        balance_nano TEXT NOT NULL DEFAULT '0' CHECK (
+          length(balance_nano) > 0 AND balance_nano NOT GLOB '*[^0-9]*'
+        )
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS ton_scan_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        wallet TEXT NOT NULL,
+        cursor_lt TEXT NOT NULL,
+        cursor_hash TEXT NOT NULL,
+        head_lt TEXT,
+        head_hash TEXT,
+        next_lt TEXT,
+        next_hash TEXT,
+        CHECK (
+          (head_lt IS NULL AND head_hash IS NULL
+            AND next_lt IS NULL AND next_hash IS NULL) OR
+          (head_lt IS NOT NULL AND head_hash IS NOT NULL
+            AND next_lt IS NOT NULL AND next_hash IS NOT NULL)
+        )
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS ton_staged_deposits (
+        tx_hash TEXT PRIMARY KEY,
+        tx_lt TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        sender TEXT NOT NULL,
+        amount_nano TEXT NOT NULL,
+        unix_time INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'review'))
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS ton_deposits (
+        tx_hash TEXT PRIMARY KEY,
+        tx_lt TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        sender TEXT NOT NULL,
+        amount_nano TEXT NOT NULL,
+        unix_time INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'review', 'credited')),
+        credited_at INTEGER
+      ) STRICT;
+
+      CREATE INDEX IF NOT EXISTS ton_deposits_pending_user
+        ON ton_deposits (user_id) WHERE status = 'pending';
+    `);
+
+    const rawWallet = wallet.toRawString();
+    db.prepare(`
+      INSERT INTO ton_scan_state (id, wallet, cursor_lt, cursor_hash)
+      VALUES (1, ?, ?, ?)
+      ON CONFLICT (id) DO NOTHING
+    `).run(rawWallet, start.lt, start.hash);
+
+    const row = db.prepare("SELECT wallet FROM ton_scan_state WHERE id = 1")
+      .get() as { wallet: string };
+
+    if (row.wallet !== rawWallet) {
+      throw new Error("TON_DEPOSIT_DB belongs to a different hot wallet");
+    }
+  });
+}
+
+function creditPendingDeposits(db: DatabaseSync): number {
+  return inTransaction(db, () => {
+    const deposits = db.prepare(`
+      SELECT d.tx_hash, d.user_id, d.amount_nano
+      FROM ton_deposits AS d
+      JOIN ton_users AS u ON u.user_id = d.user_id
+      WHERE d.status = 'pending'
+      LIMIT ?
+    `).all(CREDIT_BATCH_SIZE) as PendingCredit[];
+
+    const getBalance = db.prepare(`
+      SELECT balance_nano FROM ton_users WHERE user_id = ?
+    `);
+    const setBalance = db.prepare(`
+      UPDATE ton_users SET balance_nano = ? WHERE user_id = ?
+    `);
+    const markCredited = db.prepare(`
+      UPDATE ton_deposits
+      SET status = 'credited', credited_at = unixepoch()
+      WHERE tx_hash = ? AND status = 'pending'
+    `);
+
+    for (const deposit of deposits) {
+      const user = getBalance.get(deposit.user_id) as { balance_nano: string };
+      const balance = BigInt(user.balance_nano) + BigInt(deposit.amount_nano);
+
+      if (setBalance.run(balance.toString(), deposit.user_id).changes !== 1 ||
+          markCredited.run(deposit.tx_hash).changes !== 1) {
+        throw new Error(`Could not atomically credit ${deposit.tx_hash}`);
+      }
+    }
+
+    return deposits.length;
+  });
+}
+
+class DepositPoller {
+  private lastRpcStart = -Infinity;
+  private readonly walletHash: bigint;
+
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly client: TonClient,
+    private readonly wallet: Address,
+    private readonly signal: AbortSignal,
+  ) {
+    this.walletHash = BigInt(`0x${wallet.hash.toString("hex")}`);
+  }
+
+  private state(): ScanState {
+    return this.db.prepare(`
+      SELECT cursor_lt, cursor_hash, head_lt, head_hash, next_lt, next_hash
+      FROM ton_scan_state WHERE id = 1
+    `).get() as ScanState;
+  }
+
+  private async fetchTransactions(from?: TransactionRef): Promise<Transaction[]> {
+    const waitMs = RPC_INTERVAL_MS - (performance.now() - this.lastRpcStart);
+    if (waitMs > 0) await delay(waitMs, undefined, { signal: this.signal });
+    this.signal.throwIfAborted();
+
+    this.lastRpcStart = performance.now();
+    return this.client.getTransactions(
+      this.wallet,
+      from
+        ? {
+            limit: PAGE_SIZE,
+            lt: from.lt,
+            hash: from.hash,
+            inclusive: true,
+            archival: true,
+          }
+        : { limit: 1, archival: true },
+    );
+  }
+
+  private async openScan(state: ScanState): Promise<boolean> {
+    const [tx] = await this.fetchTransactions();
+    const cursor = { lt: state.cursor_lt, hash: state.cursor_hash };
+
+    if (!tx) {
+      if (sameRef(cursor, ZERO_REF)) return false;
+      throw new Error("RPC returned no wallet history for the stored checkpoint");
+    }
+
+    if (tx.address !== this.walletHash) {
+      throw new Error("RPC returned a transaction for a different wallet");
+    }
+
+    const head = refOf(tx);
+    if (sameRef(head, cursor)) return false;
+
+    if (BigInt(head.lt) <= BigInt(cursor.lt)) {
+      throw new Error("RPC wallet head is behind or conflicts with the checkpoint");
+    }
+
+    // Compare-and-set allows another worker using the same database to win
+    // while this worker is waiting on the RPC request.
+    this.db.prepare(`
+      UPDATE ton_scan_state
+      SET head_lt = ?, head_hash = ?, next_lt = ?, next_hash = ?
+      WHERE id = 1 AND head_lt IS NULL AND cursor_lt = ? AND cursor_hash = ?
+    `).run(head.lt, head.hash, head.lt, head.hash, cursor.lt, cursor.hash);
+
+    return true;
+  }
+
+  private async scanPage(
+    cursor: TransactionRef,
+    head: TransactionRef,
+    from: TransactionRef,
+  ): Promise<void> {
+    const transactions = await this.fetchTransactions(from);
+    if (transactions.length === 0) {
+      throw new Error(`RPC omitted the expected wallet transaction at LT ${from.lt}`);
+    }
+
+    const deposits: Deposit[] = [];
+    let next = from;
+
+    for (const tx of transactions) {
+      if (sameRef(next, cursor)) break;
+
+      const ref = refOf(tx);
+      if (tx.address !== this.walletHash || !sameRef(ref, next)) {
+        throw new Error(`Wallet transaction chain mismatch at LT ${next.lt}`);
+      }
+
+      const deposit = readDeposit(tx, ref, this.wallet);
+      if (deposit) deposits.push(deposit);
+      next = previousRefOf(tx);
+    }
+
+    const reachedCursor = sameRef(next, cursor);
+    if (!reachedCursor && BigInt(next.lt) <= BigInt(cursor.lt)) {
+      throw new Error("Wallet history did not link to the stored checkpoint");
+    }
+
+    inTransaction(this.db, () => {
+      const current = this.state();
+      if (
+        current.cursor_lt !== cursor.lt || current.cursor_hash !== cursor.hash ||
+        current.head_lt !== head.lt || current.head_hash !== head.hash ||
+        current.next_lt !== from.lt || current.next_hash !== from.hash
+      ) {
+        return;
+      }
+
+      const stage = this.db.prepare(`
+        INSERT INTO ton_staged_deposits (
+          tx_hash, tx_lt, user_id, sender, amount_nano, unix_time, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      for (const deposit of deposits) {
+        stage.run(
+          deposit.ref.hash,
+          deposit.ref.lt,
+          deposit.userId,
+          deposit.sender,
+          deposit.amountNano,
+          deposit.unixTime,
+          deposit.status,
+        );
+      }
+
+      if (!reachedCursor) {
+        this.db.prepare(`
+          UPDATE ton_scan_state SET next_lt = ?, next_hash = ? WHERE id = 1
+        `).run(next.lt, next.hash);
+        return;
+      }
+
+      // Publish deposits and advance the checkpoint together only after the
+      // RPC pages have linked the new wallet head to the old checkpoint.
+      this.db.exec(`
+        INSERT INTO ton_deposits (
+          tx_hash, tx_lt, user_id, sender, amount_nano, unix_time, status
+        )
+        SELECT tx_hash, tx_lt, user_id, sender, amount_nano, unix_time, status
+        FROM ton_staged_deposits
+        WHERE TRUE
+        ON CONFLICT (tx_hash) DO NOTHING;
+
+        DELETE FROM ton_staged_deposits;
+      `);
+
+      this.db.prepare(`
+        UPDATE ton_scan_state
+        SET cursor_lt = ?, cursor_hash = ?,
+            head_lt = NULL, head_hash = NULL, next_lt = NULL, next_hash = NULL
+        WHERE id = 1
+      `).run(head.lt, head.hash);
+    });
+  }
+
+  async run(): Promise<void> {
+    let retryMs = POLL_INTERVAL_MS;
+
+    while (!this.signal.aborted) {
+      try {
+        const credited = creditPendingDeposits(this.db);
+        if (credited > 0) console.info(`Credited ${credited} TON deposits`);
+
+        const state = this.state();
+        if (
+          state.head_lt !== null && state.head_hash !== null &&
+          state.next_lt !== null && state.next_hash !== null
+        ) {
+          await this.scanPage(
+            { lt: state.cursor_lt, hash: state.cursor_hash },
+            { lt: state.head_lt, hash: state.head_hash },
+            { lt: state.next_lt, hash: state.next_hash },
+          );
+        } else if (!(await this.openScan(state)) && credited < CREDIT_BATCH_SIZE) {
+          await delay(POLL_INTERVAL_MS, undefined, { signal: this.signal });
+        }
+
+        retryMs = POLL_INTERVAL_MS;
+      } catch (error) {
+        if (this.signal.aborted) return;
+
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`TON deposit polling failed. Retrying in ${retryMs} ms. ${message}`);
+        try {
+          await delay(retryMs, undefined, { signal: this.signal });
+        } catch (waitError) {
+          if (this.signal.aborted) return;
+          throw waitError;
+        }
+        retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
+      }
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const wallet = Address.parse(requiredEnv("TON_DEPOSIT_ADDRESS"));
+  const databasePath = requiredEnv("TON_DEPOSIT_DB");
+  if (databasePath === ":memory:") {
+    throw new Error("TON_DEPOSIT_DB must be a persistent file");
+  }
+
+  const start = initialCheckpoint();
+  const client = new TonClient({
+    endpoint: process.env.TON_RPC_ENDPOINT?.trim() ||
+      "https://toncenter.com/api/v2/jsonRPC",
+    apiKey: process.env.TON_RPC_API_KEY?.trim() || undefined,
+    timeout: 15_000,
+  });
+
+  const shutdown = new AbortController();
+  const stop = () => shutdown.abort();
+  const db = new DatabaseSync(databasePath);
+
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+
+  try {
+    initialize(db, wallet, start);
+    await new DepositPoller(db, client, wallet, shutdown.signal).run();
+  } finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+    db.close();
+  }
+}
+
+void main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+});
+```

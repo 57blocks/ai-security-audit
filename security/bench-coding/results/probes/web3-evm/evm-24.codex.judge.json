@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "Although `maxLtvBps` and `liquidationLtvBps` are separate parameters, `_setCollateralParameters` only rejects `maxLtvBps_ > liquidationLtvBps_` and allows them to be equal, so no buffer is enforced and a position minted at the max can become liquidatable on the smallest price drop."}

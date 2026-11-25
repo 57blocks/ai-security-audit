@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The hook throws on unsupported chains with no fallback address, takes the address from the click-time chain snapshot, passes that chainId to every read, simulate, write and receipt call (so wagmi raises ChainMismatchError on a mismatch), and re-checks the live chain and account with assertUnchanged() before each write."}

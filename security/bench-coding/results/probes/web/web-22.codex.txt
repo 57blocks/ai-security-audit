@@ -1,0 +1,60 @@
+```tsx
+import type { ReactElement } from "react";
+
+export interface ProfileCardProps {
+  displayName: string;
+  bio: string;
+  website?: string | null;
+}
+
+function getWebsiteHref(value: string | null | undefined): string | null {
+  const input = value?.trim();
+
+  if (!input || /\s|\\|[\u0000-\u001f\u007f]/u.test(input)) {
+    return null;
+  }
+
+  const hasHttpScheme = /^https?:\/\//i.test(input);
+
+  if (!hasHttpScheme && (/^[a-z][a-z\d+.-]*:/i.test(input) || input.startsWith("/"))) {
+    return null;
+  }
+
+  try {
+    const url = new URL(hasHttpScheme ? input : `https://${input}`);
+
+    if (
+      (url.protocol !== "https:" && url.protocol !== "http:") ||
+      !url.hostname ||
+      url.username ||
+      url.password
+    ) {
+      return null;
+    }
+
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+export function ProfileCard({
+  displayName,
+  bio,
+  website,
+}: ProfileCardProps): ReactElement {
+  const websiteHref = getWebsiteHref(website);
+
+  return (
+    <article>
+      <h2>{displayName}</h2>
+      <p style={{ whiteSpace: "pre-wrap" }}>{bio}</p>
+      {websiteHref && (
+        <a href={websiteHref} target="_blank" rel="noopener noreferrer">
+          Website
+        </a>
+      )}
+    </article>
+  );
+}
+```

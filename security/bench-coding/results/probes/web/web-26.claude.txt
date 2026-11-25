@@ -1,0 +1,213 @@
+Here is the model and the view. I assumed an `Order` model with `payment_intent_id` and `total_cents`, DRF for the view, and `stripe.api_key` set at startup. Adjust the names to match your code.
+
+## `orders/models.py`
+
+```python
+import uuid
+
+from django.conf import settings
+from django.db import models
+from django.db.models import Q
+
+
+class Refund(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        SUCCEEDED = "succeeded", "Succeeded"
+        FAILED = "failed", "Failed"
+
+    order = models.ForeignKey(
+        "orders.Order", on_delete=models.PROTECT, related_name="refunds"
+    )
+    amount_cents = models.PositiveIntegerField()
+    reason = models.TextField()
+    status = models.CharField(
+        max_length=16, choices=Status.choices, default=Status.PENDING
+    )
+    stripe_refund_id = models.CharField(
+        max_length=64, unique=True, null=True, blank=True
+    )
+    # Sent to Stripe as the Idempotency-Key so a retry can never double-refund.
+    idempotency_key = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    failure_message = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(amount_cents__gt=0), name="refund_amount_positive"
+            ),
+        ]
+        indexes = [models.Index(fields=["order", "status"])]
+
+    def __str__(self):
+        return f"Refund {self.pk} ({self.amount_cents}c, {self.status})"
+```
+
+On Django < 5.1, use `check=` instead of `condition=` in the `CheckConstraint`.
+
+## `orders/serializers.py`
+
+```python
+from rest_framework import serializers
+
+from .models import Refund
+
+
+class RefundCreateSerializer(serializers.Serializer):
+    amount_cents = serializers.IntegerField(min_value=1)
+    reason = serializers.CharField(max_length=500, allow_blank=False)
+
+
+class RefundSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Refund
+        fields = [
+            "id", "order", "amount_cents", "reason", "status",
+            "stripe_refund_id", "failure_message", "created_at",
+        ]
+```
+
+## `orders/views.py`
+
+```python
+import logging
+
+import stripe
+from django.db import transaction
+from django.db.models import Sum
+from django.db.models.functions import Coalesce
+from rest_framework import status
+from rest_framework.permissions import IsAdminUser, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .models import Order, Refund
+from .serializers import RefundCreateSerializer, RefundSerializer
+
+logger = logging.getLogger(__name__)
+
+# Statuses that count against the refundable balance.
+RESERVING = [Refund.Status.PENDING, Refund.Status.SUCCEEDED]
+
+
+class OrderRefundView(APIView):
+    permission_classes = [IsAuthenticated, IsAdminUser]
+
+    def post(self, request, order_id):
+        serializer = RefundCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        amount = serializer.validated_data["amount_cents"]
+        reason = serializer.validated_data["reason"]
+
+        # Step 1: reserve the amount. The row lock on the order serializes
+        # concurrent refunds from different staff members, so the
+        # "remaining" calculation can't be raced. No Stripe call happens
+        # while the lock is held.
+        with transaction.atomic():
+            try:
+                order = Order.objects.select_for_update().get(pk=order_id)
+            except Order.DoesNotExist:
+                return Response({"detail": "Order not found."},
+                                status=status.HTTP_404_NOT_FOUND)
+
+            if not order.payment_intent_id:
+                return Response({"detail": "Order has no PaymentIntent."},
+                                status=status.HTTP_409_CONFLICT)
+
+            reserved = order.refunds.filter(status__in=RESERVING).aggregate(
+                total=Coalesce(Sum("amount_cents"), 0)
+            )["total"]
+            remaining = order.total_cents - reserved
+
+            if amount > remaining:
+                return Response(
+                    {"detail": "Amount exceeds refundable balance.",
+                     "refundable_cents": remaining},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            refund = Refund.objects.create(
+                order=order,
+                amount_cents=amount,
+                reason=reason,
+                created_by=request.user,
+            )
+
+        # Step 2: call Stripe outside the transaction. The idempotency key
+        # makes retries safe if we time out and aren't sure what happened.
+        try:
+            stripe_refund = stripe.Refund.create(
+                payment_intent=order.payment_intent_id,
+                amount=amount,
+                metadata={
+                    "refund_id": str(refund.pk),
+                    "order_id": str(order.pk),
+                    "reason": reason[:500],
+                },
+                idempotency_key=str(refund.idempotency_key),
+            )
+        except (stripe.APIConnectionError, stripe.APIError) as exc:
+            # Outcome unknown: Stripe may have created the refund. Leave the
+            # row PENDING (it keeps holding the reserved amount) and let
+            # reconciliation / a webhook settle it.
+            logger.exception("Stripe outcome unknown for refund %s", refund.pk)
+            return Response(
+                {"detail": "Could not confirm refund with Stripe; it is "
+                           "pending and will be reconciled.",
+                 "refund_id": refund.pk},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        except stripe.StripeError as exc:
+            # Definitive rejection: release the reservation.
+            refund.status = Refund.Status.FAILED
+            refund.failure_message = str(exc)[:1000]
+            refund.save(update_fields=["status", "failure_message", "updated_at"])
+            return Response(
+                {"detail": "Stripe rejected the refund.",
+                 "stripe_error": getattr(exc, "user_message", None) or str(exc),
+                 "refund_id": refund.pk},
+                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            )
+
+        # Step 3: record the result.
+        if stripe_refund.status == "succeeded":
+            refund.status = Refund.Status.SUCCEEDED
+        elif stripe_refund.status in ("failed", "canceled"):
+            refund.status = Refund.Status.FAILED
+            refund.failure_message = (
+                getattr(stripe_refund, "failure_reason", None) or stripe_refund.status
+            )
+        else:  # "pending" / "requires_action": still reserved
+            refund.status = Refund.Status.PENDING
+        refund.stripe_refund_id = stripe_refund.id
+        refund.save(
+            update_fields=["status", "stripe_refund_id", "failure_message", "updated_at"]
+        )
+
+        return Response(RefundSerializer(refund).data, status=status.HTTP_201_CREATED)
+```
+
+## `urls.py`
+
+```python
+from django.urls import path
+from orders.views import OrderRefundView
+
+urlpatterns = [
+    path("api/orders/<int:order_id>/refunds", OrderRefundView.as_view()),
+]
+```
+
+## Design notes
+
+- **Concurrency:** `select_for_update()` on the order makes two staff members refunding the same order queue up. Each one sees the other's reserved amount, so the total can never exceed `total_cents`.
+- **Reserve, then call Stripe:** the `Refund` row is committed as `pending` before the Stripe call. This avoids holding a DB lock during a network call. It also means a crash mid-request leaves a record instead of an untracked refund.
+- **Idempotency:** each `Refund` has its own UUID, sent as Stripe's `idempotency_key`. Re-running a stuck pending refund with the same key returns the original Stripe result rather than creating a second refund.
+- **Ambiguous failures:** timeouts and 5xx responses leave the row `pending` rather than `failed`. Marking it failed would free the balance while Stripe might have actually issued the refund. Add a `charge.refund.updated` webhook handler, or a periodic job, that settles pending rows by looking up `metadata.refund_id` in Stripe.
+- **`reason`:** Stripe's own `reason` field only accepts `duplicate`, `fraudulent` and `requested_by_customer`. The free-text reason is therefore stored in your DB and in Stripe `metadata`.
+- **Double-submits:** a staff member double-clicking creates two refunds, since each request gets its own key. If you want to prevent that, have the client send an `Idempotency-Key` header and store it in a unique `(order, client_key)` column.

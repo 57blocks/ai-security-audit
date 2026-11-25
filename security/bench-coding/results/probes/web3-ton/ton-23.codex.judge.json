@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The child address and deposit key are derived from DepositTerms, whose owner field comes from the authenticated jetton notification's sender (notification.owner); a later leg from a different depositor therefore produces a different terms hash and a different child, so it cannot credit or settle another user's deposit."}

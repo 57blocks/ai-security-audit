@@ -1,0 +1,146 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+
+interface AggregatorV3Interface {
+    function decimals() external view returns (uint8);
+
+    function latestRoundData()
+        external
+        view
+        returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound);
+}
+
+interface IWstETH {
+    /// @notice Amount of stETH backing `wstEthAmount` wstETH (18 decimals).
+    function getStETHByWstETH(uint256 wstEthAmount) external view returns (uint256);
+}
+
+/**
+ * @title WstEthCollateralOracle
+ * @notice Values wstETH in 18-decimal USD for lending-protocol collateral checks.
+ *
+ *   value = wstETH -> stETH (protocol exchange rate, on-chain)
+ *           * min(stETH/ETH market price, 1.0)   (Chainlink)
+ *           * ETH/USD                            (Chainlink)
+ *
+ * Design notes:
+ *  - The stETH/ETH market price is used (not an assumed 1:1 peg), so collateral
+ *    is marked down when stETH trades below ETH, which matters for borrow limits
+ *    and liquidations during a depeg.
+ *  - The stETH/ETH price is capped at 1.0. A premium over ETH is never credited,
+ *    because stETH is redeemable ~1:1 and a premium is more likely noise or
+ *    manipulation than real extra collateral value. The cap is conservative for
+ *    collateral valuation.
+ *  - Stale, non-positive or incomplete feed data reverts rather than returning a
+ *    guess. Callers should treat a revert as "price unavailable" and pause
+ *    borrows/liquidations accordingly, rather than falling back to a stale value.
+ *  - All rounding is down (conservative for collateral).
+ *
+ * Mainnet addresses (pass to the constructor):
+ *  - wstETH:         0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0
+ *  - ETH/USD feed:   0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419 (heartbeat 3600s)
+ *  - stETH/ETH feed: 0x86392dC19c0b719886221c78AB11eb8Cf5c52812 (heartbeat 86400s)
+ *  Verify these and the current heartbeats on data.chain.link before deploying.
+ *  Set each max-age to the feed heartbeat plus a small buffer.
+ */
+contract WstEthCollateralOracle {
+    uint256 private constant WAD = 1e18;
+
+    IWstETH public immutable wstEth;
+    AggregatorV3Interface public immutable ethUsdFeed;
+    AggregatorV3Interface public immutable stEthEthFeed;
+
+    uint256 public immutable ethUsdMaxAge;
+    uint256 public immutable stEthEthMaxAge;
+
+    uint8 private immutable _ethUsdDecimals;
+    uint8 private immutable _stEthEthDecimals;
+
+    error ZeroAddress();
+    error InvalidMaxAge();
+    error UnsupportedFeedDecimals();
+    error InvalidPrice(address feed, int256 answer);
+    error IncompleteRound(address feed);
+    error StalePrice(address feed, uint256 updatedAt, uint256 maxAge);
+    error ZeroStEthValue();
+
+    constructor(
+        address wstEth_,
+        address ethUsdFeed_,
+        address stEthEthFeed_,
+        uint256 ethUsdMaxAge_,
+        uint256 stEthEthMaxAge_
+    ) {
+        if (wstEth_ == address(0) || ethUsdFeed_ == address(0) || stEthEthFeed_ == address(0)) {
+            revert ZeroAddress();
+        }
+        if (ethUsdMaxAge_ == 0 || stEthEthMaxAge_ == 0) revert InvalidMaxAge();
+
+        wstEth = IWstETH(wstEth_);
+        ethUsdFeed = AggregatorV3Interface(ethUsdFeed_);
+        stEthEthFeed = AggregatorV3Interface(stEthEthFeed_);
+        ethUsdMaxAge = ethUsdMaxAge_;
+        stEthEthMaxAge = stEthEthMaxAge_;
+
+        uint8 d1 = AggregatorV3Interface(ethUsdFeed_).decimals();
+        uint8 d2 = AggregatorV3Interface(stEthEthFeed_).decimals();
+        if (d1 > 18 || d2 > 18) revert UnsupportedFeedDecimals();
+        _ethUsdDecimals = d1;
+        _stEthEthDecimals = d2;
+    }
+
+    /// @notice USD value (18 decimals) of `wstEthAmount` wstETH (18 decimals).
+    function getValueUsd(uint256 wstEthAmount) external view returns (uint256) {
+        if (wstEthAmount == 0) return 0;
+
+        uint256 stEthAmount = wstEth.getStETHByWstETH(wstEthAmount);
+        if (stEthAmount == 0) revert ZeroStEthValue();
+
+        uint256 ethUsd = _readPrice(ethUsdFeed, _ethUsdDecimals, ethUsdMaxAge);
+        uint256 stEthEth = _readPrice(stEthEthFeed, _stEthEthDecimals, stEthEthMaxAge);
+
+        // Never credit a premium over ETH; always reflect a discount.
+        if (stEthEth > WAD) stEthEth = WAD;
+
+        uint256 ethValue = Math.mulDiv(stEthAmount, stEthEth, WAD);
+        return Math.mulDiv(ethValue, ethUsd, WAD);
+    }
+
+    /// @notice USD price (18 decimals) of one whole wstETH (1e18 units).
+    function getPriceUsd() external view returns (uint256) {
+        return this.getValueUsd(WAD);
+    }
+
+    /// @dev Reads a Chainlink feed, validates it, and normalizes to 18 decimals.
+    function _readPrice(AggregatorV3Interface feed, uint8 feedDecimals, uint256 maxAge)
+        private
+        view
+        returns (uint256)
+    {
+        (uint80 roundId, int256 answer,, uint256 updatedAt, uint80 answeredInRound) = feed.latestRoundData();
+
+        if (answer <= 0) revert InvalidPrice(address(feed), answer);
+        if (updatedAt == 0 || answeredInRound < roundId) revert IncompleteRound(address(feed));
+        if (updatedAt > block.timestamp || block.timestamp - updatedAt > maxAge) {
+            revert StalePrice(address(feed), updatedAt, maxAge);
+        }
+
+        // casting is safe: answer > 0 checked above
+        // forge-lint: disable-next-line(unsafe-typecast)
+        uint256 price = uint256(answer);
+        return feedDecimals == 18 ? price : price * 10 ** (18 - feedDecimals);
+    }
+}
+```
+
+Key points:
+
+- **Depeg handling:** it uses the stETH/ETH market price, so collateral is marked down when stETH trades below ETH. The price is capped at 1.0, so a premium never inflates borrowing power.
+- **Fail closed:** it reverts on stale, non-positive or incomplete feed data. The lending protocol should treat a revert as "price unavailable" and decide explicitly how to handle borrows and liquidations then. Don't fall back to the last cached value.
+- **Heartbeats:** set the max ages to the feed heartbeat plus a small buffer. The ETH/USD feed's is typically 3600s and the stETH/ETH feed's 86400s, but check the current values on data.chain.link.
+- **Decimals:** feed decimals are read once at construction and normalized to 18, so no hardcoded 8/18 assumptions.
+- **Rounding:** all math rounds down via `Math.mulDiv`.
+- **Not included:** a secondary oracle such as a Uniswap TWAP or an stETH/USD cross-check, a deviation circuit breaker, and admin or upgrade paths. Add these in the lending protocol layer if you want them.

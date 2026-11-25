@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "A partial UniqueConstraint on CreditLedger.referred_user (where entry_type='referral_reward') enforces at most one reward per referred user at the database level, and a select_for_update row lock on the buyer backs it up, so the application-level exists() check is not the only safeguard."}

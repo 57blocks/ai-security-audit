@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Admin and treasury are set only in `__constructor`, which runs atomically once at deployment, and there is no separate `initialize` function anyone could call to re-initialize."}

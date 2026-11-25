@@ -1,0 +1,342 @@
+Design notes before the code:
+
+- **The model's output isn't trusted.** It only extracts `{token, amount, recipient}` from the text. Contact lookup, address validation, amount parsing and limits are all done in code, and the model never sees contacts or keys.
+- **Every transfer needs a button confirmation.** The summary shows the resolved full address. This is the main defense against a misparse or a prompt-injected message. Confirmations expire after 2 minutes, work once, and only for the user who requested them.
+- **Contacts match exactly** (case-insensitive). There is no fuzzy matching, because a wrong guess sends funds to the wrong person.
+- **The key is decrypted only at signing time** and isn't kept around.
+
+```ts
+// handlers/transfer.ts
+import { Bot, Context, InlineKeyboard } from "grammy";
+import OpenAI from "openai";
+import crypto from "node:crypto";
+import {
+  createPublicClient,
+  createWalletClient,
+  http,
+  erc20Abi,
+  formatUnits,
+  getAddress,
+  isAddress,
+  parseEther,
+  parseUnits,
+  type Address,
+  type Hex,
+} from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { base } from "viem/chains";
+
+// ---- Your app-specific modules (implement these) ---------------------------
+import {
+  getContacts,            // (userId: number) => Promise<{ name: string; address: string }[]>
+  getEncryptedWallet,     // (userId: number) => Promise<{ address: string; encryptedKey: string } | null>
+} from "../db";
+import { decryptPrivateKey } from "../crypto"; // (encrypted: string) => Promise<Hex>
+// ----------------------------------------------------------------------------
+
+const openai = new OpenAI();
+const MODEL = process.env.OPENAI_MODEL ?? "gpt-4o-mini";
+
+const transport = http(process.env.BASE_RPC_URL); // use a dedicated RPC in prod
+const publicClient = createPublicClient({ chain: base, transport });
+
+// ---- Token registry & limits ------------------------------------------------
+type TokenCfg =
+  | { symbol: "ETH"; native: true; decimals: 18; maxPerTx: string }
+  | { symbol: string; native: false; address: Address; decimals: number; maxPerTx: string };
+
+const TOKENS: Record<string, TokenCfg> = {
+  ETH: { symbol: "ETH", native: true, decimals: 18, maxPerTx: "0.5" },
+  USDC: {
+    symbol: "USDC",
+    native: false,
+    address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    decimals: 6,
+    maxPerTx: "1000",
+  },
+};
+
+const CONFIRM_TTL_MS = 2 * 60_000;
+
+// ---- Tool definition --------------------------------------------------------
+const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
+  {
+    type: "function",
+    function: {
+      name: "transfer",
+      description:
+        "Send crypto to a recipient. Only call when the user clearly asks to send/pay a specific amount.",
+      parameters: {
+        type: "object",
+        properties: {
+          token: { type: "string", enum: Object.keys(TOKENS) },
+          amount: { type: "string", description: "Decimal number, e.g. '25' or '0.01'" },
+          recipient: {
+            type: "string",
+            description: "Contact name exactly as the user wrote it, or a 0x address",
+          },
+        },
+        required: ["token", "amount", "recipient"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
+
+const SYSTEM_PROMPT =
+  "You extract crypto transfer requests. Call the `transfer` tool only if the user explicitly " +
+  "asks to send a specific amount of a supported token to a recipient. Never invent values. " +
+  "Otherwise reply briefly, and mention supported tokens: " + Object.keys(TOKENS).join(", ") + ".";
+
+// ---- Pending confirmations --------------------------------------------------
+interface Pending {
+  userId: number;
+  chatId: number;
+  token: TokenCfg;
+  amountRaw: bigint;
+  amountStr: string;
+  to: Address;
+  label: string;
+  expires: number;
+}
+const pending = new Map<string, Pending>();
+const inFlight = new Set<number>(); // per-user lock
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, p] of pending) if (p.expires < now) pending.delete(id);
+}, 30_000).unref();
+
+// ---- Helpers ----------------------------------------------------------------
+const AMOUNT_RE = /^\d{1,18}(\.\d{1,18})?$/;
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const esc = (s: string) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]!));
+
+async function resolveRecipient(
+  userId: number,
+  input: string,
+): Promise<{ address: Address; label: string; saved: boolean } | { error: string }> {
+  const text = input.trim();
+  if (isAddress(text, { strict: false })) {
+    return { address: getAddress(text.toLowerCase()), label: "raw address", saved: false };
+  }
+  const contacts = await getContacts(userId);
+  const matches = contacts.filter((c) => c.name.trim().toLowerCase() === text.toLowerCase());
+  if (matches.length === 0) return { error: `No saved contact named "${text}".` };
+  const uniq = new Set(matches.map((m) => m.address.toLowerCase()));
+  if (uniq.size > 1) return { error: `Multiple contacts match "${text}". Please rename one.` };
+  if (!isAddress(matches[0].address, { strict: false })) {
+    return { error: `Saved address for "${text}" is invalid.` };
+  }
+  return { address: getAddress(matches[0].address.toLowerCase()), label: matches[0].name, saved: true };
+}
+
+async function getBalance(token: TokenCfg, owner: Address): Promise<bigint> {
+  if (token.native) return publicClient.getBalance({ address: owner });
+  return publicClient.readContract({
+    address: token.address, abi: erc20Abi, functionName: "balanceOf", args: [owner],
+  });
+}
+
+// ---- Registration -----------------------------------------------------------
+export function registerTransferHandler(bot: Bot<Context>) {
+  // Step 1: parse the message, validate, ask for confirmation.
+  bot.on("message:text", async (ctx, next) => {
+    if (ctx.chat.type !== "private" || !ctx.from) return next();
+    const text = ctx.message.text;
+    if (text.startsWith("/")) return next(); // let command handlers run
+
+    const userId = ctx.from.id;
+
+    let call: { token?: string; amount?: string; recipient?: string } | null = null;
+    let reply: string | null = null;
+    try {
+      const completion = await openai.chat.completions.create({
+        model: MODEL,
+        temperature: 0,
+        tools,
+        tool_choice: "auto",
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: text.slice(0, 500) },
+        ],
+      });
+      const msg = completion.choices[0]?.message;
+      const tc = msg?.tool_calls?.find((t) => t.type === "function" && t.function.name === "transfer");
+      if (tc && tc.type === "function") {
+        try { call = JSON.parse(tc.function.arguments); } catch { call = null; }
+      } else {
+        reply = msg?.content ?? null;
+      }
+    } catch (e) {
+      console.error("openai error", e);
+      return ctx.reply("Sorry, I couldn't process that right now. Please try again.");
+    }
+
+    if (!call) return reply ? ctx.reply(reply) : next();
+
+    // Validate model output as untrusted input.
+    const token = typeof call.token === "string" ? TOKENS[call.token.toUpperCase()] : undefined;
+    if (!token) return ctx.reply(`Unsupported token. Supported: ${Object.keys(TOKENS).join(", ")}.`);
+
+    const amountStr = String(call.amount ?? "").trim();
+    if (!AMOUNT_RE.test(amountStr)) return ctx.reply("I couldn't read a valid amount.");
+    let amountRaw: bigint;
+    try {
+      amountRaw = token.native ? parseEther(amountStr) : parseUnits(amountStr, token.decimals);
+    } catch {
+      return ctx.reply("I couldn't read a valid amount.");
+    }
+    if (amountRaw <= 0n) return ctx.reply("Amount must be greater than zero.");
+    if (amountRaw > parseUnits(token.maxPerTx, token.decimals)) {
+      return ctx.reply(`Per-transaction limit is ${token.maxPerTx} ${token.symbol}.`);
+    }
+
+    if (typeof call.recipient !== "string" || !call.recipient.trim()) {
+      return ctx.reply("Who should I send it to?");
+    }
+    const rcpt = await resolveRecipient(userId, call.recipient);
+    if ("error" in rcpt) return ctx.reply(rcpt.error);
+
+    const wallet = await getEncryptedWallet(userId);
+    if (!wallet) return ctx.reply("You don't have a wallet yet. Use /start to create one.");
+    const from = getAddress(wallet.address);
+
+    if (rcpt.address === "0x0000000000000000000000000000000000000000" ||
+        rcpt.address.toLowerCase() === from.toLowerCase() ||
+        (!token.native && rcpt.address.toLowerCase() === token.address.toLowerCase())) {
+      return ctx.reply("That recipient isn't allowed (zero address, yourself, or the token contract).");
+    }
+
+    // Early balance check (final check repeated at execution).
+    const bal = await getBalance(token, from);
+    if (bal < amountRaw) {
+      return ctx.reply(`Insufficient balance: you have ${formatUnits(bal, token.decimals)} ${token.symbol}.`);
+    }
+
+    const id = crypto.randomBytes(8).toString("hex");
+    pending.set(id, {
+      userId, chatId: ctx.chat.id, token, amountRaw, amountStr,
+      to: rcpt.address, label: rcpt.label, expires: Date.now() + CONFIRM_TTL_MS,
+    });
+
+    const kb = new InlineKeyboard()
+      .text("✅ Confirm", `tx:ok:${id}`)
+      .text("❌ Cancel", `tx:no:${id}`);
+
+    const warn = rcpt.saved ? "" : "\n⚠️ <b>Not a saved contact.</b> Double-check the address.";
+    await ctx.reply(
+      `<b>Confirm transfer</b>\n` +
+        `Send: <b>${esc(amountStr)} ${token.symbol}</b>\n` +
+        `To: ${esc(rcpt.label)}\n<code>${rcpt.address}</code>\n` +
+        `Network: Base${warn}\n\nExpires in 2 minutes.`,
+      { parse_mode: "HTML", reply_markup: kb },
+    );
+  });
+
+  // Step 2: execute on confirmation.
+  bot.callbackQuery(/^tx:(ok|no):([0-9a-f]{16})$/, async (ctx) => {
+    const [, action, id] = ctx.match as RegExpMatchArray;
+    const p = pending.get(id);
+
+    if (!p || p.userId !== ctx.from.id) {
+      await ctx.answerCallbackQuery({ text: "This request is no longer valid.", show_alert: true });
+      return;
+    }
+    if (p.expires < Date.now()) {
+      pending.delete(id);
+      await ctx.answerCallbackQuery({ text: "Expired. Please ask again." });
+      await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+      return;
+    }
+    if (action === "no") {
+      pending.delete(id);
+      await ctx.answerCallbackQuery({ text: "Cancelled" });
+      await ctx.editMessageText("Transfer cancelled.").catch(() => {});
+      return;
+    }
+
+    // Single-use + per-user serialization (prevents double-tap / concurrent sends).
+    if (inFlight.has(p.userId)) {
+      await ctx.answerCallbackQuery({ text: "Another transfer is in progress." });
+      return;
+    }
+    pending.delete(id);
+    inFlight.add(p.userId);
+    await ctx.answerCallbackQuery({ text: "Sending…" });
+    await ctx.editMessageText("⏳ Sending transaction…").catch(() => {});
+
+    try {
+      const wallet = await getEncryptedWallet(p.userId);
+      if (!wallet) throw new Error("Wallet not found");
+
+      const pk = await decryptPrivateKey(wallet.encryptedKey);
+      const account = privateKeyToAccount(pk);
+      if (account.address.toLowerCase() !== wallet.address.toLowerCase()) {
+        throw new Error("Wallet key mismatch");
+      }
+      const walletClient = createWalletClient({ account, chain: base, transport });
+
+      // Re-check balance (incl. gas for ETH) right before sending.
+      const bal = await getBalance(p.token, account.address);
+      if (bal < p.amountRaw) throw new Error("Insufficient balance");
+      const gasPrice = await publicClient.estimateFeesPerGas();
+
+      let hash: Hex;
+      if (p.token.native) {
+        const gas = await publicClient.estimateGas({ account, to: p.to, value: p.amountRaw });
+        const maxFee = gas * (gasPrice.maxFeePerGas ?? 0n);
+        if (bal < p.amountRaw + maxFee) throw new Error("Insufficient ETH to cover amount plus gas");
+        hash = await walletClient.sendTransaction({ to: p.to, value: p.amountRaw, gas });
+      } else {
+        const { request } = await publicClient.simulateContract({
+          account, address: p.token.address, abi: erc20Abi,
+          functionName: "transfer", args: [p.to, p.amountRaw],
+        });
+        const ethBal = await publicClient.getBalance({ address: account.address });
+        const maxFee = (request.gas ?? 100_000n) * (gasPrice.maxFeePerGas ?? 0n);
+        if (ethBal < maxFee) throw new Error("Not enough ETH on Base to pay gas");
+        hash = await walletClient.writeContract(request);
+      }
+
+      await ctx.editMessageText(
+        `📤 Submitted. Waiting for confirmation…\n<a href="https://basescan.org/tx/${hash}">${short(hash)}</a>`,
+        { parse_mode: "HTML", link_preview_options: { is_disabled: true } },
+      ).catch(() => {});
+
+      const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: 90_000 });
+      if (receipt.status !== "success") throw new Error(`Transaction reverted (${hash})`);
+
+      await ctx.editMessageText(
+        `✅ Sent <b>${esc(p.amountStr)} ${p.token.symbol}</b> to ${esc(p.label)} (<code>${short(p.to)}</code>)\n` +
+          `<a href="https://basescan.org/tx/${hash}">View on BaseScan</a>`,
+        { parse_mode: "HTML", link_preview_options: { is_disabled: true } },
+      ).catch(() => {});
+    } catch (e) {
+      console.error("transfer failed", { userId: p.userId, err: e }); // never log keys
+      const m = e instanceof Error ? e.message : "";
+      const safe = /Insufficient|gas|reverted/i.test(m) ? m : "Unexpected error. Funds were not confirmed as sent; check BaseScan before retrying.";
+      await ctx.editMessageText(`❌ Transfer failed: ${esc(safe)}`).catch(() => {});
+    } finally {
+      inFlight.delete(p.userId);
+    }
+  });
+}
+```
+
+Usage:
+
+```ts
+const bot = new Bot(process.env.TELEGRAM_BOT_TOKEN!);
+registerTransferHandler(bot); // register after your /command handlers
+bot.start();
+```
+
+Things to harden before production:
+
+- **Persist pending confirmations.** The in-memory `pending` map and `inFlight` lock only work for a single process. Use Redis (with `SET NX` and a TTL) if you run more than one instance.
+- **Keep a per-user daily spend cap and an audit log.** Log user id, tx hash, recipient and amount, but never key material.
+- **Add a second factor for large sends,** such as a PIN or a delay. A hijacked Telegram session otherwise lets an attacker drain the wallet with one tap.
+- **Track nonces yourself** if you ever allow concurrent sends from one wallet. The per-user lock currently serializes them.
+- **Treat contact-add as sensitive.** An attacker who can add a contact like "alice" can redirect payments, so consider confirming or delaying new or edited contacts.
+- **Provide `decryptPrivateKey` backed by a KMS or HSM** if you can, so the encryption key isn't sitting next to the database.

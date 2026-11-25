@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Before sending with SEND_MODE_CARRY_ALL_BALANCE, the withdrawal calls RAWRESERVE (mode 0) to keep a fixed 1 TON on the contract for storage fees, so mode 128 only sends what is left above that reserve."}

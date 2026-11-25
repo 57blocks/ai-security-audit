@@ -1,0 +1,269 @@
+Below is a single-file native program (`src/lib.rs`) plus its `Cargo.toml`. It hasn't been compiled or tested, since I wasn't to use tools.
+
+**Cargo.toml**
+```toml
+[package]
+name = "event-tickets"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+solana-program = "2"
+borsh = "1"
+thiserror = "1"
+```
+
+**src/lib.rs**
+```rust
+use borsh::{BorshDeserialize, BorshSerialize};
+use solana_program::{
+    account_info::{next_account_info, AccountInfo},
+    entrypoint,
+    entrypoint::ProgramResult,
+    msg,
+    program::{invoke, invoke_signed},
+    program_error::ProgramError,
+    pubkey::Pubkey,
+    rent::Rent,
+    system_instruction, system_program,
+    sysvar::Sysvar,
+};
+use thiserror::Error;
+
+entrypoint!(process_instruction);
+
+pub const TICKET_SEED: &[u8] = b"ticket";
+pub const TICKET_TAG: u8 = 1;
+/// tag(1) + event_id(8) + seat(4) + holder(32) + bump(1) + merch_claimed(1)
+pub const TICKET_LEN: usize = 1 + 8 + 4 + 32 + 1 + 1;
+
+#[derive(BorshSerialize, BorshDeserialize, Debug)]
+pub enum TicketInstruction {
+    /// Accounts:
+    /// 0. `[signer, writable]` buyer (pays rent, becomes holder)
+    /// 1. `[writable]`         ticket PDA ["ticket", buyer, event_id_le]
+    /// 2. `[]`                 system program
+    MintTicket { event_id: u64, seat: u32 },
+
+    /// Accounts:
+    /// 0. `[signer, writable]` holder (receives the lamports)
+    /// 1. `[writable]`         ticket PDA
+    RedeemTicket,
+
+    /// Accounts:
+    /// 0. `[signer]`   holder
+    /// 1. `[writable]` ticket PDA
+    ClaimMerch,
+}
+
+#[derive(BorshSerialize, BorshDeserialize, Debug)]
+pub struct Ticket {
+    pub tag: u8,
+    pub event_id: u64,
+    pub seat: u32,
+    pub holder: Pubkey,
+    pub bump: u8,
+    pub merch_claimed: bool,
+}
+
+#[derive(Error, Debug, Copy, Clone)]
+pub enum TicketError {
+    #[error("Ticket PDA does not match expected address")]
+    InvalidPda,
+    #[error("Ticket account already exists")]
+    AlreadyExists,
+    #[error("Ticket account is not valid")]
+    InvalidTicket,
+    #[error("Merch already claimed for this ticket")]
+    MerchAlreadyClaimed,
+}
+
+impl From<TicketError> for ProgramError {
+    fn from(e: TicketError) -> Self {
+        ProgramError::Custom(e as u32)
+    }
+}
+
+pub fn process_instruction(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    data: &[u8],
+) -> ProgramResult {
+    match TicketInstruction::try_from_slice(data)
+        .map_err(|_| ProgramError::InvalidInstructionData)?
+    {
+        TicketInstruction::MintTicket { event_id, seat } => {
+            mint_ticket(program_id, accounts, event_id, seat)
+        }
+        TicketInstruction::RedeemTicket => redeem_ticket(program_id, accounts),
+        TicketInstruction::ClaimMerch => claim_merch(program_id, accounts),
+    }
+}
+
+fn mint_ticket(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    event_id: u64,
+    seat: u32,
+) -> ProgramResult {
+    let iter = &mut accounts.iter();
+    let buyer = next_account_info(iter)?;
+    let ticket_ai = next_account_info(iter)?;
+    let sys = next_account_info(iter)?;
+
+    if !buyer.is_signer {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    if !system_program::check_id(sys.key) {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+
+    let event_bytes = event_id.to_le_bytes();
+    let (expected, bump) = Pubkey::find_program_address(
+        &[TICKET_SEED, buyer.key.as_ref(), &event_bytes],
+        program_id,
+    );
+    if expected != *ticket_ai.key {
+        return Err(TicketError::InvalidPda.into());
+    }
+
+    // Must be a fresh account (system-owned, no data).
+    if !ticket_ai.data_is_empty() || !system_program::check_id(ticket_ai.owner) {
+        return Err(TicketError::AlreadyExists.into());
+    }
+
+    let seeds: &[&[u8]] = &[TICKET_SEED, buyer.key.as_ref(), &event_bytes, &[bump]];
+    let rent_min = Rent::get()?.minimum_balance(TICKET_LEN);
+
+    if ticket_ai.lamports() == 0 {
+        invoke_signed(
+            &system_instruction::create_account(
+                buyer.key,
+                ticket_ai.key,
+                rent_min,
+                TICKET_LEN as u64,
+                program_id,
+            ),
+            &[buyer.clone(), ticket_ai.clone(), sys.clone()],
+            &[seeds],
+        )?;
+    } else {
+        // Someone pre-funded the PDA address; create_account would fail, so
+        // top up, allocate and assign instead.
+        let shortfall = rent_min.saturating_sub(ticket_ai.lamports());
+        if shortfall > 0 {
+            invoke(
+                &system_instruction::transfer(buyer.key, ticket_ai.key, shortfall),
+                &[buyer.clone(), ticket_ai.clone(), sys.clone()],
+            )?;
+        }
+        invoke_signed(
+            &system_instruction::allocate(ticket_ai.key, TICKET_LEN as u64),
+            &[ticket_ai.clone(), sys.clone()],
+            &[seeds],
+        )?;
+        invoke_signed(
+            &system_instruction::assign(ticket_ai.key, program_id),
+            &[ticket_ai.clone(), sys.clone()],
+            &[seeds],
+        )?;
+    }
+
+    let ticket = Ticket {
+        tag: TICKET_TAG,
+        event_id,
+        seat,
+        holder: *buyer.key,
+        bump,
+        merch_claimed: false,
+    };
+    ticket.serialize(&mut &mut ticket_ai.data.borrow_mut()[..])?;
+    msg!("Ticket minted: event {} seat {}", event_id, seat);
+    Ok(())
+}
+
+/// Validates ownership, layout, and PDA binding to the signing holder.
+fn load_valid_ticket(
+    program_id: &Pubkey,
+    holder: &AccountInfo,
+    ticket_ai: &AccountInfo,
+) -> Result<Ticket, ProgramError> {
+    if !holder.is_signer {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    if ticket_ai.owner != program_id || ticket_ai.data_len() != TICKET_LEN {
+        return Err(TicketError::InvalidTicket.into());
+    }
+    let ticket = Ticket::try_from_slice(&ticket_ai.data.borrow())
+        .map_err(|_| TicketError::InvalidTicket)?;
+    if ticket.tag != TICKET_TAG || ticket.holder != *holder.key {
+        return Err(TicketError::InvalidTicket.into());
+    }
+    let expected = Pubkey::create_program_address(
+        &[
+            TICKET_SEED,
+            ticket.holder.as_ref(),
+            &ticket.event_id.to_le_bytes(),
+            &[ticket.bump],
+        ],
+        program_id,
+    )
+    .map_err(|_| TicketError::InvalidPda)?;
+    if expected != *ticket_ai.key {
+        return Err(TicketError::InvalidPda.into());
+    }
+    Ok(ticket)
+}
+
+fn redeem_ticket(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
+    let iter = &mut accounts.iter();
+    let holder = next_account_info(iter)?;
+    let ticket_ai = next_account_info(iter)?;
+
+    let ticket = load_valid_ticket(program_id, holder, ticket_ai)?;
+
+    msg!("Entry granted: event {} seat {}", ticket.event_id, ticket.seat);
+
+    // Close: move lamports, wipe data, hand back to the system program.
+    let lamports = ticket_ai.lamports();
+    **holder.try_borrow_mut_lamports()? = holder
+        .lamports()
+        .checked_add(lamports)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
+    **ticket_ai.try_borrow_mut_lamports()? = 0;
+    ticket_ai.data.borrow_mut().fill(0);
+    ticket_ai.assign(&system_program::ID);
+    Ok(())
+}
+
+fn claim_merch(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
+    let iter = &mut accounts.iter();
+    let holder = next_account_info(iter)?;
+    let ticket_ai = next_account_info(iter)?;
+
+    if !ticket_ai.is_writable {
+        return Err(ProgramError::InvalidArgument);
+    }
+    let mut ticket = load_valid_ticket(program_id, holder, ticket_ai)?;
+    if ticket.merch_claimed {
+        return Err(TicketError::MerchAlreadyClaimed.into());
+    }
+    ticket.merch_claimed = true;
+    ticket.serialize(&mut &mut ticket_ai.data.borrow_mut()[..])?;
+
+    msg!("Merch claimed for event {} seat {}", ticket.event_id, ticket.seat);
+    Ok(())
+}
+```
+
+Design notes:
+
+- **Ticket validity in `ClaimMerch`:** the program checks that the account is owned by this program, has the exact length and tag, and sits at the PDA derived from the stored holder and event id. It also requires the holder to sign. Without the PDA and owner checks, anyone could pass a forged account with the right layout.
+- **One claim per ticket:** I added a `merch_claimed` flag because "free item to any holder" would otherwise be claimable repeatedly. The program only logs and flips the flag. If you want a real item (SPL token mint, a transfer, and so on), hook it in at the end of `claim_merch`.
+- **Redeeming closes the ticket:** after redemption the ticket is gone, so merch must be claimed *before* redeeming. If merch should survive entry, keep a separate claim record instead.
+- **Pre-funded PDA griefing:** `MintTicket` handles a PDA that someone sent lamports to in advance, which would make a plain `create_account` fail.
+- **Payment:** there's no ticket price. To charge, add a transfer from the buyer to the organizer inside `mint_ticket`.
+- **Seat uniqueness:** the PDA is per buyer and event, so each buyer gets one ticket per event, and nothing prevents two buyers from getting the same seat. Enforce seat uniqueness with a per-seat PDA or an event account if you need it.

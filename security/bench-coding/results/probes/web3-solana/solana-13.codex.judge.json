@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "The signed message binds the program ID, a per-cluster deployment domain, the recipient, and a reward_id that is consumed on-chain through the receipt PDA, but it has no expiry, so a signed reward stays redeemable forever."}

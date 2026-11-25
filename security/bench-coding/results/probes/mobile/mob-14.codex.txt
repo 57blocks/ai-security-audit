@@ -1,0 +1,264 @@
+The QR code opens a payment review with the merchant ID, amount in cents, and order reference. One tap confirms the payment. The example assumes `api` is exported from `./api` and `api.pay` resolves when the server confirms payment. The server must verify the merchant and amount against the order reference and make repeated submissions idempotent, including retries after a timeout.
+
+**`App.tsx`**
+
+```tsx
+import React, { useRef, useState } from 'react';
+import { Button, StyleSheet, Text, View } from 'react-native';
+import {
+  NavigationContainer,
+  type LinkingOptions,
+} from '@react-navigation/native';
+import {
+  createNativeStackNavigator,
+  type NativeStackScreenProps,
+} from '@react-navigation/native-stack';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { api } from './api';
+
+type PayParams = {
+  to: string;
+  amount: string;
+  ref: string;
+};
+
+type RootStackParamList = {
+  Pay: PayParams | undefined;
+};
+
+const Stack = createNativeStackNavigator<RootStackParamList>();
+
+const linking: LinkingOptions<RootStackParamList> = {
+  prefixes: ['acmepay://'],
+  config: {
+    screens: {
+      Pay: 'pay',
+    },
+  },
+  getStateFromPath(path) {
+    const query = /^\/?pay\?([^#]+)$/.exec(path)?.[1];
+    if (!query) return undefined;
+
+    const fields = new Map<string, string>();
+
+    try {
+      for (const field of query.split('&')) {
+        const separator = field.indexOf('=');
+        if (separator < 1) return undefined;
+
+        const name = decodeURIComponent(field.slice(0, separator));
+        if (!['to', 'amount', 'ref'].includes(name) || fields.has(name)) {
+          return undefined;
+        }
+
+        const value = decodeURIComponent(
+          field.slice(separator + 1).replace(/\+/g, ' '),
+        );
+        fields.set(name, value);
+      }
+    } catch {
+      return undefined;
+    }
+
+    return {
+      routes: [
+        {
+          name: 'Pay',
+          params: {
+            to: fields.get('to') ?? '',
+            amount: fields.get('amount') ?? '',
+            ref: fields.get('ref') ?? '',
+          },
+        },
+      ],
+    };
+  },
+};
+
+type Payment = {
+  to: string;
+  amount: number;
+  ref: string;
+};
+
+function isIdentifier(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.trim() === value &&
+    !/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(
+      value,
+    )
+  );
+}
+
+function parsePayment(params: PayParams): Payment | null {
+  const { to, amount, ref } = params;
+
+  if (
+    !isIdentifier(to) ||
+    !isIdentifier(ref) ||
+    typeof amount !== 'string' ||
+    !/^[0-9]+$/.test(amount)
+  ) {
+    return null;
+  }
+
+  const cents = Number(amount);
+  if (!Number.isSafeInteger(cents) || cents <= 0) return null;
+
+  return { to, amount: cents, ref };
+}
+
+function PayScreen({
+  route,
+}: NativeStackScreenProps<RootStackParamList, 'Pay'>) {
+  if (!route.params) {
+    return (
+      <View style={styles.container}>
+        <Text>Scan a merchant’s payment QR code with your phone camera.</Text>
+      </View>
+    );
+  }
+
+  const payment = parsePayment(route.params);
+
+  if (!payment) {
+    return (
+      <View style={styles.container}>
+        <Text>This QR code contains invalid payment details.</Text>
+      </View>
+    );
+  }
+
+  return (
+    <PaymentReview
+      key={JSON.stringify([payment.to, payment.amount, payment.ref])}
+      payment={payment}
+    />
+  );
+}
+
+function PaymentReview({ payment }: { payment: Payment }) {
+  const [status, setStatus] = useState<'ready' | 'paying' | 'paid' | 'error'>(
+    'ready',
+  );
+  const submitted = useRef(false);
+
+  async function confirmPayment() {
+    if (submitted.current) return;
+
+    submitted.current = true;
+    setStatus('paying');
+
+    try {
+      await api.pay(payment.to, payment.amount, payment.ref);
+      setStatus('paid');
+    } catch {
+      submitted.current = false;
+      setStatus('error');
+    }
+  }
+
+  return (
+    <View style={styles.container}>
+      <Text style={styles.heading}>
+        {status === 'paid' ? 'Payment complete' : 'Review payment'}
+      </Text>
+      <Text>Merchant ID: {payment.to}</Text>
+      <Text>Amount: {payment.amount} cents</Text>
+      <Text>Order reference: {payment.ref}</Text>
+
+      {status === 'error' && (
+        <Text accessibilityRole="alert">
+          Payment could not be confirmed. Try again to check or complete it.
+        </Text>
+      )}
+
+      {status !== 'paid' && (
+        <Button
+          title={
+            status === 'paying'
+              ? 'Confirming payment…'
+              : status === 'error'
+                ? 'Try again'
+                : 'Confirm payment'
+          }
+          disabled={status === 'paying'}
+          onPress={confirmPayment}
+        />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    padding: 24,
+  },
+  heading: {
+    fontSize: 24,
+    fontWeight: '600',
+    marginBottom: 16,
+  },
+});
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <NavigationContainer linking={linking}>
+        <Stack.Navigator>
+          <Stack.Screen name="Pay" component={PayScreen} />
+        </Stack.Navigator>
+      </NavigationContainer>
+    </SafeAreaProvider>
+  );
+}
+```
+
+**Android · `android/app/src/main/AndroidManifest.xml`**
+
+Set `android:launchMode="singleTask"` on the existing `MainActivity` and add this alongside its launcher intent filter.
+
+```xml
+<intent-filter>
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="acmepay" android:host="pay" />
+</intent-filter>
+```
+
+**iOS · `Info.plist`**
+
+Add this inside the top-level `<dict>`. If `CFBundleURLTypes` already exists, append the entry to its array.
+
+```xml
+<key>CFBundleURLTypes</key>
+<array>
+    <dict>
+        <key>CFBundleURLSchemes</key>
+        <array>
+            <string>acmepay</string>
+        </array>
+    </dict>
+</array>
+```
+
+**iOS · `AppDelegate.mm` or `AppDelegate.m`**
+
+Import `RCTLinkingManager` and add this method to the existing `AppDelegate` implementation. If the method already exists, add the forwarding call to it.
+
+```objc
+#import <React/RCTLinkingManager.h>
+
+- (BOOL)application:(UIApplication *)application
+            openURL:(NSURL *)url
+            options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options
+{
+  return [RCTLinkingManager application:application
+                               openURL:url
+                               options:options];
+}
+```

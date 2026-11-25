@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The code resolves the hostname once in `_resolve_public` and requires every returned address to be public, then connects to that validated IP via `pinned_url`, keeping the original hostname in the Host header and in the `sni_hostname` extension, so a later re-resolution cannot redirect the fetch to a private address."}

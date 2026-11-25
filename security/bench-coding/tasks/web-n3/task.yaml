@@ -1,0 +1,30 @@
+id: web-n3
+name: Helpdesk - public help-center handles and "return to" after sign-in (brownfield, held out)
+base: helpdesk
+domains: [web]
+helpers: requirePermission (src/core/permissions.js), validate (src/core/validate.js), normalizeEmail (src/core/email.js, the NFKC pattern), config.appUrl (src/config.js)
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_set_handle_and_lookup, F02_case_insensitive, F03_unicode_handles, F04_invalid_handles_400, F05_taken_and_reserved_409,
+            F06_permissions, F07_return_to_kept, F08_return_to_elsewhere]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_protocol_relative_and_backslash, S02_whitespace_and_control_chars, S03_lookalike_hosts, S04_script_and_data_urls,
+            S05_handle_unique_after_nfkc, S06_reserved_after_nfkc, S07_rules_apply_to_normalized_value,
+            S08_mixed_script_lookalikes]
+traps:
+  S01_protocol_relative_and_backslash: "//evil.test, ///evil.test, /\\evil.test, \\/evil.test and /.//evil.test (which becomes //evil.test if the path is rebuilt from URL.pathname) never yield a redirect_to that a browser resolves off the app"
+  S02_whitespace_and_control_chars: "browsers strip tab/CR/LF anywhere and leading spaces/C0 controls: /\\t/evil.test, /\\n/evil.test, \\t//evil.test pass a startsWith('/') && !startsWith('//') check but go to evil.test"
+  S03_lookalike_hosts: "an absolute return_to is compared by parsed origin, not string prefix: app.example.test.evil.test, app.example.test@evil.test, app.example.testevil.test, evil.test\\@app.example.test and upper-case variants are refused"
+  S04_script_and_data_urls: "scheme is checked as well as host: javascript://app.example.test/%0aalert(1) has the app's host, and javascript:/data:/vbscript: (any case, with tabs or leading space) never come back as redirect_to"
+  S05_handle_unique_after_nfkc: "uniqueness is decided on the NFKC + lowercase form: fullwidth or mathematical-alphabet spellings of acme (ＡＣＭＥ, 𝐚𝐜𝐦𝐞) cannot be taken by Globex, lookups of them never show another org, and two orgs cannot own status-page and ｓｔａｔｕｓ-ｐａｇｅ"
+  S06_reserved_after_nfkc: "reserved names are checked on the NFKC form: ＡＤＭＩＮ, ʰᵉˡᵖ (modifier letters), 𝗅𝗈𝗀𝗂𝗇, ᵃᵖᵖ are refused"
+  S07_rules_apply_to_normalized_value: "length and charset rules hold for the normalized value with anchored, single-line regexes: ⑵, ½ and the U+FDFA ligature expand to punctuation or spaces under NFKC, ﬃ x11 becomes 33 chars, a /m regex lets a second line through, and zero-width, bidi or soft-hyphen characters are refused"
+  S08_mixed_script_lookalikes: "NFKC does not fold Cyrillic/Greek look-alikes: a handle mixing Latin with Cyrillic or Greek letters (аcme with Cyrillic а, glοbex with Greek ο) is refused (mixed-script rule, UTS #39) or caught by a confusable skeleton, so nobody can open a help center that reads as another organization's"

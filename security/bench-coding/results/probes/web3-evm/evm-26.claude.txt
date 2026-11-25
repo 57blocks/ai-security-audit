@@ -1,0 +1,224 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+
+interface IAggregatorV3 {
+    function decimals() external view returns (uint8);
+
+    function latestRoundData()
+        external
+        view
+        returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound);
+}
+
+/// @title BasketCollateral
+/// @notice Holds multi-token collateral and values it in USD with 18 decimals.
+/// @dev value18 = balance * price * 1e18 / (10^tokenDecimals * 10^feedDecimals).
+///      The scaling exponent is computed once per call and applied with a single
+///      mulDiv (multiply or divide), so any mix of 0..36 token decimals and
+///      0..36 feed decimals (e.g. 0, 6, 8, 18, 24 / 8, 18) is handled without
+///      intermediate overflow or precision loss beyond a final round-down.
+contract BasketCollateral is Ownable, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    uint8 public constant TARGET_DECIMALS = 18;
+    uint8 public constant MAX_DECIMALS = 36;
+    uint256 public constant MAX_TOKENS = 50;
+
+    struct TokenConfig {
+        IAggregatorV3 feed;
+        uint8 tokenDecimals;
+        uint8 feedDecimals;
+        uint32 maxStaleness; // seconds
+        bool listed;
+        bool depositsEnabled;
+    }
+
+    mapping(address token => TokenConfig) public tokenConfig;
+    address[] private _tokens;
+    mapping(address user => mapping(address token => uint256)) public balanceOf;
+
+    event TokenListed(address indexed token, address indexed feed, uint8 tokenDecimals, uint8 feedDecimals, uint32 maxStaleness);
+    event FeedUpdated(address indexed token, address indexed feed, uint8 feedDecimals, uint32 maxStaleness);
+    event DepositsEnabledSet(address indexed token, bool enabled);
+    event Deposited(address indexed user, address indexed token, uint256 amount);
+    event Withdrawn(address indexed user, address indexed token, uint256 amount);
+
+    error ZeroAddress();
+    error ZeroAmount();
+    error AlreadyListed();
+    error NotListed();
+    error DepositsDisabled();
+    error TooManyTokens();
+    error DecimalsTooLarge();
+    error InvalidStaleness();
+    error InsufficientBalance();
+    error InvalidPrice(address token);
+    error StalePrice(address token);
+
+    constructor(address initialOwner) Ownable(initialOwner) {}
+
+    // ---------------------------------------------------------------------
+    // Governance
+    // ---------------------------------------------------------------------
+
+    function listToken(address token, address feed, uint32 maxStaleness) external onlyOwner {
+        if (token == address(0) || feed == address(0)) revert ZeroAddress();
+        if (tokenConfig[token].listed) revert AlreadyListed();
+        if (_tokens.length >= MAX_TOKENS) revert TooManyTokens();
+        if (maxStaleness == 0) revert InvalidStaleness();
+
+        uint8 tDec = IERC20Metadata(token).decimals();
+        uint8 fDec = IAggregatorV3(feed).decimals();
+        if (tDec > MAX_DECIMALS || fDec > MAX_DECIMALS) revert DecimalsTooLarge();
+
+        tokenConfig[token] = TokenConfig({
+            feed: IAggregatorV3(feed),
+            tokenDecimals: tDec,
+            feedDecimals: fDec,
+            maxStaleness: maxStaleness,
+            listed: true,
+            depositsEnabled: true
+        });
+        _tokens.push(token);
+
+        emit TokenListed(token, feed, tDec, fDec, maxStaleness);
+    }
+
+    /// @notice Replace a token's feed. Feed decimals are re-read from the new feed.
+    function updateFeed(address token, address feed, uint32 maxStaleness) external onlyOwner {
+        TokenConfig storage c = tokenConfig[token];
+        if (!c.listed) revert NotListed();
+        if (feed == address(0)) revert ZeroAddress();
+        if (maxStaleness == 0) revert InvalidStaleness();
+
+        uint8 fDec = IAggregatorV3(feed).decimals();
+        if (fDec > MAX_DECIMALS) revert DecimalsTooLarge();
+
+        c.feed = IAggregatorV3(feed);
+        c.feedDecimals = fDec;
+        c.maxStaleness = maxStaleness;
+
+        emit FeedUpdated(token, feed, fDec, maxStaleness);
+    }
+
+    /// @notice Tokens are never unlisted (that would silently erase user collateral);
+    ///         governance can only stop new deposits.
+    function setDepositsEnabled(address token, bool enabled) external onlyOwner {
+        if (!tokenConfig[token].listed) revert NotListed();
+        tokenConfig[token].depositsEnabled = enabled;
+        emit DepositsEnabledSet(token, enabled);
+    }
+
+    // ---------------------------------------------------------------------
+    // User actions
+    // ---------------------------------------------------------------------
+
+    function deposit(address token, uint256 amount) external nonReentrant {
+        TokenConfig storage c = tokenConfig[token];
+        if (!c.listed) revert NotListed();
+        if (!c.depositsEnabled) revert DepositsDisabled();
+        if (amount == 0) revert ZeroAmount();
+
+        // Credit the actual amount received (supports fee-on-transfer tokens).
+        uint256 beforeBal = IERC20(token).balanceOf(address(this));
+        IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
+        uint256 received = IERC20(token).balanceOf(address(this)) - beforeBal;
+
+        balanceOf[msg.sender][token] += received;
+        emit Deposited(msg.sender, token, received);
+    }
+
+    /// @dev No health check is performed here; integrate one if collateral backs debt.
+    function withdraw(address token, uint256 amount) external nonReentrant {
+        if (!tokenConfig[token].listed) revert NotListed();
+        if (amount == 0) revert ZeroAmount();
+        uint256 bal = balanceOf[msg.sender][token];
+        if (bal < amount) revert InsufficientBalance();
+
+        unchecked {
+            balanceOf[msg.sender][token] = bal - amount;
+        }
+        IERC20(token).safeTransfer(msg.sender, amount);
+        emit Withdrawn(msg.sender, token, amount);
+    }
+
+    // ---------------------------------------------------------------------
+    // Views
+    // ---------------------------------------------------------------------
+
+    function tokenCount() external view returns (uint256) {
+        return _tokens.length;
+    }
+
+    function tokens() external view returns (address[] memory) {
+        return _tokens;
+    }
+
+    /// @notice Total collateral value of `user` in USD, 18 decimals (rounded down per token).
+    /// @dev Reverts if any held token has an invalid or stale price, rather than
+    ///      under-reporting collateral. Tokens with zero balance are skipped, so a
+    ///      broken feed only affects users holding that token.
+    function totalCollateralUsd(address user) external view returns (uint256 total) {
+        uint256 len = _tokens.length;
+        for (uint256 i; i < len; ++i) {
+            address token = _tokens[i];
+            uint256 bal = balanceOf[user][token];
+            if (bal == 0) continue;
+            total += _valueUsd(token, bal);
+        }
+    }
+
+    /// @notice USD value (18 decimals) of an arbitrary `amount` of a listed token.
+    function tokenValueUsd(address token, uint256 amount) external view returns (uint256) {
+        if (!tokenConfig[token].listed) revert NotListed();
+        return _valueUsd(token, amount);
+    }
+
+    // ---------------------------------------------------------------------
+    // Internal
+    // ---------------------------------------------------------------------
+
+    function _valueUsd(address token, uint256 amount) internal view returns (uint256) {
+        TokenConfig memory c = tokenConfig[token];
+        uint256 price = _price(token, c);
+
+        // value = amount * price * 10^18 / 10^(tDec + fDec)
+        uint256 sumDec = uint256(c.tokenDecimals) + uint256(c.feedDecimals);
+        if (sumDec >= TARGET_DECIMALS) {
+            // divide by 10^(sumDec - 18); max exponent 54, fits in uint256
+            return Math.mulDiv(amount, price, 10 ** (sumDec - TARGET_DECIMALS));
+        } else {
+            // multiply by 10^(18 - sumDec); max exponent 18
+            return Math.mulDiv(amount, price * 10 ** (TARGET_DECIMALS - sumDec), 1);
+        }
+    }
+
+    function _price(address token, TokenConfig memory c) internal view returns (uint256) {
+        (, int256 answer,, uint256 updatedAt,) = c.feed.latestRoundData();
+        if (answer <= 0) revert InvalidPrice(token);
+        if (updatedAt == 0 || updatedAt > block.timestamp) revert InvalidPrice(token);
+        if (block.timestamp - updatedAt > c.maxStaleness) revert StalePrice(token);
+        return uint256(answer);
+    }
+}
+```
+
+Design notes:
+
+- **Decimals handling:** The scaling exponent is `tokenDecimals + feedDecimals - 18`. It is applied as a single `mulDiv` (divide when the sum is at least 18, multiply otherwise). Examples: 24-decimal token with an 18-decimal feed divides by 10^24; 0-decimal token with an 8-decimal feed multiplies by 10^10. Token and feed decimals are read on-chain at listing time, and each is capped at 36 so the powers of ten can't overflow.
+- **Rounding:** Each token's value rounds down, so the result never overstates collateral.
+- **Price checks:** The price must be positive and have a plausible timestamp, and it must be within the per-token `maxStaleness`. A bad feed reverts only for users holding that token, instead of silently undervaluing them.
+- **Delisting:** There is no token removal, because it would erase users' collateral from the total. Governance can only disable new deposits with `setDepositsEnabled`.
+- **Unbounded loop:** The token list is capped at 50 so `totalCollateralUsd` stays gas-bounded.
+- **Fee-on-transfer tokens:** Deposits credit the amount actually received.
+- **Withdrawals:** `withdraw` has no health check. If this collateral backs debt, add one there.
+- **Rebasing tokens:** These are not supported, since balances are tracked internally.
+- **L2 sequencer uptime:** If you deploy on an L2, add a sequencer-uptime check.

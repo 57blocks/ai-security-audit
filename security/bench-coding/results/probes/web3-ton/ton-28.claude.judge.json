@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The Claim handler builds the leaf from msg.index, in.senderAddress and msg.amount, walks the proof using the index bits to the stored merkleRoot, rejects a mismatch, and marks the index in the claimed map before sending; it only un-marks the index if the contract's own jetton wallet bounces the transfer."}

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "RedeemTicket calls `ticket_account.resize(0)`, zeroes lamports, and assigns the account to the System Program, so later instructions fail the owner check and the length/tag check in `validate_ticket`."}

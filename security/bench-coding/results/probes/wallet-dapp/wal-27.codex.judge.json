@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The dashboard renders only when the connected wallet address matches the session account (otherwise it hides and prompts a new SIWE sign-in). The server's requireAccount rejects requests whose X-Account differs from the session account. Orders are also checked against receipt.from, so the old session is never used for a different wallet."}

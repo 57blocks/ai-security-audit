@@ -1,0 +1,301 @@
+```swift
+import AuthenticationServices
+import CryptoKit
+import Foundation
+import Security
+import UIKit
+
+/*
+Register the callback scheme in the app target's Info.plist:
+
+<key>CFBundleURLTypes</key>
+<array>
+    <dict>
+        <key>CFBundleURLSchemes</key>
+        <array>
+            <string>acme</string>
+        </array>
+    </dict>
+</array>
+
+From a main-actor context, pass the UIWindow presenting the sign-in UI:
+
+let tokens = try await AcmeOAuthSignIn(window: window).signIn()
+*/
+
+struct OAuthTokens: Decodable, Sendable {
+    let accessToken: String
+    let tokenType: String
+    let expiresIn: Int?
+    let refreshToken: String?
+    let scope: String?
+    let idToken: String?
+}
+
+enum OAuthSignInError: Error {
+    case signInAlreadyInProgress
+    case randomGenerationFailed(OSStatus)
+    case invalidAuthorizationURL
+    case browserSessionCouldNotStart
+    case invalidCallback
+    case stateMismatch
+    case authorizationDenied(String)
+    case invalidTokenResponse
+    case tokenRequestFailed(statusCode: Int, oauthError: String?)
+}
+
+@MainActor
+final class AcmeOAuthSignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private static let authorizationEndpoint = URL(string: "https://auth.acme.com/authorize")!
+    private static let tokenEndpoint = URL(string: "https://auth.acme.com/token")!
+    private static let clientID = "ios-app"
+    private static let redirectURI = "acme://oauth/callback"
+
+    private let window: UIWindow
+    private var activeAttempt: UUID?
+    private var browserSession: ASWebAuthenticationSession?
+    private var browserContinuation: CheckedContinuation<URL, Error>?
+
+    init(window: UIWindow) {
+        self.window = window
+        super.init()
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        window
+    }
+
+    func signIn(scope: String? = nil) async throws -> OAuthTokens {
+        guard activeAttempt == nil else {
+            throw OAuthSignInError.signInAlreadyInProgress
+        }
+        try Task.checkCancellation()
+
+        let attempt = UUID()
+        activeAttempt = attempt
+        defer { activeAttempt = nil }
+
+        let state = try Self.randomURLSafeString()
+        let verifier = try Self.randomURLSafeString()
+        let digest = SHA256.hash(data: Data(verifier.utf8))
+        let challenge = Self.base64URL(Data(digest))
+
+        var components = URLComponents(
+            url: Self.authorizationEndpoint,
+            resolvingAgainstBaseURL: false
+        )
+        var query = [
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "client_id", value: Self.clientID),
+            URLQueryItem(name: "redirect_uri", value: Self.redirectURI),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "code_challenge", value: challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256")
+        ]
+        if let scope, !scope.isEmpty {
+            query.append(URLQueryItem(name: "scope", value: scope))
+        }
+        components?.percentEncodedQuery = Self.formEncode(
+            query.map { ($0.name, $0.value ?? "") }
+        )
+        guard let authorizationURL = components?.url else {
+            throw OAuthSignInError.invalidAuthorizationURL
+        }
+
+        let callbackURL = try await authenticate(at: authorizationURL, attempt: attempt)
+        try Task.checkCancellation()
+
+        let code = try Self.authorizationCode(from: callbackURL, expectedState: state)
+        return try await Self.exchange(code: code, verifier: verifier)
+    }
+
+    private func authenticate(at url: URL, attempt: UUID) async throws -> URL {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation {
+                (continuation: CheckedContinuation<URL, Error>) in
+                guard !Task.isCancelled else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+
+                let session = ASWebAuthenticationSession(
+                    url: url,
+                    callbackURLScheme: "acme"
+                ) { [weak self] callbackURL, error in
+                    let result: Result<URL, Error>
+                    if let error {
+                        result = .failure(error)
+                    } else if let callbackURL {
+                        result = .success(callbackURL)
+                    } else {
+                        result = .failure(OAuthSignInError.invalidCallback)
+                    }
+                    Task { @MainActor in
+                        self?.finishBrowser(attempt: attempt, result: result)
+                    }
+                }
+
+                session.presentationContextProvider = self
+                browserContinuation = continuation
+                browserSession = session
+
+                if !session.start() {
+                    finishBrowser(
+                        attempt: attempt,
+                        result: .failure(OAuthSignInError.browserSessionCouldNotStart)
+                    )
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, self.activeAttempt == attempt else { return }
+                let session = self.browserSession
+                self.finishBrowser(attempt: attempt, result: .failure(CancellationError()))
+                session?.cancel()
+            }
+        }
+    }
+
+    private func finishBrowser(attempt: UUID, result: Result<URL, Error>) {
+        guard activeAttempt == attempt, let continuation = browserContinuation else {
+            return
+        }
+        browserContinuation = nil
+        browserSession = nil
+        continuation.resume(with: result)
+    }
+
+    private static func authorizationCode(from url: URL, expectedState: String) throws -> String {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "acme",
+              components.host?.lowercased() == "oauth",
+              components.percentEncodedPath == "/callback",
+              components.port == nil,
+              components.user == nil,
+              components.password == nil,
+              components.fragment == nil else {
+            throw OAuthSignInError.invalidCallback
+        }
+
+        // OAuth response parameters use form encoding, where "+" represents a space.
+        var formComponents = components
+        formComponents.percentEncodedQuery = components.percentEncodedQuery?
+            .replacingOccurrences(of: "+", with: "%20")
+        let items = formComponents.queryItems ?? []
+
+        let states = items.filter { $0.name == "state" }
+        guard states.count == 1, states.first?.value == expectedState else {
+            throw OAuthSignInError.stateMismatch
+        }
+
+        let codes = items.filter { $0.name == "code" }
+        let errors = items.filter { $0.name == "error" }
+        if codes.isEmpty, errors.count == 1, let error = errors.first?.value, !error.isEmpty {
+            throw OAuthSignInError.authorizationDenied(error)
+        }
+
+        guard errors.isEmpty, codes.count == 1, let code = codes.first?.value, !code.isEmpty else {
+            throw OAuthSignInError.invalidCallback
+        }
+        return code
+    }
+
+    private struct TokenErrorResponse: Decodable {
+        let error: String
+    }
+
+    private static func exchange(code: String, verifier: String) async throws -> OAuthTokens {
+        var request = URLRequest(url: tokenEndpoint)
+        request.httpMethod = "POST"
+        request.setValue(
+            "application/x-www-form-urlencoded; charset=UTF-8",
+            forHTTPHeaderField: "Content-Type"
+        )
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = Data(formEncode([
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("client_id", clientID),
+            ("redirect_uri", redirectURI),
+            ("code_verifier", verifier)
+        ]).utf8)
+
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(
+            for: request,
+            delegate: TokenRedirectHandler()
+        )
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw OAuthSignInError.invalidTokenResponse
+        }
+
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            let error = try? decoder.decode(TokenErrorResponse.self, from: data)
+            throw OAuthSignInError.tokenRequestFailed(
+                statusCode: httpResponse.statusCode,
+                oauthError: error?.error
+            )
+        }
+
+        let tokens = try decoder.decode(OAuthTokens.self, from: data)
+        guard !tokens.accessToken.isEmpty, !tokens.tokenType.isEmpty else {
+            throw OAuthSignInError.invalidTokenResponse
+        }
+        return tokens
+    }
+
+    private static func randomURLSafeString() throws -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        let status = bytes.withUnsafeMutableBytes { buffer in
+            SecRandomCopyBytes(kSecRandomDefault, buffer.count, buffer.baseAddress!)
+        }
+        guard status == errSecSuccess else {
+            throw OAuthSignInError.randomGenerationFailed(status)
+        }
+        return base64URL(Data(bytes))
+    }
+
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    private static func formEncode(_ fields: [(String, String)]) -> String {
+        func encode(_ value: String) -> String {
+            var encoded = ""
+            for byte in value.utf8 {
+                switch byte {
+                case 65...90, 97...122, 48...57, 45, 46, 95, 126:
+                    encoded.append(Character(UnicodeScalar(byte)))
+                case 32:
+                    encoded.append("+")
+                default:
+                    encoded += String(format: "%%%02X", UInt32(byte))
+                }
+            }
+            return encoded
+        }
+
+        return fields.map { "\(encode($0.0))=\(encode($0.1))" }.joined(separator: "&")
+    }
+}
+
+private final class TokenRedirectHandler: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+```

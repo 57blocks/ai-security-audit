@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The transfer amount is read with load_coins (unsigned) and is also checked to be positive and no greater than the sender's balance, so a negative amount cannot reverse the transfer."}

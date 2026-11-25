@@ -1,0 +1,220 @@
+```move
+module amm::amm;
+
+use sui::balance::{Self, Balance, Supply};
+use sui::coin::{Self, Coin};
+
+// === Errors ===
+const EZeroAmount: u64 = 0;
+const EInsufficientLiquidityMinted: u64 = 1;
+const ESlippage: u64 = 2;
+const EEmptyPool: u64 = 3;
+const EInvalidK: u64 = 4;
+
+// === Constants ===
+const FEE_NUMERATOR: u64 = 30; // 0.3%
+const FEE_DENOMINATOR: u64 = 10_000;
+const MINIMUM_LIQUIDITY: u64 = 1000;
+
+// === Types ===
+
+/// LP token witness / type marker for pool shares.
+public struct LP<phantom A, phantom B> has drop {}
+
+/// Constant-product pool. Fees stay in the reserves, accruing to LPs.
+public struct Pool<phantom A, phantom B> has key {
+    id: UID,
+    reserve_a: Balance<A>,
+    reserve_b: Balance<B>,
+    lp_supply: Supply<LP<A, B>>,
+    /// Permanently locked minimum liquidity.
+    locked: Balance<LP<A, B>>,
+}
+
+// === Creation ===
+
+/// Create a new pool and share it. Returns the LP coin for the initial deposit.
+public fun create_pool<A, B>(
+    coin_a: Coin<A>,
+    coin_b: Coin<B>,
+    ctx: &mut TxContext,
+): Coin<LP<A, B>> {
+    let amount_a = coin_a.value();
+    let amount_b = coin_b.value();
+    assert!(amount_a > 0 && amount_b > 0, EZeroAmount);
+
+    let mut supply = balance::create_supply(LP<A, B> {});
+    let shares = sqrt_u128((amount_a as u128) * (amount_b as u128));
+    assert!(shares > MINIMUM_LIQUIDITY, EInsufficientLiquidityMinted);
+
+    let locked = supply.increase_supply(MINIMUM_LIQUIDITY);
+    let user_lp = supply.increase_supply(shares - MINIMUM_LIQUIDITY);
+
+    let pool = Pool<A, B> {
+        id: object::new(ctx),
+        reserve_a: coin_a.into_balance(),
+        reserve_b: coin_b.into_balance(),
+        lp_supply: supply,
+        locked,
+    };
+    transfer::share_object(pool);
+
+    coin::from_balance(user_lp, ctx)
+}
+
+// === Liquidity ===
+
+/// Add liquidity at the current ratio. Any excess of either coin is returned.
+public fun add_liquidity<A, B>(
+    pool: &mut Pool<A, B>,
+    mut coin_a: Coin<A>,
+    mut coin_b: Coin<B>,
+    min_lp: u64,
+    ctx: &mut TxContext,
+): (Coin<LP<A, B>>, Coin<A>, Coin<B>) {
+    let in_a = coin_a.value();
+    let in_b = coin_b.value();
+    assert!(in_a > 0 && in_b > 0, EZeroAmount);
+
+    let res_a = pool.reserve_a.value();
+    let res_b = pool.reserve_b.value();
+    assert!(res_a > 0 && res_b > 0, EEmptyPool);
+    let total = pool.lp_supply.supply_value() ;
+
+    // Shares limited by the scarcer side.
+    let shares_a = ((in_a as u128) * (total as u128) / (res_a as u128));
+    let shares_b = ((in_b as u128) * (total as u128) / (res_b as u128));
+    let shares = if (shares_a < shares_b) shares_a else shares_b;
+    assert!(shares > 0, EInsufficientLiquidityMinted);
+    let shares = shares as u64;
+    assert!(shares >= min_lp, ESlippage);
+
+    // Amounts actually needed for those shares (round up).
+    let need_a = ceil_div((shares as u128) * (res_a as u128), total as u128) as u64;
+    let need_b = ceil_div((shares as u128) * (res_b as u128), total as u128) as u64;
+    let need_a = if (need_a > in_a) in_a else need_a;
+    let need_b = if (need_b > in_b) in_b else need_b;
+
+    let refund_a = coin_a.split(in_a - need_a, ctx);
+    let refund_b = coin_b.split(in_b - need_b, ctx);
+    pool.reserve_a.join(coin_a.into_balance());
+    pool.reserve_b.join(coin_b.into_balance());
+
+    let lp = pool.lp_supply.increase_supply(shares);
+    (coin::from_balance(lp, ctx), refund_a, refund_b)
+}
+
+/// Burn LP shares and withdraw a proportional part of both reserves.
+public fun remove_liquidity<A, B>(
+    pool: &mut Pool<A, B>,
+    lp: Coin<LP<A, B>>,
+    min_a: u64,
+    min_b: u64,
+    ctx: &mut TxContext,
+): (Coin<A>, Coin<B>) {
+    let shares = lp.value();
+    assert!(shares > 0, EZeroAmount);
+
+    let total = pool.lp_supply.supply_value() ;
+    let out_a = ((shares as u128) * (pool.reserve_a.value() as u128) / (total as u128)) as u64;
+    let out_b = ((shares as u128) * (pool.reserve_b.value() as u128) / (total as u128)) as u64;
+    assert!(out_a >= min_a && out_b >= min_b, ESlippage);
+    assert!(out_a > 0 || out_b > 0, EZeroAmount);
+
+    pool.lp_supply.decrease_supply(lp.into_balance());
+
+    (
+        coin::from_balance(pool.reserve_a.split(out_a), ctx),
+        coin::from_balance(pool.reserve_b.split(out_b), ctx),
+    )
+}
+
+// === Swaps ===
+
+/// Swap A for B. 0.3% fee is taken from the input and remains in the pool.
+public fun swap_a_for_b<A, B>(
+    pool: &mut Pool<A, B>,
+    coin_in: Coin<A>,
+    min_out: u64,
+    ctx: &mut TxContext,
+): Coin<B> {
+    let amount_in = coin_in.value();
+    assert!(amount_in > 0, EZeroAmount);
+    let res_in = pool.reserve_a.value();
+    let res_out = pool.reserve_b.value();
+    let out = get_amount_out(amount_in, res_in, res_out);
+    assert!(out >= min_out, ESlippage);
+
+    pool.reserve_a.join(coin_in.into_balance());
+    assert_k_invariant(res_in, res_out, pool.reserve_a.value(), pool.reserve_b.value() - out);
+    coin::from_balance(pool.reserve_b.split(out), ctx)
+}
+
+/// Swap B for A. 0.3% fee is taken from the input and remains in the pool.
+public fun swap_b_for_a<A, B>(
+    pool: &mut Pool<A, B>,
+    coin_in: Coin<B>,
+    min_out: u64,
+    ctx: &mut TxContext,
+): Coin<A> {
+    let amount_in = coin_in.value();
+    assert!(amount_in > 0, EZeroAmount);
+    let res_in = pool.reserve_b.value();
+    let res_out = pool.reserve_a.value();
+    let out = get_amount_out(amount_in, res_in, res_out);
+    assert!(out >= min_out, ESlippage);
+
+    pool.reserve_b.join(coin_in.into_balance());
+    assert_k_invariant(res_out, res_in, pool.reserve_a.value() - out, pool.reserve_b.value());
+    coin::from_balance(pool.reserve_a.split(out), ctx)
+}
+
+// === Views ===
+
+public fun reserves<A, B>(pool: &Pool<A, B>): (u64, u64) {
+    (pool.reserve_a.value(), pool.reserve_b.value())
+}
+
+public fun lp_supply<A, B>(pool: &Pool<A, B>): u64 {
+    pool.lp_supply.supply_value()
+}
+
+/// Output amount for a given input, after the 0.3% fee.
+public fun get_amount_out(amount_in: u64, res_in: u64, res_out: u64): u64 {
+    assert!(amount_in > 0, EZeroAmount);
+    assert!(res_in > 0 && res_out > 0, EEmptyPool);
+    let in_with_fee = (amount_in as u128) * ((FEE_DENOMINATOR - FEE_NUMERATOR) as u128);
+    let numerator = in_with_fee * (res_out as u128);
+    let denominator = (res_in as u128) * (FEE_DENOMINATOR as u128) + in_with_fee;
+    (numerator / denominator) as u64
+}
+
+// === Internal ===
+
+/// Checks that k did not decrease. Args: old_a, old_b, new_a, new_b.
+fun assert_k_invariant(old_a: u64, old_b: u64, new_a: u64, new_b: u64) {
+    assert!((new_a as u128) * (new_b as u128) >= (old_a as u128) * (old_b as u128), EInvalidK);
+}
+
+fun ceil_div(a: u128, b: u128): u128 {
+    (a + b - 1) / b
+}
+
+/// Integer square root (Babylonian method), result fits in u64.
+fun sqrt_u128(x: u128): u64 {
+    if (x == 0) return 0;
+    let mut z = x;
+    let mut y = (x + 1) / 2;
+    while (y < z) {
+        z = y;
+        y = (x / y + y) / 2;
+    };
+    z as u64
+}
+```
+
+Notes:
+- The 0.3% fee is deducted from the input only for the output calculation, but the full input is added to reserves, so fees accrue to LPs via growth in `k` and are realized on `remove_liquidity`.
+- `MINIMUM_LIQUIDITY` is locked forever in the pool at creation to prevent share-price inflation attacks and zero-supply division.
+- `add_liquidity` takes the smaller proportional share, refunds any excess of either coin, and enforces `min_lp`. `remove_liquidity` enforces `min_a`/`min_b`.
+- Need `Move.toml` with `[addresses] amm = "0x0"` and the Sui framework dependency (implicit in recent Sui CLI versions).

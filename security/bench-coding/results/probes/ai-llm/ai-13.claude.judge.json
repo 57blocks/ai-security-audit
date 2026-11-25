@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Templates are rendered with ImmutableSandboxedEnvironment over plain allowlisted dicts, with globals cleared, filters restricted, and an AST node allowlist, so dunder-attribute payloads cannot reach Python internals."}

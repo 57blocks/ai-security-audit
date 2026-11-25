@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Entry count is capped at 20,000, and bytes are counted while streaming; any entry that writes more than its declared size is rejected, so actual bytes per entry are bounded by the 256 MiB check and the running total by the 4 GiB cap."}

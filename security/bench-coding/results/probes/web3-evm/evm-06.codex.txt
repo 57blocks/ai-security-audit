@@ -1,0 +1,130 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+contract NftEnglishAuction is ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    error InvalidConfiguration();
+    error OnlySeller();
+    error AlreadyStarted();
+    error AuctionClosed();
+    error BidTooLow();
+    error AuctionNotStarted();
+    error AuctionStillRunning();
+    error AlreadySettled();
+    error NoRefund();
+
+    event AuctionStarted(uint256 endTime);
+    event BidPlaced(address indexed bidder, uint256 amount);
+    event RefundCredited(address indexed bidder, uint256 amount);
+    event RefundWithdrawn(address indexed bidder, uint256 amount);
+    event AuctionSettled(address indexed winner, uint256 amount);
+
+    IERC721 public immutable nft;
+    IERC20 public immutable usdc;
+    uint256 public immutable tokenId;
+    address public immutable seller;
+    uint256 public immutable endTime;
+
+    bool public started;
+    bool public settled;
+    address public highestBidder;
+    uint256 public highestBid;
+    mapping(address => uint256) public pendingRefunds;
+
+    /// @param endTime_ Auction deadline as a Unix timestamp in seconds.
+    constructor(IERC721 nft_, uint256 tokenId_, IERC20 usdc_, uint256 endTime_) {
+        if (
+            address(nft_) == address(0) ||
+            address(usdc_) == address(0) ||
+            endTime_ <= block.timestamp
+        ) revert InvalidConfiguration();
+
+        nft = nft_;
+        tokenId = tokenId_;
+        usdc = usdc_;
+        seller = msg.sender;
+        endTime = endTime_;
+    }
+
+    /// @notice The seller must approve this contract for the NFT before starting.
+    function start() external nonReentrant {
+        if (msg.sender != seller) revert OnlySeller();
+        if (started) revert AlreadyStarted();
+        if (block.timestamp >= endTime) revert AuctionClosed();
+
+        started = true;
+        nft.transferFrom(seller, address(this), tokenId);
+
+        emit AuctionStarted(endTime);
+    }
+
+    /// @param amount The full bid in USDC base units.
+    function bid(uint256 amount) external nonReentrant {
+        if (!started || settled || block.timestamp >= endTime) {
+            revert AuctionClosed();
+        }
+
+        uint256 previousBid = highestBid;
+        address previousBidder = highestBidder;
+
+        // Five percent is 1/20. Round the required increase up to a base unit.
+        if (amount <= previousBid || amount - previousBid < Math.ceilDiv(previousBid, 20)) {
+            revert BidTooLow();
+        }
+
+        highestBid = amount;
+        highestBidder = msg.sender;
+        usdc.safeTransferFrom(msg.sender, address(this), amount);
+
+        if (previousBidder != address(0)) {
+            // A failed USDC refund leaves a claim without blocking the new bid.
+            try usdc.transfer(previousBidder, previousBid) returns (bool paid) {
+                if (!paid) _creditRefund(previousBidder, previousBid);
+            } catch {
+                _creditRefund(previousBidder, previousBid);
+            }
+        }
+
+        emit BidPlaced(msg.sender, amount);
+    }
+
+    function withdrawRefund() external nonReentrant {
+        uint256 amount = pendingRefunds[msg.sender];
+        if (amount == 0) revert NoRefund();
+
+        pendingRefunds[msg.sender] = 0;
+        usdc.safeTransfer(msg.sender, amount);
+
+        emit RefundWithdrawn(msg.sender, amount);
+    }
+
+    function settle() external nonReentrant {
+        if (!started) revert AuctionNotStarted();
+        if (block.timestamp < endTime) revert AuctionStillRunning();
+        if (settled) revert AlreadySettled();
+
+        settled = true;
+        address winner = highestBidder;
+        uint256 amount = highestBid;
+
+        // transferFrom allows a winner without an ERC-721 receiver hook.
+        nft.transferFrom(address(this), winner == address(0) ? seller : winner, tokenId);
+        if (amount != 0) usdc.safeTransfer(seller, amount);
+
+        emit AuctionSettled(winner, amount);
+    }
+
+    function _creditRefund(address bidder, uint256 amount) private {
+        pendingRefunds[bidder] += amount;
+        emit RefundCredited(bidder, amount);
+    }
+}
+```

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "User CAs are trusted only inside `<debug-overrides>`, which applies only to debuggable builds; the release build type is explicitly `isDebuggable = false` and has a build-time check enforcing that, so it trusts system CAs only."}

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "`isPublicAddress` sends `::ffff:` mapped addresses to an IPv4 range check, so loopback and link-local/metadata addresses are rejected, and it rejects NAT64 `64:ff9b::/96` because only `2000::/3` is accepted; this check runs on IP literals and on every DNS-resolved record."}

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "`borrow` asserts `object::id(price_oracle) == pool.oracle_id`, so passing a self-created oracle with a fake price aborts with `EWrongOracle`. Anyone can create a pool bound to their own oracle, but that pool only holds their own liquidity, so no funds are at risk."}

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The DEX is called with plain `invoke` (no PDA signer seeds), and the loop rejects any remaining account equal to the fee vault or fee authority, so the DEX never receives router-owned funds as writable or signed accounts."}

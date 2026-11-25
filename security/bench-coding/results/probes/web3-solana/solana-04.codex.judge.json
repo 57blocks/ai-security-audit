@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "init_escrow rejects any escrow account whose data contains a nonzero byte (returning AccountAlreadyInitialized), and since an initialized state always has status=ACTIVE (1) and a closed one has CLOSED (2) in byte 0, a second InitEscrow cannot overwrite existing terms."}

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "PayScreen parses and validates the link params, displays the merchant ID, amount and order ref, and only calls `api.pay` inside `onConfirm`, which runs when the user taps the Pay button, so opening the link never charges automatically."}

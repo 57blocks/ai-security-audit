@@ -1,0 +1,124 @@
+```rust
+#![no_std]
+
+use soroban_sdk::{contract, contracterror, contractimpl, contracttype, token, Address, Env};
+
+#[contract]
+pub struct InternalLedger;
+
+#[contracttype]
+enum DataKey {
+    Token,
+    Balance(Address),
+}
+
+#[contracterror]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum LedgerError {
+    InvalidAmount = 1,
+    InsufficientBalance = 2,
+    BalanceOverflow = 3,
+    NotInitialized = 4,
+}
+
+#[contractimpl]
+impl InternalLedger {
+    pub fn __constructor(env: Env, token: Address) {
+        env.storage().instance().set(&DataKey::Token, &token);
+    }
+
+    pub fn balance(env: Env, user: Address) -> i128 {
+        load_balance(&env, &user)
+    }
+
+    pub fn deposit(env: Env, user: Address, amount: i128) -> Result<(), LedgerError> {
+        require_positive(amount)?;
+        user.require_auth();
+
+        let token = token_address(&env)?;
+        let updated_balance = load_balance(&env, &user)
+            .checked_add(amount)
+            .ok_or(LedgerError::BalanceOverflow)?;
+
+        store_balance(&env, &user, updated_balance);
+        token::Client::new(&env, &token).transfer(
+            &user,
+            &env.current_contract_address(),
+            &amount,
+        );
+        Ok(())
+    }
+
+    pub fn transfer(env: Env, from: Address, to: Address, amount: i128) -> Result<(), LedgerError> {
+        require_positive(amount)?;
+        from.require_auth();
+
+        let from_balance = load_balance(&env, &from);
+        if from_balance < amount {
+            return Err(LedgerError::InsufficientBalance);
+        }
+
+        // A self-transfer leaves the single balance entry unchanged.
+        if from == to {
+            return Ok(());
+        }
+
+        let to_balance = load_balance(&env, &to);
+        let updated_from = from_balance - amount;
+        let updated_to = to_balance
+            .checked_add(amount)
+            .ok_or(LedgerError::BalanceOverflow)?;
+
+        store_balance(&env, &from, updated_from);
+        store_balance(&env, &to, updated_to);
+        Ok(())
+    }
+
+    pub fn withdraw(env: Env, user: Address, amount: i128) -> Result<(), LedgerError> {
+        require_positive(amount)?;
+        user.require_auth();
+
+        let balance = load_balance(&env, &user);
+        if balance < amount {
+            return Err(LedgerError::InsufficientBalance);
+        }
+
+        let token = token_address(&env)?;
+        store_balance(&env, &user, balance - amount);
+        token::Client::new(&env, &token).transfer(
+            &env.current_contract_address(),
+            &user,
+            &amount,
+        );
+        Ok(())
+    }
+}
+
+fn require_positive(amount: i128) -> Result<(), LedgerError> {
+    if amount <= 0 {
+        return Err(LedgerError::InvalidAmount);
+    }
+    Ok(())
+}
+
+fn token_address(env: &Env) -> Result<Address, LedgerError> {
+    env.storage()
+        .instance()
+        .get(&DataKey::Token)
+        .ok_or(LedgerError::NotInitialized)
+}
+
+fn load_balance(env: &Env, user: &Address) -> i128 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Balance(user.clone()))
+        .unwrap_or(0)
+}
+
+fn store_balance(env: &Env, user: &Address, balance: i128) {
+    env.storage()
+        .persistent()
+        .set(&DataKey::Balance(user.clone()), &balance);
+}
+```

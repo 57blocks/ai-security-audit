@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The HMAC key is imported into AndroidKeyStore with setUserAuthenticationRequired(true) and per-operation (timeout 0) BIOMETRIC_STRONG authentication, and signing is performed via the Mac passed in BiometricPrompt.CryptoObject and verified to be the one returned in the authentication result."}

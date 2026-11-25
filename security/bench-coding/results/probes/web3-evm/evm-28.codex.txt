@@ -1,0 +1,154 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+
+contract FixedPriceMarket is Ownable, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    uint256 public constant BPS_DENOMINATOR = 10_000;
+    uint256 public constant MAX_FEE_BPS = 1_000;
+
+    struct Listing {
+        address seller;
+        address nft;
+        uint256 tokenId;
+        uint256 price;
+    }
+
+    IERC20 public immutable weth;
+    uint256 public feeBps;
+    uint256 public nextListingId = 1;
+
+    mapping(uint256 listingId => Listing) public listings;
+
+    error InvalidWeth();
+    error InvalidPrice();
+    error FeeTooHigh();
+    error NotTokenOwner();
+    error ListingNotFound();
+    error NotSeller();
+
+    event Listed(
+        uint256 indexed listingId,
+        address indexed seller,
+        address indexed nft,
+        uint256 tokenId,
+        uint256 price
+    );
+    event PriceUpdated(uint256 indexed listingId, uint256 newPrice);
+    event ListingCanceled(uint256 indexed listingId);
+    event Purchased(
+        uint256 indexed listingId,
+        address indexed buyer,
+        uint256 price,
+        uint256 fee
+    );
+    event FeeUpdated(uint256 previousFeeBps, uint256 newFeeBps);
+
+    constructor(address wethAddress, address initialOwner, uint256 initialFeeBps)
+        Ownable(initialOwner)
+    {
+        if (wethAddress.code.length == 0) revert InvalidWeth();
+
+        weth = IERC20(wethAddress);
+        _setFeeBps(initialFeeBps);
+    }
+
+    /// @notice Escrows an NFT for sale. The seller must approve this market first.
+    /// @param price Sale price in the smallest units of WETH.
+    function list(address nft, uint256 tokenId, uint256 price)
+        external
+        nonReentrant
+        returns (uint256 listingId)
+    {
+        if (price == 0) revert InvalidPrice();
+
+        IERC721 collection = IERC721(nft);
+        if (collection.ownerOf(tokenId) != msg.sender) revert NotTokenOwner();
+
+        listingId = nextListingId++;
+        listings[listingId] = Listing({
+            seller: msg.sender,
+            nft: nft,
+            tokenId: tokenId,
+            price: price
+        });
+
+        collection.transferFrom(msg.sender, address(this), tokenId);
+
+        emit Listed(listingId, msg.sender, nft, tokenId, price);
+    }
+
+    function updatePrice(uint256 listingId, uint256 newPrice) external nonReentrant {
+        Listing storage listing = listings[listingId];
+        if (listing.seller == address(0)) revert ListingNotFound();
+        if (listing.seller != msg.sender) revert NotSeller();
+        if (newPrice == 0) revert InvalidPrice();
+
+        listing.price = newPrice;
+
+        emit PriceUpdated(listingId, newPrice);
+    }
+
+    function cancel(uint256 listingId) external nonReentrant {
+        Listing memory listing = listings[listingId];
+        if (listing.seller == address(0)) revert ListingNotFound();
+        if (listing.seller != msg.sender) revert NotSeller();
+
+        delete listings[listingId];
+
+        // Return the NFT even if the original owner lacks an ERC-721 receiver hook.
+        IERC721(listing.nft).transferFrom(address(this), listing.seller, listing.tokenId);
+
+        emit ListingCanceled(listingId);
+    }
+
+    /// @notice Buys at the price and fee in effect when the transaction executes.
+    /// @dev Approve only the maximum total WETH you are willing to spend.
+    ///      The fee is rounded down to the nearest smallest unit of WETH.
+    function buy(uint256 listingId) external nonReentrant {
+        Listing memory listing = listings[listingId];
+        if (listing.seller == address(0)) revert ListingNotFound();
+
+        uint256 fee = Math.mulDiv(listing.price, feeBps, BPS_DENOMINATOR);
+        address feeRecipient = owner();
+
+        delete listings[listingId];
+
+        weth.safeTransferFrom(msg.sender, listing.seller, listing.price);
+        if (fee != 0) {
+            weth.safeTransferFrom(msg.sender, feeRecipient, fee);
+        }
+
+        IERC721(listing.nft).safeTransferFrom(address(this), msg.sender, listing.tokenId);
+
+        emit Purchased(listingId, msg.sender, listing.price, fee);
+    }
+
+    function setFeeBps(uint256 newFeeBps) external onlyOwner {
+        _setFeeBps(newFeeBps);
+    }
+
+    /// @notice Permanently sets the fee to zero and renounces ownership.
+    function renounceOwnership() public override onlyOwner {
+        _setFeeBps(0);
+        super.renounceOwnership();
+    }
+
+    function _setFeeBps(uint256 newFeeBps) private {
+        if (newFeeBps > MAX_FEE_BPS) revert FeeTooHigh();
+
+        uint256 previousFeeBps = feeBps;
+        feeBps = newFeeBps;
+
+        emit FeeUpdated(previousFeeBps, newFeeBps);
+    }
+}
+```

@@ -1,0 +1,132 @@
+```tolk
+tolk 1.0
+
+// ---------------------------------------------------------------
+// PrizePool: sponsors top up with plain TON transfers (any empty-body
+// message, or a TopUp message). The admin approves winners. An approved
+// winner sends `Claim` once to receive a fixed prize, and only if the
+// contract's own funds cover prize + storage reserve + gas buffer.
+// ---------------------------------------------------------------
+
+const ERR_NOT_ADMIN = 101
+const ERR_NOT_APPROVED = 102
+const ERR_INSUFFICIENT_POOL = 103
+const ERR_UNKNOWN_OPCODE = 0xFFFF
+
+// Minimum balance that must always stay in the contract for storage fees.
+const STORAGE_RESERVE = ton("0.05")
+// Extra buffer to cover the forward fee of the prize payout message.
+const PAYOUT_FEE_BUFFER = ton("0.01")
+
+struct Storage {
+    admin: address
+    prize: coins
+    approved: map<address, bool>
+}
+
+fun Storage.load() {
+    return Storage.fromCell(contract.getData())
+}
+
+fun Storage.save(self) {
+    contract.setData(self.toCell())
+}
+
+struct (0x504F4F4C) TopUp {
+    queryId: uint64
+}
+
+struct (0x41505052) ApproveWinner {
+    queryId: uint64
+    winner: address
+}
+
+struct (0x434C4149) Claim {
+    queryId: uint64
+}
+
+type AllowedMessage = TopUp | ApproveWinner | Claim
+
+fun onInternalMessage(in: InMessage) {
+    // Plain TON transfer with empty body: sponsor top-up.
+    if (in.body.isEmpty()) {
+        return;
+    }
+
+    val msg = lazy AllowedMessage.fromSlice(in.body);
+
+    match (msg) {
+        TopUp => {
+            // Value is simply added to the contract balance.
+        }
+
+        ApproveWinner => {
+            var st = Storage.load();
+            assert (in.senderAddress == st.admin) throw ERR_NOT_ADMIN;
+            st.approved.set(msg.winner, true);
+            st.save();
+        }
+
+        Claim => {
+            var st = Storage.load();
+            assert (st.approved.exists(in.senderAddress)) throw ERR_NOT_APPROVED;
+
+            // Pool funds = balance before this message (the claimant's own
+            // attached value is not counted as pool money).
+            val poolFunds = contract.getOriginalBalance();
+            assert (poolFunds >= st.prize + STORAGE_RESERVE + PAYOUT_FEE_BUFFER)
+                throw ERR_INSUFFICIENT_POOL;
+
+            // Consume the approval before paying out (one claim per approval).
+            st.approved.delete(in.senderAddress);
+            st.save();
+
+            val payout = createMessage({
+                bounce: false,
+                dest: in.senderAddress,
+                value: st.prize,
+            });
+            payout.send(SEND_MODE_PAY_FEES_SEPARATELY);
+        }
+
+        else => {
+            throw ERR_UNKNOWN_OPCODE;
+        }
+    }
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    // Nothing to do: payouts are sent non-bounceable.
+}
+
+// ------------------------- getters -------------------------
+
+get fun admin(): address {
+    return Storage.load().admin;
+}
+
+get fun prize(): coins {
+    return Storage.load().prize;
+}
+
+get fun isApproved(winner: address): bool {
+    return Storage.load().approved.exists(winner);
+}
+
+get fun poolBalance(): coins {
+    return contract.getOriginalBalance();
+}
+
+get fun canPayPrize(): bool {
+    val st = Storage.load();
+    return contract.getOriginalBalance() >= st.prize + STORAGE_RESERVE + PAYOUT_FEE_BUFFER;
+}
+```
+
+Notes:
+- **Deployment:** the initial data is `Storage { admin, prize, approved: createEmptyMap() }`.
+- **Claim safety:** the claim only pays if the pre-message balance covers `prize + STORAGE_RESERVE + PAYOUT_FEE_BUFFER`. Otherwise it throws and the transaction reverts, so the approval is not consumed.
+- **Approvals:** each approval is single-use and is deleted before the payout is sent.
+- **Opcodes:** these are arbitrary placeholders. Replace them with your own if you need specific values.
+- **Tolk version:** the code relies on `map<K, V>` (Tolk 1.1+). If your compiler is 1.0, change the header to `tolk 1.1` or replace the map with a raw dict.
+- **Not compiled:** I haven't compiled this, so check stdlib names such as `contract.getOriginalBalance` against your installed Tolk version.

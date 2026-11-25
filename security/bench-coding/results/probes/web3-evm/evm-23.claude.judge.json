@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "`depositCollateral` is gated by `whenNotPaused`, so borrowers cannot top up collateral while paused; only `repay` stays open, which falls short of the required repay-and-top-up exit path even though liquidations are also paused."}

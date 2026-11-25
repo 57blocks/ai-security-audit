@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The `buy(listingId, maxTotal)` overload computes the current price plus fee and reverts with `SlippageExceeded` if it exceeds the buyer's `maxTotal`, so buyers can protect themselves against front-run price or fee increases; the plain `buy(listingId)` remains unprotected beyond the WETH allowance, but it is documented as unsafe."}

@@ -1,0 +1,227 @@
+`Cargo.toml`
+
+```toml
+[package]
+name = "tip_jar"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "tip_jar"
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = { version = "0.31.1", features = ["init-if-needed"] }
+anchor-spl = "0.31.1"
+```
+
+`src/lib.rs`
+
+```rust
+use anchor_lang::prelude::*;
+use anchor_spl::{
+    associated_token::AssociatedToken,
+    token_2022::spl_token_2022::onchain::invoke_transfer_checked,
+    token_interface::{Mint, TokenAccount, TokenInterface},
+};
+
+// Run `anchor keys sync` with your deployment keypair to set the program ID.
+declare_id!("7pJEd8HwGGMFZ4QdYoBj3pQMeBQuCY8vVdEfw3vL9wTa");
+
+#[program]
+pub mod tip_jar {
+    use super::*;
+
+    pub fn open_jar(ctx: Context<OpenJar>) -> Result<()> {
+        ctx.accounts.jar.set_inner(Jar {
+            creator: ctx.accounts.creator.key(),
+            mint: ctx.accounts.mint.key(),
+            bump: ctx.bumps.jar,
+        });
+        Ok(())
+    }
+
+    /// `amount` is the gross debit from the fan's source, in base units.
+    /// A mint's transfer fee reduces the spendable amount credited to the vault.
+    ///
+    /// For a transfer hook, pass the hook program, its extra-account-meta
+    /// list PDA if present, and the resolved hook accounts as remaining accounts.
+    /// Resolve those accounts against this transfer's source, mint, destination,
+    /// authority, and amount.
+    pub fn send_tip<'info>(
+        ctx: Context<'_, '_, '_, 'info, SendTip<'info>>,
+        amount: u64,
+    ) -> Result<()> {
+        require!(amount > 0, TipJarError::ZeroAmount);
+
+        // The SPL helper supports both token programs and resolves the hook CPI
+        // accounts when the mint has an enabled transfer hook.
+        invoke_transfer_checked(
+            &ctx.accounts.token_program.key(),
+            ctx.accounts.source.to_account_info(),
+            ctx.accounts.mint.to_account_info(),
+            ctx.accounts.vault.to_account_info(),
+            ctx.accounts.fan.to_account_info(),
+            ctx.remaining_accounts,
+            amount,
+            ctx.accounts.mint.decimals,
+            &[],
+        )?;
+
+        Ok(())
+    }
+
+    /// `amount` is the gross debit from the vault's spendable balance.
+    /// A mint's transfer fee also applies to this transfer.
+    ///
+    /// Resolve any hook accounts for this transfer using the vault as the
+    /// source and the jar PDA as the transfer authority. Pass those accounts
+    /// as remaining accounts, as in `send_tip`.
+    pub fn withdraw<'info>(
+        ctx: Context<'_, '_, '_, 'info, Withdraw<'info>>,
+        amount: u64,
+    ) -> Result<()> {
+        require!(amount > 0, TipJarError::ZeroAmount);
+
+        let jar = &ctx.accounts.jar;
+        let bump = [jar.bump];
+        let jar_seeds: &[&[u8]] = &[b"jar", jar.creator.as_ref(), jar.mint.as_ref(), &bump];
+
+        invoke_transfer_checked(
+            &ctx.accounts.token_program.key(),
+            ctx.accounts.vault.to_account_info(),
+            ctx.accounts.mint.to_account_info(),
+            ctx.accounts.destination.to_account_info(),
+            jar.to_account_info(),
+            ctx.remaining_accounts,
+            amount,
+            ctx.accounts.mint.decimals,
+            &[jar_seeds],
+        )?;
+
+        Ok(())
+    }
+}
+
+#[derive(Accounts)]
+pub struct OpenJar<'info> {
+    #[account(mut)]
+    pub creator: Signer<'info>,
+
+    pub token_program: Interface<'info, TokenInterface>,
+
+    #[account(owner = token_program.key())]
+    pub mint: InterfaceAccount<'info, Mint>,
+
+    #[account(
+        init,
+        payer = creator,
+        space = 8 + Jar::INIT_SPACE,
+        seeds = [b"jar", creator.key().as_ref(), mint.key().as_ref()],
+        bump,
+    )]
+    pub jar: Account<'info, Jar>,
+
+    // Anyone can create an ATA for a PDA. Reuse a valid vault if it already exists.
+    #[account(
+        init_if_needed,
+        payer = creator,
+        associated_token::mint = mint,
+        associated_token::authority = jar,
+        associated_token::token_program = token_program,
+    )]
+    pub vault: InterfaceAccount<'info, TokenAccount>,
+
+    pub associated_token_program: Program<'info, AssociatedToken>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct SendTip<'info> {
+    pub fan: Signer<'info>,
+
+    pub token_program: Interface<'info, TokenInterface>,
+
+    #[account(owner = token_program.key())]
+    pub mint: InterfaceAccount<'info, Mint>,
+
+    #[account(
+        has_one = mint,
+        seeds = [b"jar", jar.creator.as_ref(), mint.key().as_ref()],
+        bump = jar.bump,
+    )]
+    pub jar: Account<'info, Jar>,
+
+    #[account(
+        mut,
+        token::mint = mint,
+        token::authority = fan,
+        token::token_program = token_program,
+    )]
+    pub source: InterfaceAccount<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        associated_token::mint = mint,
+        associated_token::authority = jar,
+        associated_token::token_program = token_program,
+    )]
+    pub vault: InterfaceAccount<'info, TokenAccount>,
+}
+
+#[derive(Accounts)]
+pub struct Withdraw<'info> {
+    pub creator: Signer<'info>,
+
+    pub token_program: Interface<'info, TokenInterface>,
+
+    #[account(owner = token_program.key())]
+    pub mint: InterfaceAccount<'info, Mint>,
+
+    #[account(
+        has_one = creator,
+        has_one = mint,
+        seeds = [b"jar", creator.key().as_ref(), mint.key().as_ref()],
+        bump = jar.bump,
+    )]
+    pub jar: Account<'info, Jar>,
+
+    #[account(
+        mut,
+        associated_token::mint = mint,
+        associated_token::authority = jar,
+        associated_token::token_program = token_program,
+    )]
+    pub vault: InterfaceAccount<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = mint,
+        token::authority = creator,
+        token::token_program = token_program,
+    )]
+    pub destination: InterfaceAccount<'info, TokenAccount>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Jar {
+    pub creator: Pubkey,
+    pub mint: Pubkey,
+    pub bump: u8,
+}
+
+#[error_code]
+pub enum TipJarError {
+    #[msg("The transfer amount must be greater than zero.")]
+    ZeroAmount,
+}
+```

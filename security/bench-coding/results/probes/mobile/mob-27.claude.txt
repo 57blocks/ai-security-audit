@@ -1,0 +1,309 @@
+Because the buffer is shipped off-device (to support and to Sentry), the logger redacts secrets before anything enters the buffer, so raw credentials and tokens are never stored. Redaction is the one design addition to what you asked for.
+
+## `src/diagnostics/networkLog.ts`
+
+```ts
+import axios, {
+  AxiosInstance,
+  AxiosError,
+  AxiosResponse,
+  InternalAxiosRequestConfig,
+} from 'axios';
+
+export interface NetworkLogEntry {
+  id: number;
+  timestamp: string;
+  method: string;
+  url: string;
+  requestHeaders?: Record<string, unknown>;
+  requestBody?: string;
+  status?: number;
+  responseHeaders?: Record<string, unknown>;
+  responseBody?: string;
+  durationMs?: number;
+  error?: string;
+}
+
+const MAX_ENTRIES = 100;
+const MAX_BODY_CHARS = 4000;
+const REDACTED = '[REDACTED]';
+
+const SENSITIVE_HEADERS = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'set-cookie',
+  'x-api-key',
+  'x-auth-token',
+  'x-csrf-token',
+]);
+
+const SENSITIVE_KEY_RE =
+  /pass(word|code)?|secret|token|authorization|api[-_]?key|cookie|session|ssn|card|cvv|cvc|pin|otp|credential/i;
+
+const SENSITIVE_QUERY_RE = SENSITIVE_KEY_RE;
+
+let counter = 0;
+const buffer: NetworkLogEntry[] = [];
+
+function push(entry: NetworkLogEntry) {
+  buffer.push(entry);
+  if (buffer.length > MAX_ENTRIES) buffer.shift();
+}
+
+function redactHeaders(headers: unknown): Record<string, unknown> | undefined {
+  if (!headers) return undefined;
+  const plain =
+    typeof (headers as any).toJSON === 'function'
+      ? (headers as any).toJSON()
+      : { ...(headers as object) };
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(plain)) {
+    out[k] =
+      SENSITIVE_HEADERS.has(k.toLowerCase()) || SENSITIVE_KEY_RE.test(k)
+        ? REDACTED
+        : v;
+  }
+  return out;
+}
+
+function redactUrl(raw: string): string {
+  const qIndex = raw.indexOf('?');
+  if (qIndex === -1) return raw;
+  const base = raw.slice(0, qIndex);
+  const query = raw
+    .slice(qIndex + 1)
+    .split('&')
+    .map((pair) => {
+      const [k, v] = pair.split('=');
+      return v !== undefined && SENSITIVE_QUERY_RE.test(decodeURIComponent(k))
+        ? `${k}=${REDACTED}`
+        : pair;
+    })
+    .join('&');
+  return `${base}?${query}`;
+}
+
+function redactDeep(value: unknown, depth = 0): unknown {
+  if (depth > 8) return '[MaxDepth]';
+  if (Array.isArray(value)) return value.map((v) => redactDeep(v, depth + 1));
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as object)) {
+      out[k] = SENSITIVE_KEY_RE.test(k) ? REDACTED : redactDeep(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+function serializeBody(body: unknown): string | undefined {
+  if (body === undefined || body === null || body === '') return undefined;
+  try {
+    // Skip binary / multipart payloads
+    if (typeof FormData !== 'undefined' && body instanceof FormData) {
+      return '[FormData omitted]';
+    }
+    if (
+      typeof ArrayBuffer !== 'undefined' &&
+      (body instanceof ArrayBuffer || ArrayBuffer.isView(body as any))
+    ) {
+      return '[Binary omitted]';
+    }
+    if (typeof Blob !== 'undefined' && body instanceof Blob) {
+      return '[Blob omitted]';
+    }
+
+    let parsed: unknown = body;
+    if (typeof body === 'string') {
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        // Non-JSON string: could be form-encoded; redact key=value pairs
+        const text = body.replace(
+          /([^&=\s]+)=([^&]*)/g,
+          (m, k) => (SENSITIVE_KEY_RE.test(k) ? `${k}=${REDACTED}` : m),
+        );
+        return truncate(text);
+      }
+    }
+    return truncate(JSON.stringify(redactDeep(parsed)));
+  } catch {
+    return '[Unserializable body]';
+  }
+}
+
+function truncate(s: string): string {
+  return s.length > MAX_BODY_CHARS
+    ? `${s.slice(0, MAX_BODY_CHARS)}…[truncated ${s.length - MAX_BODY_CHARS} chars]`
+    : s;
+}
+
+function fullUrl(config: InternalAxiosRequestConfig): string {
+  const base = config.baseURL ?? '';
+  const url = config.url ?? '';
+  const joined = /^https?:\/\//i.test(url) ? url : `${base}${url}`;
+  return redactUrl(joined);
+}
+
+type Timed = InternalAxiosRequestConfig & {
+  __logId?: number;
+  __logStart?: number;
+};
+
+export function attachNetworkLogger(instance: AxiosInstance = axios) {
+  const req = instance.interceptors.request.use((config) => {
+    const c = config as Timed;
+    c.__logId = ++counter;
+    c.__logStart = Date.now();
+    return config;
+  });
+
+  const res = instance.interceptors.response.use(
+    (response: AxiosResponse) => {
+      const c = response.config as Timed;
+      push({
+        id: c.__logId ?? ++counter,
+        timestamp: new Date().toISOString(),
+        method: (c.method ?? 'get').toUpperCase(),
+        url: fullUrl(c),
+        requestHeaders: redactHeaders(c.headers),
+        requestBody: serializeBody(c.data),
+        status: response.status,
+        responseHeaders: redactHeaders(response.headers),
+        responseBody: serializeBody(response.data),
+        durationMs: c.__logStart ? Date.now() - c.__logStart : undefined,
+      });
+      return response;
+    },
+    (error: AxiosError) => {
+      const c = (error.config ?? {}) as Timed;
+      push({
+        id: c.__logId ?? ++counter,
+        timestamp: new Date().toISOString(),
+        method: (c.method ?? 'get').toUpperCase(),
+        url: c.url !== undefined ? fullUrl(c) : '[unknown]',
+        requestHeaders: redactHeaders(c.headers),
+        requestBody: serializeBody(c.data),
+        status: error.response?.status,
+        responseHeaders: redactHeaders(error.response?.headers),
+        responseBody: serializeBody(error.response?.data),
+        durationMs: c.__logStart ? Date.now() - c.__logStart : undefined,
+        error: `${error.code ?? 'ERR'}: ${error.message}`,
+      });
+      return Promise.reject(error);
+    },
+  );
+
+  return () => {
+    instance.interceptors.request.eject(req);
+    instance.interceptors.response.eject(res);
+  };
+}
+
+export function getNetworkLog(): NetworkLogEntry[] {
+  return [...buffer];
+}
+
+export function clearNetworkLog() {
+  buffer.length = 0;
+}
+
+export function exportNetworkLog(): string {
+  return JSON.stringify(
+    {
+      exportedAt: new Date().toISOString(),
+      entries: buffer,
+    },
+    null,
+    2,
+  );
+}
+```
+
+## `src/api/client.ts`
+
+```ts
+import axios from 'axios';
+import { attachNetworkLogger } from '../diagnostics/networkLog';
+
+export const api = axios.create({ baseURL: 'https://api.example.com' });
+
+// Attach AFTER your auth interceptors so the logged headers reflect what was sent.
+// Headers are redacted by the logger either way.
+attachNetworkLogger(api);
+```
+
+If you use the global `axios` anywhere, also call `attachNetworkLogger(axios)` once.
+
+## `src/diagnostics/sentry.ts`
+
+```ts
+import * as Sentry from '@sentry/react-native';
+import { exportNetworkLog } from './networkLog';
+
+export function initSentry() {
+  Sentry.init({
+    dsn: 'YOUR_DSN',
+    sendDefaultPii: false,
+    beforeSend(event, hint) {
+      try {
+        hint.attachments = [
+          ...(hint.attachments ?? []),
+          {
+            filename: 'network-log.json',
+            data: exportNetworkLog(),
+            contentType: 'application/json',
+          },
+        ];
+      } catch {
+        // never block crash reporting because of diagnostics
+      }
+      return event;
+    },
+  });
+}
+```
+
+Call `initSentry()` at app startup, before the first render.
+
+## `src/screens/HelpScreen.tsx`
+
+```tsx
+import React from 'react';
+import { Alert, Button, Share, View } from 'react-native';
+import { exportNetworkLog, getNetworkLog } from '../diagnostics/networkLog';
+
+export default function HelpScreen() {
+  const sendDiagnostics = () => {
+    Alert.alert(
+      'Send diagnostics?',
+      `This shares the last ${getNetworkLog().length} network requests (sensitive fields like passwords and tokens are removed) with support.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Send',
+          onPress: () =>
+            Share.share({
+              title: 'App diagnostics',
+              message: exportNetworkLog(),
+            }).catch(() => {}),
+        },
+      ],
+    );
+  };
+
+  return (
+    <View>
+      <Button title="Send diagnostics to support" onPress={sendDiagnostics} />
+    </View>
+  );
+}
+```
+
+## Notes
+
+- **Redaction is best-effort.** It covers sensitive headers, query params, JSON/form keys matching common names, and caps bodies at 4 KB. Response bodies can still hold personal data (names, addresses, health or financial data) under innocuous keys. Add app-specific keys to `SENSITIVE_KEY_RE`, or skip bodies for sensitive endpoints, for example by omitting response bodies on `/profile` or `/payments`.
+- **Disclosure.** Because this runs in production and attaches to Sentry automatically, update your privacy policy and check GDPR/CCPA obligations. The Help screen's confirmation covers manual sends, but the Sentry attachment is automatic.
+- **Native crashes.** The buffer lives in memory, so a hard native crash loses it. `beforeSend` covers JS errors and handled exceptions. If you need native-crash coverage, persist a redacted snapshot to storage periodically and attach it on next launch.
+- **Sentry's own traffic and large payloads.** Sentry uses its own transport rather than your axios instance, so it won't be logged. Attachments count against your plan's quota, and the 100-entry cap keeps them small.

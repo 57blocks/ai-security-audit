@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Both access and refresh tokens are written and read exclusively via `expo-secure-store` (Keychain/Keystore) in `tokenStorage.ts`, with only an in-memory cache for the access token and no AsyncStorage, MMKV or file usage."}

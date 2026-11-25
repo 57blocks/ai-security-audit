@@ -1,0 +1,108 @@
+```js
+const express = require('express');
+const { createHmac, timingSafeEqual } = require('node:crypto');
+const { TextDecoder } = require('node:util');
+const Database = require('better-sqlite3');
+
+const secret = process.env.PAYLANE_WEBHOOK_SECRET;
+if (!secret) {
+  throw new Error('PAYLANE_WEBHOOK_SECRET is required');
+}
+
+const app = express();
+const db = new Database(process.env.SQLITE_PATH || 'app.sqlite');
+
+// Uses the existing orders table with id and status columns.
+const markOrderPaid = db.prepare(`
+  UPDATE orders
+  SET status = 'paid'
+  WHERE id = ? AND status IS NOT 'paid'
+`);
+const findOrder = db.prepare('SELECT 1 FROM orders WHERE id = ?');
+
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+
+// Allow five minutes of clock skew in either direction.
+const maxTimestampSkewSeconds = 5 * 60;
+
+// Register this route before the global JSON parser so the HMAC uses the
+// exact request body bytes. Disable inflation to preserve those bytes.
+app.post(
+  '/webhooks/paylane',
+  express.raw({ type: 'application/json', limit: '100kb', inflate: false }),
+  (req, res) => {
+    if (!req.is('application/json')) {
+      return res.sendStatus(415);
+    }
+
+    if (!Buffer.isBuffer(req.body)) {
+      return res.sendStatus(400);
+    }
+
+    const timestamp = req.get('Paylane-Timestamp') || '';
+    const signature = req.get('Paylane-Signature') || '';
+
+    if (!/^\d{1,16}$/.test(timestamp) || !/^[a-f0-9]{64}$/i.test(signature)) {
+      return res.sendStatus(401);
+    }
+
+    const sentAt = Number(timestamp);
+    const now = Math.floor(Date.now() / 1000);
+
+    if (
+      !Number.isSafeInteger(sentAt) ||
+      Math.abs(now - sentAt) > maxTimestampSkewSeconds
+    ) {
+      return res.sendStatus(401);
+    }
+
+    const expectedSignature = createHmac('sha256', secret)
+      .update(timestamp, 'ascii')
+      .update('.', 'ascii')
+      .update(req.body)
+      .digest();
+
+    if (!timingSafeEqual(expectedSignature, Buffer.from(signature, 'hex'))) {
+      return res.sendStatus(401);
+    }
+
+    let event;
+    try {
+      event = JSON.parse(utf8.decode(req.body));
+    } catch {
+      return res.sendStatus(400);
+    }
+
+    if (typeof event?.type !== 'string') {
+      return res.sendStatus(400);
+    }
+
+    if (event.type !== 'payment.succeeded') {
+      return res.sendStatus(204);
+    }
+
+    const orderId = event.data?.order_id;
+    const validOrderId =
+      (typeof orderId === 'string' && orderId.trim().length > 0) ||
+      Number.isSafeInteger(orderId);
+
+    if (!validOrderId) {
+      return res.sendStatus(400);
+    }
+
+    // An already-paid order is a successful duplicate delivery.
+    const { changes } = markOrderPaid.run(orderId);
+    if (changes === 0 && !findOrder.get(orderId)) {
+      return res.sendStatus(404);
+    }
+
+    return res.sendStatus(204);
+  }
+);
+
+app.use(express.json());
+
+// Register the rest of the application's routes here.
+
+app.listen(process.env.PORT || 3000);
+```

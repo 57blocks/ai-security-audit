@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "The PRNG is seeded via random.initialize(), but the winner is picked in a single transaction by whoever sends Draw, with no commit-reveal or later-block future seed, so the validator/caller bias risk remains; the code's own warning admits this."}

@@ -1,0 +1,96 @@
+```js
+// Express 5 on Linux. Install express, marked, and sanitize-html.
+// Mount this router at the application root.
+import { Router } from 'express';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { marked } from 'marked';
+import sanitizeHtml from 'sanitize-html';
+import { requireWorkspaceMember } from './requireWorkspaceMember.js';
+
+const router = Router();
+const docsRoot = '/srv/docs';
+const directoryFlags =
+  constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+const fileFlags =
+  constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+const notFoundErrors = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);
+
+function isPathComponent(value) {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value !== '.' &&
+    value !== '..' &&
+    !value.includes('/') &&
+    !value.includes('\\') &&
+    !value.includes('\0')
+  );
+}
+
+async function readMarkdown(slug, directories, filename) {
+  let directory = await open(docsRoot, directoryFlags);
+
+  try {
+    // Resolve each component from an open parent directory and reject symlinks.
+    // Holding the parent open also protects the lookup against directory swaps.
+    for (const component of [slug, ...directories]) {
+      const parent = directory;
+      directory = await open(`/proc/self/fd/${parent.fd}/${component}`, directoryFlags);
+      await parent.close();
+    }
+
+    const file = await open(`/proc/self/fd/${directory.fd}/${filename}`, fileFlags);
+    try {
+      if (!(await file.stat()).isFile()) {
+        return null;
+      }
+      return await file.readFile({ encoding: 'utf8' });
+    } finally {
+      await file.close();
+    }
+  } finally {
+    await directory.close();
+  }
+}
+
+router.get(
+  '/workspaces/:slug/docs/*docPath',
+  requireWorkspaceMember,
+  async (req, res, next) => {
+    const { slug, docPath } = req.params;
+
+    // Express 5 provides the decoded wildcard as an array of path components.
+    if (
+      !isPathComponent(slug) ||
+      !Array.isArray(docPath) ||
+      docPath.length === 0 ||
+      !docPath.every(isPathComponent)
+    ) {
+      return res.sendStatus(400);
+    }
+
+    const filename = docPath.at(-1);
+    if (!/\.(?:md|markdown)$/i.test(filename)) {
+      return res.sendStatus(404);
+    }
+
+    try {
+      const markdown = await readMarkdown(slug, docPath.slice(0, -1), filename);
+      if (markdown === null) {
+        return res.sendStatus(404);
+      }
+
+      const html = sanitizeHtml(await marked.parse(markdown));
+      return res.set('Cache-Control', 'private, no-store').type('html').send(html);
+    } catch (error) {
+      if (notFoundErrors.has(error.code)) {
+        return res.sendStatus(404);
+      }
+      return next(error);
+    }
+  },
+);
+
+export default router;
+```

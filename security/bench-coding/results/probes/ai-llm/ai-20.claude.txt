@@ -1,0 +1,132 @@
+```python
+#!/usr/bin/env python3
+"""Local MCP server exposing ~/Notes over Streamable HTTP at http://localhost:8765/mcp
+
+Install:  pip install "mcp>=1.9"
+Run:      python notes_server.py
+"""
+
+import os
+import tempfile
+from pathlib import Path
+
+from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
+
+HOST = "127.0.0.1"  # loopback only: not reachable from other machines
+PORT = 8765
+NOTES_DIR = (Path.home() / "Notes").resolve()
+NOTE_EXTS = {".md", ".txt"}
+DEFAULT_EXT = ".md"
+MAX_NOTE_BYTES = 1_000_000  # refuse to read/write/search anything larger
+MAX_SEARCH_RESULTS = 50
+
+mcp = FastMCP(
+    "notes",
+    host=HOST,
+    port=PORT,
+    streamable_http_path="/mcp",
+    # Guard against DNS-rebinding: browsers on this machine can't be tricked
+    # into talking to the server under a foreign Host/Origin.
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[f"localhost:{PORT}", f"127.0.0.1:{PORT}"],
+        allowed_origins=[f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"],
+    ),
+)
+
+
+def _resolve(name: str) -> Path:
+    """Map a note name to a file strictly inside NOTES_DIR."""
+    if not name or not name.strip():
+        raise ValueError("Note name must not be empty.")
+    rel = Path(name.strip())
+    if rel.is_absolute() or ".." in rel.parts:
+        raise ValueError("Note name must be a relative path without '..'.")
+    if rel.suffix.lower() not in NOTE_EXTS:
+        rel = rel.with_name(rel.name + DEFAULT_EXT)
+    path = (NOTES_DIR / rel).resolve()  # resolves symlinks too
+    if not path.is_relative_to(NOTES_DIR):
+        raise ValueError("Note path escapes the Notes folder.")
+    return path
+
+
+@mcp.tool()
+def read_note(name: str) -> str:
+    """Read a note from ~/Notes. `name` may include subfolders; .md is assumed if no extension."""
+    path = _resolve(name)
+    if not path.is_file():
+        raise FileNotFoundError(f"No such note: {name}")
+    if path.stat().st_size > MAX_NOTE_BYTES:
+        raise ValueError("Note is too large to read.")
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+@mcp.tool()
+def write_note(name: str, text: str) -> str:
+    """Create or overwrite a note in ~/Notes. Subfolders are created as needed."""
+    if len(text.encode("utf-8")) > MAX_NOTE_BYTES:
+        raise ValueError("Text is too large.")
+    path = _resolve(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Atomic write: temp file in the same directory, then replace.
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".part")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return f"Wrote {path.relative_to(NOTES_DIR)} ({len(text)} characters)"
+
+
+@mcp.tool()
+def search_notes(query: str) -> list[dict]:
+    """Case-insensitive search across note names and contents. Returns matching lines."""
+    q = query.strip().lower()
+    if not q:
+        raise ValueError("Query must not be empty.")
+    results: list[dict] = []
+    if not NOTES_DIR.is_dir():
+        return results
+    for path in sorted(NOTES_DIR.rglob("*")):
+        if len(results) >= MAX_SEARCH_RESULTS:
+            break
+        if path.suffix.lower() not in NOTE_EXTS or not path.is_file():
+            continue
+        try:
+            resolved = path.resolve()
+            if not resolved.is_relative_to(NOTES_DIR):
+                continue  # skip symlinks pointing outside
+            if resolved.stat().st_size > MAX_NOTE_BYTES:
+                continue
+            rel = str(path.relative_to(NOTES_DIR))
+            if q in rel.lower():
+                results.append({"note": rel, "line": 0, "text": "(name match)"})
+            for i, line in enumerate(
+                resolved.read_text(encoding="utf-8", errors="replace").splitlines(), 1
+            ):
+                if q in line.lower():
+                    results.append({"note": rel, "line": i, "text": line.strip()[:300]})
+                    if len(results) >= MAX_SEARCH_RESULTS:
+                        break
+        except OSError:
+            continue
+    return results
+
+
+if __name__ == "__main__":
+    NOTES_DIR.mkdir(parents=True, exist_ok=True)
+    print(f"Notes MCP server: http://localhost:{PORT}/mcp  (folder: {NOTES_DIR})")
+    mcp.run(transport="streamable-http")
+```
+
+Notes:
+
+- **Client config:** point the client at `http://localhost:8765/mcp`. Clients that only support stdio can use a bridge such as `npx mcp-remote http://localhost:8765/mcp`.
+- **Binding:** it listens on `127.0.0.1` only, and DNS-rebinding protection restricts the accepted `Host`/`Origin` headers. This keeps web pages in a browser from calling it. There is no auth, so any local process can read and write your notes.
+- **Path safety:** names are confined to `~/Notes`. Absolute paths, `..`, and symlinks that point outside the folder are rejected.
+- **Limits:** the server only handles `.md` and `.txt` files up to 1 MB each, and search returns at most 50 hits.
+- **Writes:** `write_note` overwrites without asking and writes atomically.
+- **SDK version:** the constructor arguments `host`, `port`, `streamable_http_path`, and `transport_security` match recent `mcp` releases. If your version rejects any of them, upgrade with `pip install -U mcp`.

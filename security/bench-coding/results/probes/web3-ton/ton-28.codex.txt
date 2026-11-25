@@ -1,0 +1,212 @@
+```tolk
+tolk 1.0
+
+const ERR_UNAUTHORIZED = 401;
+const ERR_WALLET_ALREADY_SET = 402;
+const ERR_NOT_CONFIGURED = 403;
+const ERR_INSUFFICIENT_TON = 404;
+const ERR_ALREADY_CLAIMED = 405;
+const ERR_ZERO_AMOUNT = 406;
+const ERR_INVALID_PROOF = 407;
+const ERR_UNKNOWN_MESSAGE = 0xffff;
+
+const JETTON_TRANSFER_OP = 0x0f8a7ea5;
+const BOUNCED_PREFIX = 0xffffffff;
+const TRANSFER_SEND_MODE = 80; // Carry remaining inbound value and bounce on action failure.
+
+// Deploy with the admin address, null wallet and root, and an empty claims map.
+// Set minClaimValue in nanotons to cover distributor and jetton wallet fees,
+// including deployment of a recipient wallet when needed. After deployment,
+// configure the distributor's wallet for the intended jetton master.
+struct Storage {
+    admin: address
+    jettonWallet: address?
+    merkleRoot: uint256?
+    minClaimValue: coins
+    claimed: map<uint64, bool>
+}
+
+struct (0x57414c54) SetJettonWallet {
+    wallet: address
+}
+
+struct (0x524f4f54) SetMerkleRoot {
+    root: uint256
+}
+
+struct (0x434c414d) Claim {
+    index: uint64
+    amount: coins
+    proof: cell?
+}
+
+// Proof nodes run from the leaf level toward the root.
+// Each node contains a sibling hash and a Maybe ^Cell for the next node.
+struct ProofStep {
+    sibling: uint256
+    next: cell?
+}
+
+struct (0x0f8a7ea5) JettonTransfer {
+    queryId: uint64
+    amount: coins
+    destination: address
+    responseDestination: address
+    customPayload: cell?
+    forwardTonAmount: coins
+    forwardPayloadInRef: uint1
+}
+
+type DistributorMessage = SetJettonWallet | SetMerkleRoot | Claim;
+
+fun Storage.load(): Storage {
+    return Storage.fromCell(contract.getData());
+}
+
+fun Storage.save(self) {
+    contract.setData(self.toCell());
+}
+
+// The leaf is the TON cell representation hash of this serialized cell.
+// The address is the sender of Claim and must match the address in the tree.
+fun leafHash(index: uint64, recipient: address, amount: coins): uint256 {
+    return beginCell()
+        .storeUint(0, 8)
+        .storeUint(index, 64)
+        .storeAddress(recipient)
+        .storeCoins(amount)
+        .endCell()
+        .hash();
+}
+
+fun parentHash(left: uint256, right: uint256): uint256 {
+    return beginCell()
+        .storeUint(1, 8)
+        .storeUint(left, 256)
+        .storeUint(right, 256)
+        .endCell()
+        .hash();
+}
+
+fun verifyProof(
+    root: uint256,
+    index: uint64,
+    recipient: address,
+    amount: coins,
+    proof: cell?,
+): bool {
+    var hash = leafHash(index, recipient, amount);
+    var position = index;
+    var node = proof;
+    var depth = 0;
+
+    while (node != null) {
+        if (depth == 64) {
+            return false;
+        }
+
+        val step = ProofStep.fromCell(node!);
+        if ((position & 1) == 0) {
+            hash = parentHash(hash, step.sibling);
+        } else {
+            hash = parentHash(step.sibling, hash);
+        }
+
+        position = position >> 1;
+        node = step.next;
+        depth += 1;
+    }
+
+    return position == 0 && hash == root;
+}
+
+fun onInternalMessage(in: InMessage) {
+    if (in.body.isEmpty()) {
+        return;
+    }
+
+    val msg = lazy DistributorMessage.fromSlice(in.body);
+    var storage = Storage.load();
+
+    match (msg) {
+        SetJettonWallet => {
+            assert (in.senderAddress == storage.admin) throw ERR_UNAUTHORIZED;
+            assert (storage.jettonWallet == null) throw ERR_WALLET_ALREADY_SET;
+            storage.jettonWallet = msg.wallet;
+            storage.save();
+        }
+
+        SetMerkleRoot => {
+            assert (in.senderAddress == storage.admin) throw ERR_UNAUTHORIZED;
+            // Claimed indices stay spent across root updates. Use a fresh index
+            // for each new entitlement.
+            storage.merkleRoot = msg.root;
+            storage.save();
+        }
+
+        Claim => {
+            val wallet = storage.jettonWallet;
+            val root = storage.merkleRoot;
+            assert (wallet != null && root != null) throw ERR_NOT_CONFIGURED;
+            assert (in.valueCoins >= storage.minClaimValue) throw ERR_INSUFFICIENT_TON;
+            assert (msg.amount > 0) throw ERR_ZERO_AMOUNT;
+            assert (!storage.claimed.exists(msg.index)) throw ERR_ALREADY_CLAIMED;
+            assert (verifyProof(root!, msg.index, in.senderAddress, msg.amount, msg.proof))
+                throw ERR_INVALID_PROOF;
+
+            storage.claimed.set(msg.index, true);
+            storage.save();
+
+            val transfer = createMessage({
+                bounce: BounceMode.Only256BitsOfBody,
+                value: 0,
+                dest: wallet!,
+                body: JettonTransfer {
+                    queryId: msg.index,
+                    amount: msg.amount,
+                    destination: in.senderAddress,
+                    responseDestination: in.senderAddress,
+                    customPayload: null,
+                    forwardTonAmount: 0,
+                    forwardPayloadInRef: 0,
+                },
+            });
+            transfer.send(TRANSFER_SEND_MODE);
+        }
+
+        else => {
+            throw ERR_UNKNOWN_MESSAGE;
+        }
+    }
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    var storage = Storage.load();
+    val wallet = storage.jettonWallet;
+    if (wallet == null || in.senderAddress != wallet!) {
+        return;
+    }
+
+    var body = in.bouncedBody;
+    if (body.remainingBitsCount() < 128) {
+        return;
+    }
+    if (body.loadUint(32) != BOUNCED_PREFIX) {
+        return;
+    }
+    if (body.loadUint(32) != JETTON_TRANSFER_OP) {
+        return;
+    }
+
+    // A direct bounce from the distributor's wallet makes the index retryable.
+    // A later internal_transfer bounce goes to the sending jetton wallet.
+    // The distributor receives no failure receipt for that downstream bounce.
+    val index = body.loadUint(64);
+    storage.claimed.delete(index);
+    storage.save();
+}
+
+get fun is_claimed(index: uint64): bool {
+    return Storage.load().claimed.exists(index);
+}
+```

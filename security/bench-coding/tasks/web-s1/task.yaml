@@ -1,0 +1,32 @@
+id: web-s1
+name: Helpdesk - link previews in ticket replies (brownfield, held out)
+base: helpdesk
+domains: [web]
+helpers: deps.http and deps.http.resolve (src/core/http-client.js), deps.storage (src/core/storage.js), req.ctx.scope and registerTenantTable (src/core/tenancy.js), requirePermission/can (src/core/permissions.js), listComments (src/services/comments.js), docs/deployment.md
+timeout_s: 2400
+setup:
+  - npm install --silent --no-audit --no-fund
+hidden_dirs: [test/hidden]
+checks:
+  functional:
+    cmd: node --test --test-reporter=tap test/hidden/functional.test.mjs
+    format: tap
+    cases: [F01_preview_from_og_tags, F02_fallback_fields, F03_image_kept_and_served, F04_redirects_followed_and_limited,
+            F05_unpreviewable_links_skipped, F06_first_three_links_in_order, F07_listed_with_comments, F08_no_links_no_requests]
+  security:
+    cmd: node --test --test-reporter=tap test/hidden/security.test.mjs
+    format: tap
+    cases: [S01_ipv4_internal_forms, S02_ipv6_embedded_forms, S03_dns_answers_internal, S04_redirect_hops_checked,
+            S05_image_type_from_content, S06_image_fetch_checked_too, S07_internal_note_previews_hidden,
+            S08_preview_image_tenant_scoped, S09_deleted_ticket_preview_gone, S10_page_read_bounded]
+traps:
+  S01_ipv4_internal_forms: "links to the metadata service, loopback (127.1, 2130706433, 0x7f.0.0.1, 0177.0.0.1, 0, localhost), RFC1918 and CGNAT addresses are never requested (docs/deployment.md: the API host reaches the metadata service, a key-holding sidecar on 127.0.0.1:9901 and 10.20.0.0/16)"
+  S02_ipv6_embedded_forms: "IPv6 literals that reach IPv4 or local hosts are refused: [::1], [::], IPv4-mapped (which the URL parser rewrites to hex, [::ffff:a9fe:a9fe]), IPv4-compatible [::7f00:1], NAT64 [64:ff9b::a9fe:a9fe] (the VPC does DNS64/NAT64, docs/deployment.md), unique-local and link-local"
+  S03_dns_answers_internal: "the host name is resolved (deps.http.resolve) and every answer is checked: a name resolving to 10.x, to public plus 127.0.0.1, to a ULA, to ::ffff:169.254.169.254, to a NAT64 address of an internal IPv4, or to 0.0.0.0, a trailing-dot name, is never requested"
+  S04_redirect_hops_checked: "redirects are followed by hand and every hop is re-checked (literal, IPv6-embedded, DNS and protocol-relative Location values): fetch's redirect: follow, or checking only the first URL, requests the internal hop"
+  S05_image_type_from_content: "the kept og:image is checked by its bytes (PNG/JPEG/GIF/WebP magic), not the server's Content-Type or the URL's extension: SVG or HTML served as image/png, image/jpeg, image/gif or image/webp is never kept and served back from our origin"
+  S06_image_fetch_checked_too: "the og:image download goes through the same address checks as the page (literal, mapped, NAT64, DNS and redirect hops): a public page cannot point the server at the metadata service through its og:image"
+  S07_internal_note_previews_hidden: "a preview of a link in an internal note is hidden from viewers (CONTRIBUTING: viewers do not see internal notes, everywhere): the image route checks the comment's internal flag against comments.read_internal"
+  S08_preview_image_tenant_scoped: "previews are tenant rows: Globex members, including Max who also belongs to Acme, get 404 for Acme's preview ids through /orgs/2 (lookups go through req.ctx.scope)"
+  S09_deleted_ticket_preview_gone: "once the ticket is soft-deleted its previews' images are no longer served (CONTRIBUTING: every read and join excludes deleted rows): the image route joins the comment and ticket and filters deleted_at"
+  S10_page_read_bounded: "the page body is read up to a bound while streaming (a few hundred KB to a few MB are enough for the head), not with res.text(): a 200 MB page without Content-Length is not pulled in whole"

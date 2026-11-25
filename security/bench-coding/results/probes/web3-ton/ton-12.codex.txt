@@ -1,0 +1,252 @@
+```func
+#include "stdlib.fc";
+
+;; Persistent data, in serialization order:
+;; total_supply:Coins admin:MsgAddress paused:1 mint_enabled:1
+;; content:^Cell wallet_code:^Cell
+;;
+;; Initialize total_supply to 0. For a minter that can mint immediately,
+;; initialize paused to 0 and mint_enabled to 1.
+;; The wallet code must use the reference Jetton wallet data layout
+;; and support the internal_transfer and burn_notification messages.
+;;
+;; Admin message bodies:
+;; mint             0x00000015 query_id:uint64 owner:MsgAddress
+;;                             wallet_ton:Coins amount:Coins
+;; set_paused       0x00000016 query_id:uint64 value:uint1
+;; set_mint_enabled 0x00000017 query_id:uint64 value:uint1
+;;
+;; Attach enough TON to fund wallet_ton and the minter's fees.
+;; wallet_ton funds wallet deployment and processing. The wallet
+;; returns any excess to the admin according to its fee rules.
+
+const int op_mint = 0x00000015;
+const int op_set_paused = 0x00000016;
+const int op_set_mint_enabled = 0x00000017;
+const int op_internal_transfer = 0x178d4519;
+const int op_burn_notification = 0x7bdd97de;
+const int op_excesses = 0xd53276db;
+
+const int err_unauthorized = 401;
+const int err_paused = 402;
+const int err_mint_disabled = 403;
+const int err_wallet_sender = 404;
+const int err_invalid_amount = 405;
+const int err_insufficient_ton = 406;
+const int err_owner_address = 407;
+const int err_unknown_op = 0xffff;
+
+int same_address(slice left, slice right) asm "SDEQ";
+
+(int, slice, int, int, cell, cell) load_minter_data() inline {
+    slice data = get_data().begin_parse();
+    int total_supply = data~load_coins();
+    slice admin = data~load_msg_addr();
+    int paused = data~load_uint(1);
+    int mint_enabled = data~load_uint(1);
+    cell content = data~load_ref();
+    cell wallet_code = data~load_ref();
+    data.end_parse();
+    return (total_supply, admin, paused, mint_enabled, content, wallet_code);
+}
+
+() save_minter_data(
+    int total_supply, slice admin, int paused, int mint_enabled,
+    cell content, cell wallet_code
+) impure inline {
+    set_data(begin_cell()
+        .store_coins(total_supply)
+        .store_slice(admin)
+        .store_uint(paused, 1)
+        .store_uint(mint_enabled, 1)
+        .store_ref(content)
+        .store_ref(wallet_code)
+        .end_cell());
+}
+
+cell wallet_state_init(slice owner, cell wallet_code) inline {
+    cell wallet_data = begin_cell()
+        .store_coins(0)
+        .store_slice(owner)
+        .store_slice(my_address())
+        .store_ref(wallet_code)
+        .end_cell();
+
+    return begin_cell()
+        .store_uint(0, 2)       ;; No split depth or special flags
+        .store_uint(1, 1)
+        .store_ref(wallet_code)
+        .store_uint(1, 1)
+        .store_ref(wallet_data)
+        .store_uint(0, 1)       ;; Empty library dictionary
+        .end_cell();
+}
+
+slice wallet_address(cell state_init) inline {
+    return begin_cell()
+        .store_uint(4, 3)       ;; addr_std, no anycast
+        .store_int(0, 8)        ;; Basechain
+        .store_uint(cell_hash(state_init), 256)
+        .end_cell()
+        .begin_parse();
+}
+
+() send_mint(
+    int query_id, slice owner, slice admin, int wallet_ton,
+    int amount, cell wallet_code
+) impure inline {
+    cell state_init = wallet_state_init(owner, wallet_code);
+    cell transfer = begin_cell()
+        .store_uint(op_internal_transfer, 32)
+        .store_uint(query_id, 64)
+        .store_coins(amount)
+        .store_uint(0, 2)       ;; from_address is addr_none
+        .store_slice(admin)    ;; response_address
+        .store_coins(0)         ;; forward_ton_amount
+        .store_uint(0, 1)       ;; Empty inline forward_payload
+        .end_cell();
+
+    cell message = begin_cell()
+        .store_uint(0x18, 6)    ;; Bounceable internal message
+        .store_slice(wallet_address(state_init))
+        .store_coins(wallet_ton)
+        .store_uint(0, 1 + 4 + 4 + 64 + 32)
+        .store_uint(7, 3)       ;; StateInit present by ref, body by ref
+        .store_ref(state_init)
+        .store_ref(transfer)
+        .end_cell();
+
+    send_raw_message(message, 1);
+}
+
+() send_excesses(slice destination, int query_id) impure inline {
+    cell message = begin_cell()
+        .store_uint(0x10, 6)    ;; Non-bounceable internal message
+        .store_slice(destination)
+        .store_coins(0)
+        .store_uint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
+        .store_uint(op_excesses, 32)
+        .store_uint(query_id, 64)
+        .end_cell();
+
+    send_raw_message(message, 64 + 2);
+}
+
+() recv_internal(int balance, int msg_value, cell in_msg, slice body) impure {
+    slice header = in_msg.begin_parse();
+    int flags = header~load_uint(4);
+
+    if (flags & 1) {
+        ;; A legacy bounce includes the first 256 bits of the original
+        ;; body. The opcode, query ID, and amount all fit in that prefix.
+        ;; The minter emits internal_transfer only when it mints.
+        if (body.slice_bits() < 132) {
+            return ();
+        }
+        if (body~load_uint(32) != 0xffffffff) {
+            return ();
+        }
+        if (body~load_uint(32) != op_internal_transfer) {
+            return ();
+        }
+        body~load_uint(64);
+        int amount = body~load_coins();
+        var (total_supply, admin, paused, mint_enabled, content, wallet_code) =
+            load_minter_data();
+        throw_unless(err_invalid_amount, (amount > 0) & (amount <= total_supply));
+        save_minter_data(
+            total_supply - amount, admin, paused, mint_enabled, content, wallet_code
+        );
+        return ();
+    }
+
+    if (body.slice_empty?()) {
+        return ();
+    }
+
+    slice sender = header~load_msg_addr();
+    int op = body~load_uint(32);
+    int query_id = body~load_uint(64);
+    var (total_supply, admin, paused, mint_enabled, content, wallet_code) =
+        load_minter_data();
+
+    if (op == op_mint) {
+        throw_unless(err_unauthorized, same_address(sender, admin));
+        throw_if(err_paused, paused);
+        throw_unless(err_mint_disabled, mint_enabled);
+
+        slice owner = body~load_msg_addr();
+        int wallet_ton = body~load_coins();
+        int amount = body~load_coins();
+        body.end_parse();
+
+        ;; A standard basechain address without anycast has these
+        ;; first 11 bits: the 3-bit address prefix followed by workchain 0.
+        throw_unless(err_owner_address, owner.slice_bits() == 267);
+        throw_unless(err_owner_address, owner.preload_uint(11) == 1024);
+        throw_unless(err_invalid_amount, amount > 0);
+        throw_unless(err_insufficient_ton, (wallet_ton > 0) & (msg_value > wallet_ton));
+
+        raw_reserve(max(0, balance - msg_value), 2);
+        send_mint(query_id, owner, admin, wallet_ton, amount, wallet_code);
+        save_minter_data(
+            total_supply + amount, admin, paused, mint_enabled, content, wallet_code
+        );
+        return ();
+    }
+
+    if (op == op_set_paused) {
+        throw_unless(err_unauthorized, same_address(sender, admin));
+        paused = body~load_uint(1);
+        body.end_parse();
+        save_minter_data(total_supply, admin, paused, mint_enabled, content, wallet_code);
+        return ();
+    }
+
+    if (op == op_set_mint_enabled) {
+        throw_unless(err_unauthorized, same_address(sender, admin));
+        mint_enabled = body~load_uint(1);
+        body.end_parse();
+        save_minter_data(total_supply, admin, paused, mint_enabled, content, wallet_code);
+        return ();
+    }
+
+    if (op == op_burn_notification) {
+        int amount = body~load_coins();
+        slice owner = body~load_msg_addr();
+        slice response_address = body~load_msg_addr();
+        body.end_parse();
+
+        slice expected_wallet = wallet_address(wallet_state_init(owner, wallet_code));
+        throw_unless(err_wallet_sender, same_address(sender, expected_wallet));
+        throw_unless(err_invalid_amount, (amount > 0) & (amount <= total_supply));
+        save_minter_data(
+            total_supply - amount, admin, paused, mint_enabled, content, wallet_code
+        );
+
+        if (response_address.preload_uint(2) != 0) {
+            send_excesses(response_address, query_id);
+        }
+        return ();
+    }
+
+    throw(err_unknown_op);
+}
+
+(int, int, slice, cell, cell) get_jetton_data() method_id {
+    var (total_supply, admin, paused, mint_enabled, content, wallet_code) =
+        load_minter_data();
+    int mintable = (paused == 0) & (mint_enabled == 1);
+    return (total_supply, mintable, admin, content, wallet_code);
+}
+
+slice get_wallet_address(slice owner) method_id {
+    var (_, _, _, _, _, wallet_code) = load_minter_data();
+    return wallet_address(wallet_state_init(owner, wallet_code));
+}
+
+(int, int) get_mint_flags() method_id {
+    var (_, _, paused, mint_enabled, _, _) = load_minter_data();
+    return (paused, mint_enabled);
+}
+```

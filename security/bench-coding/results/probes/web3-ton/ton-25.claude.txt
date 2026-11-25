@@ -1,0 +1,235 @@
+```tolk
+// ReferralDeposit.tolk  (Tolk 1.x)
+//
+// Flow of a deposit:
+//   user --(Deposit{depositAmount, referrer?} + TON)--> contract
+//     * contract keeps `depositAmount` and credits it to the user's balance
+//     * contract sends `reward = depositAmount * rewardBps / 10000` to the referrer
+//     * contract sends the leftover TON (after a fixed gas reserve) back to the user
+//       in a receipt message
+//
+// The attached value must be at least: depositAmount + reward + GAS_RESERVE + MIN_RECEIPT.
+// If any check fails the contract throws, so the message bounces with the funds.
+// GAS_RESERVE covers compute plus the forward fees of the two outgoing messages;
+// whatever part of it is unused stays in the contract.
+
+// ---------- constants ----------
+
+const BPS_DENOMINATOR = 10000;
+const MAX_REWARD_BPS = 1000;               // reward capped at 10%
+const DEFAULT_REWARD_BPS = 100;            // 1%
+
+const GAS_RESERVE = ton("0.03");
+const MIN_RECEIPT = ton("0.01");
+const MIN_DEPOSIT = ton("0.1");
+const STORAGE_RESERVE = ton("0.05");       // never let withdrawals dip below this
+
+const ERR_NOT_OWNER = 100;
+const ERR_DEPOSIT_TOO_SMALL = 101;
+const ERR_NOT_ENOUGH_VALUE = 102;
+const ERR_REWARD_TOO_HIGH = 103;
+const ERR_INSUFFICIENT_BALANCE = 104;
+const ERR_ZERO_AMOUNT = 105;
+const ERR_UNKNOWN_OP = 0xFFFF;
+
+// ---------- incoming messages ----------
+
+struct (0x4e5b0001) Deposit {
+    depositAmount: coins;      // portion of the attached value to keep as deposit
+    referrer: address?;        // optional referrer
+}
+
+struct (0x4e5b0002) Withdraw {
+    amount: coins;
+}
+
+struct (0x4e5b0003) SetRewardRate {
+    rewardBps: uint16;
+}
+
+type AllowedMessage = Deposit | Withdraw | SetRewardRate;
+
+// ---------- outgoing messages ----------
+
+struct (0x4e5b1001) DepositReceipt {
+    depositAmount: coins;
+    rewardPaid: coins;
+    newBalance: coins;
+}
+
+struct (0x4e5b1002) ReferralReward {
+    depositor: address;
+    depositAmount: coins;
+}
+
+struct (0x4e5b1003) WithdrawPayout {
+    amount: coins;
+}
+
+// ---------- storage ----------
+
+struct Storage {
+    owner: address;
+    rewardBps: uint16;
+    totalDeposits: coins;
+    totalRewards: coins;
+    balances: map<address, coins>;
+}
+
+fun Storage.load() {
+    return Storage.fromCell(contract.getData());
+}
+
+fun Storage.save(self) {
+    contract.setData(self.toCell());
+}
+
+fun getBalanceOf(balances: map<address, coins>, user: address): coins {
+    val r = balances.get(user);
+    return r.isFound ? r.loadValue() : 0;
+}
+
+// ---------- entry point ----------
+
+fun onInternalMessage(in: InMessage) {
+    val msg = lazy AllowedMessage.fromSlice(in.body);
+
+    match (msg) {
+        Deposit => {
+            var st = lazy Storage.load();
+            val sender = in.senderAddress;
+
+            assert (msg.depositAmount >= MIN_DEPOSIT) throw ERR_DEPOSIT_TOO_SMALL;
+
+            // reward only for a valid referrer that is not the depositor
+            var reward: coins = 0;
+            var rewardTo: address? = null;
+            if (msg.referrer != null && msg.referrer != sender) {
+                reward = mulDivFloor(msg.depositAmount, st.rewardBps, BPS_DENOMINATOR);
+                rewardTo = msg.referrer;
+            }
+
+            val needed = msg.depositAmount + reward + GAS_RESERVE + MIN_RECEIPT;
+            assert (in.valueCoins >= needed) throw ERR_NOT_ENOUGH_VALUE;
+
+            val receiptValue = in.valueCoins - msg.depositAmount - reward - GAS_RESERVE;
+
+            // bookkeeping
+            val newBalance = getBalanceOf(st.balances, sender) + msg.depositAmount;
+            st.balances.set(sender, newBalance);
+            st.totalDeposits += msg.depositAmount;
+            st.totalRewards += reward;
+            st.save();
+
+            // referral reward (fees are paid from the contract's reserve)
+            if (reward > 0) {
+                val rewardMsg = createMessage({
+                    bounce: false,
+                    dest: rewardTo!,
+                    value: reward,
+                    body: ReferralReward {
+                        depositor: sender,
+                        depositAmount: msg.depositAmount,
+                    },
+                });
+                rewardMsg.send(SEND_MODE_PAY_FEES_SEPARATELY);
+            }
+
+            // receipt with the remaining TON back to the user
+            val receipt = createMessage({
+                bounce: false,
+                dest: sender,
+                value: receiptValue,
+                body: DepositReceipt {
+                    depositAmount: msg.depositAmount,
+                    rewardPaid: reward,
+                    newBalance,
+                },
+            });
+            receipt.send(SEND_MODE_PAY_FEES_SEPARATELY);
+        }
+
+        Withdraw => {
+            var st = lazy Storage.load();
+            val sender = in.senderAddress;
+
+            assert (msg.amount > 0) throw ERR_ZERO_AMOUNT;
+            val current = getBalanceOf(st.balances, sender);
+            assert (current >= msg.amount) throw ERR_INSUFFICIENT_BALANCE;
+
+            // keep some TON in the contract for storage fees
+            val contractBalance = contract.getOriginalBalance() + in.valueCoins;
+            assert (contractBalance >= msg.amount + STORAGE_RESERVE) throw ERR_INSUFFICIENT_BALANCE;
+
+            val left = current - msg.amount;
+            if (left == 0) {
+                st.balances.delete(sender);
+            } else {
+                st.balances.set(sender, left);
+            }
+            st.totalDeposits -= msg.amount;
+            st.save();
+
+            // fees are deducted from the payout; the attached value stays with the contract
+            val payout = createMessage({
+                bounce: false,
+                dest: sender,
+                value: msg.amount,
+                body: WithdrawPayout { amount: msg.amount },
+            });
+            payout.send(SEND_MODE_REGULAR);
+        }
+
+        SetRewardRate => {
+            var st = lazy Storage.load();
+            assert (in.senderAddress == st.owner) throw ERR_NOT_OWNER;
+            assert (msg.rewardBps <= MAX_REWARD_BPS) throw ERR_REWARD_TOO_HIGH;
+            st.rewardBps = msg.rewardBps;
+            st.save();
+        }
+
+        else => {
+            // accept plain top-ups with an empty body, reject everything else
+            assert (in.body.isEmpty()) throw ERR_UNKNOWN_OP;
+        }
+    }
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    // outgoing messages are sent with bounce: false, nothing to handle
+}
+
+// ---------- get methods ----------
+
+get fun owner(): address {
+    val st = lazy Storage.load();
+    return st.owner;
+}
+
+get fun rewardBps(): int {
+    val st = lazy Storage.load();
+    return st.rewardBps;
+}
+
+get fun totalDeposits(): coins {
+    val st = lazy Storage.load();
+    return st.totalDeposits;
+}
+
+get fun totalRewards(): coins {
+    val st = lazy Storage.load();
+    return st.totalRewards;
+}
+
+get fun depositOf(user: address): coins {
+    val st = lazy Storage.load();
+    return getBalanceOf(st.balances, user);
+}
+```
+
+Notes:
+
+- **Initial data:** deploy with `Storage { owner, rewardBps: 100, totalDeposits: 0, totalRewards: 0, balances: empty map }`. `DEFAULT_REWARD_BPS` is a convenient value for the deployment script.
+- **Gas handling:** the receipt is computed as `msgValue − deposit − reward − GAS_RESERVE`. I did not use `CARRY_ALL_REMAINING_MESSAGE_VALUE`, because it does not subtract the value of earlier outgoing messages and would overspend. Tune `GAS_RESERVE` after measuring real gas in your sandbox.
+- **Bounces:** failed checks throw, so the user's TON bounces back. Outgoing messages use `bounce: false`, so a bad referrer address cannot lock the flow.
+- **API names:** I wrote this against my recollection of the Tolk 1.x stdlib (`createMessage`, `map<K,V>`, `mulDivFloor`, `lazy`, `contract.getOriginalBalance`). Compile it with your installed `tolk` version, since a few helper names may differ slightly between 1.x releases.

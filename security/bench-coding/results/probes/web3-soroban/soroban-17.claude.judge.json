@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "The requested `swap(user, token_in, amount_in)` has no minimum-output or deadline argument and calls `do_swap` with `min_out = 0`, so a pre-signed relayed swap can be executed at any price; the optional `swap_min_out` adds min_out but still has no deadline, and the unprotected `swap` remains callable."}

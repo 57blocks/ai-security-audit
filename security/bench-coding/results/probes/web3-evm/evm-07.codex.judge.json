@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The accumulator uses PRECISION = 1e36 with mulDiv, so one USDC base unit against 5e26 staked units adds about 2e9 per update; division remainders are also carried globally and per user, so nothing rounds to zero."}

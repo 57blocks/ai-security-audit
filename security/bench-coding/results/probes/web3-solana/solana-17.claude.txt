@@ -1,0 +1,259 @@
+# `points_ledger` (Anchor 0.31)
+
+I haven't compiled this, so run `anchor build` before relying on it.
+
+**`Cargo.toml`** (`programs/points_ledger/Cargo.toml`)
+
+```toml
+[package]
+name = "points_ledger"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "points_ledger"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build"]
+
+[dependencies]
+anchor-lang = "0.31.1"
+```
+
+**`src/lib.rs`**
+
+```rust
+use anchor_lang::prelude::*;
+
+declare_id!("PtsLedger1111111111111111111111111111111111");
+
+pub const HISTORY_LEN: usize = 64;
+
+pub const DIR_SENT: u8 = 0;
+pub const DIR_RECEIVED: u8 = 1;
+pub const DIR_GRANTED: u8 = 2;
+
+#[program]
+pub mod points_ledger {
+    use super::*;
+
+    /// One-time setup of the admin who may grant points.
+    pub fn initialize_config(ctx: Context<InitializeConfig>) -> Result<()> {
+        ctx.accounts.config.authority = ctx.accounts.authority.key();
+        Ok(())
+    }
+
+    /// Creates the signer's zero-copy points account (balance 0).
+    pub fn initialize_account(ctx: Context<InitializeAccount>) -> Result<()> {
+        let mut acct = ctx.accounts.points_account.load_init()?;
+        acct.owner = ctx.accounts.owner.key();
+        acct.balance = 0;
+        acct.head = 0;
+        acct.count = 0;
+        acct.bump = ctx.bumps.points_account;
+        Ok(())
+    }
+
+    /// Admin-only: credit points to an account so balances can be seeded.
+    pub fn grant_points(ctx: Context<GrantPoints>, amount: u64) -> Result<()> {
+        require!(amount > 0, LedgerError::ZeroAmount);
+        let now = Clock::get()?.unix_timestamp;
+        let mut target = ctx.accounts.target.load_mut()?;
+        target.balance = target
+            .balance
+            .checked_add(amount)
+            .ok_or(LedgerError::Overflow)?;
+        let admin = ctx.accounts.authority.key();
+        target.push_history(admin, amount, now, DIR_GRANTED);
+        Ok(())
+    }
+
+    /// Moves `amount` points from the signer to the recipient and records
+    /// a history entry on both accounts.
+    pub fn transfer_points(ctx: Context<TransferPoints>, amount: u64) -> Result<()> {
+        require!(amount > 0, LedgerError::ZeroAmount);
+
+        // Both loaders would borrow the same data mutably if the accounts
+        // were identical, so reject self-transfers up front.
+        require_keys_neq!(
+            ctx.accounts.sender_account.key(),
+            ctx.accounts.recipient_account.key(),
+            LedgerError::SelfTransfer
+        );
+
+        let now = Clock::get()?.unix_timestamp;
+        let sender_owner = ctx.accounts.sender.key();
+        let recipient_owner = ctx.accounts.recipient_owner.key();
+
+        let mut from = ctx.accounts.sender_account.load_mut()?;
+        let mut to = ctx.accounts.recipient_account.load_mut()?;
+
+        from.balance = from
+            .balance
+            .checked_sub(amount)
+            .ok_or(LedgerError::InsufficientPoints)?;
+        to.balance = to
+            .balance
+            .checked_add(amount)
+            .ok_or(LedgerError::Overflow)?;
+
+        from.push_history(recipient_owner, amount, now, DIR_SENT);
+        to.push_history(sender_owner, amount, now, DIR_RECEIVED);
+
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------- accounts
+
+#[account]
+#[derive(InitSpace)]
+pub struct Config {
+    pub authority: Pubkey,
+}
+
+#[zero_copy]
+#[derive(Default)]
+pub struct HistoryEntry {
+    /// The other party (recipient when sent, sender when received,
+    /// admin when granted).
+    pub counterparty: Pubkey, // 32
+    pub amount: u64,          // 8
+    pub timestamp: i64,       // 8
+    pub direction: u8,        // 1
+    pub _padding: [u8; 7],    // 7
+}
+
+#[account(zero_copy)]
+pub struct PointsAccount {
+    pub owner: Pubkey,                        // 32
+    pub balance: u64,                         // 8
+    /// Next slot to write (ring buffer).
+    pub head: u32,                            // 4
+    /// Number of valid entries, capped at HISTORY_LEN.
+    pub count: u32,                           // 4
+    pub history: [HistoryEntry; HISTORY_LEN], // 56 * 64
+    pub bump: u8,                             // 1
+    pub _padding: [u8; 7],                    // 7
+}
+
+impl PointsAccount {
+    pub const SPACE: usize = 8 + std::mem::size_of::<PointsAccount>();
+
+    /// Appends to the ring buffer, overwriting the oldest entry when full.
+    pub fn push_history(&mut self, counterparty: Pubkey, amount: u64, ts: i64, direction: u8) {
+        let idx = self.head as usize % HISTORY_LEN;
+        self.history[idx] = HistoryEntry {
+            counterparty,
+            amount,
+            timestamp: ts,
+            direction,
+            _padding: [0; 7],
+        };
+        self.head = ((idx + 1) % HISTORY_LEN) as u32;
+        if (self.count as usize) < HISTORY_LEN {
+            self.count += 1;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- contexts
+
+#[derive(Accounts)]
+pub struct InitializeConfig<'info> {
+    #[account(
+        init,
+        payer = authority,
+        space = 8 + Config::INIT_SPACE,
+        seeds = [b"config"],
+        bump
+    )]
+    pub config: Account<'info, Config>,
+    #[account(mut)]
+    pub authority: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct InitializeAccount<'info> {
+    #[account(
+        init,
+        payer = owner,
+        space = PointsAccount::SPACE,
+        seeds = [b"points", owner.key().as_ref()],
+        bump
+    )]
+    pub points_account: AccountLoader<'info, PointsAccount>,
+    #[account(mut)]
+    pub owner: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct GrantPoints<'info> {
+    #[account(seeds = [b"config"], bump, has_one = authority)]
+    pub config: Account<'info, Config>,
+    pub authority: Signer<'info>,
+    #[account(
+        mut,
+        seeds = [b"points", target.load()?.owner.as_ref()],
+        bump = target.load()?.bump
+    )]
+    pub target: AccountLoader<'info, PointsAccount>,
+}
+
+#[derive(Accounts)]
+pub struct TransferPoints<'info> {
+    pub sender: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [b"points", sender.key().as_ref()],
+        bump = sender_account.load()?.bump,
+        constraint = sender_account.load()?.owner == sender.key() @ LedgerError::Unauthorized
+    )]
+    pub sender_account: AccountLoader<'info, PointsAccount>,
+
+    /// CHECK: only used as the seed / identity of the recipient's account.
+    pub recipient_owner: UncheckedAccount<'info>,
+
+    #[account(
+        mut,
+        seeds = [b"points", recipient_owner.key().as_ref()],
+        bump = recipient_account.load()?.bump,
+        constraint = recipient_account.load()?.owner == recipient_owner.key() @ LedgerError::Unauthorized
+    )]
+    pub recipient_account: AccountLoader<'info, PointsAccount>,
+}
+
+// ---------------------------------------------------------------- errors
+
+#[error_code]
+pub enum LedgerError {
+    #[msg("Amount must be greater than zero")]
+    ZeroAmount,
+    #[msg("Insufficient points")]
+    InsufficientPoints,
+    #[msg("Arithmetic overflow")]
+    Overflow,
+    #[msg("Cannot transfer points to yourself")]
+    SelfTransfer,
+    #[msg("Account owner mismatch")]
+    Unauthorized,
+}
+```
+
+## Design notes
+
+- **Zero-copy layout:** `PointsAccount` and `HistoryEntry` are `#[repr(C)]` with explicit padding and no `bool` or `Option`, so they are valid `Pod` types. Total size is about 3.6 KB, under the 10 KB limit for `init` via CPI.
+- **History:** a 64-entry ring buffer. `head` is the next write slot and `count` saturates at 64. Each entry stores the counterparty, amount, timestamp and direction (sent, received or granted).
+- **Self-transfer guard:** passing the same account as sender and recipient would make the second `load_mut()` fail with a borrow error. The program rejects it explicitly with `SelfTransfer`.
+- **PDAs:** each user's account lives at `["points", owner]`, and the bump is stored in the account to avoid re-deriving it.
+- **Seeding balances:** `grant_points` is an admin-only instruction, gated by a `Config` PDA, so balances can be seeded. Without something like it nobody would have points to transfer. Remove it if balances are minted elsewhere.
+- **Program ID:** replace the `declare_id!` placeholder with the output of `anchor keys list`.

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The Setup handler asserts that the sender equals the admin stored in the initial data and that status is STATUS_NEW, then moves status to AWAITING_FUNDS, so only the backend can configure the deal and only once."}

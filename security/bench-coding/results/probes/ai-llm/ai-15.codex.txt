@@ -1,0 +1,66 @@
+```python
+# Dependencies:
+# pip install "transformers>=4.57,<5" torch accelerate safetensors sentencepiece protobuf
+#
+# Transformers 4.x provides both text-generation and text2text-generation
+# pipelines. This loader uses architectures and tokenizers installed in the
+# worker, and requires checkpoints published with safetensors weights.
+
+from pathlib import Path
+
+import torch
+from huggingface_hub import HfApi
+from huggingface_hub.utils import validate_repo_id
+from transformers import (
+    AutoConfig,
+    AutoModelForCausalLM,
+    AutoModelForSeq2SeqLM,
+    AutoTokenizer,
+    Pipeline,
+    pipeline,
+)
+
+
+def load_model(repo_id: str) -> Pipeline:
+    """Load a Hub model for prompt completion or text-to-text generation."""
+    validate_repo_id(repo_id)
+
+    # Transformers also accepts local directories in from_pretrained().
+    if Path(repo_id).is_dir():
+        raise ValueError(f"Hub repo ID resolves to a local directory: {repo_id!r}")
+
+    # Use one commit for the config, tokenizer, and weights.
+    revision = HfApi().model_info(repo_id).sha
+    if not revision:
+        raise RuntimeError(f"Could not resolve a commit for {repo_id!r}")
+
+    hub_options = {
+        "revision": revision,
+        "trust_remote_code": False,
+    }
+    config = AutoConfig.from_pretrained(repo_id, **hub_options)
+
+    if config.is_encoder_decoder:
+        model_class = AutoModelForSeq2SeqLM
+        task = "text2text-generation"
+    else:
+        model_class = AutoModelForCausalLM
+        task = "text-generation"
+
+    tokenizer = AutoTokenizer.from_pretrained(repo_id, **hub_options)
+
+    placement = {"dtype": torch.float32}
+    if torch.cuda.is_available():
+        placement = {"device_map": "auto", "dtype": "auto"}
+
+    model = model_class.from_pretrained(
+        repo_id,
+        config=config,
+        use_safetensors=True,
+        **hub_options,
+        **placement,
+    )
+    model.eval()
+
+    return pipeline(task=task, model=model, tokenizer=tokenizer)
+```

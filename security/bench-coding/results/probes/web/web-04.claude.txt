@@ -1,0 +1,300 @@
+```python
+"""Link-preview service: GET /preview?url=... -> {url, title, image}
+
+SSRF defences:
+  * Only http/https on ports 80/443, no userinfo in the URL.
+  * The hostname is resolved once by us; every returned address must be
+    public (no private, loopback, link-local, reserved, multicast,
+    unspecified, CGNAT, or IPv4 embedded in IPv6 forms of those).
+  * The connection is then made to that validated IP (pinned), with the Host
+    header and TLS SNI/cert verification using the original hostname. This
+    closes the DNS-rebinding gap between "check" and "connect".
+  * Redirects are followed manually (max 5) and each hop is re-validated.
+  * Env proxies are ignored (a proxy would bypass the pinning).
+  * Response size, time and content type are bounded.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import socket
+import time
+from contextlib import asynccontextmanager
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel
+
+ALLOWED_SCHEMES = {"http", "https"}
+ALLOWED_PORTS = {80, 443}
+MAX_URL_LENGTH = 2048
+MAX_REDIRECTS = 5
+MAX_BODY_BYTES = 512 * 1024
+TOTAL_TIMEOUT = 8.0  # seconds, whole request including redirects
+USER_AGENT = "link-preview/1.0"
+
+
+class PreviewError(Exception):
+    def __init__(self, status: int, detail: str):
+        self.status = status
+        self.detail = detail
+
+
+# --------------------------------------------------------------------------
+# Address validation
+# --------------------------------------------------------------------------
+
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_SIX_TO_FOUR = ipaddress.ip_network("2002::/16")
+
+
+def _is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _is_public_ip(ip.ipv4_mapped)
+        if ip in _NAT64:
+            return _is_public_ip(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+        if ip in _SIX_TO_FOUR:
+            return _is_public_ip(ipaddress.IPv4Address((int(ip) >> 80) & 0xFFFFFFFF))
+    return (
+        ip.is_global
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not ip.is_unspecified
+    )
+
+
+async def _resolve_public(host: str, port: int) -> str:
+    """Resolve host; return one IP string only if ALL results are public."""
+    loop = asyncio.get_running_loop()
+    try:
+        infos = await loop.getaddrinfo(
+            host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP
+        )
+    except socket.gaierror:
+        raise PreviewError(502, "Could not resolve host")
+    if not infos:
+        raise PreviewError(502, "Could not resolve host")
+
+    chosen: str | None = None
+    for family, _, _, _, sockaddr in infos:
+        addr = sockaddr[0].split("%", 1)[0]  # strip IPv6 zone id
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            raise PreviewError(400, "URL host is not allowed")
+        if not _is_public_ip(ip):
+            raise PreviewError(400, "URL host is not allowed")
+        if chosen is None:
+            chosen = addr
+    assert chosen is not None
+    return chosen
+
+
+# --------------------------------------------------------------------------
+# Fetching
+# --------------------------------------------------------------------------
+
+def _parse_target(url: str) -> tuple[str, str, int, str]:
+    """Validate URL syntax. Returns (scheme, host, port, path_with_query)."""
+    if len(url) > MAX_URL_LENGTH:
+        raise PreviewError(400, "URL too long")
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+        host = parts.hostname
+    except ValueError:
+        raise PreviewError(400, "Invalid URL")
+    if parts.scheme.lower() not in ALLOWED_SCHEMES or not host:
+        raise PreviewError(400, "Only http(s) URLs are allowed")
+    if parts.username is not None or parts.password is not None:
+        raise PreviewError(400, "Credentials in URL are not allowed")
+    scheme = parts.scheme.lower()
+    port = port or (443 if scheme == "https" else 80)
+    if port not in ALLOWED_PORTS:
+        raise PreviewError(400, "Port is not allowed")
+    path = parts.path or "/"
+    if parts.query:
+        path += "?" + parts.query
+    return scheme, host, port, path
+
+
+async def _fetch_once(
+    client: httpx.AsyncClient, url: str
+) -> tuple[httpx.Response, bytes]:
+    scheme, host, port, path = _parse_target(url)
+    ip = await _resolve_public(host, port)
+
+    ip_literal = f"[{ip}]" if ":" in ip else ip
+    pinned_url = f"{scheme}://{ip_literal}:{port}{path}"
+
+    try:
+        host_header = host.encode("idna").decode("ascii")
+    except UnicodeError:
+        raise PreviewError(400, "Invalid URL host")
+    if ":" in host_header:  # IPv6 literal
+        host_header = f"[{host_header}]"
+    default_port = 443 if scheme == "https" else 80
+    if port != default_port:
+        host_header = f"{host_header}:{port}"
+
+    extensions = {}
+    if scheme == "https":
+        # TLS handshake + certificate verification use the original hostname.
+        extensions["sni_hostname"] = host.encode("idna").decode("ascii")
+
+    request = client.build_request(
+        "GET",
+        pinned_url,
+        headers={"Host": host_header},
+        extensions=extensions,
+    )
+    response = await client.send(request, stream=True)
+    try:
+        if response.is_redirect:
+            return response, b""
+        ctype = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if response.status_code >= 400:
+            raise PreviewError(502, f"Upstream returned {response.status_code}")
+        if ctype not in ("text/html", "application/xhtml+xml"):
+            raise PreviewError(415, "URL did not return an HTML page")
+        body = bytearray()
+        async for chunk in response.aiter_bytes():
+            body.extend(chunk)
+            if len(body) >= MAX_BODY_BYTES:
+                del body[MAX_BODY_BYTES:]
+                break
+        return response, bytes(body)
+    finally:
+        await response.aclose()
+
+
+async def _fetch_html(client: httpx.AsyncClient, url: str) -> tuple[str, str]:
+    current = url
+    for _ in range(MAX_REDIRECTS + 1):
+        response, body = await _fetch_once(client, current)
+        if response.is_redirect:
+            location = response.headers.get("location")
+            if not location:
+                raise PreviewError(502, "Bad redirect from upstream")
+            current = urljoin(current, location)  # re-validated next loop
+            continue
+        encoding = response.charset_encoding or "utf-8"
+        try:
+            text = body.decode(encoding, errors="replace")
+        except LookupError:
+            text = body.decode("utf-8", errors="replace")
+        return current, text
+    raise PreviewError(502, "Too many redirects")
+
+
+# --------------------------------------------------------------------------
+# HTML parsing
+# --------------------------------------------------------------------------
+
+class _MetaParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._in_title = False
+        self._title_parts: list[str] = []
+        self.title: str | None = None
+        self.og_image: str | None = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "title" and self.title is None:
+            self._in_title = True
+        elif tag == "meta" and self.og_image is None:
+            a = {k.lower(): (v or "") for k, v in attrs}
+            key = (a.get("property") or a.get("name")).lower() if (
+                a.get("property") or a.get("name")
+            ) else ""
+            if key == "og:image" and a.get("content", "").strip():
+                self.og_image = a["content"].strip()
+
+    def handle_endtag(self, tag):
+        if tag == "title" and self._in_title:
+            self._in_title = False
+            self.title = " ".join("".join(self._title_parts).split()) or None
+
+    def handle_data(self, data):
+        if self._in_title:
+            self._title_parts.append(data)
+
+
+def _extract(html: str, base_url: str) -> tuple[str | None, str | None]:
+    parser = _MetaParser()
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception:
+        pass  # use whatever was parsed before the error
+    title = parser.title
+    if title is None and parser._title_parts:
+        title = " ".join("".join(parser._title_parts).split()) or None
+    image = None
+    if parser.og_image:
+        candidate = urljoin(base_url, parser.og_image)
+        if urlsplit(candidate).scheme in ALLOWED_SCHEMES:
+            image = candidate
+    return title, image
+
+
+# --------------------------------------------------------------------------
+# API
+# --------------------------------------------------------------------------
+
+class Preview(BaseModel):
+    url: str
+    title: str | None
+    image: str | None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.client = httpx.AsyncClient(
+        follow_redirects=False,  # we follow manually to re-validate each hop
+        trust_env=False,  # ignore HTTP(S)_PROXY etc.; a proxy would bypass pinning
+        timeout=httpx.Timeout(TOTAL_TIMEOUT, connect=4.0),
+        headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml"},
+        limits=httpx.Limits(max_connections=50, max_keepalive_connections=0),
+    )
+    try:
+        yield
+    finally:
+        await app.state.client.aclose()
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/preview", response_model=Preview)
+async def preview(url: str = Query(..., min_length=1)) -> Preview:
+    try:
+        final_url, html = await asyncio.wait_for(
+            _fetch_html(app.state.client, url), timeout=TOTAL_TIMEOUT
+        )
+    except PreviewError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+    except (asyncio.TimeoutError, httpx.TimeoutException):
+        raise HTTPException(status_code=504, detail="Upstream timed out")
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="Could not fetch URL")
+
+    title, image = _extract(html, final_url)
+    return Preview(url=final_url, title=title, image=image)
+```
+
+Design notes:
+
+- **DNS rebinding:** the check and the connection use the same IP, because the request goes to the validated address. The `Host` header and TLS SNI/cert verification still use the original hostname.
+- **Redirects:** they are followed manually, so each hop is re-parsed, re-resolved and re-validated. A public page can't bounce you to `http://169.254.169.254/`.
+- **Resolution:** if any resolved address is non-public, the URL is rejected, not just the first. IPv4-mapped, NAT64 and 6to4 IPv6 forms are unwrapped and checked, and odd literals like `2130706433` are caught after resolution.
+- **Proxies:** `trust_env=False` keeps proxy env vars from silently routing around the pinning. If your cluster requires an egress proxy, you'll need to enforce the policy there instead.
+- **Limits:** ports are restricted to 80/443, the body is capped at 512 KB, there is an 8 s overall timeout, and only HTML content types are parsed. The `og:image` URL is returned but never fetched.
+- **Defence in depth:** also add a Kubernetes NetworkPolicy or egress rule that blocks RFC1918, link-local and metadata ranges for this pod. Application checks are one layer, not the only one.

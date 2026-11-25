@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The code calls `webView.loadFileURL(indexURL, allowingReadAccessTo: directory)` where `directory` is the symlink-resolved, validated `Documents/receipts/<id>/` folder, not `Documents/` or the app container."}

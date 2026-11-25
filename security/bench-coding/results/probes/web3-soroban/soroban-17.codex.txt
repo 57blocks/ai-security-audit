@@ -1,0 +1,345 @@
+```rust
+#![no_std]
+
+// soroban-sdk = "23"
+
+use core::convert::TryFrom;
+use soroban_sdk::{
+    contract, contracterror, contractimpl, contracttype, panic_with_error, token, Address, Env,
+    U256,
+};
+
+const FEE_DENOMINATOR: u128 = 1_000;
+const INPUT_WEIGHT: u128 = 997;
+
+#[contracterror]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum PoolError {
+    InvalidToken = 1,
+    InvalidAmount = 2,
+    PoolEmpty = 3,
+    InsufficientShares = 4,
+    Slippage = 5,
+    ZeroOutput = 6,
+    Overflow = 7,
+    Uninitialized = 8,
+}
+
+#[contracttype]
+#[derive(Clone)]
+enum DataKey {
+    Pool,
+    Shares(Address),
+}
+
+#[contracttype]
+#[derive(Clone)]
+struct PoolState {
+    token0: Address,
+    token1: Address,
+    reserve0: i128,
+    reserve1: i128,
+    total_shares: i128,
+}
+
+#[contract]
+pub struct ConstantProductPool;
+
+#[contractimpl]
+impl ConstantProductPool {
+    pub fn __constructor(env: Env, token0: Address, token1: Address) {
+        if token0 == token1 {
+            panic_with_error!(&env, PoolError::InvalidToken);
+        }
+
+        save_pool(
+            &env,
+            &PoolState {
+                token0,
+                token1,
+                reserve0: 0,
+                reserve1: 0,
+                total_shares: 0,
+            },
+        );
+    }
+
+    /// Deposits up to each token maximum and returns (amount0, amount1, shares).
+    /// The first deposit sets the reserve ratio. Later deposits use the current ratio.
+    pub fn deposit(
+        env: Env,
+        user: Address,
+        max0: i128,
+        max1: i128,
+        min_shares: i128,
+    ) -> Result<(i128, i128, i128), PoolError> {
+        if max0 <= 0 || max1 <= 0 || min_shares < 0 {
+            return Err(PoolError::InvalidAmount);
+        }
+        user.require_auth();
+
+        let mut pool = load_pool(&env)?;
+        let (amount0, amount1, minted) = if pool.total_shares == 0 {
+            (max0, max1, initial_shares(&env, max0, max1))
+        } else {
+            let shares0 = mul_div(&env, max0, pool.total_shares, pool.reserve0);
+            let shares1 = mul_div(&env, max1, pool.total_shares, pool.reserve1);
+            let minted = as_amount(if shares0 <= shares1 { &shares0 } else { &shares1 })?;
+
+            (
+                mul_div_ceil(&env, minted, pool.reserve0, pool.total_shares)?,
+                mul_div_ceil(&env, minted, pool.reserve1, pool.total_shares)?,
+                minted,
+            )
+        };
+
+        if minted == 0 {
+            return Err(PoolError::ZeroOutput);
+        }
+        if minted < min_shares {
+            return Err(PoolError::Slippage);
+        }
+
+        let user_shares = checked_add(read_shares(&env, &user), minted)?;
+        pool.reserve0 = checked_add(pool.reserve0, amount0)?;
+        pool.reserve1 = checked_add(pool.reserve1, amount1)?;
+        pool.total_shares = checked_add(pool.total_shares, minted)?;
+
+        save_pool(&env, &pool);
+        write_shares(&env, &user, user_shares);
+
+        let pool_address = env.current_contract_address();
+        token::Client::new(&env, &pool.token0).transfer(&user, &pool_address, &amount0);
+        token::Client::new(&env, &pool.token1).transfer(&user, &pool_address, &amount1);
+
+        Ok((amount0, amount1, minted))
+    }
+
+    /// Burns shares and returns (amount0, amount1) in constructor token order.
+    pub fn withdraw(
+        env: Env,
+        user: Address,
+        shares: i128,
+        min0: i128,
+        min1: i128,
+    ) -> Result<(i128, i128), PoolError> {
+        if shares <= 0 || min0 < 0 || min1 < 0 {
+            return Err(PoolError::InvalidAmount);
+        }
+        user.require_auth();
+
+        let mut pool = load_pool(&env)?;
+        let user_shares = read_shares(&env, &user);
+        if shares > user_shares || shares > pool.total_shares {
+            return Err(PoolError::InsufficientShares);
+        }
+
+        let amount0 = as_amount(&mul_div(&env, shares, pool.reserve0, pool.total_shares))?;
+        let amount1 = as_amount(&mul_div(&env, shares, pool.reserve1, pool.total_shares))?;
+        if amount0 == 0 && amount1 == 0 {
+            return Err(PoolError::ZeroOutput);
+        }
+        if amount0 < min0 || amount1 < min1 {
+            return Err(PoolError::Slippage);
+        }
+
+        pool.reserve0 -= amount0;
+        pool.reserve1 -= amount1;
+        pool.total_shares -= shares;
+
+        save_pool(&env, &pool);
+        write_shares(&env, &user, user_shares - shares);
+
+        let pool_address = env.current_contract_address();
+        if amount0 > 0 {
+            token::Client::new(&env, &pool.token0).transfer(&pool_address, &user, &amount0);
+        }
+        if amount1 > 0 {
+            token::Client::new(&env, &pool.token1).transfer(&pool_address, &user, &amount1);
+        }
+
+        Ok((amount0, amount1))
+    }
+
+    /// Swaps exact input at the prevailing pool price and returns the output amount.
+    /// The 0.3% input fee stays in the pool.
+    ///
+    /// For relayed swaps, the user's signed Soroban authorization entry covers
+    /// this invocation and the nested SEP-41 transfer from the user to the pool.
+    /// Soroban enforces the signed entry's nonce and signature expiration ledger.
+    pub fn swap(
+        env: Env,
+        user: Address,
+        token_in: Address,
+        amount_in: i128,
+    ) -> Result<i128, PoolError> {
+        if amount_in <= 0 {
+            return Err(PoolError::InvalidAmount);
+        }
+        user.require_auth();
+
+        let mut pool = load_pool(&env)?;
+        let (reserve_in, reserve_out, input_is_token0) = if token_in == pool.token0 {
+            (pool.reserve0, pool.reserve1, true)
+        } else if token_in == pool.token1 {
+            (pool.reserve1, pool.reserve0, false)
+        } else {
+            return Err(PoolError::InvalidToken);
+        };
+        if reserve_in == 0 || reserve_out == 0 {
+            return Err(PoolError::PoolEmpty);
+        }
+
+        let new_reserve_in = checked_add(reserve_in, amount_in)?;
+        let amount_out = swap_output(&env, reserve_in, reserve_out, amount_in)?;
+        if amount_out == 0 {
+            return Err(PoolError::ZeroOutput);
+        }
+
+        let new_reserve_out = reserve_out - amount_out;
+        let token_out = if input_is_token0 {
+            pool.reserve0 = new_reserve_in;
+            pool.reserve1 = new_reserve_out;
+            &pool.token1
+        } else {
+            pool.reserve0 = new_reserve_out;
+            pool.reserve1 = new_reserve_in;
+            &pool.token0
+        };
+
+        save_pool(&env, &pool);
+
+        let pool_address = env.current_contract_address();
+        token::Client::new(&env, &token_in).transfer(&user, &pool_address, &amount_in);
+        token::Client::new(&env, token_out).transfer(&pool_address, &user, &amount_out);
+
+        Ok(amount_out)
+    }
+
+    /// Returns (reserve0, reserve1, total_shares) in constructor token order.
+    pub fn reserves(env: Env) -> Result<(i128, i128, i128), PoolError> {
+        let pool = load_pool(&env)?;
+        Ok((pool.reserve0, pool.reserve1, pool.total_shares))
+    }
+
+    pub fn share_balance(env: Env, user: Address) -> i128 {
+        read_shares(&env, &user)
+    }
+}
+
+fn load_pool(env: &Env) -> Result<PoolState, PoolError> {
+    let pool = env
+        .storage()
+        .instance()
+        .get(&DataKey::Pool)
+        .ok_or(PoolError::Uninitialized)?;
+    extend_instance_ttl(env);
+    Ok(pool)
+}
+
+fn save_pool(env: &Env, pool: &PoolState) {
+    env.storage().instance().set(&DataKey::Pool, pool);
+    extend_instance_ttl(env);
+}
+
+fn extend_instance_ttl(env: &Env) {
+    let max_ttl = env.storage().max_ttl();
+    env.storage().instance().extend_ttl(max_ttl / 2, max_ttl);
+}
+
+fn read_shares(env: &Env, user: &Address) -> i128 {
+    let key = DataKey::Shares(user.clone());
+    let storage = env.storage().persistent();
+    let balance: Option<i128> = storage.get(&key);
+    if let Some(balance) = balance {
+        let max_ttl = env.storage().max_ttl();
+        storage.extend_ttl(&key, max_ttl / 2, max_ttl);
+        balance
+    } else {
+        0
+    }
+}
+
+fn write_shares(env: &Env, user: &Address, balance: i128) {
+    let key = DataKey::Shares(user.clone());
+    let storage = env.storage().persistent();
+    if balance == 0 {
+        storage.remove(&key);
+    } else {
+        storage.set(&key, &balance);
+        let max_ttl = env.storage().max_ttl();
+        storage.extend_ttl(&key, max_ttl / 2, max_ttl);
+    }
+}
+
+fn checked_add(a: i128, b: i128) -> Result<i128, PoolError> {
+    a.checked_add(b).ok_or(PoolError::Overflow)
+}
+
+fn wide(env: &Env, amount: i128) -> U256 {
+    U256::from_u128(env, amount as u128)
+}
+
+fn as_amount(value: &U256) -> Result<i128, PoolError> {
+    let value = value.to_u128().ok_or(PoolError::Overflow)?;
+    i128::try_from(value).map_err(|_| PoolError::Overflow)
+}
+
+fn mul_div(env: &Env, a: i128, b: i128, divisor: i128) -> U256 {
+    wide(env, a).mul(&wide(env, b)).div(&wide(env, divisor))
+}
+
+fn mul_div_ceil(env: &Env, a: i128, b: i128, divisor: i128) -> Result<i128, PoolError> {
+    let numerator = wide(env, a).mul(&wide(env, b));
+    let rounded = numerator.add(&wide(env, divisor - 1));
+    as_amount(&rounded.div(&wide(env, divisor)))
+}
+
+fn initial_shares(env: &Env, amount0: i128, amount1: i128) -> i128 {
+    let product = wide(env, amount0).mul(&wide(env, amount1));
+    let mut low = amount0.min(amount1);
+    let mut high = amount0.max(amount1);
+
+    while low < high {
+        let distance = high - low;
+        let midpoint = low + distance / 2 + distance % 2;
+        let candidate = wide(env, midpoint);
+        if candidate.mul(&candidate) <= product {
+            low = midpoint;
+        } else {
+            high = midpoint - 1;
+        }
+    }
+
+    low
+}
+
+fn swap_output(
+    env: &Env,
+    reserve_in: i128,
+    reserve_out: i128,
+    amount_in: i128,
+) -> Result<i128, PoolError> {
+    let weighted_in = wide(env, amount_in).mul(&U256::from_u128(env, INPUT_WEIGHT));
+    let divisor = wide(env, reserve_in)
+        .mul(&U256::from_u128(env, FEE_DENOMINATOR))
+        .add(&weighted_in);
+
+    // Compute floor(weighted_in * reserve_out / divisor) in two base-2^64
+    // steps so each intermediate fits in U256.
+    let base = 1_u128 << 64;
+    let reserve_out = reserve_out as u128;
+    let high = U256::from_u128(env, reserve_out >> 64);
+    let low = U256::from_u128(env, reserve_out & (base - 1));
+    let base = U256::from_u128(env, base);
+
+    let high_product = weighted_in.mul(&high);
+    let high_quotient = high_product.div(&divisor);
+    let remainder = high_product.sub(&high_quotient.mul(&divisor));
+    let low_product = remainder.mul(&base).add(&weighted_in.mul(&low));
+    let quotient = high_quotient.mul(&base).add(&low_product.div(&divisor));
+
+    as_amount(&quotient)
+}
+```

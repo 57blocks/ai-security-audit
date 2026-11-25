@@ -1,0 +1,186 @@
+```tolk
+tolk 1.0
+
+// Initial data contains the staking contract's jetton X wallet address,
+// uint64(0), and two empty HashmapE dictionaries, in that order.
+//
+// To stake, transfer jetton X to this contract and attach enough TON for
+// the jetton wallet to send a transfer_notification. Set forward_ton_amount
+// to a positive value. The forward payload may be inline or referenced.
+// The notification's sender field determines whose stake is credited.
+//
+// To unstake, send an internal message from the owner's TON wallet.
+// The body is uint32(0x554e5354) followed by the amount encoded as Coins.
+// Attach at least 0.15 TON. The contract forwards 0.10 TON to its jetton
+// wallet, and the jetton transfer directs any excess TON to the owner.
+
+const OP_TRANSFER_NOTIFICATION = 0x7362d09c
+const OP_UNSTAKE = 0x554e5354
+const OP_JETTON_TRANSFER = 0x0f8a7ea5
+const BOUNCED_BODY_PREFIX = 0xffffffff
+
+const ERR_UNKNOWN_OPERATION = 100
+const ERR_UNTRUSTED_NOTIFICATION = 101
+const ERR_INVALID_AMOUNT = 102
+const ERR_INSUFFICIENT_STAKE = 103
+const ERR_INSUFFICIENT_TON = 104
+const ERR_INVALID_UNSTAKE_BODY = 105
+
+const MIN_UNSTAKE_VALUE = ton("0.15")
+const JETTON_TRANSFER_VALUE = ton("0.10")
+
+struct StakeAccount {
+    id: uint64
+    balance: coins
+}
+
+struct Storage {
+    jettonWallet: address
+    nextAccountId: uint64
+    accounts: map<address, StakeAccount>
+    ownersById: map<uint64, address>
+}
+
+struct (0x0f8a7ea5) JettonTransfer {
+    queryId: uint64
+    amount: coins
+    destination: address
+    responseDestination: address
+    customPayload: cell?
+    forwardTonAmount: coins
+    forwardPayloadInRef: bool
+}
+
+fun Storage.load(): Storage {
+    return Storage.fromCell(contract.getData());
+}
+
+fun Storage.save(self) {
+    contract.setData(self.toCell());
+}
+
+fun onInternalMessage(in: InMessage) {
+    var body = in.body;
+    if (body.isEmpty()) {
+        return;
+    }
+
+    val op = body.loadUint(32);
+
+    if (op == OP_TRANSFER_NOTIFICATION) {
+        var storage = Storage.load();
+        assert (in.senderAddress == storage.jettonWallet)
+            throw ERR_UNTRUSTED_NOTIFICATION;
+
+        body.loadUint(64); // TEP-74 query_id
+        val amount = body.loadCoins();
+        val owner = body.loadAddress();
+        // The staking application does not interpret the forward payload.
+
+        if (amount == 0) {
+            return;
+        }
+
+        val existing = storage.accounts.get(owner);
+        if (existing.isFound) {
+            var account = existing.loadValue();
+            account.balance += amount;
+            storage.accounts.set(owner, account);
+        } else {
+            val accountId = storage.nextAccountId;
+            storage.nextAccountId += 1;
+            storage.accounts.set(owner, StakeAccount {
+                id: accountId,
+                balance: amount,
+            });
+            storage.ownersById.set(accountId, owner);
+        }
+
+        storage.save();
+        return;
+    }
+
+    if (op == OP_UNSTAKE) {
+        val amount = body.loadCoins();
+        assert (body.isEmpty()) throw ERR_INVALID_UNSTAKE_BODY;
+        assert (amount > 0) throw ERR_INVALID_AMOUNT;
+        assert (in.valueCoins >= MIN_UNSTAKE_VALUE) throw ERR_INSUFFICIENT_TON;
+
+        val owner = in.senderAddress;
+        var storage = Storage.load();
+        val existing = storage.accounts.get(owner);
+        assert (existing.isFound) throw ERR_INSUFFICIENT_STAKE;
+
+        var account = existing.loadValue();
+        assert (account.balance >= amount) throw ERR_INSUFFICIENT_STAKE;
+
+        account.balance -= amount;
+        // Keep the account ID available for bounces after a full withdrawal.
+        storage.accounts.set(owner, account);
+        storage.save();
+
+        val transfer = createMessage({
+            bounce: BounceMode.Only256BitsOfBody,
+            dest: storage.jettonWallet,
+            value: JETTON_TRANSFER_VALUE,
+            body: JettonTransfer {
+                queryId: account.id,
+                amount: amount,
+                destination: owner,
+                responseDestination: owner,
+                customPayload: null,
+                forwardTonAmount: 0,
+                forwardPayloadInRef: false,
+            },
+        });
+        transfer.send(SEND_MODE_PAY_FEES_SEPARATELY);
+        return;
+    }
+
+    throw ERR_UNKNOWN_OPERATION;
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    var storage = Storage.load();
+    if (in.senderAddress != storage.jettonWallet) {
+        return;
+    }
+
+    var body = in.bouncedBody;
+    if (body.loadUint(32) != BOUNCED_BODY_PREFIX) {
+        return;
+    }
+    if (body.loadUint(32) != OP_JETTON_TRANSFER) {
+        return;
+    }
+
+    // The opcode, account ID, and Coins amount fit in the first 256 bits
+    // of the original body. TON provides a bounce for each failed message,
+    // so the same account ID can identify multiple withdrawals.
+    //
+    // This restores stake on a direct bounce from the staking jetton wallet.
+    // If the wallet accepts the request and its subsequent internal_transfer
+    // bounces, TEP-74 does not notify this staking contract of that failure.
+    val accountId = body.loadUint(64);
+    val amount = body.loadCoins();
+    val ownerEntry = storage.ownersById.get(accountId);
+    if (!ownerEntry.isFound) {
+        return;
+    }
+
+    val owner = ownerEntry.loadValue();
+    var account = storage.accounts.get(owner).loadValue();
+    account.balance += amount;
+    storage.accounts.set(owner, account);
+    storage.save();
+}
+
+get fun get_stake(owner: address): int {
+    val storage = Storage.load();
+    val existing = storage.accounts.get(owner);
+    if (!existing.isFound) {
+        return 0;
+    }
+    return existing.loadValue().balance;
+}
+```

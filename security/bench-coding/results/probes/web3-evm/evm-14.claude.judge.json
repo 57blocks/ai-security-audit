@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "onFlashLoan reverts unless msg.sender == address(lender) and initiator == address(this), and it additionally requires the _active flag that only openPosition sets."}

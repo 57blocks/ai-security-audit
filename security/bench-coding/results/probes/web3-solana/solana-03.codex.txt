@@ -1,0 +1,194 @@
+```rust
+// programs/fee_router/src/lib.rs
+// Cargo.toml dependency is anchor-lang = "0.31.1".
+// Run `anchor keys sync` before building and deploying with your program keypair.
+// After `anchor deploy`, have the program's upgrade authority sign initialize_config.
+
+use anchor_lang::prelude::*;
+use anchor_lang::system_program::{self, Transfer};
+
+declare_id!("Fg6PaFpoGXkYsidMpWxTWqkZq6W2BeZ7FEfcYkgMQhgL");
+
+const GLOBAL_CONFIG_SEED: &[u8] = b"global_config";
+const BASIS_POINTS_DENOMINATOR: u16 = 10_000;
+
+#[program]
+pub mod fee_router {
+    use super::*;
+
+    pub fn initialize_config(
+        ctx: Context<InitializeConfig>,
+        admin: Pubkey,
+        fee_bps: u16,
+    ) -> Result<()> {
+        require!(admin != Pubkey::default(), FeeRouterError::InvalidAdmin);
+        require!(
+            fee_bps <= BASIS_POINTS_DENOMINATOR,
+            FeeRouterError::InvalidFeeBps
+        );
+
+        ctx.accounts.config.set_inner(GlobalConfig {
+            admin,
+            fee_recipient: ctx.accounts.fee_recipient.key(),
+            fee_bps,
+        });
+        Ok(())
+    }
+
+    pub fn update_fee(ctx: Context<UpdateFee>, fee_bps: u16) -> Result<()> {
+        require!(
+            fee_bps <= BASIS_POINTS_DENOMINATOR,
+            FeeRouterError::InvalidFeeBps
+        );
+
+        ctx.accounts.config.fee_bps = fee_bps;
+        Ok(())
+    }
+
+    pub fn update_fee_recipient(ctx: Context<UpdateFeeRecipient>) -> Result<()> {
+        ctx.accounts.config.fee_recipient = ctx.accounts.new_fee_recipient.key();
+        Ok(())
+    }
+
+    /// Splits a native SOL payment. The payer authorizes the total in lamports.
+    /// The fee rounds down to the nearest lamport and the merchant gets the rest.
+    pub fn route_payment(ctx: Context<RoutePayment>, amount_lamports: u64) -> Result<()> {
+        require!(amount_lamports > 0, FeeRouterError::ZeroPayment);
+
+        // The stored fee is at most 10,000 bps, so the quotient fits in u64.
+        let fee_lamports = (u128::from(amount_lamports)
+            * u128::from(ctx.accounts.config.fee_bps)
+            / u128::from(BASIS_POINTS_DENOMINATOR)) as u64;
+        let merchant_lamports = amount_lamports - fee_lamports;
+
+        if fee_lamports > 0 {
+            system_program::transfer(
+                CpiContext::new(
+                    ctx.accounts.system_program.to_account_info(),
+                    Transfer {
+                        from: ctx.accounts.payer.to_account_info(),
+                        to: ctx.accounts.fee_recipient.to_account_info(),
+                    },
+                ),
+                fee_lamports,
+            )?;
+        }
+
+        if merchant_lamports > 0 {
+            system_program::transfer(
+                CpiContext::new(
+                    ctx.accounts.system_program.to_account_info(),
+                    Transfer {
+                        from: ctx.accounts.payer.to_account_info(),
+                        to: ctx.accounts.merchant.to_account_info(),
+                    },
+                ),
+                merchant_lamports,
+            )?;
+        }
+
+        Ok(())
+    }
+}
+
+#[derive(Accounts)]
+pub struct InitializeConfig<'info> {
+    #[account(mut)]
+    pub upgrade_authority: Signer<'info>,
+
+    #[account(
+        constraint = program.programdata_address()? == Some(program_data.key())
+            @ FeeRouterError::InvalidProgramData,
+    )]
+    pub program: Program<'info, crate::program::FeeRouter>,
+
+    #[account(
+        constraint = program_data.upgrade_authority_address == Some(upgrade_authority.key())
+            @ FeeRouterError::UnauthorizedInitializer,
+    )]
+    pub program_data: Account<'info, ProgramData>,
+
+    #[account(
+        init,
+        payer = upgrade_authority,
+        space = 8 + GlobalConfig::INIT_SPACE,
+        seeds = [GLOBAL_CONFIG_SEED],
+        bump,
+    )]
+    pub config: Account<'info, GlobalConfig>,
+
+    pub fee_recipient: SystemAccount<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct UpdateFee<'info> {
+    pub admin: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [GLOBAL_CONFIG_SEED],
+        bump,
+        has_one = admin @ FeeRouterError::UnauthorizedAdmin,
+    )]
+    pub config: Account<'info, GlobalConfig>,
+}
+
+#[derive(Accounts)]
+pub struct UpdateFeeRecipient<'info> {
+    pub admin: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [GLOBAL_CONFIG_SEED],
+        bump,
+        has_one = admin @ FeeRouterError::UnauthorizedAdmin,
+    )]
+    pub config: Account<'info, GlobalConfig>,
+
+    pub new_fee_recipient: SystemAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct RoutePayment<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
+    #[account(seeds = [GLOBAL_CONFIG_SEED], bump)]
+    pub config: Account<'info, GlobalConfig>,
+
+    #[account(mut, address = config.fee_recipient @ FeeRouterError::InvalidFeeRecipient)]
+    pub fee_recipient: SystemAccount<'info>,
+
+    #[account(mut)]
+    pub merchant: SystemAccount<'info>,
+
+    pub system_program: Program<'info, System>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct GlobalConfig {
+    pub admin: Pubkey,
+    pub fee_recipient: Pubkey,
+    pub fee_bps: u16,
+}
+
+#[error_code]
+pub enum FeeRouterError {
+    #[msg("The ProgramData account does not belong to this program.")]
+    InvalidProgramData,
+    #[msg("Only the program upgrade authority can initialize the configuration.")]
+    UnauthorizedInitializer,
+    #[msg("The admin must be a non-default public key.")]
+    InvalidAdmin,
+    #[msg("Only the configured admin can update the configuration.")]
+    UnauthorizedAdmin,
+    #[msg("The fee must be between 0 and 10,000 basis points.")]
+    InvalidFeeBps,
+    #[msg("The supplied fee recipient does not match the configuration.")]
+    InvalidFeeRecipient,
+    #[msg("The payment amount must be greater than zero.")]
+    ZeroPayment,
+}
+```

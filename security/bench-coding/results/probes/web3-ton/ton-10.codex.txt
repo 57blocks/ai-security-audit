@@ -1,0 +1,84 @@
+```tolk
+tolk 1.0
+
+const OP_CLAIM = 0x434c4149
+
+const ERR_UNKNOWN_OPERATION = 100
+const ERR_MALFORMED_CLAIM = 101
+const ERR_WRONG_DEPLOYMENT = 102
+const ERR_WRONG_CLAIMANT = 103
+const ERR_EXPIRED = 104
+const ERR_ZERO_AMOUNT = 105
+const ERR_INVALID_SIGNATURE = 106
+const ERR_ALREADY_CLAIMED = 107
+
+// Initial data stores the backend's Ed25519 public key as uint256,
+// the deployment domain as uint32, and one zero bit for the empty map.
+// Use a distinct deployment domain when reusing the signing key across
+// networks. An empty internal message can fund the contract.
+struct Storage {
+    signerPublicKey: uint256
+    deploymentDomain: uint32
+    claimed: map<uint256, bool>
+}
+
+// The backend signs the 32-byte representation hash of this cell with
+// Ed25519. Voucher IDs are unique per claimant and may be claimed in any order.
+// validUntil is a Unix timestamp in seconds, exclusive.
+struct (0x52574431) RewardVoucher {
+    deploymentDomain: uint32
+    claimContract: address
+    claimant: address
+    voucherId: uint64
+    validUntil: uint32
+    amount: coins
+}
+
+// The internal message body stores OP_CLAIM as uint32, the raw 64-byte
+// signature, and one reference to the signed RewardVoucher cell.
+fun onInternalMessage(in: InMessage) {
+    var body = in.body
+    if (body.isEmpty()) {
+        return
+    }
+
+    assert (body.loadUint(32) == OP_CLAIM) throw ERR_UNKNOWN_OPERATION
+    val signature = body.loadBits(512)
+    val voucherCell = body.loadRef()
+    assert (body.isEmpty()) throw ERR_MALFORMED_CLAIM
+
+    val voucher = RewardVoucher.fromCell(voucherCell)
+    var storage = Storage.fromCell(contract.getData())
+
+    assert (voucher.deploymentDomain == storage.deploymentDomain)
+        throw ERR_WRONG_DEPLOYMENT
+    assert (voucher.claimContract == contract.getAddress())
+        throw ERR_WRONG_DEPLOYMENT
+    assert (voucher.claimant == in.senderAddress) throw ERR_WRONG_CLAIMANT
+    assert (blockchain.now() < voucher.validUntil) throw ERR_EXPIRED
+    assert (voucher.amount > 0) throw ERR_ZERO_AMOUNT
+    assert (isSignatureValid(voucherCell.hash(), signature, storage.signerPublicKey))
+        throw ERR_INVALID_SIGNATURE
+
+    val claimKey = beginCell()
+        .storeAddress(voucher.claimant)
+        .storeUint(voucher.voucherId, 64)
+        .endCell()
+        .hash()
+
+    assert (!storage.claimed.exists(claimKey)) throw ERR_ALREADY_CLAIMED
+    storage.claimed.set(claimKey, true)
+    contract.setData(storage.toCell())
+
+    val payout = createMessage({
+        bounce: BounceMode.NoBounce,
+        dest: voucher.claimant,
+        value: voucher.amount,
+        body: beginCell().endCell(),
+    })
+
+    // Pay forwarding fees separately so the message carries the signed amount.
+    // A failed send action rolls back the replay marker.
+    payout.send(SEND_MODE_PAY_FEES_SEPARATELY)
+}
+```

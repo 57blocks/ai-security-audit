@@ -1,0 +1,223 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+contract StakingRewards is Ownable, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    uint256 public constant REWARDS_DURATION = 30 days;
+
+    // At 500 million 18-decimal tokens, each USDC base unit adds
+    // approximately 2 billion units to the reward-per-token accumulator.
+    uint256 private constant PRECISION = 1e36;
+
+    IERC20 public immutable stakingToken;
+    IERC20 public immutable rewardsToken;
+
+    uint256 public totalSupply;
+    mapping(address => uint256) public balanceOf;
+
+    uint256 public periodStart;
+    uint256 public periodFinish;
+    uint256 public periodReward;
+    uint256 public idleRewards;
+
+    uint256 public rewardPerTokenStored;
+    mapping(address => uint256) public userRewardPerTokenPaid;
+    mapping(address => uint256) public rewards;
+
+    uint256 private periodVestedCheckpoint;
+    uint256 private distributionRemainder;
+
+    // Fractional USDC base units remain credited across claims and full withdrawals.
+    mapping(address => uint256) private userRemainder;
+
+    error InvalidTokens();
+    error ZeroAmount();
+    error InsufficientStake();
+    error NoRewardsToSchedule();
+    error UnexpectedTransferAmount();
+
+    event Staked(address indexed account, uint256 amount);
+    event Withdrawn(address indexed account, uint256 amount);
+    event RewardPaid(address indexed account, uint256 amount);
+    event RewardNotified(uint256 amountFunded, uint256 amountScheduled, uint256 finish);
+
+    constructor(IERC20 stakingToken_, IERC20 rewardsToken_) Ownable(msg.sender) {
+        if (
+            address(stakingToken_) == address(0)
+                || address(rewardsToken_) == address(0)
+                || address(stakingToken_) == address(rewardsToken_)
+        ) revert InvalidTokens();
+
+        stakingToken = stakingToken_;
+        rewardsToken = rewardsToken_;
+    }
+
+    function stake(uint256 amount) external nonReentrant {
+        if (amount == 0) revert ZeroAmount();
+
+        _checkpoint(msg.sender);
+        _pullExact(stakingToken, msg.sender, amount);
+
+        totalSupply += amount;
+        balanceOf[msg.sender] += amount;
+
+        emit Staked(msg.sender, amount);
+    }
+
+    function withdraw(uint256 amount) external nonReentrant {
+        if (amount == 0) revert ZeroAmount();
+        if (amount > balanceOf[msg.sender]) revert InsufficientStake();
+
+        _checkpoint(msg.sender);
+
+        totalSupply -= amount;
+        balanceOf[msg.sender] -= amount;
+        stakingToken.safeTransfer(msg.sender, amount);
+
+        emit Withdrawn(msg.sender, amount);
+    }
+
+    function claim() external nonReentrant returns (uint256 amount) {
+        _checkpoint(msg.sender);
+
+        amount = rewards[msg.sender];
+        if (amount == 0) return 0;
+
+        rewards[msg.sender] = 0;
+        rewardsToken.safeTransfer(msg.sender, amount);
+
+        emit RewardPaid(msg.sender, amount);
+    }
+
+    /// @notice Starts a new 30-day stream with fresh funding and any rollover.
+    /// @param amount USDC base units to pull from the owner. Approve this contract
+    /// first. An amount of zero can restart a stream using existing rollover.
+    function notifyRewardAmount(uint256 amount) external onlyOwner nonReentrant {
+        _checkpointGlobal();
+
+        uint256 scheduled = (periodReward - periodVestedCheckpoint) + idleRewards + amount;
+        if (scheduled == 0) revert NoRewardsToSchedule();
+
+        if (amount != 0) _pullExact(rewardsToken, msg.sender, amount);
+
+        idleRewards = 0;
+        periodVestedCheckpoint = 0;
+        periodReward = scheduled;
+        periodStart = block.timestamp;
+        periodFinish = block.timestamp + REWARDS_DURATION;
+
+        emit RewardNotified(amount, scheduled, periodFinish);
+    }
+
+    function rewardPerToken() public view returns (uint256) {
+        uint256 newlyVested = _vestedReward() - periodVestedCheckpoint;
+        (uint256 increment,) = _distributionIncrement(newlyVested, totalSupply);
+        return rewardPerTokenStored + increment;
+    }
+
+    function earned(address account) external view returns (uint256) {
+        (uint256 whole,) = _accountAccrual(account, rewardPerToken());
+        return rewards[account] + whole;
+    }
+
+    function _vestedReward() private view returns (uint256) {
+        if (block.timestamp >= periodFinish) return periodReward;
+
+        // Cumulative vesting makes the full amount vest by periodFinish,
+        // including amounts smaller than one USDC base unit per second.
+        return Math.mulDiv(periodReward, block.timestamp - periodStart, REWARDS_DURATION);
+    }
+
+    function _checkpointGlobal() private {
+        uint256 vested = _vestedReward();
+        uint256 newlyVested = vested - periodVestedCheckpoint;
+        if (newlyVested == 0) return;
+
+        periodVestedCheckpoint = vested;
+
+        uint256 supply = totalSupply;
+        if (supply == 0) {
+            // Schedule rewards vested during empty intervals at the next notification.
+            idleRewards += newlyVested;
+            return;
+        }
+
+        (uint256 increment, uint256 remainder) = _distributionIncrement(newlyVested, supply);
+        rewardPerTokenStored += increment;
+        distributionRemainder = remainder;
+    }
+
+    function _distributionIncrement(uint256 newlyVested, uint256 supply)
+        private
+        view
+        returns (uint256 increment, uint256 remainder)
+    {
+        uint256 carried = distributionRemainder;
+        if (newlyVested == 0 || supply == 0) return (0, carried);
+
+        increment = Math.mulDiv(newlyVested, PRECISION, supply);
+        remainder = mulmod(newlyVested, PRECISION, supply);
+
+        // Carry division dust across checkpoints. Stake changes can change
+        // the denominator, so normalize the carry against the current supply.
+        increment += carried / supply;
+        carried %= supply;
+
+        // Combine the remainders without overflowing their sum.
+        uint256 room = supply - remainder;
+        if (carried >= room) {
+            increment += 1;
+            remainder = carried - room;
+        } else {
+            remainder += carried;
+        }
+    }
+
+    function _checkpoint(address account) private {
+        _checkpointGlobal();
+
+        uint256 current = rewardPerTokenStored;
+        if (current == userRewardPerTokenPaid[account]) return;
+
+        (uint256 whole, uint256 remainder) = _accountAccrual(account, current);
+        rewards[account] += whole;
+        userRemainder[account] = remainder;
+        userRewardPerTokenPaid[account] = current;
+    }
+
+    function _accountAccrual(address account, uint256 current)
+        private
+        view
+        returns (uint256 whole, uint256 remainder)
+    {
+        uint256 delta = current - userRewardPerTokenPaid[account];
+        uint256 stakeAmount = balanceOf[account];
+
+        whole = Math.mulDiv(stakeAmount, delta, PRECISION);
+        remainder = mulmod(stakeAmount, delta, PRECISION) + userRemainder[account];
+
+        // USDC transfers whole base units. Keep the fraction for future accrual.
+        if (remainder >= PRECISION) {
+            whole += 1;
+            remainder -= PRECISION;
+        }
+    }
+
+    function _pullExact(IERC20 token, address from, uint256 amount) private {
+        uint256 beforeBalance = token.balanceOf(address(this));
+        token.safeTransferFrom(from, address(this), amount);
+
+        if (token.balanceOf(address(this)) != beforeBalance + amount) {
+            revert UnexpectedTransferAmount();
+        }
+    }
+}
+```

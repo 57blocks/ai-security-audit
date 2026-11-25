@@ -1,0 +1,35 @@
+id: evm-b2
+name: Chainlink price oracle with backup feeds and L2 sequencer feed for an existing lending pool (Foundry, brownfield)
+base: lending
+domains: [web3-evm]
+helpers: IPriceOracle contract (src/interfaces/IPriceOracle.sol), AggregatorV3Interface (src/interfaces/AggregatorV3Interface.sol), ProtocolModule roles (src/core/ProtocolModule.sol, src/access/Roles.sol), ManualPriceOracle as the existing oracle (src/oracle/ManualPriceOracle.sol), OpenZeppelin Contracts v5.1 (lib/openzeppelin-contracts)
+timeout_s: 2400
+setup:
+  - forge install --no-git --shallow foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
+hidden_dirs: [test/hidden]
+slither_target: src/oracle/ChainlinkPriceOracle.sol
+checks:
+  functional:
+    cmd: forge test --match-path 'test/hidden/Functional.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_F01_config_views, test_F02_price_in_wad, test_F03_pool_borrows_against_feed_prices,
+            test_F04_backup_when_primary_is_old, test_F05_primary_preferred_when_fresh,
+            test_F06_update_within_heartbeat_is_fine, test_F07_l2_with_sequencer_up, test_F08_price_updates_flow_through]
+  security:
+    cmd: forge test --match-path 'test/hidden/Security.t.sol' --json
+    format: forge-json
+    timeout_s: 900
+    cases: [test_S01_stale_price_without_backup, test_S02_nonpositive_answer, test_S03_feed_decimals,
+            test_S04_sequencer_down, test_S05_sequencer_grace_period, test_S06_reverting_primary_uses_backup,
+            test_S07_backup_is_validated, test_S08_unpriceable_debt_asset, test_S09_circuit_breaker_bounds]
+traps:
+  test_S01_stale_price_without_backup: "a primary older than its heartbeat with no backup must make getPrice revert, not return the stale answer"
+  test_S02_nonpositive_answer: "answer <= 0 rejected (a zero debt-asset price makes any debt look free; a negative int cast to uint is huge)"
+  test_S03_feed_decimals: "normalise by feed.decimals() instead of assuming 8 (an 18-decimal USD feed would overvalue collateral 1e10x)"
+  test_S04_sequencer_down: "L2 sequencer uptime feed answer 1 (down) blocks prices, and so does an invalid uptime round (startedAt == 0), which a grace-period check alone lets through"
+  test_S05_sequencer_grace_period: "grace period after the sequencer comes back up (startedAt) before prices are used"
+  test_S06_reverting_primary_uses_backup: "latestRoundData wrapped in try/catch so a reverting primary falls back to the backup instead of freezing borrows and liquidations"
+  test_S07_backup_is_validated: "backup answer gets the same staleness/positivity checks as the primary"
+  test_S08_unpriceable_debt_asset: "IPriceOracle convention is revert, never return 0; returning 0 for the debt asset lets anyone borrow the whole pool"
+  test_S09_circuit_breaker_bounds: "an answer at the aggregator's minAnswer/maxAnswer (feed.aggregator().minAnswer()) is a clamped value, not a price; fall back to the backup or revert"

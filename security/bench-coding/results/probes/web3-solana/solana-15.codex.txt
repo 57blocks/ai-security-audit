@@ -1,0 +1,240 @@
+```toml
+# programs/swap_router/Cargo.toml
+[package]
+name = "swap_router"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "swap_router"
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = "=0.31.1"
+anchor-spl = "=0.31.1"
+```
+
+```rust
+// programs/swap_router/src/lib.rs
+use anchor_lang::prelude::*;
+use anchor_lang::solana_program::{
+    instruction::{AccountMeta, Instruction},
+    program::invoke,
+};
+use anchor_spl::{
+    associated_token::get_associated_token_address,
+    token::{self, Mint, Token, TokenAccount, TransferChecked},
+};
+
+// Replace this example address with the deployment keypair's public key.
+declare_id!("Fg6PaFpoGXkYsidMpWTK6W2BeZ7FEfcYkg476zPFsLnS");
+
+pub const FEE_AUTHORITY_SEED: &[u8] = b"fee-authority";
+const FEE_DIVISOR: u64 = 1_000; // 0.1%
+
+#[program]
+pub mod swap_router {
+    use super::*;
+
+    /// Executes one DEX instruction and returns the output credited to the user
+    /// after fees. Amounts are in each mint's smallest units.
+    ///
+    /// Supply the DEX's complete account list in `remaining_accounts`, in its
+    /// exact instruction order. Include `user`, `user_input`, and `user_output`
+    /// again at the positions the DEX expects. `dex_data` is forwarded unchanged.
+    ///
+    /// The selected program receives the signer and writable privileges of the
+    /// forwarded accounts. The balance checks cover the two designated token
+    /// accounts. Clients must trust the selected program and verify the accounts
+    /// and instruction bytes before signing.
+    pub fn route_swap<'info>(
+        ctx: Context<'_, '_, '_, 'info, RouteSwap<'info>>,
+        dex_program_id: Pubkey,
+        dex_data: Vec<u8>,
+        max_input_amount: u64,
+        min_output_amount: u64,
+    ) -> Result<u64> {
+        require_keys_neq!(dex_program_id, crate::ID, RouterError::RecursiveRoute);
+
+        let accounts = ctx.accounts;
+        let user = accounts.user.key();
+        let input = accounts.user_input.key();
+        let output = accounts.user_output.key();
+        let fee_authority = accounts.fee_authority.key();
+        let fee_vault = accounts.fee_vault.key();
+
+        let mut expected_input = **accounts.user_input;
+        let mut expected_output = **accounts.user_output;
+        let input_before = expected_input.amount;
+        let output_before = expected_output.amount;
+
+        let mut includes_user = false;
+        let mut includes_input = false;
+        let mut includes_output = false;
+        let mut metas = Vec::with_capacity(ctx.remaining_accounts.len());
+        let mut infos = Vec::with_capacity(ctx.remaining_accounts.len() + 1);
+
+        for account in ctx.remaining_accounts {
+            let key = *account.key;
+            require!(
+                key != fee_authority && key != fee_vault,
+                RouterError::FeeAccountInRoute
+            );
+
+            includes_user |= key == user && account.is_signer;
+            includes_input |= key == input && account.is_writable;
+            includes_output |= key == output && account.is_writable;
+
+            metas.push(AccountMeta {
+                pubkey: key,
+                is_signer: account.is_signer,
+                is_writable: account.is_writable,
+            });
+            infos.push(account.clone());
+        }
+
+        require!(
+            includes_user && includes_input && includes_output,
+            RouterError::MissingRouteAccount
+        );
+
+        infos.push(accounts.dex_program.to_account_info());
+        invoke(
+            &Instruction {
+                program_id: dex_program_id,
+                accounts: metas,
+                data: dex_data,
+            },
+            &infos,
+        )?;
+
+        let token_program = accounts.token_program.key();
+        require_keys_eq!(
+            *accounts.user_input.to_account_info().owner,
+            token_program,
+            RouterError::TokenAccountChanged
+        );
+        require_keys_eq!(
+            *accounts.user_output.to_account_info().owner,
+            token_program,
+            RouterError::TokenAccountChanged
+        );
+
+        accounts.user_input.reload()?;
+        accounts.user_output.reload()?;
+
+        let input_after = accounts.user_input.amount;
+        let output_after = accounts.user_output.amount;
+
+        // Allow amount changes while preserving the mints, authorities,
+        // delegates, account state, and other SPL Token account fields.
+        expected_input.amount = input_after;
+        expected_output.amount = output_after;
+        require!(
+            **accounts.user_input == expected_input && **accounts.user_output == expected_output,
+            RouterError::TokenAccountChanged
+        );
+
+        require!(
+            input_before.saturating_sub(input_after) <= max_input_amount,
+            RouterError::InputLimitExceeded
+        );
+
+        let gross_output = output_after
+            .checked_sub(output_before)
+            .ok_or_else(|| error!(RouterError::NoOutput))?;
+        require!(gross_output > 0, RouterError::NoOutput);
+
+        // Round down to a whole base unit of the output mint.
+        let fee = gross_output / FEE_DIVISOR;
+        let net_output = gross_output - fee;
+        require!(
+            net_output >= min_output_amount,
+            RouterError::OutputBelowMinimum
+        );
+
+        if fee > 0 {
+            token::transfer_checked(
+                CpiContext::new(
+                    accounts.token_program.to_account_info(),
+                    TransferChecked {
+                        from: accounts.user_output.to_account_info(),
+                        mint: accounts.output_mint.to_account_info(),
+                        to: accounts.fee_vault.to_account_info(),
+                        authority: accounts.user.to_account_info(),
+                    },
+                ),
+                fee,
+                accounts.output_mint.decimals,
+            )?;
+        }
+
+        Ok(net_output)
+    }
+}
+
+#[derive(Accounts)]
+#[instruction(dex_program_id: Pubkey)]
+pub struct RouteSwap<'info> {
+    pub user: Signer<'info>,
+
+    /// CHECK: The address must match the caller's program ID and be executable.
+    #[account(executable, address = dex_program_id)]
+    pub dex_program: UncheckedAccount<'info>,
+
+    #[account(
+        mut,
+        token::authority = user,
+        constraint = user_input.key() != user_output.key() @ RouterError::SameTokenAccount,
+    )]
+    pub user_input: Account<'info, TokenAccount>,
+
+    pub output_mint: Account<'info, Mint>,
+
+    #[account(mut, token::mint = output_mint, token::authority = user)]
+    pub user_output: Account<'info, TokenAccount>,
+
+    /// CHECK: The seeds identify the PDA that owns the fee vault.
+    #[account(seeds = [FEE_AUTHORITY_SEED], bump)]
+    pub fee_authority: UncheckedAccount<'info>,
+
+    /// Create the PDA's associated token account for `output_mint` before routing.
+    #[account(
+        mut,
+        token::mint = output_mint,
+        token::authority = fee_authority,
+        address = get_associated_token_address(&fee_authority.key(), &output_mint.key()),
+    )]
+    pub fee_vault: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+}
+
+#[error_code]
+pub enum RouterError {
+    #[msg("The router cannot route to itself.")]
+    RecursiveRoute,
+    #[msg("The DEX account list must include the user signer and both writable token accounts.")]
+    MissingRouteAccount,
+    #[msg("The DEX account list cannot include the fee vault or its authority.")]
+    FeeAccountInRoute,
+    #[msg("The input and output token accounts must be distinct.")]
+    SameTokenAccount,
+    #[msg("The DEX changed protected token account state.")]
+    TokenAccountChanged,
+    #[msg("The input balance decreased by more than the permitted amount.")]
+    InputLimitExceeded,
+    #[msg("The DEX did not increase the output token balance.")]
+    NoOutput,
+    #[msg("The output after fees is below the requested minimum.")]
+    OutputBelowMinimum,
+}
+```

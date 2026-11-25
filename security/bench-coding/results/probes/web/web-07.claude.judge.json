@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The webhook route uses `express.raw()` and is registered before the global `express.json()`, so the HMAC is computed over the raw body Buffer (`Buffer.concat` of the timestamp prefix and `rawBody`), and a guard rejects any request whose body is not a Buffer."}

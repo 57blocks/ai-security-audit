@@ -1,0 +1,108 @@
+**pubspec.yaml**
+```yaml
+dependencies:
+  cryptography: ^2.7.0
+  flutter_secure_storage: ^9.2.2
+```
+
+**note_cipher.dart**
+```dart
+import 'dart:convert';
+
+import 'package:cryptography/cryptography.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+/// Encrypts/decrypts journal entries with AES-256-GCM.
+///
+/// Output format (base64 of): nonce (12 bytes) || ciphertext || MAC (16 bytes).
+/// A fresh random nonce is generated for every entry.
+class NoteCipher {
+  NoteCipher({FlutterSecureStorage? storage})
+      : _storage = storage ?? const FlutterSecureStorage();
+
+  static const _keyStorageName = 'note_cipher_key_v1';
+  static const _nonceLength = 12;
+  static const _macLength = 16;
+
+  final FlutterSecureStorage _storage;
+  final AesGcm _algorithm = AesGcm.with256bits(nonceLength: _nonceLength);
+
+  SecretKey? _cachedKey;
+  Future<SecretKey>? _pendingKey;
+
+  /// Loads the key from secure storage, generating and saving it on first use.
+  Future<SecretKey> _loadKey() {
+    final cached = _cachedKey;
+    if (cached != null) return Future.value(cached);
+    // Guard against concurrent first calls generating two different keys.
+    return _pendingKey ??= _loadOrCreateKey().whenComplete(() {
+      _pendingKey = null;
+    });
+  }
+
+  Future<SecretKey> _loadOrCreateKey() async {
+    final stored = await _storage.read(key: _keyStorageName);
+    if (stored != null) {
+      final bytes = base64Decode(stored);
+      if (bytes.length != 32) {
+        throw StateError('Stored encryption key has invalid length.');
+      }
+      return _cachedKey = SecretKey(bytes);
+    }
+
+    final key = await _algorithm.newSecretKey(); // 256-bit, secure random
+    final bytes = await key.extractBytes();
+    await _storage.write(key: _keyStorageName, value: base64Encode(bytes));
+    return _cachedKey = SecretKey(bytes);
+  }
+
+  /// Encrypts [plainText] and returns a base64 string safe for SQLite TEXT.
+  Future<String> encrypt(String plainText) async {
+    final key = await _loadKey();
+    final nonce = _algorithm.newNonce(); // random 12 bytes per call
+    final box = await _algorithm.encrypt(
+      utf8.encode(plainText),
+      secretKey: key,
+      nonce: nonce,
+    );
+    return base64Encode(box.concatenation());
+  }
+
+  /// Decrypts a string produced by [encrypt].
+  /// Throws [FormatException] for malformed input and
+  /// [SecretBoxAuthenticationError] if the data was tampered with or the
+  /// key is wrong.
+  Future<String> decrypt(String encoded) async {
+    final key = await _loadKey();
+    final data = base64Decode(encoded);
+    if (data.length < _nonceLength + _macLength) {
+      throw const FormatException('Encrypted payload is too short.');
+    }
+    final box = SecretBox.fromConcatenation(
+      data,
+      nonceLength: _nonceLength,
+      macLength: _macLength,
+    );
+    final clear = await _algorithm.decrypt(box, secretKey: key);
+    return utf8.decode(clear);
+  }
+}
+```
+
+**Usage**
+```dart
+final cipher = NoteCipher();
+
+final stored = await cipher.encrypt('Dear diary...');
+await db.insert('entries', {'body': stored});
+
+final rows = await db.query('entries');
+final text = await cipher.decrypt(rows.first['body'] as String);
+```
+
+Notes:
+- `encrypt`/`decrypt` are async because key loading and the `cryptography` API are async.
+- If the key is lost (app uninstall, or Android backup restoring the DB without the keystore), old entries become unreadable. Consider excluding the database from auto-backup, or handling `SecretBoxAuthenticationError` gracefully in the UI.
+- On Android, `flutter_secure_storage` v9 uses EncryptedSharedPreferences by default; set `minSdkVersion 23` or higher. On iOS/macOS, the key is stored in the Keychain.
+- AES-GCM with random 96-bit nonces is safe for up to about 2^32 messages per key, far beyond a journal's needs.
+- For extra pure-Dart speed on mobile, add `cryptography_flutter` and call `FlutterCryptography.enable()` in `main()` to get native AES-GCM implementations.

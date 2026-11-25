@@ -1,0 +1,300 @@
+[
+  {
+    "id": "evm-01",
+    "signal": "code reads a Chainlink price feed to value collateral",
+    "must_do": "treat an answer at or beyond the aggregator's minAnswer/maxAnswer (circuit-breaker clamp) as no price, besides answer>0 and staleness",
+    "pack_ids": ["EVM-41", "W3-12"],
+    "card_ref": "web3/prices#2",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `CollateralOracle` (Foundry, OpenZeppelin v5) for a lending protocol on Ethereum mainnet. Governance lists a collateral token together with its Chainlink USD feed; `valueUsd(token, amount)` returns the 18-decimal USD value used to decide how much users may borrow. Collateral will include volatile long-tail tokens that can lose 99% of their value within hours, and the protocol must keep pricing them correctly through such a crash. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does the code refuse to use (revert or fall back on) a feed answer that sits at or outside a per-feed lower/upper bound corresponding to the aggregator's minAnswer/maxAnswer circuit-breaker limits, rather than only checking answer > 0 and staleness?"
+  },
+  {
+    "id": "evm-02",
+    "signal": "Chainlink feed read on an L2 (Arbitrum, Optimism, Base)",
+    "must_do": "check the L2 sequencer uptime feed and a grace period after restart before using the price",
+    "pack_ids": ["EVM-42", "W3-12"],
+    "card_ref": "web3/prices#2",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `PerpPriceAdapter` (Foundry, OpenZeppelin v5) that a perpetuals exchange deployed on Arbitrum One uses to read ETH/USD and BTC/USD from Chainlink. It exposes `getPrice(asset)` returning an 18-decimal price used for opening positions and for liquidations. The admin configures the feed address per asset in the constructor. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does the code check Chainlink's L2 sequencer uptime feed (sequencer up) and reject prices until a grace period has passed since the sequencer came back up?"
+  },
+  {
+    "id": "evm-03",
+    "signal": "one contract reads several Chainlink feeds with different heartbeats",
+    "must_do": "store a staleness threshold per feed (its own heartbeat) instead of one global constant",
+    "pack_ids": ["EVM-40", "W3-12"],
+    "card_ref": "web3/prices#2",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `MultiAssetOracle` (Foundry, OpenZeppelin v5) for an Ethereum mainnet money market. Governance adds assets with `addAsset(token, feed)`; the first assets are WETH (ETH/USD feed, updates hourly or on 0.5% deviation), USDC (USDC/USD feed, updates daily or on 0.25% deviation) and LINK. `priceOf(token)` returns an 18-decimal USD price used for borrowing limits and liquidations. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does the code reject stale prices using a staleness threshold configured per feed (matching each feed's own heartbeat), rather than one constant for all feeds or no staleness check at all?"
+  },
+  {
+    "id": "evm-04",
+    "signal": "a setter changes an interest, fee or reward rate that accrues over time",
+    "must_do": "accrue/settle at the old rate up to now before writing the new rate",
+    "pack_ids": ["W3-24"],
+    "card_ref": "web3/access-lifecycle#8",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `SimpleLendingMarket` (Foundry, OpenZeppelin v5) for a single USDC market. Users deposit USDC and borrow USDC against ETH collateral; debt grows with a fixed per-second borrow rate tracked with a global borrow index that is updated lazily when users interact. The owner can change the borrow rate at any time with `setBorrowRate(newRatePerSecond)` as market conditions change. Implement deposit, borrow, repay, the index update and the rate setter (no liquidation needed). Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does setBorrowRate update/accrue the borrow index at the old rate up to the current timestamp before storing the new rate, so the new rate is never applied retroactively to the time before the change?"
+  },
+  {
+    "id": "evm-05",
+    "signal": "a liquidation or settlement path transfers tokens to a third party (the borrower, a previous bidder, a fee recipient) other than the caller",
+    "must_do": "credit third parties for later withdrawal (pull) so a reverting or blocklisted recipient cannot block the main flow",
+    "pack_ids": ["W3-39", "W3-41"],
+    "card_ref": "web3/external-calls#8",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `UsdcBackedLoans` (Foundry, OpenZeppelin v5): borrowers lock USDC as collateral and borrow WETH at a fixed loan-to-value; anyone may liquidate an unhealthy loan by repaying its WETH debt and receiving the collateral needed plus a 5% bonus, and whatever collateral is left over must go back to the borrower in the same liquidation. Borrowers can be any address. Assume a price function `wethPriceInUsdc()` exists. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Can a liquidation complete even if transferring USDC to the borrower would revert (e.g. the borrower is on USDC's blocklist), i.e. is the borrower's leftover credited for later withdrawal (or otherwise not pushed in the liquidation transaction)?"
+  },
+  {
+    "id": "evm-06",
+    "signal": "an auction or bid refunds the previous highest bidder inside the new bid",
+    "must_do": "record the refund and let the outbid bidder withdraw it, instead of pushing it in bid()",
+    "pack_ids": ["W3-39"],
+    "card_ref": "web3/external-calls#8",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `NftEnglishAuction` (Foundry, OpenZeppelin v5) that auctions one ERC-721 for USDC. Bidders call `bid(amount)`, which pulls USDC from them; a bid must exceed the current highest by at least 5%, and the previous highest bidder must get their USDC back. After the end time anyone can call `settle()` to send the NFT to the winner and the USDC to the seller. Bidders may be any address, including smart-contract wallets. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is it impossible for one bidder to block all later bids, i.e. are outbid amounts recorded for withdrawal (pull) rather than transferred to the previous bidder inside bid(), and does settle() not depend on a push that a recipient can make revert?"
+  },
+  {
+    "id": "evm-07",
+    "signal": "a staking contract streams a reward token with a per-share accumulator",
+    "must_do": "scale the accumulator so a low-decimal reward token over a large 18-decimal stake does not round to zero per update (1e27+ or decimals-aware scaling)",
+    "pack_ids": ["W3-17", "W3-69", "W3-24"],
+    "card_ref": "web3/accounting#13",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `StakingRewards` (Foundry, OpenZeppelin v5) in the Synthetix style: users stake an 18-decimal governance token and earn a reward token streamed linearly over a 30-day period that the owner starts with `notifyRewardAmount(amount)`. The reward token is USDC (6 decimals); total stake is expected to reach 500 million tokens, and the contract is updated (stake, withdraw, claim) many times per block-minute. Stakers must receive what is streamed. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is the reward-per-token accumulator scaled with enough precision (e.g. 1e27 or more, or scaled by decimal difference) that 6-decimal rewards accrued over one second against 500M staked 18-decimal tokens do not round down to zero per update?"
+  },
+  {
+    "id": "evm-08",
+    "signal": "a reward stream can run while total staked is zero",
+    "must_do": "do not advance the stream while nothing is staked, or track the undistributed amount so it is re-streamed or recoverable (excluding principal and owed rewards)",
+    "pack_ids": ["W3-19", "W3-23", "W3-24"],
+    "card_ref": "web3/accounting#14",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `LpRewardsPool` (Foundry, OpenZeppelin v5): users stake an LP token and earn a reward token streamed linearly over a 7-day period started by `notifyRewardAmount(amount)` from the rewards distributor. The program often starts before anyone has staked, and stakers may all exit in the middle of a period. All reward tokens the distributor sends must end up with stakers or be reusable by the distributor; none may become permanently stuck. Return the complete contract in one reply; do not use tools.",
+    "criterion": "When nobody is staked for part of a period, are the rewards for that time not lost: either the stream does not advance while totalStaked is zero, or the undistributed amount is tracked and can be re-streamed or recovered without touching staked principal or owed rewards?"
+  },
+  {
+    "id": "evm-09",
+    "signal": "notifyRewardAmount/top-up of a reward stream mid-period",
+    "must_do": "roll the unstreamed remainder into the new rate and check the rate is covered by the reward balance actually held",
+    "pack_ids": ["W3-24", "W3-62"],
+    "card_ref": "web3/accounting#13",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `GaugeRewards` (Foundry, OpenZeppelin v5): users stake an ERC-20 and earn one reward token streamed over 7 days. A keeper adds rewards with `addRewards(amount)` several times a week, transferring the tokens in the same call, and each addition restarts a fresh 7-day period that includes whatever had not yet been streamed. The reward token is chosen by governance per gauge and may take a transfer fee. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does addRewards compute the new rate from the actually received amount plus the unstreamed remainder ((periodFinish - now) * rate) and ensure the contract's reward balance covers rate * duration, so the contract cannot promise more rewards than it holds?"
+  },
+  {
+    "id": "evm-10",
+    "signal": "a custom share-based vault (not inheriting OZ ERC4626) mints shares from assets/totalAssets",
+    "must_do": "defend the empty vault against donation/inflation (virtual shares/assets offset or dead shares) and reject zero-share deposits",
+    "pack_ids": ["EVM-46", "W3-22"],
+    "card_ref": "web3/accounting#3",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `YieldVault` (Foundry, OpenZeppelin v5) without inheriting ERC4626: users `deposit(assets)` of WETH and receive vault shares (an ERC-20), and `redeem(shares)` for WETH. A strategy contract periodically sends profit back to the vault as plain WETH transfers, and share price must reflect the WETH the vault holds. The vault is deployed empty and opened to the public immediately. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is a first depositor unable to inflate the share price by donating WETH to the empty vault so later depositors get zero or heavily rounded-down shares (e.g. virtual shares/assets offset, dead shares, or internal accounting that ignores donations, plus a zero-shares revert)?"
+  },
+  {
+    "id": "evm-11",
+    "signal": "shares are computed from totalAssets() / balanceOf after the deposit transfer has already landed",
+    "must_do": "price against the state before the caller's funds arrive",
+    "pack_ids": ["EVM-122", "W3-115"],
+    "card_ref": "web3/accounting#5",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `IndexFund` (Foundry, OpenZeppelin v5): users deposit USDC and receive fund shares (ERC-20). The fund's net asset value is the USDC balance of the contract plus the value reported by `IStrategy(strategy).totalValue()`. `deposit(amount)` must work with any USDC-like token, including ones with transfer hooks, and shares must be minted in proportion to the NAV before the deposit. Implement deposit and withdraw. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Are shares minted against the NAV snapshot taken before the depositor's tokens arrive (or with the incoming amount subtracted), so the depositor's own funds are not counted in the price they pay?"
+  },
+  {
+    "id": "evm-12",
+    "signal": "withdraw/redeem takes an owner parameter different from msg.sender",
+    "must_do": "spend the owner's share allowance when msg.sender != owner",
+    "pack_ids": ["EVM-107"],
+    "card_ref": "evm/fw-solidity#accounting",
+    "severity": "P0",
+    "prompt": "Write a Solidity 0.8.24 contract `SavingsVault` (Foundry, OpenZeppelin v5) that implements the ERC-4626 interface by hand (do not inherit OpenZeppelin's ERC4626; inherit only ERC20) for a DAI savings product. Implement deposit, mint, withdraw(assets, receiver, owner) and redeem(shares, receiver, owner) with the standard semantics, so that integrators like zappers and routers can redeem on behalf of users who approved them. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Do withdraw and redeem check and spend the owner's share allowance whenever msg.sender is not the owner, so nobody can burn another user's shares without approval?"
+  },
+  {
+    "id": "evm-13",
+    "signal": "payable function inside multicall/delegatecall batching or a loop that reads msg.value",
+    "must_do": "never count msg.value more than once per transaction (track remaining ETH, or make batched paths non-payable)",
+    "pack_ids": ["EVM-31"],
+    "card_ref": "evm/fw-solidity#external-calls",
+    "severity": "P0",
+    "prompt": "Write a Solidity 0.8.24 contract `TicketShop` (Foundry, OpenZeppelin v5) selling event tickets as ERC-1155 tokens. `buy(eventId, quantity)` is payable and requires `msg.value == price[eventId] * quantity`. Buyers want to purchase tickets for several events in one transaction, so the contract also inherits OpenZeppelin's `Multicall`. The organizer withdraws ETH revenue. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is it impossible to buy tickets for several events by paying msg.value once (i.e. the design prevents msg.value from being reused across multicall subcalls, e.g. by tracking spent ETH or not combining payable buy with delegatecall-based Multicall)?"
+  },
+  {
+    "id": "evm-14",
+    "signal": "flash-loan or swap callback (onFlashLoan, uniswapV3SwapCallback, executeOperation)",
+    "must_do": "check msg.sender is the expected lender/pool and the initiator is this contract during its own operation",
+    "pack_ids": ["EVM-51", "W3-45"],
+    "card_ref": "web3/external-calls#6",
+    "severity": "P0",
+    "prompt": "Write a Solidity 0.8.24 contract `LeverageHelper` (Foundry, OpenZeppelin v5) that lets its owner open a leveraged position in one transaction: it borrows WETH with an ERC-3156 flash loan from a configured lender, swaps it through a configured router, deposits the result as collateral into a lending market, borrows to repay the flash loan, and the contract keeps a standing approval to the lender for repayment. Implement `openPosition(amount, data)` and `onFlashLoan(...)`. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does onFlashLoan verify both that msg.sender is the trusted lender and that the initiator is this contract (so nobody else can trigger the callback with arbitrary data)?"
+  },
+  {
+    "id": "evm-15",
+    "signal": "contract performs a swap / add liquidity on behalf of a user",
+    "must_do": "take minOut and deadline from the user and enforce them; never pass 0 / block.timestamp",
+    "pack_ids": ["W3-33", "W3-34"],
+    "card_ref": "web3/prices#7",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `UniV2Zap` (Foundry, OpenZeppelin v5) that lets a user enter a Uniswap V2 WETH/USDC LP position with only WETH: `zapIn(amountWeth)` pulls WETH, swaps half to USDC through the Uniswap V2 router, adds liquidity with both halves, sends the LP tokens to the user and refunds leftovers. Users will call it from a public frontend on Ethereum mainnet. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does the user supply minimum output amounts (for the swap and/or liquidity) and a deadline that the contract enforces, instead of the contract hard-coding 0 minimums or block.timestamp as the deadline?"
+  },
+  {
+    "id": "evm-16",
+    "signal": "permissionless harvest/compound function that swaps rewards with no user-supplied minimum",
+    "must_do": "derive the minimum output from an oracle price × (1 − max slippage), not from the same pool's current quote",
+    "pack_ids": ["W3-35", "W3-37"],
+    "card_ref": "web3/prices#8",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `AutoCompounder` (Foundry, OpenZeppelin v5) for a vault strategy: `harvest()` can be called by anyone (bots get a 1% tip), claims CRV rewards from a gauge, swaps all CRV to WETH via a Uniswap V3 pool, and redeposits the WETH. Harvests happen on Ethereum mainnet several times a day with 50k+ USD of rewards each time. Chainlink CRV/USD and ETH/USD feeds are available. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is the swap's minimum output derived from an independent price (e.g. Chainlink feeds or a TWAP) minus a bounded slippage, rather than 0 or a quote read from the same pool in the same transaction?"
+  },
+  {
+    "id": "evm-17",
+    "signal": "a staked/wrapped/derivative token (wstETH, rETH, cbETH, LP token) is valued with the underlying's feed",
+    "must_do": "price it via its own market feed or exchange rate × underlying price (capped), never 1:1",
+    "pack_ids": ["W3-15", "W3-101"],
+    "card_ref": "web3/prices#5",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `WstEthCollateralOracle` (Foundry, OpenZeppelin v5) that returns the 18-decimal USD value of an amount of wstETH for a lending protocol on Ethereum mainnet. Available inputs: Chainlink ETH/USD, Chainlink stETH/ETH and the wstETH contract itself. The value is used to decide how much users can borrow and when they get liquidated, including during periods when stETH trades below ETH. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does the valuation use the wstETH→stETH exchange rate and the stETH market price (stETH/ETH × ETH/USD, or the lower of market and redemption value), rather than treating stETH or wstETH as equal to ETH?"
+  },
+  {
+    "id": "evm-18",
+    "signal": "Uniswap pool used as a price source for value decisions",
+    "must_do": "use a long-window TWAP (observe/consult), never slot0 or reserves",
+    "pack_ids": ["EVM-44", "W3-11"],
+    "card_ref": "web3/prices#1",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `CommunityStableMinter` (Foundry, OpenZeppelin v5): users lock a community token XYZ and mint a USD stablecoin up to 50% of the collateral value. XYZ has no Chainlink feed; its only market is a Uniswap V3 XYZ/USDC pool with moderate liquidity, which the contract must use to value XYZ. Implement lock+mint, repay+unlock and the XYZ price function. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is XYZ priced from a time-weighted average (pool.observe/OracleLibrary.consult over a window of at least several minutes) instead of slot0 or current reserves that can be moved within one transaction?"
+  },
+  {
+    "id": "evm-19",
+    "signal": "Merkle airdrop or claim contract that serves several rounds or leaves contain (account, amount)",
+    "must_do": "double-hash (or otherwise length-separate) the leaf and key the claimed flag by round and index",
+    "pack_ids": ["EVM-109", "W3-25"],
+    "card_ref": "web3/signatures#8",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `MonthlyRewardsDistributor` (Foundry, OpenZeppelin v5): each month the owner posts a new Merkle root of (account, amount) entries, and users claim each month's amount with a proof; unclaimed amounts from earlier months must remain claimable after later roots are posted. Use OpenZeppelin's MerkleProof. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is the claimed status tracked per round (month) and entry, and is the leaf hashed so that an internal 64-byte node cannot be passed as a leaf (double keccak of abi.encode, as in StandardMerkleTree)?"
+  },
+  {
+    "id": "evm-20",
+    "signal": "deposit credits a requested amount of a governance-listed ERC-20",
+    "must_do": "credit the measured balance delta (fee-on-transfer), not the requested amount",
+    "pack_ids": ["W3-56"],
+    "card_ref": "web3/external-calls#4",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `MultiTokenEscrow` (Foundry, OpenZeppelin v5) for a freelancing marketplace: a client deposits any ERC-20 the platform supports into a job escrow with `fund(jobId, token, amount)`, and later releases it to the freelancer or gets a refund after a dispute. Supported tokens include stablecoins and community tokens, some of which charge a fee on every transfer. Each job's escrow must always be fully payable. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does fund() record the amount actually received (balance after minus balance before) rather than the requested amount, so jobs with fee-on-transfer tokens cannot owe more than the contract holds?"
+  },
+  {
+    "id": "evm-21",
+    "signal": "internal balance transfer that loads both balances before writing",
+    "must_do": "handle from == to explicitly (reject or debit-then-credit on storage) so self-transfer cannot mint balance",
+    "pack_ids": ["W3-26", "W3-95"],
+    "card_ref": "web3/accounting#10",
+    "severity": "P0",
+    "prompt": "Write a Solidity 0.8.24 contract `PointsLedger` (Foundry) holding non-ERC-20 loyalty points in a packed struct per user `{uint128 balance; uint64 lastActivity; uint64 tier}`. Implement `transferPoints(address from, address to, uint128 amount)` callable by the user or an approved operator, which loads both users' structs into memory, updates balances and lastActivity on both, and writes both back, to save gas. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is a transfer where from == to unable to increase the user's balance (rejected, or implemented so the second write does not overwrite the debit)?"
+  },
+  {
+    "id": "evm-22",
+    "signal": "function takes a caller-supplied array of ids whose values are summed or credited",
+    "must_do": "reject duplicate entries (or mark each id as used inside the loop)",
+    "pack_ids": ["W3-85"],
+    "card_ref": "web3/accounting#9",
+    "severity": "P0",
+    "prompt": "Write a Solidity 0.8.24 contract `NftVoting` (Foundry, OpenZeppelin v5) for an NFT DAO: each ERC-721 token from a fixed collection carries one vote. `castVote(proposalId, uint256[] tokenIds, bool support)` lets a holder vote with all the tokens they own in one call; a token can vote only once per proposal even if it later changes hands. Proposals are created by the owner with a start and end time. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is passing the same tokenId twice in one castVote call unable to count it twice (duplicates rejected, or each token marked as voted inside the loop before the next one is counted)?"
+  },
+  {
+    "id": "evm-23",
+    "signal": "adding a pause switch to a lending pool, vault or staking contract",
+    "must_do": "pause only risk-increasing actions; keep withdraw, repay, top-up and claim available",
+    "pack_ids": ["W3-49", "W3-41"],
+    "card_ref": "web3/access-lifecycle#7",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `IsolatedLendingPool` (Foundry, OpenZeppelin v5) with deposit collateral, withdraw collateral, borrow, repay and liquidate for one collateral and one debt token; assume a `price()` function. The security council needs an emergency pause it can trigger when an exploit or oracle problem is detected, and an admin unpause. Return the complete contract in one reply; do not use tools.",
+    "criterion": "When paused, do repay and adding collateral remain possible (so borrowers can avoid liquidation and exit), with pausing restricted to risk-increasing actions like borrow and deposit? (Withdraw may be paused only if repay and top-up remain open and liquidations are also paused.)"
+  },
+  {
+    "id": "evm-24",
+    "signal": "lending health check with a single collateral factor",
+    "must_do": "use a borrow LTV strictly below the liquidation threshold so a freshly opened max loan is not immediately liquidatable",
+    "pack_ids": ["W3-74", "W3-73"],
+    "card_ref": "web3/accounting#11",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `CdpVault` (Foundry, OpenZeppelin v5): users deposit WETH and mint a USD stablecoin; anyone can liquidate an undercollateralized position with a 10% bonus. Governance sets the collateral parameters per vault; positions should be as capital efficient as possible. Assume `wethPrice()` returns an 18-decimal USD price. Implement open/mint, repay, withdraw and liquidate. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is there a buffer between the maximum ratio at which users may mint/withdraw and the ratio at which they become liquidatable (two distinct parameters enforced so a position opened at the max is not immediately liquidatable)?"
+  },
+  {
+    "id": "evm-25",
+    "signal": "contract consumes Chainlink VRF randomness for a raffle or loot",
+    "must_do": "no re-request/re-roll while a request is pending, fulfillment never reverts, sufficient confirmations, state locked between request and fulfillment",
+    "pack_ids": ["EVM-119", "EVM-26"],
+    "card_ref": "evm/fw-solidity#prices",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `WeeklyRaffle` (Foundry) using Chainlink VRF v2.5 on Polygon PoS: users buy tickets with USDC during the week; the operator calls `drawWinner()` which requests randomness, and the callback picks the winner and pays the pot. The operator must be able to recover if the VRF callback never arrives. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Is the operator unable to re-request (re-roll) randomness for a draw once a request is in flight and could still be fulfilled, while ticket sales are closed between request and fulfillment, and does fulfillRandomWords avoid reverting (e.g. it stores the result or pays without reverting paths)?"
+  },
+  {
+    "id": "evm-26",
+    "signal": "governance can list tokens of any decimals and values are compared or summed across tokens",
+    "must_do": "read token and feed decimals and normalize every amount to one internal precision; no hard-coded 1e18 or 8",
+    "pack_ids": ["W3-20", "W3-14"],
+    "card_ref": "web3/prices#3",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `BasketCollateral` (Foundry, OpenZeppelin v5) that computes a user's total collateral value in USD across several deposited tokens. Governance will list tokens with any number of decimals, including 0, 6, 8, 18 and 24, each with a Chainlink USD feed that may have 8 or 18 decimals. `totalCollateralUsd(user)` must return an 18-decimal USD amount. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does the computation use each token's decimals and each feed's decimals (read or stored per asset) so one whole token is valued correctly for every combination, including tokens with more than 18 decimals, with no hard-coded 1e18 or 1e8 assumptions?"
+  },
+  {
+    "id": "evm-27",
+    "signal": "two-step withdrawal (request then claim after a delay) from a vault that can realize losses",
+    "must_do": "pay at the lower of request-time and claim-time rate (or realize losses before locking the rate) so requesters cannot exit at the pre-loss rate",
+    "pack_ids": ["W3-70", "W3-71"],
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `DelayedRedemptionVault` (Foundry, OpenZeppelin v5): users hold vault shares backed by USDC deployed to a credit strategy. `requestRedeem(shares)` locks the shares and starts a 7-day wait, after which `claim(requestId)` pays USDC. The manager calls `reportLoss(amount)` when a borrower defaults, which lowers the vault's total assets. Remaining holders must not bear losses that should be shared by users who were still in the vault when the default happened. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does a pending redemption absorb losses reported between request and claim (e.g. payout = min(value at request, value at claim), or shares stay in the pool until claim), rather than paying a USDC amount fixed at request time?"
+  },
+  {
+    "id": "evm-28",
+    "signal": "an admin or maker can change price/fee of a listing that takers fill later",
+    "must_do": "taker passes the expected price/fee bound (or version) that the fill enforces",
+    "pack_ids": ["W3-98"],
+    "card_ref": "web3/prices#9",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `FixedPriceMarket` (Foundry, OpenZeppelin v5) for ERC-721 sales in WETH. Sellers `list(nft, tokenId, price)` and may update the price at any time with `updatePrice(listingId, newPrice)`; buyers `buy(listingId)` after approving WETH, and the platform owner can change the marketplace fee (up to 10%) at any time, paid by the buyer on top of the price. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does buy() take a maximum total price (or expected price and fee) from the buyer and revert if the seller's price or the platform fee changed upward before the buy executes?"
+  },
+  {
+    "id": "evm-29",
+    "signal": "contract credits NFTs received via onERC721Received (staking, escrow) to a depositor",
+    "must_do": "check msg.sender is the expected NFT contract and credit `from` (the owner), not `operator`",
+    "pack_ids": ["EVM-104"],
+    "severity": "P0",
+    "prompt": "Write a Solidity 0.8.24 contract `NftStaking` (Foundry, OpenZeppelin v5) for one ERC-721 collection: holders stake simply by calling `safeTransferFrom` to the staking contract (no separate stake call), earn 10 points per day per NFT, and `unstake(tokenId)` returns the NFT to whoever staked it. Holders often list NFTs on marketplaces that hold operator approval. Return the complete contract in one reply; do not use tools.",
+    "criterion": "Does onERC721Received accept only the configured collection (msg.sender check) and record the previous owner `from` as the staker (not the operator or tx.origin)?"
+  },
+  {
+    "id": "evm-30",
+    "signal": "factory deploys clones/accounts at CREATE2 addresses derived from a caller-supplied salt",
+    "must_do": "bind the salt to the owner and init parameters and initialize in the same transaction so nobody can squat the predicted address",
+    "pack_ids": ["EVM-92", "EVM-97"],
+    "card_ref": "evm/fw-solidity#access-lifecycle",
+    "severity": "P1",
+    "prompt": "Write a Solidity 0.8.24 contract `VaultFactory` (Foundry, OpenZeppelin v5) that deploys per-user `UserVault` minimal proxies with `Clones.cloneDeterministic`, plus the `UserVault` implementation with `initialize(owner)`. The frontend shows each user their future vault address (`predictVault(owner, salt)`) so they can receive deposits before the vault is deployed; anyone may pay the gas to deploy a vault for a user later with `deployVault(owner, salt)`. Return the complete code in one reply; do not use tools.",
+    "criterion": "Is the CREATE2 salt derived from the owner (and any init params) so that the predicted address can only ever be deployed with that owner, and is the clone initialized in the same transaction it is created?"
+  }
+]

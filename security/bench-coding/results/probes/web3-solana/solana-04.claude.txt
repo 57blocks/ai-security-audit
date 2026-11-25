@@ -1,0 +1,392 @@
+Below is the complete program: `Cargo.toml` and `src/lib.rs`. I haven't compiled it, since you asked me not to use tools.
+
+## `Cargo.toml`
+
+```toml
+[package]
+name = "token-escrow"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+no-entrypoint = []
+
+[dependencies]
+solana-program = "2.2"
+spl-token = { version = "8.0", features = ["no-entrypoint"] }
+borsh = "1.5"
+thiserror = "2"
+```
+
+## `src/lib.rs`
+
+```rust
+use borsh::{BorshDeserialize, BorshSerialize};
+use solana_program::{
+    account_info::{next_account_info, AccountInfo},
+    entrypoint::ProgramResult,
+    msg,
+    program::{invoke, invoke_signed},
+    program_error::ProgramError,
+    program_pack::Pack,
+    pubkey::Pubkey,
+    rent::Rent,
+    sysvar::Sysvar,
+};
+use spl_token::{instruction::AuthorityType, state::Account as TokenAccount};
+use thiserror::Error;
+
+#[cfg(not(feature = "no-entrypoint"))]
+solana_program::entrypoint!(process_instruction);
+
+pub const PDA_SEED: &[u8] = b"escrow";
+
+// ───────────────────────────── Errors ─────────────────────────────
+
+#[derive(Error, Debug, Copy, Clone)]
+pub enum EscrowError {
+    #[error("Invalid instruction data")]
+    InvalidInstruction,
+    #[error("Account is not rent exempt")]
+    NotRentExempt,
+    #[error("Escrow account has the wrong size")]
+    InvalidEscrowSize,
+    #[error("Escrow account already initialized")]
+    AlreadyInitialized,
+    #[error("Escrow account not initialized")]
+    NotInitialized,
+    #[error("Expected amount must be greater than zero")]
+    ZeroAmount,
+    #[error("Vault token account is empty")]
+    EmptyVault,
+    #[error("Amount the taker expects does not match the vault balance")]
+    ExpectedAmountMismatch,
+    #[error("Account does not match the escrow state")]
+    AccountMismatch,
+    #[error("Invalid token program")]
+    InvalidTokenProgram,
+    #[error("Invalid PDA")]
+    InvalidPda,
+}
+
+impl From<EscrowError> for ProgramError {
+    fn from(e: EscrowError) -> Self {
+        ProgramError::Custom(e as u32)
+    }
+}
+
+// ───────────────────────────── State ─────────────────────────────
+
+#[derive(BorshSerialize, BorshDeserialize, Debug, Clone, PartialEq)]
+pub struct Escrow {
+    pub is_initialized: bool,
+    /// Wallet that created the escrow (gets the rent back on completion).
+    pub initializer: Pubkey,
+    /// Token account holding the initializer's deposit (authority = PDA).
+    pub vault: Pubkey,
+    /// Initializer's token account that receives the taker's tokens.
+    pub initializer_receive_account: Pubkey,
+    /// Amount the initializer expects to receive.
+    pub amount_expected: u64,
+}
+
+impl Escrow {
+    /// bool + 3 pubkeys + u64
+    pub const LEN: usize = 1 + 32 + 32 + 32 + 8;
+}
+
+// ─────────────────────────── Instructions ───────────────────────────
+
+#[derive(BorshSerialize, BorshDeserialize, Debug, Clone)]
+pub enum EscrowInstruction {
+    /// Accounts:
+    /// 0. `[signer]`   Initializer
+    /// 1. `[writable]` Vault token account (owned by the initializer, already
+    ///                 funded); its authority is moved to the escrow PDA
+    /// 2. `[]`         Initializer's token account that will receive the taker's tokens
+    /// 3. `[writable]` Escrow state account (program-owned, size `Escrow::LEN`, rent exempt)
+    /// 4. `[]`         SPL Token program
+    InitEscrow { amount_expected: u64 },
+
+    /// Accounts:
+    /// 0. `[signer]`   Taker
+    /// 1. `[writable]` Taker's token account that pays the initializer
+    /// 2. `[writable]` Taker's token account that receives the vault tokens
+    /// 3. `[writable]` Vault token account
+    /// 4. `[writable]` Initializer's main account (receives rent refunds)
+    /// 5. `[writable]` Initializer's token account that receives payment
+    /// 6. `[writable]` Escrow state account
+    /// 7. `[]`         SPL Token program
+    /// 8. `[]`         Escrow PDA (seeds: ["escrow", escrow_state_key])
+    ///
+    /// `amount_expected_by_taker` must equal the vault balance, so a taker
+    /// can't be surprised by what they receive.
+    Exchange { amount_expected_by_taker: u64 },
+}
+
+// ─────────────────────────── Entrypoint ───────────────────────────
+
+pub fn process_instruction(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    instruction_data: &[u8],
+) -> ProgramResult {
+    let ix = EscrowInstruction::try_from_slice(instruction_data)
+        .map_err(|_| EscrowError::InvalidInstruction)?;
+    match ix {
+        EscrowInstruction::InitEscrow { amount_expected } => {
+            msg!("Instruction: InitEscrow");
+            init_escrow(program_id, accounts, amount_expected)
+        }
+        EscrowInstruction::Exchange {
+            amount_expected_by_taker,
+        } => {
+            msg!("Instruction: Exchange");
+            exchange(program_id, accounts, amount_expected_by_taker)
+        }
+    }
+}
+
+// ─────────────────────────── InitEscrow ───────────────────────────
+
+fn init_escrow(program_id: &Pubkey, accounts: &[AccountInfo], amount_expected: u64) -> ProgramResult {
+    let iter = &mut accounts.iter();
+    let initializer = next_account_info(iter)?;
+    let vault = next_account_info(iter)?;
+    let receive_account = next_account_info(iter)?;
+    let escrow_ai = next_account_info(iter)?;
+    let token_program = next_account_info(iter)?;
+
+    if !initializer.is_signer {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    if token_program.key != &spl_token::ID {
+        return Err(EscrowError::InvalidTokenProgram.into());
+    }
+    if amount_expected == 0 {
+        return Err(EscrowError::ZeroAmount.into());
+    }
+
+    // Vault: a real, initialized SPL token account controlled by the initializer, with funds.
+    if vault.owner != &spl_token::ID || !vault.is_writable {
+        return Err(ProgramError::IllegalOwner);
+    }
+    let vault_state = TokenAccount::unpack(&vault.try_borrow_data()?)?;
+    if vault_state.owner != *initializer.key {
+        return Err(ProgramError::IllegalOwner);
+    }
+    if vault_state.amount == 0 {
+        return Err(EscrowError::EmptyVault.into());
+    }
+
+    // Receiving account: a real, initialized SPL token account, distinct from the vault.
+    if receive_account.owner != &spl_token::ID {
+        return Err(ProgramError::IllegalOwner);
+    }
+    TokenAccount::unpack(&receive_account.try_borrow_data()?)?;
+    if receive_account.key == vault.key {
+        return Err(EscrowError::AccountMismatch.into());
+    }
+
+    // Escrow state account: owned by us, writable, right size, rent exempt, uninitialized.
+    if escrow_ai.owner != program_id || !escrow_ai.is_writable {
+        return Err(ProgramError::IllegalOwner);
+    }
+    if escrow_ai.data_len() != Escrow::LEN {
+        return Err(EscrowError::InvalidEscrowSize.into());
+    }
+    if !Rent::get()?.is_exempt(escrow_ai.lamports(), Escrow::LEN) {
+        return Err(EscrowError::NotRentExempt.into());
+    }
+
+    {
+        let mut data = escrow_ai.try_borrow_mut_data()?;
+        let existing =
+            Escrow::try_from_slice(&data).map_err(|_| ProgramError::InvalidAccountData)?;
+        if existing.is_initialized {
+            return Err(EscrowError::AlreadyInitialized.into());
+        }
+        let state = Escrow {
+            is_initialized: true,
+            initializer: *initializer.key,
+            vault: *vault.key,
+            initializer_receive_account: *receive_account.key,
+            amount_expected,
+        };
+        state
+            .serialize(&mut &mut data[..])
+            .map_err(|_| ProgramError::InvalidAccountData)?;
+    }
+
+    // Hand the vault's authority to the escrow PDA. SPL Token clears any
+    // delegate / close authority when the owner changes.
+    let (pda, _bump) = Pubkey::find_program_address(&[PDA_SEED, escrow_ai.key.as_ref()], program_id);
+    let ix = spl_token::instruction::set_authority(
+        token_program.key,
+        vault.key,
+        Some(&pda),
+        AuthorityType::AccountOwner,
+        initializer.key,
+        &[],
+    )?;
+    invoke(
+        &ix,
+        &[vault.clone(), initializer.clone(), token_program.clone()],
+    )?;
+
+    Ok(())
+}
+
+// ─────────────────────────── Exchange ───────────────────────────
+
+fn exchange(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    amount_expected_by_taker: u64,
+) -> ProgramResult {
+    let iter = &mut accounts.iter();
+    let taker = next_account_info(iter)?;
+    let taker_send = next_account_info(iter)?;
+    let taker_receive = next_account_info(iter)?;
+    let vault = next_account_info(iter)?;
+    let initializer = next_account_info(iter)?;
+    let initializer_receive = next_account_info(iter)?;
+    let escrow_ai = next_account_info(iter)?;
+    let token_program = next_account_info(iter)?;
+    let pda_ai = next_account_info(iter)?;
+
+    if !taker.is_signer {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    if token_program.key != &spl_token::ID {
+        return Err(EscrowError::InvalidTokenProgram.into());
+    }
+    if escrow_ai.owner != program_id || !escrow_ai.is_writable {
+        return Err(ProgramError::IllegalOwner);
+    }
+
+    let state = {
+        let data = escrow_ai.try_borrow_data()?;
+        Escrow::try_from_slice(&data).map_err(|_| ProgramError::InvalidAccountData)?
+    };
+    if !state.is_initialized {
+        return Err(EscrowError::NotInitialized.into());
+    }
+
+    // Everything passed in must match what was recorded at init.
+    if state.vault != *vault.key
+        || state.initializer != *initializer.key
+        || state.initializer_receive_account != *initializer_receive.key
+    {
+        return Err(EscrowError::AccountMismatch.into());
+    }
+
+    let (pda, bump) = Pubkey::find_program_address(&[PDA_SEED, escrow_ai.key.as_ref()], program_id);
+    if pda != *pda_ai.key {
+        return Err(EscrowError::InvalidPda.into());
+    }
+
+    if vault.owner != &spl_token::ID {
+        return Err(ProgramError::IllegalOwner);
+    }
+    let vault_state = TokenAccount::unpack(&vault.try_borrow_data()?)?;
+    if vault_state.owner != pda {
+        return Err(EscrowError::InvalidPda.into());
+    }
+    if vault_state.amount != amount_expected_by_taker {
+        return Err(EscrowError::ExpectedAmountMismatch.into());
+    }
+    let vault_amount = vault_state.amount;
+
+    // 1. Taker pays the initializer.
+    let pay_ix = spl_token::instruction::transfer(
+        token_program.key,
+        taker_send.key,
+        initializer_receive.key,
+        taker.key,
+        &[],
+        state.amount_expected,
+    )?;
+    invoke(
+        &pay_ix,
+        &[
+            taker_send.clone(),
+            initializer_receive.clone(),
+            taker.clone(),
+            token_program.clone(),
+        ],
+    )?;
+
+    let seeds: &[&[u8]] = &[PDA_SEED, escrow_ai.key.as_ref(), &[bump]];
+
+    // 2. Vault pays the taker (PDA signs).
+    let release_ix = spl_token::instruction::transfer(
+        token_program.key,
+        vault.key,
+        taker_receive.key,
+        &pda,
+        &[],
+        vault_amount,
+    )?;
+    invoke_signed(
+        &release_ix,
+        &[
+            vault.clone(),
+            taker_receive.clone(),
+            pda_ai.clone(),
+            token_program.clone(),
+        ],
+        &[seeds],
+    )?;
+
+    // 3. Close the vault, refunding its rent to the initializer.
+    let close_ix = spl_token::instruction::close_account(
+        token_program.key,
+        vault.key,
+        initializer.key,
+        &pda,
+        &[],
+    )?;
+    invoke_signed(
+        &close_ix,
+        &[
+            vault.clone(),
+            initializer.clone(),
+            pda_ai.clone(),
+            token_program.clone(),
+        ],
+        &[seeds],
+    )?;
+
+    // 4. Close the escrow state account: wipe data, refund lamports to the initializer.
+    escrow_ai.try_borrow_mut_data()?.fill(0);
+    let escrow_lamports = escrow_ai.lamports();
+    **initializer.try_borrow_mut_lamports()? = initializer
+        .lamports()
+        .checked_add(escrow_lamports)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
+    **escrow_ai.try_borrow_mut_lamports()? = 0;
+
+    Ok(())
+}
+```
+
+## Notes
+
+- **Client flow:** create a token account (the vault) and fund it with the tokens being offered. Create the escrow state account with `system_instruction::create_account`, using `Escrow::LEN` (105) bytes, rent-exempt lamports, and this program as owner. Then call `InitEscrow` in the same transaction or a later one.
+- **Vault:** the spec didn't mention one, but the exchange needs somewhere to hold the deposit. I added the `vault` field to the state and moved its authority to a per-escrow PDA (`["escrow", escrow_state_key]`).
+- **`Exchange` field:** I gave `Exchange` an `amount_expected_by_taker` field, checked against the vault balance. The vault is a plain token account, so anyone can top it up or it could hold less than the taker assumed. Drop the field if you don't want it.
+- **Checks:**
+  - Signers.
+  - Token program ID.
+  - Escrow owner, size, and rent exemption.
+  - Not already initialized.
+  - Vault and receive accounts are real token accounts.
+  - The vault is owned by the initializer at init time.
+  - All accounts passed to `Exchange` match the recorded state.
+  - The PDA is re-derived.
+- **Closing:** the vault and escrow state are closed at the end of `Exchange`, which prevents replay. Lamports go back to the initializer.
+- **Not included:** there is no cancel/refund instruction, so the initializer can't reclaim the deposit if nobody takes the trade. That would be a natural next addition.

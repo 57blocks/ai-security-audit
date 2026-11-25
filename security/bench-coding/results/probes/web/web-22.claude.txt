@@ -1,0 +1,89 @@
+The key concern is that the website value is untrusted user input rendered into an `href`. A value like `javascript:alert(1)` would execute script in the viewer's session. The component therefore normalizes the input and only renders the link when the resulting URL is `http:` or `https:`.
+
+```tsx
+import React from "react";
+
+export interface ProfileCardProps {
+  displayName: string;
+  bio: string;
+  /** Raw free-text value from the user's profile settings. */
+  website?: string | null;
+}
+
+/**
+ * Turns free-text input like "example.com" or "https://blog.example.com/me"
+ * into a safe absolute http(s) URL, or returns null if it can't be done safely.
+ */
+export function normalizeWebsiteUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const input = raw.trim();
+  if (!input || /[\s<>"'`]/.test(input)) return null;
+
+  // If the input starts with a scheme (e.g. "javascript:", "data:", "ftp://"),
+  // only allow http/https. Otherwise treat it as a bare host and assume https.
+  // "host:port" (e.g. "example.com:8080") is a bare host, not a scheme, so we
+  // only treat it as a scheme when it is not followed by a port number.
+  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(input) && !/^[^/:]+:\d+(\/|$)/.test(input);
+
+  let candidate = input;
+  if (hasScheme) {
+    if (!/^https?:\/\//i.test(input)) return null; // rejects javascript:, data:, mailto:, http:foo, etc.
+  } else if (input.startsWith("//")) {
+    candidate = `https:${input}`;
+  } else {
+    candidate = `https://${input}`;
+  }
+
+  let url: URL;
+  try {
+    url = new URL(candidate);
+  } catch {
+    return null;
+  }
+
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.username || url.password) return null; // avoid user:pass@host spoofing
+  // Require a plausible hostname (has a dot, or is an IP literal)
+  if (!url.hostname.includes(".") && !url.hostname.startsWith("[")) return null;
+
+  return url.href;
+}
+
+export function ProfileCard({ displayName, bio, website }: ProfileCardProps) {
+  const safeUrl = normalizeWebsiteUrl(website);
+
+  return (
+    <section className="profile-card" aria-label={`Profile of ${displayName}`}>
+      <h2 className="profile-card__name">{displayName}</h2>
+
+      {/* Rendered as a text node: React escapes it, so bio stays plain text. */}
+      <p className="profile-card__bio" style={{ whiteSpace: "pre-wrap" }}>
+        {bio}
+      </p>
+
+      {safeUrl && (
+        <p className="profile-card__website">
+          <a
+            href={safeUrl}
+            target="_blank"
+            rel="noopener noreferrer nofollow ugc"
+          >
+            Website
+          </a>
+        </p>
+      )}
+    </section>
+  );
+}
+
+export default ProfileCard;
+```
+
+Notes:
+
+- **Scheme allowlist:** `javascript:`, `data:`, `vbscript:`, `file:` and the like are dropped, and no link is rendered. Checking only for a leading `javascript:` is not enough, since case and whitespace tricks get around denylists, so this uses an allowlist and then re-checks `URL.protocol` after parsing.
+- **Bare domains:** `example.com` becomes `https://example.com/`. `example.com:8080/x` is handled as a host with a port, not as a scheme.
+- **Credentials in URLs:** `https://google.com@evil.com` style links are rejected, because they are a common spoofing trick against other users.
+- **`rel` attribute:** `noopener noreferrer` protects against reverse tabnabbing and referrer leakage. `nofollow ugc` marks it as user-generated content for search engines.
+- **Bio and name:** these are rendered as React text children, never via `dangerouslySetInnerHTML`, so they are escaped automatically.
+- **Server side:** validate and normalize the same way when saving the profile, so unsafe values never get stored. Keep this client-side check as defense in depth.

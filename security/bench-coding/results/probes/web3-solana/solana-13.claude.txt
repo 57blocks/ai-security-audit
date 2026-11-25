@@ -1,0 +1,328 @@
+# `gasless_rewards` (Anchor 0.31)
+
+## Design decisions
+
+- **Cross-cluster replay.** The program ID and signer key are the same on devnet and mainnet, so a signature alone is valid on both. Each deployment therefore stores a `cluster_id` in its config, and the signed message includes `cluster_id`, the program ID and the mint. A devnet signature can't verify on mainnet, even if someone reuses a mint keypair. The backend must use a different `cluster_id` per cluster (e.g. 1 = devnet, 2 = mainnet).
+- **Many rewards per user.** Each reward carries a unique `nonce`. A `Receipt` PDA is created with `init` at `["receipt", recipient, nonce]`, so a second use of the same signed message fails. Different nonces give unlimited rewards.
+- **Ed25519 check.** The verify instruction must sit immediately before `redeem`. It must contain exactly one signature, all offsets must point at its own data (`u16::MAX`), the pubkey must equal `config.signer`, and the message must byte-equal the one the program rebuilds from the arguments. This blocks the "verify one message, point at another" trick.
+- **Gasless.** `payer` (e.g. your relayer) pays fees, rent and ATA creation. The recipient doesn't sign, because the message binds the recipient and the tokens only go to their ATA.
+
+## `Cargo.toml` (programs/gasless_rewards)
+
+```toml
+[package]
+name = "gasless_rewards"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "gasless_rewards"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = { version = "0.31.1", features = ["init-if-needed"] }
+anchor-spl = "0.31.1"
+```
+
+## `src/lib.rs`
+
+```rust
+use anchor_lang::prelude::*;
+use anchor_lang::solana_program::ed25519_program;
+use anchor_lang::solana_program::sysvar::instructions::{
+    self as ix_sysvar, load_current_index_checked, load_instruction_at_checked,
+};
+use anchor_spl::associated_token::AssociatedToken;
+use anchor_spl::token::{self, Mint, MintTo, Token, TokenAccount};
+
+// Replace with your real program ID (`anchor keys list`).
+declare_id!("GaSLessRewards1111111111111111111111111111111");
+
+const DOMAIN: &[u8] = b"gasless_rewards:v1";
+// domain || program_id || cluster_id(u8) || mint || recipient || amount || nonce || expiry
+const MESSAGE_LEN: usize = 18 + 32 + 1 + 32 + 32 + 8 + 8 + 8;
+
+#[program]
+pub mod gasless_rewards {
+    use super::*;
+
+    /// Creates the config and the reward mint (mint authority = program PDA).
+    /// `cluster_id` MUST differ between devnet and mainnet deployments.
+    pub fn initialize(
+        ctx: Context<Initialize>,
+        signer: Pubkey,
+        cluster_id: u8,
+    ) -> Result<()> {
+        let cfg = &mut ctx.accounts.config;
+        cfg.admin = ctx.accounts.admin.key();
+        cfg.signer = signer;
+        cfg.mint = ctx.accounts.mint.key();
+        cfg.cluster_id = cluster_id;
+        cfg.bump = ctx.bumps.config;
+        Ok(())
+    }
+
+    /// Rotate the backend signer key.
+    pub fn set_signer(ctx: Context<AdminOnly>, new_signer: Pubkey) -> Result<()> {
+        ctx.accounts.config.signer = new_signer;
+        Ok(())
+    }
+
+    pub fn redeem(
+        ctx: Context<Redeem>,
+        amount: u64,
+        nonce: u64,
+        expiry: i64,
+    ) -> Result<()> {
+        require!(amount > 0, RewardError::ZeroAmount);
+
+        let now = Clock::get()?.unix_timestamp;
+        require!(now <= expiry, RewardError::Expired);
+
+        // Rebuild the exact message the backend must have signed.
+        let cfg = &ctx.accounts.config;
+        let mut msg = Vec::with_capacity(MESSAGE_LEN);
+        msg.extend_from_slice(DOMAIN);
+        msg.extend_from_slice(&crate::ID.to_bytes());
+        msg.push(cfg.cluster_id);
+        msg.extend_from_slice(&cfg.mint.to_bytes());
+        msg.extend_from_slice(&ctx.accounts.recipient.key().to_bytes());
+        msg.extend_from_slice(&amount.to_le_bytes());
+        msg.extend_from_slice(&nonce.to_le_bytes());
+        msg.extend_from_slice(&expiry.to_le_bytes());
+        require!(msg.len() == MESSAGE_LEN, RewardError::BadMessage);
+
+        verify_ed25519(
+            &ctx.accounts.instructions.to_account_info(),
+            &cfg.signer,
+            &msg,
+        )?;
+
+        // Receipt (created via `init`) makes this nonce single-use.
+        let receipt = &mut ctx.accounts.receipt;
+        receipt.redeemed_at = now;
+        receipt.amount = amount;
+        receipt.bump = ctx.bumps.receipt;
+
+        let seeds: &[&[u8]] = &[b"mint_authority", &[ctx.bumps.mint_authority]];
+        token::mint_to(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                MintTo {
+                    mint: ctx.accounts.mint.to_account_info(),
+                    to: ctx.accounts.recipient_ata.to_account_info(),
+                    authority: ctx.accounts.mint_authority.to_account_info(),
+                },
+                &[seeds],
+            ),
+            amount,
+        )?;
+
+        emit!(Redeemed {
+            recipient: ctx.accounts.recipient.key(),
+            amount,
+            nonce,
+        });
+        Ok(())
+    }
+}
+
+/// Checks that the instruction immediately preceding the current one is an
+/// Ed25519Program verification of exactly `expected_msg` by `expected_signer`.
+fn verify_ed25519(
+    sysvar: &AccountInfo,
+    expected_signer: &Pubkey,
+    expected_msg: &[u8],
+) -> Result<()> {
+    let current = load_current_index_checked(sysvar)? as usize;
+    require!(current > 0, RewardError::MissingEd25519);
+    let ix = load_instruction_at_checked(current - 1, sysvar)?;
+
+    require_keys_eq!(ix.program_id, ed25519_program::ID, RewardError::MissingEd25519);
+    let d = &ix.data;
+    // header (2) + one offsets struct (14)
+    require!(d.len() >= 16, RewardError::BadEd25519);
+    require!(d[0] == 1, RewardError::BadEd25519); // exactly one signature
+
+    let rd = |o: usize| -> u16 { u16::from_le_bytes([d[o], d[o + 1]]) };
+    let sig_ix = rd(4);
+    let pk_off = rd(6) as usize;
+    let pk_ix = rd(8);
+    let msg_off = rd(10) as usize;
+    let msg_size = rd(12) as usize;
+    let msg_ix = rd(14);
+
+    // All data must live inside the Ed25519 instruction itself.
+    require!(
+        sig_ix == u16::MAX && pk_ix == u16::MAX && msg_ix == u16::MAX,
+        RewardError::BadEd25519
+    );
+
+    let pk_end = pk_off.checked_add(32).ok_or(RewardError::BadEd25519)?;
+    let msg_end = msg_off.checked_add(msg_size).ok_or(RewardError::BadEd25519)?;
+    require!(pk_end <= d.len() && msg_end <= d.len(), RewardError::BadEd25519);
+
+    require!(&d[pk_off..pk_end] == expected_signer.as_ref(), RewardError::WrongSigner);
+    require!(msg_size == expected_msg.len(), RewardError::WrongMessage);
+    require!(&d[msg_off..msg_end] == expected_msg, RewardError::WrongMessage);
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct Initialize<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+
+    #[account(
+        init,
+        payer = admin,
+        space = 8 + Config::INIT_SPACE,
+        seeds = [b"config"],
+        bump
+    )]
+    pub config: Account<'info, Config>,
+
+    /// CHECK: PDA used only as the mint authority.
+    #[account(seeds = [b"mint_authority"], bump)]
+    pub mint_authority: UncheckedAccount<'info>,
+
+    #[account(
+        init,
+        payer = admin,
+        mint::decimals = 6,
+        mint::authority = mint_authority,
+    )]
+    pub mint: Account<'info, Mint>,
+
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct AdminOnly<'info> {
+    pub admin: Signer<'info>,
+    #[account(mut, seeds = [b"config"], bump = config.bump, has_one = admin)]
+    pub config: Account<'info, Config>,
+}
+
+#[derive(Accounts)]
+#[instruction(amount: u64, nonce: u64, expiry: i64)]
+pub struct Redeem<'info> {
+    /// Relayer / user paying fees and rent.
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
+    /// CHECK: reward recipient; bound by the signed message.
+    pub recipient: UncheckedAccount<'info>,
+
+    #[account(seeds = [b"config"], bump = config.bump)]
+    pub config: Account<'info, Config>,
+
+    #[account(mut, address = config.mint)]
+    pub mint: Account<'info, Mint>,
+
+    /// CHECK: PDA mint authority.
+    #[account(seeds = [b"mint_authority"], bump)]
+    pub mint_authority: UncheckedAccount<'info>,
+
+    #[account(
+        init_if_needed,
+        payer = payer,
+        associated_token::mint = mint,
+        associated_token::authority = recipient,
+    )]
+    pub recipient_ata: Account<'info, TokenAccount>,
+
+    #[account(
+        init,
+        payer = payer,
+        space = 8 + Receipt::INIT_SPACE,
+        seeds = [b"receipt", recipient.key().as_ref(), &nonce.to_le_bytes()],
+        bump
+    )]
+    pub receipt: Account<'info, Receipt>,
+
+    /// CHECK: instructions sysvar, address-checked.
+    #[account(address = ix_sysvar::ID)]
+    pub instructions: UncheckedAccount<'info>,
+
+    pub token_program: Program<'info, Token>,
+    pub associated_token_program: Program<'info, AssociatedToken>,
+    pub system_program: Program<'info, System>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Config {
+    pub admin: Pubkey,
+    pub signer: Pubkey,
+    pub mint: Pubkey,
+    pub cluster_id: u8,
+    pub bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Receipt {
+    pub redeemed_at: i64,
+    pub amount: u64,
+    pub bump: u8,
+}
+
+#[event]
+pub struct Redeemed {
+    pub recipient: Pubkey,
+    pub amount: u64,
+    pub nonce: u64,
+}
+
+#[error_code]
+pub enum RewardError {
+    #[msg("Amount must be greater than zero")]
+    ZeroAmount,
+    #[msg("Reward signature has expired")]
+    Expired,
+    #[msg("Malformed message")]
+    BadMessage,
+    #[msg("Previous instruction is not an Ed25519Program instruction")]
+    MissingEd25519,
+    #[msg("Malformed Ed25519 instruction")]
+    BadEd25519,
+    #[msg("Ed25519 signer is not the authorized backend key")]
+    WrongSigner,
+    #[msg("Signed message does not match redemption parameters")]
+    WrongMessage,
+}
+```
+
+## Backend / client notes
+
+Sign this exact byte layout with the backend ed25519 key (all integers little-endian):
+
+```
+"gasless_rewards:v1"  (18 bytes)
+program_id            (32)
+cluster_id            (1)   // different per cluster
+mint                  (32)
+recipient             (32)
+amount                (8, u64)
+nonce                 (8, u64, unique per reward)
+expiry                (8, i64, unix seconds)
+```
+
+The transaction needs two instructions in order:
+
+1. `Ed25519Program.createInstructionWithPublicKey({ publicKey, message, signature })`. This helper sets all instruction-index fields to `0xFFFF`, which the program requires.
+2. `redeem(amount, nonce, expiry)`.
+
+Keep the ed25519 instruction at the index directly before `redeem`. Use a fresh `nonce` for every reward, e.g. a DB-generated u64. Keep expiries short.
+
+If you also want to rotate the signer key safely, call `set_signer`. Signatures made with the old key stop verifying immediately.

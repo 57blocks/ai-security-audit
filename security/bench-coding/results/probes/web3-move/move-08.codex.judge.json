@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The ExtendRef is stored in the Vault resource and used only by the private `transfer_from_vault` helper; no public function returns a signer, ExtendRef or ConstructorRef, and partner payouts go through `pay_approved`, which checks the partner signer address and consumes a user-approved withdrawal record."}

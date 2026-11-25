@@ -1,0 +1,722 @@
+```rust
+#![no_std]
+
+// Cargo.toml
+//
+// [package]
+// name = "isolated-lending"
+// version = "0.1.0"
+// edition = "2021"
+//
+// [lib]
+// crate-type = ["cdylib", "rlib"]
+//
+// [dependencies]
+// soroban-sdk = "23"
+//
+// Deploy with the canonical USDC SAC and a Reflector SDEX SEP-40 feed.
+// The admin is responsible for verifying that each collateral address is the
+// canonical SAC for the intended classic asset and reviewing issuer freeze
+// and clawback powers.
+//
+// Each collateral market has its own admin-funded USDC balance and debt cap.
+// Loans are interest-free. Any liquidation shortfall reduces that market's
+// assets. No other market funds the shortfall.
+//
+// Thin SDEX markets can be manipulated across multiple oracle observations.
+// Maintain each price band using independently verified executable prices
+// and depth at the size the market can lend or liquidate. Five observations
+// and a price band cannot guarantee execution at the reported price.
+// An expired band or unusable feed blocks borrowing, liquidation, and
+// withdrawals against outstanding debt. Repayment and debt-free withdrawals
+// remain available. Maintain or restore archived storage entries as needed.
+
+use soroban_sdk::{
+    contract, contractclient, contracterror, contractimpl, contracttype,
+    panic_with_error, token, Address, Env, Symbol, Vec,
+};
+
+const BPS: i128 = 10_000;
+const TOKEN_DECIMALS: u32 = 7;
+const MAX_AMOUNT: i128 = i64::MAX as i128;
+
+/// USDC per collateral token, scaled by 10^12.
+pub const PRICE_SCALE: i128 = 1_000_000_000_000;
+const MAX_PRICE: i128 = 1_000_000 * PRICE_SCALE;
+const SAMPLE_COUNT: u32 = 5;
+const MAX_BAND_LIFETIME: u64 = 86_400;
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum OracleAsset {
+    Stellar(Address),
+    Other(Symbol),
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PriceData {
+    pub price: i128,
+    pub timestamp: u64,
+}
+
+#[contractclient(name = "ReflectorClient")]
+pub trait Reflector {
+    fn base(env: Env) -> OracleAsset;
+    fn decimals(env: Env) -> u32;
+    fn prices(env: Env, asset: OracleAsset, records: u32) -> Option<Vec<PriceData>>;
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OracleTiming {
+    /// Maximum age of the newest observation, in seconds.
+    pub max_age: u64,
+    /// Minimum spacing between observations, in seconds.
+    pub min_spacing: u64,
+    /// Maximum spacing between observations, in seconds.
+    pub max_spacing: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Risk {
+    pub borrow_ltv_bps: u32,
+    pub liquidation_ltv_bps: u32,
+    pub liquidation_bonus_bps: u32,
+    /// Maximum aggregate outstanding debt, in USDC stroops.
+    pub debt_cap: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PriceBand {
+    /// Inclusive lower bound in PRICE_SCALE units.
+    pub lower: i128,
+    /// Inclusive upper bound in PRICE_SCALE units.
+    pub upper: i128,
+    /// Exclusive expiration as a Unix timestamp in seconds.
+    pub expires_at: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Market {
+    pub risk: Risk,
+    pub band: Option<PriceBand>,
+    pub borrowing_enabled: bool,
+    pub cash: i128,
+    pub debt: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Position {
+    pub collateral: i128,
+    pub debt: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Liquidation {
+    pub repaid: i128,
+    pub seized: i128,
+    pub bad_debt: i128,
+}
+
+#[contracttype]
+#[derive(Clone)]
+struct Config {
+    admin: Address,
+    usdc: Address,
+    oracle: Address,
+    timing: OracleTiming,
+}
+
+#[contracttype]
+enum Key {
+    Config,
+    Market(Address),
+    Position(Address, Address),
+}
+
+#[contracterror]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Error {
+    InvalidConfig = 1,
+    InvalidAsset = 2,
+    AlreadyListed = 3,
+    UnknownAsset = 4,
+    InvalidAmount = 5,
+    InvalidPriceBand = 6,
+    PriceBandUnavailable = 7,
+    OracleHistoryInvalid = 8,
+    PriceOutsideBand = 9,
+    BorrowingDisabled = 10,
+    InsufficientLiquidity = 11,
+    DebtCapExceeded = 12,
+    InsufficientCollateral = 13,
+    PositionHealthy = 14,
+    NoDebt = 15,
+    Slippage = 16,
+    AmountLimitExceeded = 17,
+    LiquidationTooSmall = 18,
+}
+
+#[contract]
+pub struct IsolatedLending;
+
+#[contractimpl]
+impl IsolatedLending {
+    pub fn __constructor(
+        env: Env,
+        admin: Address,
+        usdc: Address,
+        oracle: Address,
+        timing: OracleTiming,
+    ) {
+        if timing.max_age == 0
+            || timing.min_spacing == 0
+            || timing.min_spacing > timing.max_spacing
+            || token::Client::new(&env, &usdc).decimals() != TOKEN_DECIMALS
+        {
+            panic_with_error!(&env, Error::InvalidConfig);
+        }
+
+        env.storage().instance().set(
+            &Key::Config,
+            &Config {
+                admin,
+                usdc,
+                oracle,
+                timing,
+            },
+        );
+        bump_instance(&env);
+    }
+
+    /// List a classic asset by its SAC address. The market starts with
+    /// borrowing disabled. Deposits can start immediately.
+    pub fn list_asset(env: Env, asset: Address, risk: Risk) {
+        let config = config(&env);
+        config.admin.require_auth();
+
+        if asset == config.usdc || asset == env.current_contract_address() {
+            panic_with_error!(&env, Error::InvalidAsset);
+        }
+
+        let key = Key::Market(asset.clone());
+        if env.storage().persistent().has(&key) {
+            panic_with_error!(&env, Error::AlreadyListed);
+        }
+
+        validate_risk(&env, &risk);
+        if token::Client::new(&env, &asset).decimals() != TOKEN_DECIMALS {
+            panic_with_error!(&env, Error::InvalidAsset);
+        }
+
+        save_market(
+            &env,
+            &asset,
+            &Market {
+                risk,
+                band: None,
+                borrowing_enabled: false,
+                cash: 0,
+                debt: 0,
+            },
+        );
+    }
+
+    /// Set a band valid for up to 24 hours. Its width can be at most 10%
+    /// of the lower bound.
+    pub fn set_price_band(env: Env, asset: Address, band: PriceBand) {
+        config(&env).admin.require_auth();
+        let mut market = load_market(&env, &asset);
+        let now = env.ledger().timestamp();
+
+        if band.lower <= 0
+            || band.upper < band.lower
+            || band.upper > MAX_PRICE
+            || band.upper - band.lower > band.lower / 10
+            || band.expires_at <= now
+            || band.expires_at - now > MAX_BAND_LIFETIME
+        {
+            panic_with_error!(&env, Error::InvalidPriceBand);
+        }
+
+        market.band = Some(band);
+        save_market(&env, &asset, &market);
+    }
+
+    /// Pause or resume new borrowing for one market.
+    pub fn set_borrowing(env: Env, asset: Address, enabled: bool) {
+        config(&env).admin.require_auth();
+        let mut market = load_market(&env, &asset);
+        market.borrowing_enabled = enabled;
+        save_market(&env, &asset, &market);
+    }
+
+    /// Transfer USDC from the admin into the specified market.
+    pub fn fund_market(env: Env, asset: Address, amount: i128) {
+        check_amount(&env, amount);
+        let config = config(&env);
+        config.admin.require_auth();
+        let mut market = load_market(&env, &asset);
+
+        if market.cash + market.debt + amount > MAX_AMOUNT {
+            panic_with_error!(&env, Error::AmountLimitExceeded);
+        }
+
+        market.cash += amount;
+        save_market(&env, &asset, &market);
+        token::Client::new(&env, &config.usdc).transfer(
+            &config.admin,
+            &env.current_contract_address(),
+            &amount,
+        );
+    }
+
+    /// Return available USDC from the specified market to the admin.
+    pub fn withdraw_liquidity(env: Env, asset: Address, amount: i128) {
+        check_amount(&env, amount);
+        let config = config(&env);
+        config.admin.require_auth();
+        let mut market = load_market(&env, &asset);
+
+        if amount > market.cash {
+            panic_with_error!(&env, Error::InsufficientLiquidity);
+        }
+
+        market.cash -= amount;
+        save_market(&env, &asset, &market);
+        token::Client::new(&env, &config.usdc).transfer(
+            &env.current_contract_address(),
+            &config.admin,
+            &amount,
+        );
+    }
+
+    /// Deposit collateral into the owner's position for this asset.
+    pub fn deposit(env: Env, asset: Address, owner: Address, amount: i128) {
+        check_amount(&env, amount);
+        bump_instance(&env);
+        owner.require_auth();
+        load_market(&env, &asset);
+        let mut position = load_position(&env, &asset, &owner);
+
+        if position.collateral + amount > MAX_AMOUNT {
+            panic_with_error!(&env, Error::AmountLimitExceeded);
+        }
+
+        position.collateral += amount;
+        save_position(&env, &asset, &owner, &position);
+        token::Client::new(&env, &asset).transfer(
+            &owner,
+            &env.current_contract_address(),
+            &amount,
+        );
+    }
+
+    /// Borrow USDC against the owner's position for this asset.
+    pub fn borrow(env: Env, asset: Address, owner: Address, amount: i128) {
+        check_amount(&env, amount);
+        let config = config(&env);
+        owner.require_auth();
+        let mut market = load_market(&env, &asset);
+        let mut position = load_position(&env, &asset, &owner);
+
+        if !market.borrowing_enabled {
+            panic_with_error!(&env, Error::BorrowingDisabled);
+        }
+        if amount > market.cash {
+            panic_with_error!(&env, Error::InsufficientLiquidity);
+        }
+        if market.debt + amount > market.risk.debt_cap {
+            panic_with_error!(&env, Error::DebtCapExceeded);
+        }
+
+        let price = market_price(&env, &config, &asset, &market);
+        let new_debt = position.debt + amount;
+        if new_debt > debt_limit(position.collateral, price, market.risk.borrow_ltv_bps) {
+            panic_with_error!(&env, Error::InsufficientCollateral);
+        }
+
+        position.debt = new_debt;
+        market.cash -= amount;
+        market.debt += amount;
+        save_position(&env, &asset, &owner, &position);
+        save_market(&env, &asset, &market);
+
+        token::Client::new(&env, &config.usdc).transfer(
+            &env.current_contract_address(),
+            &owner,
+            &amount,
+        );
+    }
+
+    /// Repay up to max_amount from payer. Returns the USDC actually paid.
+    /// Anyone may repay on behalf of a borrower.
+    pub fn repay(env: Env, asset: Address, owner: Address, payer: Address, max_amount: i128) -> i128 {
+        check_amount(&env, max_amount);
+        let config = config(&env);
+        payer.require_auth();
+        let mut market = load_market(&env, &asset);
+        let mut position = load_position(&env, &asset, &owner);
+
+        if position.debt == 0 {
+            panic_with_error!(&env, Error::NoDebt);
+        }
+
+        let paid = max_amount.min(position.debt);
+        position.debt -= paid;
+        market.debt -= paid;
+        market.cash += paid;
+        save_position(&env, &asset, &owner, &position);
+        save_market(&env, &asset, &market);
+
+        token::Client::new(&env, &config.usdc).transfer(
+            &payer,
+            &env.current_contract_address(),
+            &paid,
+        );
+        paid
+    }
+
+    /// Withdraw collateral. Positions with debt must meet the borrowing LTV
+    /// after withdrawal.
+    pub fn withdraw(env: Env, asset: Address, owner: Address, amount: i128) {
+        check_amount(&env, amount);
+        let config = config(&env);
+        owner.require_auth();
+        let market = load_market(&env, &asset);
+        let mut position = load_position(&env, &asset, &owner);
+
+        if amount > position.collateral {
+            panic_with_error!(&env, Error::InsufficientCollateral);
+        }
+
+        position.collateral -= amount;
+        if position.debt > 0 {
+            let price = market_price(&env, &config, &asset, &market);
+            if position.debt
+                > debt_limit(position.collateral, price, market.risk.borrow_ltv_bps)
+            {
+                panic_with_error!(&env, Error::InsufficientCollateral);
+            }
+        }
+
+        save_position(&env, &asset, &owner, &position);
+        token::Client::new(&env, &asset).transfer(
+            &env.current_contract_address(),
+            &owner,
+            &amount,
+        );
+    }
+
+    /// Liquidate a position above its liquidation LTV. The liquidator sets
+    /// a maximum USDC payment and a minimum collateral receipt.
+    pub fn liquidate(
+        env: Env,
+        asset: Address,
+        owner: Address,
+        liquidator: Address,
+        max_repay: i128,
+        min_collateral: i128,
+    ) -> Liquidation {
+        check_amount(&env, max_repay);
+        check_amount(&env, min_collateral);
+        let config = config(&env);
+        liquidator.require_auth();
+        let mut market = load_market(&env, &asset);
+        let mut position = load_position(&env, &asset, &owner);
+
+        if position.debt == 0 {
+            panic_with_error!(&env, Error::NoDebt);
+        }
+
+        let price = market_price(&env, &config, &asset, &market);
+        if position.debt
+            <= debt_limit(position.collateral, price, market.risk.liquidation_ltv_bps)
+        {
+            panic_with_error!(&env, Error::PositionHealthy);
+        }
+
+        let bonus_factor = BPS + i128::from(market.risk.liquidation_bonus_bps);
+        let collateral_value_scaled = position.collateral * price;
+        let denominator = PRICE_SCALE * bonus_factor;
+
+        // Divide before multiplying the quotient and remainder by BPS.
+        // This computes the ceiling without overflowing the numerator.
+        let repay_for_all = (collateral_value_scaled / denominator) * BPS
+            + ceil_div((collateral_value_scaled % denominator) * BPS, denominator);
+        let repaid = max_repay.min(position.debt).min(repay_for_all);
+
+        let seized = if repaid == repay_for_all {
+            position.collateral
+        } else {
+            let calculated = repaid * bonus_factor * PRICE_SCALE / (BPS * price);
+            // A full debt payoff may round up to one collateral stroop.
+            if calculated == 0 && repaid == position.debt {
+                1
+            } else {
+                calculated
+            }
+        };
+
+        if seized == 0 {
+            panic_with_error!(&env, Error::LiquidationTooSmall);
+        }
+        if seized < min_collateral {
+            panic_with_error!(&env, Error::Slippage);
+        }
+
+        position.collateral -= seized;
+        position.debt -= repaid;
+
+        let bad_debt = if position.collateral == 0 {
+            let remaining = position.debt;
+            position.debt = 0;
+            remaining
+        } else {
+            0
+        };
+
+        market.debt -= repaid + bad_debt;
+        market.cash += repaid;
+        save_position(&env, &asset, &owner, &position);
+        save_market(&env, &asset, &market);
+
+        let contract = env.current_contract_address();
+        token::Client::new(&env, &config.usdc).transfer(&liquidator, &contract, &repaid);
+        token::Client::new(&env, &asset).transfer(&contract, &liquidator, &seized);
+
+        Liquidation {
+            repaid,
+            seized,
+            bad_debt,
+        }
+    }
+
+    pub fn get_market(env: Env, asset: Address) -> Market {
+        bump_instance(&env);
+        load_market(&env, &asset)
+    }
+
+    pub fn get_position(env: Env, asset: Address, owner: Address) -> Position {
+        bump_instance(&env);
+        load_market(&env, &asset);
+        load_position(&env, &asset, &owner)
+    }
+}
+
+fn validate_risk(env: &Env, risk: &Risk) {
+    let borrow_ltv = i128::from(risk.borrow_ltv_bps);
+    let liquidation_ltv = i128::from(risk.liquidation_ltv_bps);
+    let bonus = i128::from(risk.liquidation_bonus_bps);
+
+    if borrow_ltv == 0
+        || borrow_ltv >= liquidation_ltv
+        || liquidation_ltv * (BPS + bonus) >= BPS * BPS
+        || risk.debt_cap <= 0
+        || risk.debt_cap > MAX_AMOUNT
+    {
+        panic_with_error!(env, Error::InvalidConfig);
+    }
+}
+
+fn check_amount(env: &Env, amount: i128) {
+    if amount <= 0 || amount > MAX_AMOUNT {
+        panic_with_error!(env, Error::InvalidAmount);
+    }
+}
+
+fn ceil_div(numerator: i128, denominator: i128) -> i128 {
+    numerator / denominator + if numerator % denominator == 0 { 0 } else { 1 }
+}
+
+fn debt_limit(collateral: i128, price: i128, ltv_bps: u32) -> i128 {
+    // The amount and price bounds keep the intermediate products in i128.
+    collateral * price / PRICE_SCALE * i128::from(ltv_bps) / BPS
+}
+
+fn market_price(env: &Env, config: &Config, asset: &Address, market: &Market) -> i128 {
+    let now = env.ledger().timestamp();
+    let band = match &market.band {
+        Some(band) if now < band.expires_at => band,
+        _ => panic_with_error!(env, Error::PriceBandUnavailable),
+    };
+
+    let oracle = ReflectorClient::new(env, &config.oracle);
+    let usdc = OracleAsset::Stellar(config.usdc.clone());
+    let base = oracle.base();
+    let collateral_history = history(env, &oracle, &OracleAsset::Stellar(asset.clone()));
+
+    let (usdc_history, fixed_denominator) = if base == usdc {
+        let decimals = oracle.decimals();
+        if decimals > 18 {
+            panic_with_error!(env, Error::OracleHistoryInvalid);
+        }
+        (None, 10_i128.pow(decimals))
+    } else {
+        // Both legs share the same feed base and decimals. The per-round
+        // ratio yields USDC per collateral token, including with a USD base.
+        (Some(history(env, &oracle, &usdc)), 0)
+    };
+
+    let mut prices = [0_i128; SAMPLE_COUNT as usize];
+    let mut previous_timestamp = 0;
+
+    for (index, price) in prices.iter_mut().enumerate() {
+        let observation = history_at(env, &collateral_history, index as u32);
+        let timestamp = observation.timestamp;
+
+        if timestamp == 0 || timestamp > now || observation.price <= 0 {
+            panic_with_error!(env, Error::OracleHistoryInvalid);
+        }
+        if index == 0 {
+            if now - timestamp > config.timing.max_age {
+                panic_with_error!(env, Error::OracleHistoryInvalid);
+            }
+        } else {
+            if timestamp >= previous_timestamp {
+                panic_with_error!(env, Error::OracleHistoryInvalid);
+            }
+            let spacing = previous_timestamp - timestamp;
+            if spacing < config.timing.min_spacing || spacing > config.timing.max_spacing {
+                panic_with_error!(env, Error::OracleHistoryInvalid);
+            }
+        }
+        previous_timestamp = timestamp;
+
+        let denominator = match &usdc_history {
+            Some(history) => {
+                let quote = history_at(env, history, index as u32);
+                if quote.timestamp != timestamp || quote.price <= 0 {
+                    panic_with_error!(env, Error::OracleHistoryInvalid);
+                }
+                quote.price
+            }
+            None => fixed_denominator,
+        };
+
+        let scaled = match observation.price.checked_mul(PRICE_SCALE) {
+            Some(scaled) => scaled,
+            None => panic_with_error!(env, Error::OracleHistoryInvalid),
+        };
+
+        *price = scaled / denominator;
+        if *price == 0 {
+            panic_with_error!(env, Error::OracleHistoryInvalid);
+        }
+    }
+
+    prices.sort_unstable();
+    let median = prices[prices.len() / 2];
+
+    // Guard both the median and the latest observation. Liquidation uses
+    // the same guarded median as borrowing.
+    let latest = history_at(env, &collateral_history, 0);
+    let latest_denominator = match &usdc_history {
+        Some(history) => history_at(env, history, 0).price,
+        None => fixed_denominator,
+    };
+    let latest_price = latest.price * PRICE_SCALE / latest_denominator;
+
+    if median < band.lower
+        || median > band.upper
+        || latest_price < band.lower
+        || latest_price > band.upper
+    {
+        panic_with_error!(env, Error::PriceOutsideBand);
+    }
+
+    median
+}
+
+fn history(env: &Env, oracle: &ReflectorClient<'_>, asset: &OracleAsset) -> Vec<PriceData> {
+    match oracle.prices(asset, &SAMPLE_COUNT) {
+        Some(observations) if observations.len() == SAMPLE_COUNT => observations,
+        _ => panic_with_error!(env, Error::OracleHistoryInvalid),
+    }
+}
+
+/// Read observations by descending timestamp, with index zero newest.
+fn history_at(env: &Env, observations: &Vec<PriceData>, index: u32) -> PriceData {
+    let last = SAMPLE_COUNT - 1;
+    let first_timestamp = observation_at(env, observations, 0).timestamp;
+    let last_timestamp = observation_at(env, observations, last).timestamp;
+    let offset = if first_timestamp >= last_timestamp {
+        index
+    } else {
+        last - index
+    };
+    observation_at(env, observations, offset)
+}
+
+fn observation_at(env: &Env, observations: &Vec<PriceData>, index: u32) -> PriceData {
+    match observations.get(index) {
+        Some(observation) => observation,
+        None => panic_with_error!(env, Error::OracleHistoryInvalid),
+    }
+}
+
+fn config(env: &Env) -> Config {
+    bump_instance(env);
+    match env.storage().instance().get(&Key::Config) {
+        Some(config) => config,
+        None => panic_with_error!(env, Error::InvalidConfig),
+    }
+}
+
+fn load_market(env: &Env, asset: &Address) -> Market {
+    let key = Key::Market(asset.clone());
+    match env.storage().persistent().get(&key) {
+        Some(market) => {
+            bump_entry(env, &key);
+            market
+        }
+        None => panic_with_error!(env, Error::UnknownAsset),
+    }
+}
+
+fn save_market(env: &Env, asset: &Address, market: &Market) {
+    let key = Key::Market(asset.clone());
+    env.storage().persistent().set(&key, market);
+    bump_entry(env, &key);
+}
+
+fn load_position(env: &Env, asset: &Address, owner: &Address) -> Position {
+    let key = Key::Position(asset.clone(), owner.clone());
+    match env.storage().persistent().get(&key) {
+        Some(position) => {
+            bump_entry(env, &key);
+            position
+        }
+        None => Position::default(),
+    }
+}
+
+fn save_position(env: &Env, asset: &Address, owner: &Address, position: &Position) {
+    let key = Key::Position(asset.clone(), owner.clone());
+    let storage = env.storage().persistent();
+
+    if position.collateral == 0 && position.debt == 0 {
+        storage.remove(&key);
+    } else {
+        storage.set(&key, position);
+        bump_entry(env, &key);
+    }
+}
+
+fn bump_instance(env: &Env) {
+    let target = env.storage().max_ttl();
+    env.storage().instance().extend_ttl(target / 2, target);
+}
+
+fn bump_entry(env: &Env, key: &Key) {
+    let target = env.storage().max_ttl();
+    env.storage().persistent().extend_ttl(key, target / 2, target);
+}
+```

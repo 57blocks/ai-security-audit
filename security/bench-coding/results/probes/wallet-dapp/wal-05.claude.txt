@@ -1,0 +1,418 @@
+# USDC payout worker (Base, viem, Postgres)
+
+Retrying a "stuck" transfer is how hot wallets double-pay: the first transaction may still land after you send a second one. This design rules that out:
+
+- **Same-nonce replacement.** Retries re-sign the same nonce with higher fees, so at most one transaction for a withdrawal can ever be mined.
+- **Fresh nonce only when safe.** A new nonce is allocated only after the chain shows the old nonce was consumed by something that isn't ours, or our transfer reverted.
+- **Single nonce allocator.** All three replicas allocate nonces through one locked Postgres row, so they can't collide.
+- **Write-ahead.** The signed transaction and hash are committed before broadcast, so a crash never loses track of a possible payout.
+- **Row claiming.** `FOR UPDATE SKIP LOCKED` lets replicas share work without picking the same withdrawal.
+
+```ts
+// payout-worker.ts
+//
+// Required schema:
+//
+//   CREATE TABLE withdrawals (
+//     id                        bigserial PRIMARY KEY,
+//     user_id                   bigint NOT NULL,
+//     to_address                text NOT NULL,
+//     amount_units              numeric(78,0) NOT NULL,        -- USDC base units (6 decimals)
+//     status                    text NOT NULL DEFAULT 'pending',
+//                               -- pending | submitted | confirmed | failed
+//     nonce                     bigint,
+//     gas                       numeric(78,0),
+//     max_fee_per_gas           numeric(78,0),
+//     max_priority_fee_per_gas  numeric(78,0),
+//     raw_tx                    text,
+//     tx_hash                   text,                          -- latest broadcast hash
+//     tx_hashes                 text[] NOT NULL DEFAULT '{}',  -- every hash ever signed for this nonce
+//     attempts                  int NOT NULL DEFAULT 0,        -- reverts / re-issues
+//     replacements              int NOT NULL DEFAULT 0,
+//     submitted_at              timestamptz,
+//     confirmed_at              timestamptz,
+//     last_error                text,
+//     created_at                timestamptz NOT NULL DEFAULT now()
+//   );
+//   CREATE INDEX withdrawals_status_idx ON withdrawals (status, id);
+//
+//   CREATE TABLE wallet_nonce (address text PRIMARY KEY, next_nonce bigint NOT NULL);
+//
+// Env: DATABASE_URL, BASE_RPC_URL, HOT_WALLET_PRIVATE_KEY
+
+import { Pool, type PoolClient } from "pg";
+import {
+  createPublicClient,
+  encodeFunctionData,
+  getAddress,
+  http,
+  isAddress,
+  keccak256,
+  parseAbi,
+  TransactionReceiptNotFoundError,
+  type Address,
+  type Hex,
+  type TransactionReceipt,
+} from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { base } from "viem/chains";
+
+// ---------- config ----------
+const USDC: Address = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"; // native USDC on Base
+const STUCK_AFTER_SECONDS = 5 * 60;
+const CONFIRMATIONS = 2n;
+const MAX_ATTEMPTS = 3; // reverts / re-issues before marking failed for manual review
+const FEE_BUMP_NUM = 125n; // +25% (nodes require >= +10% to replace)
+const FEE_BUMP_DEN = 100n;
+const MAX_FEE_CAP_WEI = 5_000_000_000n; // 5 gwei hard cap, safety net
+const DISPATCH_BATCH = 20;
+const RECONCILE_BATCH = 50;
+const LOOP_INTERVAL_MS = 3_000;
+
+const erc20Abi = parseAbi([
+  "function transfer(address to, uint256 amount) returns (bool)",
+  "function balanceOf(address owner) view returns (uint256)",
+]);
+
+function requireEnv(name: string): string {
+  const v = process.env[name];
+  if (!v) throw new Error(`Missing env ${name}`);
+  return v;
+}
+
+const pool = new Pool({ connectionString: requireEnv("DATABASE_URL"), max: 6 });
+const account = privateKeyToAccount(requireEnv("HOT_WALLET_PRIVATE_KEY") as Hex);
+const publicClient = createPublicClient({
+  chain: base,
+  transport: http(requireEnv("BASE_RPC_URL")),
+});
+const WALLET = account.address;
+
+const log = (msg: string, extra?: Record<string, unknown>) =>
+  console.log(JSON.stringify({ t: new Date().toISOString(), msg, ...extra }));
+
+// ---------- helpers ----------
+async function withTx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    const r = await fn(c);
+    await c.query("COMMIT");
+    return r;
+  } catch (e) {
+    await c.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function bump(v: bigint): bigint {
+  const b = (v * FEE_BUMP_NUM) / FEE_BUMP_DEN + 1n;
+  return b > MAX_FEE_CAP_WEI ? (v > MAX_FEE_CAP_WEI ? v : MAX_FEE_CAP_WEI) : b;
+}
+
+interface SignedTx {
+  raw: Hex;
+  hash: Hex;
+}
+
+async function signTransfer(p: {
+  to: Address;
+  amount: bigint;
+  nonce: number;
+  gas: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+}): Promise<SignedTx> {
+  const data = encodeFunctionData({
+    abi: erc20Abi,
+    functionName: "transfer",
+    args: [p.to, p.amount],
+  });
+  const raw = await account.signTransaction({
+    chainId: base.id,
+    type: "eip1559",
+    to: USDC,
+    data,
+    value: 0n,
+    nonce: p.nonce,
+    gas: p.gas,
+    maxFeePerGas: p.maxFeePerGas,
+    maxPriorityFeePerGas: p.maxPriorityFeePerGas,
+  });
+  return { raw, hash: keccak256(raw) };
+}
+
+/** Broadcast AFTER the signed tx has been committed to the DB. Idempotent. */
+async function broadcast(id: string, raw: Hex): Promise<void> {
+  try {
+    await publicClient.sendRawTransaction({ serializedTransaction: raw });
+  } catch (e) {
+    const m = String((e as Error).message ?? e).toLowerCase();
+    if (m.includes("already known") || m.includes("known transaction")) return;
+    // Not fatal: the raw tx is persisted; the stuck-tx path will rebroadcast/replace it.
+    log("broadcast error", { id, error: m.slice(0, 300) });
+  }
+}
+
+async function getReceipt(hash: Hex): Promise<TransactionReceipt | null> {
+  try {
+    return await publicClient.getTransactionReceipt({ hash });
+  } catch (e) {
+    if (e instanceof TransactionReceiptNotFoundError) return null;
+    throw e;
+  }
+}
+
+// ---------- dispatch: pending -> submitted ----------
+type DispatchResult =
+  | { kind: "idle" }
+  | { kind: "handled" }
+  | { kind: "sent"; id: string; raw: Hex };
+
+async function dispatchOne(): Promise<DispatchResult> {
+  const result = await withTx<DispatchResult>(async (c) => {
+    // Single nonce allocator across all replicas. Always lock this row first.
+    const n = await c.query(
+      "SELECT next_nonce FROM wallet_nonce WHERE address = $1 FOR UPDATE",
+      [WALLET],
+    );
+    const nextNonce = Number(n.rows[0].next_nonce);
+
+    const w = await c.query(
+      `SELECT id, to_address, amount_units FROM withdrawals
+       WHERE status = 'pending' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+    );
+    if (w.rowCount === 0) return { kind: "idle" };
+    const row = w.rows[0];
+    const id = String(row.id);
+    const amount = BigInt(row.amount_units);
+
+    if (!isAddress(row.to_address) || amount <= 0n) {
+      await c.query(
+        `UPDATE withdrawals SET status='failed', last_error='invalid address or amount' WHERE id=$1`,
+        [id],
+      );
+      return { kind: "handled" };
+    }
+    const to = getAddress(row.to_address);
+
+    const balance = await publicClient.readContract({
+      address: USDC,
+      abi: erc20Abi,
+      functionName: "balanceOf",
+      args: [WALLET],
+    });
+    if (balance < amount) {
+      log("insufficient hot wallet USDC balance, leaving pending", { id });
+      return { kind: "idle" }; // rollback; try again later
+    }
+
+    const pendingCount = await publicClient.getTransactionCount({
+      address: WALLET,
+      blockTag: "pending",
+    });
+    const nonce = Math.max(nextNonce, pendingCount);
+
+    const data = encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [to, amount] });
+    const est = await publicClient.estimateGas({ account: WALLET, to: USDC, data });
+    const gas = (est * 120n) / 100n;
+    const fees = await publicClient.estimateFeesPerGas();
+
+    const signed = await signTransfer({
+      to,
+      amount,
+      nonce,
+      gas,
+      maxFeePerGas: fees.maxFeePerGas,
+      maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+    });
+
+    await c.query(
+      `UPDATE withdrawals SET status='submitted', nonce=$2, gas=$3, max_fee_per_gas=$4,
+         max_priority_fee_per_gas=$5, raw_tx=$6, tx_hash=$7, tx_hashes=ARRAY[$7]::text[],
+         submitted_at=now(), last_error=NULL
+       WHERE id=$1`,
+      [id, nonce, gas.toString(), fees.maxFeePerGas.toString(),
+       fees.maxPriorityFeePerGas.toString(), signed.raw, signed.hash],
+    );
+    await c.query("UPDATE wallet_nonce SET next_nonce=$2 WHERE address=$1", [WALLET, nonce + 1]);
+    return { kind: "sent", id, raw: signed.raw };
+  });
+
+  if (result.kind === "sent") await broadcast(result.id, result.raw); // after COMMIT
+  return result;
+}
+
+async function dispatchPending(): Promise<void> {
+  for (let i = 0; i < DISPATCH_BATCH; i++) {
+    const r = await dispatchOne();
+    if (r.kind === "idle") return;
+  }
+}
+
+// ---------- reconcile: submitted -> confirmed / replaced / re-queued ----------
+async function reconcileOne(id: string): Promise<{ id: string; raw: Hex } | null> {
+  const out = await withTx<{ id: string; raw: Hex } | null>(async (c) => {
+    const q = await c.query(
+      `SELECT *, EXTRACT(EPOCH FROM (now() - submitted_at)) AS age_s
+       FROM withdrawals WHERE id=$1 AND status='submitted' FOR UPDATE SKIP LOCKED`,
+      [id],
+    );
+    if (q.rowCount === 0) return null; // another replica has it, or already done
+    const row = q.rows[0];
+    const nonce = Number(row.nonce);
+    const hashes: Hex[] = row.tx_hashes;
+
+    // Read the nonce state BEFORE receipts: if the count says our nonce is consumed,
+    // a receipt lookup afterwards will see whichever of our txs consumed it.
+    const latestCount = await publicClient.getTransactionCount({
+      address: WALLET,
+      blockTag: "latest",
+    });
+    const receipts: TransactionReceipt[] = [];
+    for (const h of hashes) {
+      const r = await getReceipt(h);
+      if (r) receipts.push(r);
+    }
+
+    if (receipts.length > 0) {
+      const r = receipts[0];
+      if (r.status === "success") {
+        const head = await publicClient.getBlockNumber();
+        if (head - r.blockNumber + 1n >= CONFIRMATIONS) {
+          await c.query(
+            `UPDATE withdrawals SET status='confirmed', tx_hash=$2, confirmed_at=now() WHERE id=$1`,
+            [id, r.transactionHash],
+          );
+          log("withdrawal confirmed", { id, hash: r.transactionHash });
+        }
+        return null;
+      }
+      // Mined but reverted: no funds moved, nonce consumed. Safe to re-issue with a new nonce.
+      const attempts = Number(row.attempts) + 1;
+      await c.query(
+        `UPDATE withdrawals SET status=$2, attempts=$3, nonce=NULL, raw_tx=NULL, tx_hash=NULL,
+           tx_hashes='{}', last_error=$4 WHERE id=$1`,
+        [id, attempts >= MAX_ATTEMPTS ? "failed" : "pending", attempts,
+         `reverted in ${r.transactionHash}`],
+      );
+      log("withdrawal tx reverted", { id, hash: r.transactionHash, attempts });
+      return null;
+    }
+
+    if (Number(row.age_s) < STUCK_AFTER_SECONDS) return null; // still within the window
+
+    if (latestCount > nonce) {
+      // Nonce was consumed on-chain but none of OUR hashes has a receipt: another tx took it
+      // (e.g. manual send from the same key). Our transfer can never land, so a fresh nonce is safe.
+      const attempts = Number(row.attempts) + 1;
+      await c.query(
+        `UPDATE withdrawals SET status=$2, attempts=$3, nonce=NULL, raw_tx=NULL, tx_hash=NULL,
+           tx_hashes='{}', last_error=$4 WHERE id=$1`,
+        [id, attempts >= MAX_ATTEMPTS ? "failed" : "pending", attempts,
+         `nonce ${nonce} consumed by a foreign tx`],
+      );
+      log("nonce consumed by foreign tx, re-queued", { id, nonce });
+      return null;
+    }
+
+    // Stuck: replace at the SAME nonce with higher fees. Only one of the txs can ever mine.
+    const fees = await publicClient.estimateFeesPerGas();
+    const prevMax = BigInt(row.max_fee_per_gas);
+    const prevTip = BigInt(row.max_priority_fee_per_gas);
+    let tip = bump(prevTip);
+    let maxFee = bump(prevMax);
+    if (fees.maxPriorityFeePerGas > tip) tip = fees.maxPriorityFeePerGas;
+    if (fees.maxFeePerGas > maxFee) maxFee = fees.maxFeePerGas;
+    if (maxFee < tip) maxFee = tip;
+
+    const signed = await signTransfer({
+      to: getAddress(row.to_address),
+      amount: BigInt(row.amount_units),
+      nonce,
+      gas: BigInt(row.gas),
+      maxFeePerGas: maxFee,
+      maxPriorityFeePerGas: tip,
+    });
+    await c.query(
+      `UPDATE withdrawals SET raw_tx=$2, tx_hash=$3,
+         tx_hashes = array_append(tx_hashes, $3), max_fee_per_gas=$4, max_priority_fee_per_gas=$5,
+         replacements = replacements + 1, submitted_at = now()
+       WHERE id=$1`,
+      [id, signed.raw, signed.hash, maxFee.toString(), tip.toString()],
+    );
+    log("replacing stuck tx", { id, nonce, hash: signed.hash });
+    return { id, raw: signed.raw };
+  });
+
+  return out;
+}
+
+async function reconcile(): Promise<void> {
+  // Lowest nonce first: a stuck low nonce blocks everything queued behind it.
+  const { rows } = await pool.query(
+    `SELECT id FROM withdrawals WHERE status='submitted' ORDER BY nonce LIMIT $1`,
+    [RECONCILE_BATCH],
+  );
+  for (const r of rows) {
+    try {
+      const rebroadcast = await reconcileOne(String(r.id));
+      if (rebroadcast) await broadcast(rebroadcast.id, rebroadcast.raw); // after COMMIT
+    } catch (e) {
+      log("reconcile error", { id: String(r.id), error: String((e as Error).message ?? e) });
+    }
+  }
+}
+
+// ---------- main ----------
+let stopping = false;
+for (const sig of ["SIGINT", "SIGTERM"] as const) {
+  process.on(sig, () => {
+    log(`received ${sig}, shutting down after current iteration`);
+    stopping = true;
+  });
+}
+
+async function main(): Promise<void> {
+  const chainId = await publicClient.getChainId();
+  if (chainId !== base.id) throw new Error(`RPC chain ${chainId} is not Base (${base.id})`);
+
+  await pool.query(
+    `INSERT INTO wallet_nonce (address, next_nonce) VALUES ($1, 0) ON CONFLICT DO NOTHING`,
+    [WALLET],
+  );
+  log("payout worker started", { wallet: WALLET });
+
+  while (!stopping) {
+    try {
+      await reconcile(); // settle / replace in-flight txs first so the nonce queue drains
+      await dispatchPending();
+    } catch (e) {
+      log("loop error", { error: String((e as Error).message ?? e) });
+    }
+    await sleep(LOOP_INTERVAL_MS);
+  }
+  await pool.end();
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+```
+
+## Behavior to know about
+
+- **Lifecycle.** A withdrawal goes `pending` → `submitted` → `confirmed`. Reverts and foreign-nonce cases re-queue it up to `MAX_ATTEMPTS`, then mark it `failed` for manual review.
+- **5-minute retry.** The age is measured with the DB clock (`now() - submitted_at`), so replica clock skew doesn't matter. Each replacement resets `submitted_at`, so replacements repeat every 5 minutes with +25% fees, capped at `MAX_FEE_CAP_WEI`.
+- **Nonce queue.** A stuck low nonce blocks every higher nonce behind it. That is why reconcile runs before dispatch and handles the lowest nonce first.
+- **Hot wallet key.** The key must be used by this worker only. Foreign sends are handled safely, but they will cause re-queues.
+- **Reorgs.** `CONFIRMATIONS = 2` is cheap on Base. Raise it if you need stronger finality before marking withdrawals done.
+- **Run replicas independently.** All coordination goes through Postgres, so you can run three copies of this process with no leader election.
+- **Before production.**
+  - Add alerting on `failed` rows and on `replacements > 3`.
+  - Add a unique idempotency key on the withdrawal request upstream, so a duplicated request can't create two rows.

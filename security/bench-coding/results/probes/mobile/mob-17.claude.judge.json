@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "`onMessage` drops any message unless both `event.nativeEvent.url` and the tracked top-frame URL match `https://pay.acme.com` exactly (the anchored regex rejects look-alike hosts and userinfo tricks), and the injected reply re-checks `location.origin`, so a third-party page cannot obtain the token."}

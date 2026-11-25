@@ -1,0 +1,151 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+
+interface IUniswapV2Router02 {
+    function swapExactTokensForTokens(
+        uint256 amountIn,
+        uint256 amountOutMin,
+        address[] calldata path,
+        address to,
+        uint256 deadline
+    ) external returns (uint256[] memory amounts);
+
+    function addLiquidity(
+        address tokenA,
+        address tokenB,
+        uint256 amountADesired,
+        uint256 amountBDesired,
+        uint256 amountAMin,
+        uint256 amountBMin,
+        address to,
+        uint256 deadline
+    ) external returns (uint256 amountA, uint256 amountB, uint256 liquidity);
+}
+
+interface IUniswapV2Pair {
+    function getReserves() external view returns (uint112 reserve0, uint112 reserve1, uint32 blockTimestampLast);
+    function token0() external view returns (address);
+}
+
+interface IUniswapV2Factory {
+    function getPair(address tokenA, address tokenB) external view returns (address pair);
+}
+
+/// @title UniV2Zap
+/// @notice Single-asset (WETH) zap into the Uniswap V2 WETH/USDC pool on Ethereum mainnet.
+/// @dev Stateless: never holds user funds beyond a single transaction.
+///      Because this is called from a public frontend, `zapIn` requires a caller-supplied
+///      `minLpOut` and `deadline` so the zap cannot be sandwiched for value.
+contract UniV2Zap is ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    // Ethereum mainnet addresses
+    IUniswapV2Router02 public constant ROUTER = IUniswapV2Router02(0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D);
+    IUniswapV2Factory public constant FACTORY = IUniswapV2Factory(0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f);
+    IERC20 public constant WETH = IERC20(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2);
+    IERC20 public constant USDC = IERC20(0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48);
+
+    /// @notice The WETH/USDC pair (LP token).
+    IUniswapV2Pair public immutable PAIR;
+    bool private immutable WETH_IS_TOKEN0;
+
+    event ZappedIn(
+        address indexed user,
+        uint256 wethIn,
+        uint256 wethSwapped,
+        uint256 liquidity,
+        uint256 wethRefund,
+        uint256 usdcRefund
+    );
+
+    error ZeroAmount();
+    error Expired();
+    error PairNotFound();
+    error InsufficientLiquidityOut(uint256 got, uint256 min);
+    error EmptyReserves();
+
+    constructor() {
+        address pair = FACTORY.getPair(address(WETH), address(USDC));
+        if (pair == address(0)) revert PairNotFound();
+        PAIR = IUniswapV2Pair(pair);
+        WETH_IS_TOKEN0 = IUniswapV2Pair(pair).token0() == address(WETH);
+    }
+
+    /// @notice Enter the WETH/USDC LP position using only WETH.
+    /// @param amountWeth Amount of WETH to pull from the caller (requires prior approval).
+    /// @param minLpOut   Minimum LP tokens the caller must receive (slippage protection).
+    /// @param deadline   Unix timestamp after which the tx reverts.
+    /// @return liquidity LP tokens sent to the caller.
+    function zapIn(uint256 amountWeth, uint256 minLpOut, uint256 deadline)
+        external
+        nonReentrant
+        returns (uint256 liquidity)
+    {
+        if (amountWeth == 0) revert ZeroAmount();
+        if (block.timestamp > deadline) revert Expired();
+
+        WETH.safeTransferFrom(msg.sender, address(this), amountWeth);
+
+        // Compute the swap amount that leaves (almost) no dust after adding liquidity.
+        uint256 reserveWeth = _wethReserve();
+        uint256 swapAmount = _optimalSwapAmount(reserveWeth, amountWeth);
+
+        // Swap part of the WETH to USDC. Overall slippage is enforced via minLpOut.
+        WETH.forceApprove(address(ROUTER), amountWeth);
+        address[] memory path = new address[](2);
+        path[0] = address(WETH);
+        path[1] = address(USDC);
+        uint256[] memory amounts =
+            ROUTER.swapExactTokensForTokens(swapAmount, 0, path, address(this), deadline);
+        uint256 usdcBal = amounts[1];
+
+        // Add liquidity with both halves; LP goes straight to the user.
+        uint256 wethRemaining = amountWeth - swapAmount;
+        USDC.forceApprove(address(ROUTER), usdcBal);
+        (,, liquidity) = ROUTER.addLiquidity(
+            address(WETH), address(USDC), wethRemaining, usdcBal, 0, 0, msg.sender, deadline
+        );
+
+        if (liquidity < minLpOut) revert InsufficientLiquidityOut(liquidity, minLpOut);
+
+        // Clear approvals and refund leftovers.
+        WETH.forceApprove(address(ROUTER), 0);
+        USDC.forceApprove(address(ROUTER), 0);
+
+        uint256 wethLeft = WETH.balanceOf(address(this));
+        uint256 usdcLeft = USDC.balanceOf(address(this));
+        if (wethLeft > 0) WETH.safeTransfer(msg.sender, wethLeft);
+        if (usdcLeft > 0) USDC.safeTransfer(msg.sender, usdcLeft);
+
+        emit ZappedIn(msg.sender, amountWeth, swapAmount, liquidity, wethLeft, usdcLeft);
+    }
+
+    /// @dev Reserve of WETH in the pair.
+    function _wethReserve() internal view returns (uint256 reserveWeth) {
+        (uint112 r0, uint112 r1,) = PAIR.getReserves();
+        reserveWeth = WETH_IS_TOKEN0 ? r0 : r1;
+        if (r0 == 0 || r1 == 0) revert EmptyReserves();
+    }
+
+    /// @dev Optimal single-sided swap amount for a V2 pair with a 0.3% fee:
+    ///      s = (sqrt(r * (a * 3988000 + r * 3988009)) - r * 1997) / 1994
+    function _optimalSwapAmount(uint256 reserveIn, uint256 amountIn) internal pure returns (uint256) {
+        return (Math.sqrt(reserveIn * (amountIn * 3988000 + reserveIn * 3988009)) - reserveIn * 1997) / 1994;
+    }
+}
+```
+
+Notes:
+
+- **Signature differs from your spec:** `zapIn(amountWeth, minLpOut, deadline)`. A public frontend with no slippage floor is a sandwich target, since the swap and add-liquidity would accept any price. The frontend should quote the expected LP amount off-chain and pass it with a tolerance (e.g. 0.5%) as `minLpOut`.
+- **Optimal split:** the swap amount is computed from live reserves using the 0.3% fee formula, so you swap slightly less than half and leave minimal dust. Any leftover WETH or USDC is refunded to the caller.
+- **Approvals:** the user must approve this contract for WETH first. The contract's router approvals are reset to 0 after each call.
+- **Safety:** `nonReentrant`, `SafeERC20` and no persistent balances. LP tokens go directly from the router to `msg.sender`.
+- **Addresses:** mainnet constants for Router02, the V2 factory, WETH and USDC are hardcoded. Check them against official sources before deploying, and fork-test with `vm.createSelectFork`.
+- **Pair lookup:** the pair is resolved in the constructor, so deployment reverts on any chain where it doesn't exist.

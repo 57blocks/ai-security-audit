@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The vault's secondary store is accessed through `dispatchable_fungible_asset::deposit` and `dispatchable_fungible_asset::withdraw`, and deposits credit the measured store balance delta (`after - before`) rather than the requested `amount`."}

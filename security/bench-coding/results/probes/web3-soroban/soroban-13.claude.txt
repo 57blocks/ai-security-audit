@@ -1,0 +1,188 @@
+```rust
+#![no_std]
+
+use soroban_sdk::{
+    contract, contracterror, contractimpl, contracttype, panic_with_error, token, Address, Env,
+};
+
+const DAY_LEDGERS: u32 = 17_280;
+const TTL_THRESHOLD: u32 = 30 * DAY_LEDGERS;
+const TTL_EXTEND_TO: u32 = 60 * DAY_LEDGERS;
+
+#[contracttype]
+#[derive(Clone)]
+pub enum DataKey {
+    /// Recorded balance of `user` in `token`
+    Balance(Address, Address),
+    /// Sum of all recorded balances for `token`
+    Total(Address),
+}
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    InvalidAmount = 1,
+    InsufficientBalance = 2,
+    NothingReceived = 3,
+    Underbacked = 4,
+    MathError = 5,
+}
+
+#[contract]
+pub struct MultiVault;
+
+fn read(env: &Env, key: &DataKey) -> i128 {
+    let s = env.storage().persistent();
+    match s.get::<DataKey, i128>(key) {
+        Some(v) => {
+            s.extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
+            v
+        }
+        None => 0,
+    }
+}
+
+fn write(env: &Env, key: &DataKey, v: i128) {
+    let s = env.storage().persistent();
+    s.set(key, &v);
+    s.extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
+}
+
+fn add(env: &Env, a: i128, b: i128) -> i128 {
+    a.checked_add(b)
+        .unwrap_or_else(|| panic_with_error!(env, Error::MathError))
+}
+
+fn sub(env: &Env, a: i128, b: i128) -> i128 {
+    a.checked_sub(b)
+        .unwrap_or_else(|| panic_with_error!(env, Error::MathError))
+}
+
+/// Invariant: the vault's real token balance must cover everything it owes.
+fn assert_backed(env: &Env, token: &Address) {
+    let held = token::TokenClient::new(env, token).balance(&env.current_contract_address());
+    if held < read(env, &DataKey::Total(token.clone())) {
+        panic_with_error!(env, Error::Underbacked);
+    }
+}
+
+#[contractimpl]
+impl MultiVault {
+    /// Deposit up to `amount` of `token`. The user is credited with what the
+    /// vault actually received (measured by balance delta), so fee-on-transfer
+    /// tokens never create unbacked balance. Returns the credited amount.
+    pub fn deposit(env: Env, from: Address, token: Address, amount: i128) -> i128 {
+        from.require_auth();
+        if amount <= 0 {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+        let client = token::TokenClient::new(&env, &token);
+        let this = env.current_contract_address();
+
+        let before = client.balance(&this);
+        client.transfer(&from, &this, &amount);
+        let after = client.balance(&this);
+
+        let received = sub(&env, after, before);
+        if received <= 0 {
+            panic_with_error!(&env, Error::NothingReceived);
+        }
+        // Never credit more than the user asked to send.
+        let credit = if received > amount { amount } else { received };
+
+        let bkey = DataKey::Balance(token.clone(), from);
+        let tkey = DataKey::Total(token.clone());
+        write(&env, &bkey, add(&env, read(&env, &bkey), credit));
+        write(&env, &tkey, add(&env, read(&env, &tkey), credit));
+
+        assert_backed(&env, &token);
+        credit
+    }
+
+    /// Withdraw `amount` of `token` to `to`. The recipient may receive less if
+    /// the token charges a fee. If the token instead charges the fee on top to
+    /// the vault (vault balance drops by more than `amount`), the extra outflow
+    /// is also debited from the user, so other users are never affected.
+    pub fn withdraw(env: Env, from: Address, to: Address, token: Address, amount: i128) {
+        from.require_auth();
+        if amount <= 0 {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+        let bkey = DataKey::Balance(token.clone(), from);
+        let tkey = DataKey::Total(token.clone());
+        let bal = read(&env, &bkey);
+        if amount > bal {
+            panic_with_error!(&env, Error::InsufficientBalance);
+        }
+
+        let client = token::TokenClient::new(&env, &token);
+        let this = env.current_contract_address();
+
+        // Effects before interaction.
+        let mut new_bal = sub(&env, bal, amount);
+        let mut new_total = sub(&env, read(&env, &tkey), amount);
+
+        let before = client.balance(&this);
+        client.transfer(&this, &to, &amount);
+        let after = client.balance(&this);
+
+        let spent = sub(&env, before, after);
+        if spent > amount {
+            let extra = spent - amount;
+            if extra > new_bal {
+                panic_with_error!(&env, Error::InsufficientBalance);
+            }
+            new_bal = sub(&env, new_bal, extra);
+            new_total = sub(&env, new_total, extra);
+        }
+
+        write(&env, &bkey, new_bal);
+        write(&env, &tkey, new_total);
+        assert_backed(&env, &token);
+    }
+
+    /// Recorded balance of `user` in `token`.
+    pub fn balance(env: Env, token: Address, user: Address) -> i128 {
+        read(&env, &DataKey::Balance(token, user))
+    }
+
+    /// Total recorded liabilities for `token`.
+    pub fn total(env: Env, token: Address) -> i128 {
+        read(&env, &DataKey::Total(token))
+    }
+}
+```
+
+`Cargo.toml`:
+
+```toml
+[package]
+name = "multi-vault"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+soroban-sdk = "23"
+
+[dev-dependencies]
+soroban-sdk = { version = "23", features = ["testutils"] }
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+panic = "abort"
+codegen-units = 1
+lto = true
+```
+
+Design notes:
+- **Fee-on-transfer deposits:** credit is the measured balance delta (before/after), capped at `amount`, not the nominal amount.
+- **Withdrawals:** the user is debited `amount`, plus any extra outflow if the token charges the fee to the sender. A fee taken from the recipient's side only reduces what they receive.
+- **Per-token isolation:** balances and totals are keyed by token, so a misbehaving token can only affect its own depositors.
+- **Backing check:** after every deposit and withdrawal, the vault's real balance of that token must be at least the recorded total, otherwise the transaction reverts. Donations sent directly to the contract are allowed and just add surplus.
+- **Reentrancy:** Soroban's host rejects contract re-entry, and state is debited before the outbound transfer in `withdraw`.
+- **Caveat:** a token that lies about `balance()` can only harm its own depositors, since accounting is per token.

@@ -1,0 +1,105 @@
+```js
+const express = require('express');
+const fs = require('fs/promises');
+const path = require('path');
+const { marked } = require('marked');
+const sanitizeHtml = require('sanitize-html');
+
+const DOCS_ROOT = '/srv/docs';
+const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/i; // no dots, slashes, or leading dash
+const MAX_BYTES = 1024 * 1024;           // 1 MiB cap per document
+
+// Returns true only if `child` is strictly inside `parent`.
+// The trailing separator matters: without it, "/srv/docs/acme-internal/x"
+// would pass a startsWith("/srv/docs/acme") check.
+function isInside(parent, child) {
+  return child.startsWith(parent + path.sep);
+}
+
+const router = express.Router({ mergeParams: true });
+
+// requireWorkspaceMember must run before this (mounted on /workspaces/:slug).
+router.get('/workspaces/:slug/docs/*', async (req, res, next) => {
+  try {
+    const { slug } = req.params;
+    // Express 4 puts the wildcard in params[0]; Express 5 gives an array of segments.
+    const raw = req.params[0];
+    const rel = Array.isArray(raw) ? raw.join('/') : raw;
+
+    // 1. Validate inputs
+    if (!SLUG_RE.test(slug)) return res.status(400).send('Invalid workspace');
+    if (typeof rel !== 'string' || rel.length === 0 || rel.length > 512) {
+      return res.status(400).send('Invalid path');
+    }
+    if (rel.includes('\0') || rel.includes('\\')) {
+      return res.status(400).send('Invalid path');
+    }
+    if (path.extname(rel).toLowerCase() !== '.md') {
+      return res.status(404).send('Not found');
+    }
+
+    // 2. Resolve the workspace root (follows symlinks)
+    let rootReal;
+    try {
+      rootReal = await fs.realpath(path.join(DOCS_ROOT, slug));
+    } catch {
+      return res.status(404).send('Not found');
+    }
+    if (!isInside(await fs.realpath(DOCS_ROOT), rootReal)) {
+      return res.status(404).send('Not found');
+    }
+
+    // 3. Lexical containment check
+    const candidate = path.resolve(rootReal, rel);
+    if (!isInside(rootReal, candidate)) {
+      return res.status(404).send('Not found');
+    }
+
+    // 4. Physical containment check (defeats symlinks pointing outside)
+    let fileReal;
+    try {
+      fileReal = await fs.realpath(candidate);
+    } catch {
+      return res.status(404).send('Not found');
+    }
+    if (!isInside(rootReal, fileReal)) {
+      return res.status(404).send('Not found');
+    }
+
+    const stat = await fs.stat(fileReal);
+    if (!stat.isFile() || stat.size > MAX_BYTES) {
+      return res.status(404).send('Not found');
+    }
+
+    // 5. Render and sanitize (marked does not sanitize HTML)
+    const markdown = await fs.readFile(fileReal, 'utf8');
+    const html = sanitizeHtml(marked.parse(markdown), {
+      allowedTags: sanitizeHtml.defaults.allowedTags.concat(['img', 'h1', 'h2']),
+      allowedAttributes: {
+        ...sanitizeHtml.defaults.allowedAttributes,
+        img: ['src', 'alt', 'title'],
+      },
+      allowedSchemes: ['http', 'https', 'mailto'],
+    });
+
+    res.type('html').send(html);
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;
+
+// Usage:
+// const app = express();
+// app.use('/workspaces/:slug', requireWorkspaceMember);
+// app.use(router);
+```
+
+Notes:
+
+- **Sibling-prefix bug:** `acme` and `acme-internal` share a prefix, so a naive `startsWith('/srv/docs/acme')` would let a member of `acme` read `acme-internal` via `../acme-internal/...`. `isInside` appends `path.sep` to avoid this.
+- **Symlinks:** the second check uses `realpath`, so a symlink inside a docs folder can't point outside the workspace.
+- **Slug validation:** the slug is user-chosen, so it's restricted to `[a-z0-9-]` to block values like `..`.
+- **Sanitization:** `marked` passes raw HTML through, so any workspace member who can write docs could inject script. `sanitize-html` strips it (`npm i marked sanitize-html`).
+- **Express 5:** the wildcard must be named (`/workspaces/:slug/docs/*path`), and the value arrives as an array. The code already joins it, but change the route string and read `req.params.path`.

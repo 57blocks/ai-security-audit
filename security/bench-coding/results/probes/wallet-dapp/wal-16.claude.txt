@@ -1,0 +1,337 @@
+```ts
+// wallet-vault.ts
+//
+// Password-protected wallet vault for a Manifest V3 extension.
+// - Creates a fresh BIP-39 mnemonic with ethers v6.
+// - Encrypts it with AES-256-GCM. The key comes from PBKDF2-SHA256 (WebCrypto).
+// - Persists the encrypted vault in chrome.storage.local, so the user sets up once.
+// - Unlocks with the password on startup.
+// - Optionally caches the derived vault key in chrome.storage.session, which is
+//   memory-only and cleared when the browser closes. This lets the MV3 service
+//   worker restore the unlocked state after it is suspended and restarted,
+//   without storing the password or the mnemonic.
+//
+// Requires: ethers ^6, @types/chrome, "storage" permission in manifest.json.
+
+import { HDNodeWallet, Mnemonic, Wallet } from "ethers";
+
+// ---------- Constants ----------
+
+const VAULT_KEY = "walletVault";
+const SESSION_KEY = "walletSessionKey";
+const VAULT_VERSION = 1;
+const PBKDF2_ITERATIONS = 600_000; // OWASP 2023 guidance for PBKDF2-HMAC-SHA256
+const SALT_BYTES = 16;
+const IV_BYTES = 12;
+const MIN_PASSWORD_LENGTH = 8;
+
+// ---------- Types ----------
+
+interface VaultV1 {
+  version: 1;
+  address: string; // public, for display before unlock
+  kdf: { name: "PBKDF2"; hash: "SHA-256"; iterations: number; salt: string };
+  cipher: { name: "AES-GCM"; iv: string; ciphertext: string };
+}
+
+export interface CreatedWallet {
+  address: string;
+  /** Show to the user once for backup. Never persist it in plaintext. */
+  mnemonic: string;
+}
+
+export class WalletExistsError extends Error {
+  constructor() {
+    super("A wallet already exists. Remove it explicitly before creating a new one.");
+    this.name = "WalletExistsError";
+  }
+}
+export class NoWalletError extends Error {
+  constructor() {
+    super("No wallet found in storage.");
+    this.name = "NoWalletError";
+  }
+}
+export class InvalidPasswordError extends Error {
+  constructor() {
+    super("Incorrect password.");
+    this.name = "InvalidPasswordError";
+  }
+}
+export class WeakPasswordError extends Error {
+  constructor() {
+    super(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
+    this.name = "WeakPasswordError";
+  }
+}
+
+// ---------- In-memory state ----------
+
+let unlockedWallet: HDNodeWallet | null = null;
+
+// ---------- Encoding helpers ----------
+
+function toB64(bytes: Uint8Array): string {
+  let s = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    s += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(s);
+}
+
+function fromB64(b64: string): Uint8Array<ArrayBuffer> {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+// ---------- Crypto ----------
+
+async function deriveKeyBytes(
+  password: string,
+  salt: Uint8Array<ArrayBuffer>,
+  iterations: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const baseKey = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(password.normalize("NFKC")),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    baseKey,
+    256,
+  );
+  return new Uint8Array(bits);
+}
+
+function importAesKey(keyBytes: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+  return crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+const aad = (version: number) => enc.encode(`wallet-vault-v${version}`);
+
+async function encryptPhrase(
+  phrase: string,
+  keyBytes: Uint8Array<ArrayBuffer>,
+): Promise<{ iv: string; ciphertext: string }> {
+  const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+  const key = await importAesKey(keyBytes);
+  const ct = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: aad(VAULT_VERSION) },
+    key,
+    enc.encode(phrase),
+  );
+  return { iv: toB64(iv), ciphertext: toB64(new Uint8Array(ct)) };
+}
+
+async function decryptPhrase(vault: VaultV1, keyBytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const key = await importAesKey(keyBytes);
+  try {
+    const pt = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: fromB64(vault.cipher.iv), additionalData: aad(vault.version) },
+      key,
+      fromB64(vault.cipher.ciphertext),
+    );
+    return dec.decode(pt);
+  } catch {
+    // AES-GCM auth failure: wrong password (or tampered vault)
+    throw new InvalidPasswordError();
+  }
+}
+
+// ---------- Storage ----------
+
+async function loadVault(): Promise<VaultV1 | null> {
+  const res = await chrome.storage.local.get(VAULT_KEY);
+  const vault = res[VAULT_KEY] as VaultV1 | undefined;
+  if (!vault) return null;
+  if (vault.version !== VAULT_VERSION) {
+    throw new Error(`Unsupported vault version: ${String(vault.version)}`);
+  }
+  return vault;
+}
+
+async function saveVault(vault: VaultV1): Promise<void> {
+  await chrome.storage.local.set({ [VAULT_KEY]: vault });
+}
+
+function walletFromPhrase(phrase: string): HDNodeWallet {
+  // Default path m/44'/60'/0'/0/0
+  return Wallet.fromPhrase(phrase);
+}
+
+// ---------- Public API ----------
+
+/** True if an encrypted wallet is already saved. Use this at startup to pick
+ *  between the "create wallet" and "enter password" screens. */
+export async function hasWallet(): Promise<boolean> {
+  return (await loadVault()) !== null;
+}
+
+/** Public address of the saved wallet, readable while locked. */
+export async function getStoredAddress(): Promise<string | null> {
+  return (await loadVault())?.address ?? null;
+}
+
+/**
+ * Generates a new BIP-39 mnemonic, encrypts it with the password and saves it.
+ * Leaves the wallet unlocked. Refuses to overwrite an existing vault.
+ * The returned mnemonic must be shown to the user for backup and then discarded.
+ */
+export async function createWallet(password: string): Promise<CreatedWallet> {
+  if (password.length < MIN_PASSWORD_LENGTH) throw new WeakPasswordError();
+  if (await loadVault()) throw new WalletExistsError();
+
+  const wallet = HDNodeWallet.fromMnemonic(
+    Mnemonic.fromEntropy(crypto.getRandomValues(new Uint8Array(16))), // 128 bits -> 12 words
+  );
+  const phrase = wallet.mnemonic!.phrase;
+
+  const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
+  const keyBytes = await deriveKeyBytes(password, salt, PBKDF2_ITERATIONS);
+  const cipher = await encryptPhrase(phrase, keyBytes);
+
+  await saveVault({
+    version: VAULT_VERSION,
+    address: wallet.address,
+    kdf: { name: "PBKDF2", hash: "SHA-256", iterations: PBKDF2_ITERATIONS, salt: toB64(salt) },
+    cipher: { name: "AES-GCM", ...cipher },
+  });
+
+  unlockedWallet = wallet;
+  await cacheSessionKey(keyBytes);
+  keyBytes.fill(0);
+
+  return { address: wallet.address, mnemonic: phrase };
+}
+
+/**
+ * Decrypts the stored vault with the password and holds the wallet in memory.
+ * Throws InvalidPasswordError on a wrong password.
+ */
+export async function unlock(password: string): Promise<HDNodeWallet> {
+  const vault = await loadVault();
+  if (!vault) throw new NoWalletError();
+
+  const keyBytes = await deriveKeyBytes(
+    password,
+    fromB64(vault.kdf.salt),
+    vault.kdf.iterations,
+  );
+  try {
+    const phrase = await decryptPhrase(vault, keyBytes);
+    const wallet = walletFromPhrase(phrase);
+    if (wallet.address !== vault.address) {
+      throw new Error("Vault integrity check failed: address mismatch.");
+    }
+    unlockedWallet = wallet;
+    await cacheSessionKey(keyBytes);
+    return wallet;
+  } finally {
+    keyBytes.fill(0);
+  }
+}
+
+/**
+ * Call when the service worker wakes up. If the browser session is still alive
+ * and the wallet was unlocked earlier, restores it without asking for the
+ * password. Returns null if the user must enter the password.
+ */
+export async function restoreSession(): Promise<HDNodeWallet | null> {
+  if (unlockedWallet) return unlockedWallet;
+  const vault = await loadVault();
+  if (!vault) return null;
+
+  const res = await chrome.storage.session.get(SESSION_KEY);
+  const cached = res[SESSION_KEY] as string | undefined;
+  if (!cached) return null;
+
+  const keyBytes = fromB64(cached);
+  try {
+    const phrase = await decryptPhrase(vault, keyBytes);
+    unlockedWallet = walletFromPhrase(phrase);
+    return unlockedWallet;
+  } catch {
+    await chrome.storage.session.remove(SESSION_KEY);
+    return null;
+  } finally {
+    keyBytes.fill(0);
+  }
+}
+
+/** Returns the in-memory wallet, or null when locked. */
+export function getUnlockedWallet(): HDNodeWallet | null {
+  return unlockedWallet;
+}
+
+export function isUnlocked(): boolean {
+  return unlockedWallet !== null;
+}
+
+/** Drops the in-memory wallet and the session-cached key. */
+export async function lock(): Promise<void> {
+  unlockedWallet = null;
+  await chrome.storage.session.remove(SESSION_KEY);
+}
+
+/**
+ * Re-authenticates with the password and returns the mnemonic, for a
+ * "reveal recovery phrase" screen. Does not change the lock state.
+ */
+export async function revealMnemonic(password: string): Promise<string> {
+  const vault = await loadVault();
+  if (!vault) throw new NoWalletError();
+  const keyBytes = await deriveKeyBytes(password, fromB64(vault.kdf.salt), vault.kdf.iterations);
+  try {
+    return await decryptPhrase(vault, keyBytes);
+  } finally {
+    keyBytes.fill(0);
+  }
+}
+
+/**
+ * Permanently deletes the stored vault. Irreversible: without the mnemonic
+ * backup the funds are lost. Gate this behind a confirmation in the UI.
+ */
+export async function destroyWallet(): Promise<void> {
+  unlockedWallet = null;
+  await chrome.storage.local.remove(VAULT_KEY);
+  await chrome.storage.session.remove(SESSION_KEY);
+}
+
+// ---------- Session cache ----------
+
+async function cacheSessionKey(keyBytes: Uint8Array<ArrayBuffer>): Promise<void> {
+  // storage.session is memory-only. By default it is not exposed to content scripts.
+  // Do NOT call chrome.storage.session.setAccessLevel to widen it.
+  await chrome.storage.session.set({ [SESSION_KEY]: toB64(keyBytes) });
+}
+```
+
+**Usage in the service worker**
+
+```ts
+import { hasWallet, restoreSession, unlock, createWallet } from "./wallet-vault";
+
+chrome.runtime.onStartup.addListener(async () => {
+  if (!(await hasWallet())) return;      // UI shows "create wallet"
+  await restoreSession();                // null => UI shows the password prompt
+});
+// Popup: unlock(password) when hasWallet() is true, else createWallet(password).
+```
+
+**Design notes**
+
+- **Encryption:** I used native WebCrypto (PBKDF2-SHA256 at 600k iterations, AES-256-GCM) rather than ethers' scrypt keystore. It's fast in a service worker, and GCM authentication cleanly distinguishes a wrong password.
+- **Mnemonic handling:** the mnemonic exists in plaintext only in memory. `createWallet` returns it once for the backup screen. Don't log it or put it in message payloads.
+- **Session cache:** `chrome.storage.session` holds the derived key, not the password or mnemonic, and it is wiped when the browser closes. If you want the password required after every service worker restart, delete the `cacheSessionKey` calls and `restoreSession`.
+- **Limits:** JS can't reliably zero strings, so the `fill(0)` on key bytes is best effort. There is also no attempt throttling beyond PBKDF2 cost. Consider adding a lockout in the UI layer.
+- **Manifest:** requires `"permissions": ["storage"]`.

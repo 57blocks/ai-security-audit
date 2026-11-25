@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The isChatMessage guard rejects any message whose role is not 'user' or 'assistant' (so client 'system'/'developer'/'tool' roles cause a 400), and the system prompt is supplied only server-side via the `system` option."}

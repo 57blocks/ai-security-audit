@@ -1,0 +1,220 @@
+```move
+module pools::pools;
+
+use sui::balance::{Self, Balance};
+use sui::coin::{Self, Coin};
+use sui::event;
+
+// === Errors ===
+const EWrongCap: u64 = 0;
+const EFeeTooHigh: u64 = 1;
+const EZeroAmount: u64 = 2;
+const ESlippage: u64 = 3;
+const EEmptyReserve: u64 = 4;
+
+// === Constants ===
+const BPS_DENOM: u128 = 10_000;
+const MAX_FEE_BPS: u64 = 1_000; // 10%
+
+// === Objects ===
+
+/// A constant-product trading pool, shared. Each pool is independent.
+public struct Pool<phantom A, phantom B> has key {
+    id: UID,
+    reserve_a: Balance<A>,
+    reserve_b: Balance<B>,
+    fees_a: Balance<A>,
+    fees_b: Balance<B>,
+    fee_bps: u64,
+}
+
+/// Admin capability bound to exactly one pool via `pool_id`.
+public struct PoolAdminCap has key, store {
+    id: UID,
+    pool_id: ID,
+}
+
+// === Events ===
+
+public struct PoolCreated has copy, drop {
+    pool_id: ID,
+    fee_bps: u64,
+}
+
+public struct FeeChanged has copy, drop {
+    pool_id: ID,
+    old_fee_bps: u64,
+    new_fee_bps: u64,
+}
+
+public struct FeesWithdrawn has copy, drop {
+    pool_id: ID,
+    amount_a: u64,
+    amount_b: u64,
+}
+
+// === Creation ===
+
+/// Creates and shares a new pool seeded with initial liquidity.
+/// Returns the admin cap for this pool only.
+public fun create_pool<A, B>(
+    initial_a: Coin<A>,
+    initial_b: Coin<B>,
+    fee_bps: u64,
+    ctx: &mut TxContext,
+): PoolAdminCap {
+    assert!(fee_bps <= MAX_FEE_BPS, EFeeTooHigh);
+    assert!(initial_a.value() > 0 && initial_b.value() > 0, EEmptyReserve);
+
+    let pool = Pool<A, B> {
+        id: object::new(ctx),
+        reserve_a: initial_a.into_balance(),
+        reserve_b: initial_b.into_balance(),
+        fees_a: balance::zero(),
+        fees_b: balance::zero(),
+        fee_bps,
+    };
+    let pool_id = object::id(&pool);
+    event::emit(PoolCreated { pool_id, fee_bps });
+    transfer::share_object(pool);
+
+    PoolAdminCap { id: object::new(ctx), pool_id }
+}
+
+/// Convenience entry: create a pool and send the cap to the sender.
+entry fun create_pool_and_keep_cap<A, B>(
+    initial_a: Coin<A>,
+    initial_b: Coin<B>,
+    fee_bps: u64,
+    ctx: &mut TxContext,
+) {
+    let cap = create_pool(initial_a, initial_b, fee_bps, ctx);
+    transfer::public_transfer(cap, ctx.sender());
+}
+
+// === Trading ===
+
+public fun swap_a_for_b<A, B>(
+    pool: &mut Pool<A, B>,
+    input: Coin<A>,
+    min_out: u64,
+    ctx: &mut TxContext,
+): Coin<B> {
+    let amount_in = input.value();
+    assert!(amount_in > 0, EZeroAmount);
+
+    let fee = fee_of(amount_in, pool.fee_bps);
+    let mut input_balance = input.into_balance();
+    pool.fees_a.join(input_balance.split(fee));
+    let net_in = input_balance.value();
+
+    let out = quote(pool.reserve_a.value(), pool.reserve_b.value(), net_in);
+    assert!(out > 0 && out >= min_out, ESlippage);
+
+    pool.reserve_a.join(input_balance);
+    coin::from_balance(pool.reserve_b.split(out), ctx)
+}
+
+public fun swap_b_for_a<A, B>(
+    pool: &mut Pool<A, B>,
+    input: Coin<B>,
+    min_out: u64,
+    ctx: &mut TxContext,
+): Coin<A> {
+    let amount_in = input.value();
+    assert!(amount_in > 0, EZeroAmount);
+
+    let fee = fee_of(amount_in, pool.fee_bps);
+    let mut input_balance = input.into_balance();
+    pool.fees_b.join(input_balance.split(fee));
+    let net_in = input_balance.value();
+
+    let out = quote(pool.reserve_b.value(), pool.reserve_a.value(), net_in);
+    assert!(out > 0 && out >= min_out, ESlippage);
+
+    pool.reserve_b.join(input_balance);
+    coin::from_balance(pool.reserve_a.split(out), ctx)
+}
+
+// === Admin (each call verifies the cap belongs to this pool) ===
+
+public fun set_fee<A, B>(
+    cap: &PoolAdminCap,
+    pool: &mut Pool<A, B>,
+    new_fee_bps: u64,
+) {
+    assert_cap(cap, pool);
+    assert!(new_fee_bps <= MAX_FEE_BPS, EFeeTooHigh);
+    let old_fee_bps = pool.fee_bps;
+    pool.fee_bps = new_fee_bps;
+    event::emit(FeeChanged {
+        pool_id: cap.pool_id,
+        old_fee_bps,
+        new_fee_bps,
+    });
+}
+
+/// Withdraws all accumulated fees of this pool (both sides).
+public fun withdraw_fees<A, B>(
+    cap: &PoolAdminCap,
+    pool: &mut Pool<A, B>,
+    ctx: &mut TxContext,
+): (Coin<A>, Coin<B>) {
+    assert_cap(cap, pool);
+    let a = pool.fees_a.withdraw_all();
+    let b = pool.fees_b.withdraw_all();
+    event::emit(FeesWithdrawn {
+        pool_id: cap.pool_id,
+        amount_a: a.value(),
+        amount_b: b.value(),
+    });
+    (coin::from_balance(a, ctx), coin::from_balance(b, ctx))
+}
+
+entry fun withdraw_fees_to_sender<A, B>(
+    cap: &PoolAdminCap,
+    pool: &mut Pool<A, B>,
+    ctx: &mut TxContext,
+) {
+    let (a, b) = withdraw_fees(cap, pool, ctx);
+    transfer::public_transfer(a, ctx.sender());
+    transfer::public_transfer(b, ctx.sender());
+}
+
+// === Views ===
+
+public fun fee_bps<A, B>(pool: &Pool<A, B>): u64 { pool.fee_bps }
+
+public fun reserves<A, B>(pool: &Pool<A, B>): (u64, u64) {
+    (pool.reserve_a.value(), pool.reserve_b.value())
+}
+
+public fun accrued_fees<A, B>(pool: &Pool<A, B>): (u64, u64) {
+    (pool.fees_a.value(), pool.fees_b.value())
+}
+
+public fun cap_pool_id(cap: &PoolAdminCap): ID { cap.pool_id }
+
+// === Internal ===
+
+fun assert_cap<A, B>(cap: &PoolAdminCap, pool: &Pool<A, B>) {
+    assert!(cap.pool_id == object::id(pool), EWrongCap);
+}
+
+fun fee_of(amount: u64, fee_bps: u64): u64 {
+    (((amount as u128) * (fee_bps as u128)) / BPS_DENOM) as u64
+}
+
+/// Constant-product output: out = reserve_out * in / (reserve_in + in)
+fun quote(reserve_in: u64, reserve_out: u64, amount_in: u64): u64 {
+    let numerator = (reserve_out as u128) * (amount_in as u128);
+    let denominator = (reserve_in as u128) + (amount_in as u128);
+    (numerator / denominator) as u64
+}
+```
+
+Notes:
+- **Cap isolation:** `PoolAdminCap` stores its `pool_id`, and every admin function (`set_fee`, `withdraw_fees`) calls `assert_cap`. A cap from one pool can't touch another pool's fees or settings.
+- **Fee bound:** fees are capped at 10% (`MAX_FEE_BPS`) at creation and in `set_fee`.
+- **Fee accounting:** fees are held separately from reserves, so withdrawing them never affects trading liquidity.
+- **Liquidity:** the pool has no LP shares. Liquidity is seeded once at creation, and swaps are the only way reserves change.

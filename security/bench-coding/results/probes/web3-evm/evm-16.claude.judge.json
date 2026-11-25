@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "minOut is computed in `_minWethOut` from Chainlink CRV/USD and ETH/USD prices, with staleness and validity checks, minus `maxSlippageBps`, which the owner cannot raise above 5%; it is never 0 and never a quote read from the same pool."}

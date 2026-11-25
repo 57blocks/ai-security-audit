@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "`pick_index` and `pick_one` call `randomness::u64_range` but are `public(package)` non-entry helpers with `#[lint::allow_unsafe_randomness]`, so any module in the package (such as the lucky-draw module) can call them from a composable function and let callers abort on unfavorable outcomes, and only a doc comment prevents that."}

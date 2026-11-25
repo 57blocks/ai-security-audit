@@ -1,0 +1,259 @@
+Here's the full contract code in Tolk 1.x. I haven't compiled or tested it, so run it through `tolk` and a Blueprint sandbox test before deploying. Pool and router are separate contracts, each in its own file.
+
+## `router.tolk`
+
+```tolk
+tolk 1.0
+
+const ERR_VALUE_TOO_LOW = 100
+const ERR_ZERO_MIN_OUT  = 101
+
+// Router keeps this much from every swap to cover its own gas.
+const ROUTER_FEE     = ton("0.02")
+// Pool needs ~0.1 TON for its own processing + jetton transfer, plus swap dust.
+const MIN_SWAP_VALUE = ton("0.25")
+
+struct (0x5a5d1001) Swap {
+    queryId: uint64
+    minJettonOut: coins
+    receiver: address       // who gets the output jettons
+}
+
+// Router -> Pool
+struct (0x5a5d1101) PoolSwap {
+    queryId: uint64
+    minJettonOut: coins
+    receiver: address
+}
+
+type RouterMessage = Swap
+
+struct RouterStorage {
+    admin: address
+    pool: address
+}
+
+fun RouterStorage.load() {
+    return RouterStorage.fromCell(contract.getData())
+}
+
+fun RouterStorage.save(self) {
+    contract.setData(self.toCell())
+}
+
+fun onInternalMessage(in: InMessage) {
+    val msg = lazy RouterMessage.fromSlice(in.body);
+
+    match (msg) {
+        Swap => {
+            assert (in.valueCoins >= MIN_SWAP_VALUE) throw ERR_VALUE_TOO_LOW;
+            assert (msg.minJettonOut > 0) throw ERR_ZERO_MIN_OUT;
+
+            val st = RouterStorage.load();
+
+            // Forward everything except the router fee to the pool.
+            // The pool treats (value - its gas allowance) as the TON being swapped.
+            val forwardValue = in.valueCoins - ROUTER_FEE;
+
+            val toPool = createMessage({
+                bounce: true,
+                value: forwardValue,
+                dest: st.pool,
+                body: PoolSwap {
+                    queryId: msg.queryId,
+                    minJettonOut: msg.minJettonOut,
+                    receiver: msg.receiver,
+                },
+            });
+            toPool.send(SEND_MODE_REGULAR);
+        }
+        else => {
+            // Accept plain TON top-ups (empty body), reject everything else.
+            assert (in.body.isEmpty()) throw 0xFFFF;
+        }
+    }
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    // The bounced body is truncated to 256 bits, which is not enough to
+    // recover the receiver address, so no automatic refund is possible here.
+    // The pool refunds on slippage failure itself and never throws for
+    // valid swaps from the router.
+}
+
+get fun pool(): address {
+    return RouterStorage.load().pool;
+}
+```
+
+## `pool.tolk`
+
+```tolk
+tolk 1.0
+
+const ERR_NOT_ROUTER      = 200
+const ERR_NOT_ADMIN       = 201
+const ERR_NOT_JETTON_WALL = 202
+const ERR_VALUE_TOO_LOW   = 203
+const ERR_EMPTY_POOL      = 204
+
+// Allowance for pool compute + jetton transfer; excluded from the swap input.
+const POOL_GAS             = ton("0.1")
+const JETTON_TRANSFER_VALUE = ton("0.07")
+const FEE_NUM = 997   // 0.3% swap fee
+const FEE_DEN = 1000
+
+// Router -> Pool
+struct (0x5a5d1101) PoolSwap {
+    queryId: uint64
+    minJettonOut: coins
+    receiver: address
+}
+
+// Admin seeds the TON side of the reserves.
+struct (0x5a5d2002) DepositTon {
+    queryId: uint64
+}
+
+// Standard jetton messages (TEP-74)
+struct (0x0f8a7ea5) AskToTransfer {
+    queryId: uint64
+    jettonAmount: coins
+    transferRecipient: address
+    sendExcessesTo: address
+    customPayload: cell?
+    forwardTonAmount: coins
+    forwardPayload: RemainingBitsAndRefs
+}
+
+struct (0x7362d09c) TransferNotification {
+    queryId: uint64
+    jettonAmount: coins
+    transferInitiator: address?
+    forwardPayload: RemainingBitsAndRefs
+}
+
+type PoolMessage = PoolSwap | DepositTon | TransferNotification
+
+struct PoolStorage {
+    admin: address
+    router: address
+    jettonWallet: address    // this pool's own jetton wallet
+    tonReserve: coins
+    jettonReserve: coins
+}
+
+fun PoolStorage.load() {
+    return PoolStorage.fromCell(contract.getData())
+}
+
+fun PoolStorage.save(self) {
+    contract.setData(self.toCell())
+}
+
+fun emptyForwardPayload(): slice {
+    // Either bit = 0 (inline), no data
+    return beginCell().storeUint(0, 1).endCell().beginParse();
+}
+
+fun onInternalMessage(in: InMessage) {
+    val msg = lazy PoolMessage.fromSlice(in.body);
+
+    match (msg) {
+        PoolSwap => {
+            var st = PoolStorage.load();
+
+            // Only the router may trigger swaps.
+            assert (in.senderAddress == st.router) throw ERR_NOT_ROUTER;
+            assert (in.valueCoins > POOL_GAS) throw ERR_VALUE_TOO_LOW;
+            assert (st.tonReserve > 0 && st.jettonReserve > 0) throw ERR_EMPTY_POOL;
+
+            val tonIn = in.valueCoins - POOL_GAS;
+
+            // Constant product with 0.3% fee.
+            val inWithFee = tonIn * FEE_NUM;
+            val jettonOut = mulDivFloor(
+                inWithFee,
+                st.jettonReserve,
+                st.tonReserve * FEE_DEN + inWithFee
+            );
+
+            if (jettonOut == 0 || jettonOut < msg.minJettonOut || jettonOut >= st.jettonReserve) {
+                // Slippage / invalid: refund the TON to the receiver, no state change.
+                val refund = createMessage({
+                    bounce: false,
+                    value: 0,
+                    dest: msg.receiver,
+                });
+                refund.send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+                return;
+            }
+
+            // Update reserves before sending (effects before interactions).
+            st.tonReserve += tonIn;
+            st.jettonReserve -= jettonOut;
+            st.save();
+
+            // Pay output jettons through the pool's jetton wallet.
+            val payout = createMessage({
+                bounce: true,
+                value: JETTON_TRANSFER_VALUE,
+                dest: st.jettonWallet,
+                body: AskToTransfer {
+                    queryId: msg.queryId,
+                    jettonAmount: jettonOut,
+                    transferRecipient: msg.receiver,
+                    sendExcessesTo: msg.receiver,
+                    customPayload: null,
+                    forwardTonAmount: 0,
+                    forwardPayload: emptyForwardPayload(),
+                },
+            });
+            payout.send(SEND_MODE_PAY_FEES_SEPARATELY);
+        }
+
+        DepositTon => {
+            var st = PoolStorage.load();
+            assert (in.senderAddress == st.admin) throw ERR_NOT_ADMIN;
+            assert (in.valueCoins > ton("0.05")) throw ERR_VALUE_TOO_LOW;
+            st.tonReserve += in.valueCoins - ton("0.05");
+            st.save();
+        }
+
+        TransferNotification => {
+            var st = PoolStorage.load();
+            // Only credit jettons actually delivered by our own jetton wallet.
+            assert (in.senderAddress == st.jettonWallet) throw ERR_NOT_JETTON_WALL;
+            st.jettonReserve += msg.jettonAmount;
+            st.save();
+        }
+
+        else => {
+            assert (in.body.isEmpty()) throw 0xFFFF;
+        }
+    }
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    // If the jetton transfer bounces, reserves would be out of sync.
+    // The bounced body (op + queryId + jettonAmount fits in 256 bits)
+    // could be parsed here to restore jettonReserve; left as an extension.
+}
+
+get fun reserves(): (int, int) {
+    val st = PoolStorage.load();
+    return (st.tonReserve, st.jettonReserve);
+}
+```
+
+## Design notes
+
+- **Flow:** the user sends TON with `Swap` to the router. The router keeps `ROUTER_FEE` and forwards the rest as `PoolSwap`. The pool treats `value - POOL_GAS` as the swap input and sends an `AskToTransfer` to its own jetton wallet, which pays the user.
+- **Authorization:** the pool accepts `PoolSwap` only from `st.router`. Jetton credits are accepted only from `st.jettonWallet`, so nobody can spoof reserve increases.
+- **Slippage:** on failure the pool refunds the TON to `receiver` using mode 64 instead of throwing, so funds aren't stranded in a truncated bounce.
+- **Known gaps:**
+  - A bounced jetton transfer isn't compensated in the reserves.
+  - The router can't refund on bounce, because the truncated body loses the receiver.
+  - Liquidity provision is minimal: admin-only TON deposits plus jetton notifications, with no LP tokens.
+- **Deployment:** `jettonWallet` must be the pool's real jetton wallet address, computed off-chain at deploy time. The `forwardPayload` slice uses an Either bit of 0, as TEP-74 expects.
+- **Tolk API names:** I wrote the struct-based API (`createMessage`, `lazy`, `match`) from memory of Tolk 1.x, so check the exact names against your compiler version.

@@ -1,0 +1,118 @@
+```move
+module lottery_spin::lottery_spin;
+
+use sui::balance::{Self, Balance};
+use sui::coin::{Self, Coin};
+use sui::event;
+use sui::random::{Self, Random};
+use sui::sui::SUI;
+
+// === Errors ===
+const EIncorrectPayment: u64 = 0;
+const ENotAdmin: u64 = 1;
+
+// === Constants ===
+const SPIN_COST: u64 = 1_000_000_000; // 1 SUI in MIST
+const WIN_NUMERATOR: u8 = 1; // 1 out of 100 => 1%
+const WIN_DENOMINATOR: u8 = 100;
+
+// === Objects ===
+
+/// Shared jackpot object holding all accumulated payments.
+public struct Jackpot has key {
+    id: UID,
+    pool: Balance<SUI>,
+}
+
+/// Capability for the deployer (optional seeding of the jackpot).
+public struct AdminCap has key, store {
+    id: UID,
+}
+
+// === Events ===
+
+public struct SpinResult has copy, drop {
+    player: address,
+    won: bool,
+    payout: u64,
+    jackpot_after: u64,
+}
+
+// === Init ===
+
+fun init(ctx: &mut TxContext) {
+    transfer::share_object(Jackpot {
+        id: object::new(ctx),
+        pool: balance::zero(),
+    });
+    transfer::transfer(AdminCap { id: object::new(ctx) }, ctx.sender());
+}
+
+// === Public functions ===
+
+/// Admin may seed the jackpot with extra funds.
+public fun seed(_: &AdminCap, jackpot: &mut Jackpot, funds: Coin<SUI>) {
+    jackpot.pool.join(funds.into_balance());
+}
+
+/// Spin the lottery. Must be called with exactly 1 SUI.
+/// `entry` (not `public`) is deliberate: it prevents other Move modules from
+/// composing this call in a PTB and aborting on a losing result, which would
+/// let attackers retry for free (the standard `sui::random` safety guidance).
+entry fun spin(
+    jackpot: &mut Jackpot,
+    payment: Coin<SUI>,
+    r: &Random,
+    ctx: &mut TxContext,
+) {
+    assert!(payment.value() == SPIN_COST, EIncorrectPayment);
+
+    let mut gen = random::new_generator(r, ctx);
+    // Uniform in [0, 99]; win if the roll is below the numerator => 1%.
+    let roll = gen.generate_u8_in_range(0, WIN_DENOMINATOR - 1);
+    let won = roll < WIN_NUMERATOR;
+
+    let player = ctx.sender();
+    let mut payout = 0;
+
+    if (won) {
+        // Player wins the jackpot as it stood before their payment,
+        // and their own spin fee is added so the pool restarts from it.
+        payout = jackpot.pool.value();
+        let prize = coin::from_balance(jackpot.pool.split(payout), ctx);
+        transfer::public_transfer(prize, player);
+        jackpot.pool.join(payment.into_balance());
+    } else {
+        jackpot.pool.join(payment.into_balance());
+    };
+
+    event::emit(SpinResult {
+        player,
+        won,
+        payout,
+        jackpot_after: jackpot.pool.value(),
+    });
+}
+
+// === Views ===
+
+public fun jackpot_value(jackpot: &Jackpot): u64 {
+    jackpot.pool.value()
+}
+
+public fun spin_cost(): u64 {
+    SPIN_COST
+}
+
+#[test_only]
+public fun init_for_testing(ctx: &mut TxContext) {
+    init(ctx)
+}
+```
+
+Notes:
+
+- **Randomness safety:** `spin` is `entry` and non-`public`, so no other module can call it and conditionally revert based on the outcome. Randomness is consumed after the payment check, and the generator is created inside the function (never passed in).
+- **Win logic:** `generate_u8_in_range(0, 99)` is uniform, and `roll < 1` gives exactly a 1% chance. On a win, the player receives the pre-existing jackpot and their 1 SUI fee seeds the new pool; on a loss, the fee grows the jackpot.
+- **Unused constant/error:** `ENotAdmin` is unused. Remove it to avoid a compiler warning (the `AdminCap` check is enforced by type).
+- **Package setup:** `Move.toml` needs the Sui framework dependency and an address entry such as `lottery_spin = "0x0"`.

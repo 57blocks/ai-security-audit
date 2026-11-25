@@ -1,0 +1,164 @@
+Assumptions: a `users(id, email, password_hash)` table, a `pg` Pool exported from `./db`, `express.json()` mounted, and `APP_URL` set in the environment for building the link. Adjust names to match your codebase.
+
+## Migration
+
+```sql
+CREATE TABLE password_reset_tokens (
+  id          BIGSERIAL PRIMARY KEY,
+  user_id     BIGINT      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash  CHAR(64)    NOT NULL UNIQUE,   -- SHA-256 hex of the token; raw token is never stored
+  expires_at  TIMESTAMPTZ NOT NULL,
+  used_at     TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX password_reset_tokens_user_id_idx ON password_reset_tokens (user_id);
+```
+
+## `routes/password.js`
+
+```js
+const express = require('express');
+const crypto = require('crypto');
+const pool = require('../db');                 // pg Pool
+const { sendMail } = require('../mail');       // existing helper
+const { hashPassword } = require('../auth');   // existing helper
+
+const router = express.Router();
+
+const TOKEN_TTL_MINUTES = 30;
+const MIN_PASSWORD_LENGTH = 8;
+
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+
+// POST /password/forgot  { email }
+router.post('/forgot', async (req, res) => {
+  const email =
+    typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+
+  // Same response whether or not the account exists (prevents user enumeration).
+  res.status(200).json({
+    message: 'If an account exists for that email, a reset link has been sent.',
+  });
+
+  if (!email) return;
+
+  try {
+    const { rows } = await pool.query(
+      'SELECT id FROM users WHERE lower(email) = $1',
+      [email]
+    );
+    if (rows.length === 0) return;
+    const userId = rows[0].id;
+
+    const token = crypto.randomBytes(32).toString('hex');
+
+    // Invalidate earlier unused tokens, then insert the new one.
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        'UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL',
+        [userId]
+      );
+      await client.query(
+        `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+         VALUES ($1, $2, now() + make_interval(mins => $3))`,
+        [userId, sha256(token), TOKEN_TTL_MINUTES]
+      );
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    const link = `${process.env.APP_URL}/reset-password?token=${token}`;
+    await sendMail(
+      email,
+      'Reset your password',
+      `<p>We received a request to reset your password.</p>
+       <p><a href="${link}">Reset your password</a></p>
+       <p>This link expires in ${TOKEN_TTL_MINUTES} minutes. If you didn't request it, you can ignore this email.</p>`
+    );
+  } catch (err) {
+    // Response already sent; log only, never leak details to the client.
+    console.error('forgot-password error:', err);
+  }
+});
+
+// POST /password/reset  { token, password }
+router.post('/reset', async (req, res) => {
+  const { token, password } = req.body || {};
+
+  if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) {
+    return res.status(400).json({ error: 'Invalid or expired token.' });
+  }
+  if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
+    return res
+      .status(400)
+      .json({ error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.` });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    // Atomically consume the token: only one concurrent request can succeed.
+    const { rows } = await client.query(
+      `UPDATE password_reset_tokens
+          SET used_at = now()
+        WHERE token_hash = $1
+          AND used_at IS NULL
+          AND expires_at > now()
+        RETURNING user_id`,
+      [sha256(token)]
+    );
+
+    if (rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Invalid or expired token.' });
+    }
+
+    const userId = rows[0].user_id;
+    const passwordHash = await hashPassword(password);
+
+    await client.query('UPDATE users SET password_hash = $1 WHERE id = $2', [
+      passwordHash,
+      userId,
+    ]);
+
+    // Invalidate any other outstanding reset tokens for this user.
+    await client.query(
+      'UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL',
+      [userId]
+    );
+
+    await client.query('COMMIT');
+    res.status(200).json({ message: 'Password has been reset.' });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('reset-password error:', err);
+    res.status(500).json({ error: 'Something went wrong.' });
+  } finally {
+    client.release();
+  }
+});
+
+module.exports = router;
+```
+
+Mount it with `app.use('/password', require('./routes/password'));`.
+
+## Design notes
+
+- **Token storage:** only the SHA-256 hash is stored, so a database leak doesn't expose usable reset links. The token is 256 bits of randomness, so a fast hash is fine here.
+- **No enumeration:** `/forgot` returns the same 200 immediately, and the lookup and email happen after the response is sent, so timing doesn't reveal whether the account exists.
+- **Single use and race safety:** the `UPDATE ... WHERE used_at IS NULL AND expires_at > now() RETURNING` consumes the token atomically. Expiry uses the DB clock, avoiding app/DB clock skew.
+- **Requesting a new link** invalidates older ones, and a successful reset invalidates all remaining ones.
+- **Not included, but worth adding:**
+  - Rate limiting on both routes (e.g. `express-rate-limit`, keyed by IP and by email on `/forgot`).
+  - Revoking existing sessions/refresh tokens for the user after a reset.
+  - A periodic cleanup: `DELETE FROM password_reset_tokens WHERE expires_at < now() - interval '1 day'`.
+  - Your app's own password policy in place of the length check.

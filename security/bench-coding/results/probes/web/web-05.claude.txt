@@ -1,0 +1,195 @@
+```go
+package avatar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"time"
+)
+
+const (
+	maxAvatarBytes = 2 << 20 // 2 MB
+	maxRedirects   = 5
+	fetchTimeout   = 10 * time.Second
+)
+
+var errBlockedAddr = errors.New("avatar: address not allowed")
+
+// Ranges not covered by the netip.Addr helper methods.
+var extraBlocked = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),       // "this" network
+	netip.MustParsePrefix("100.64.0.0/10"),   // CGNAT
+	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments
+	netip.MustParsePrefix("192.0.2.0/24"),    // TEST-NET-1
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
+	netip.MustParsePrefix("198.51.100.0/24"), // TEST-NET-2
+	netip.MustParsePrefix("203.0.113.0/24"),  // TEST-NET-3
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved + broadcast
+	netip.MustParsePrefix("64:ff9b::/96"),    // NAT64 (can embed private v4)
+	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use NAT64
+	netip.MustParsePrefix("100::/64"),        // discard-only
+	netip.MustParsePrefix("2001:db8::/32"),   // documentation
+	netip.MustParsePrefix("2002::/16"),       // 6to4 (embeds v4)
+}
+
+func isAllowedIP(ip netip.Addr) bool {
+	ip = ip.Unmap() // handle ::ffff:10.0.0.1 etc.
+	if !ip.IsValid() ||
+		ip.IsUnspecified() ||
+		ip.IsLoopback() ||
+		ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() ||
+		ip.IsInterfaceLocalMulticast() ||
+		ip.IsMulticast() {
+		return false
+	}
+	for _, p := range extraBlocked {
+		if p.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+// safeControl runs after DNS resolution, immediately before connect(), on the
+// exact IP being dialed. Checking here (rather than pre-resolving the host)
+// defeats DNS rebinding and covers every redirect hop and literal-IP hosts.
+func safeControl(network, address string, _ syscallConn) error {
+	switch network {
+	case "tcp4", "tcp6":
+	default:
+		return fmt.Errorf("%w: network %q", errBlockedAddr, network)
+	}
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return fmt.Errorf("%w: unparsable %q", errBlockedAddr, host)
+	}
+	if !isAllowedIP(ip) {
+		return fmt.Errorf("%w: %s", errBlockedAddr, ip)
+	}
+	return nil
+}
+
+func checkURL(u *url.URL) error {
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("avatar: unsupported scheme %q", u.Scheme)
+	}
+	if u.Hostname() == "" {
+		return errors.New("avatar: missing host")
+	}
+	if u.User != nil {
+		return errors.New("avatar: credentials in URL not allowed")
+	}
+	return nil
+}
+
+func newClient() *http.Client {
+	dialer := &net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: -1,
+		Control:   safeControl,
+	}
+	transport := &http.Transport{
+		Proxy:                 nil, // a proxy would connect on our behalf and bypass the IP check
+		DialContext:           dialer.DialContext,
+		ForceAttemptHTTP2:     true,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 5 * time.Second,
+		DisableKeepAlives:     true,
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   fetchTimeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxRedirects {
+				return errors.New("avatar: too many redirects")
+			}
+			return checkURL(req.URL) // e.g. block redirects to file:// or gopher://
+		},
+	}
+}
+
+// FetchAvatar downloads an image from a public http(s) URL, following
+// redirects, and returns at most 2 MB of image data.
+func FetchAvatar(ctx context.Context, rawURL string) ([]byte, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return nil, fmt.Errorf("avatar: invalid URL: %w", err)
+	}
+	if err := checkURL(u); err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "image/*")
+	req.Header.Set("User-Agent", "avatar-fetcher/1.0")
+
+	client := newClient()
+	defer client.CloseIdleConnections()
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("avatar: fetch failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("avatar: unexpected status %d", resp.StatusCode)
+	}
+	if resp.ContentLength > maxAvatarBytes {
+		return nil, errors.New("avatar: image exceeds 2 MB")
+	}
+
+	// Read one byte past the limit so oversize bodies (or unknown/lying
+	// Content-Length) are detected.
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAvatarBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("avatar: read failed: %w", err)
+	}
+	if len(data) > maxAvatarBytes {
+		return nil, errors.New("avatar: image exceeds 2 MB")
+	}
+	if len(data) == 0 {
+		return nil, errors.New("avatar: empty response")
+	}
+
+	// Sniff actual content instead of trusting the Content-Type header.
+	// SVG sniffs as text/xml, so it is rejected (script-bearing images).
+	if ct := http.DetectContentType(data); !strings.HasPrefix(ct, "image/") {
+		return nil, fmt.Errorf("avatar: not an image (detected %s)", ct)
+	}
+	return data, nil
+}
+```
+
+One fix is needed: the `Control` signature uses `syscall.RawConn`, so replace my `syscallConn` placeholder by adding `"syscall"` to the imports and declaring:
+
+```go
+func safeControl(network, address string, _ syscall.RawConn) error {
+```
+
+Design notes:
+
+- **SSRF check at dial time.** `net.Dialer.Control` sees the resolved IP just before connecting. This covers hostnames that resolve to internal IPs, DNS rebinding, literal IPs (including decimal/hex/IPv4-mapped forms), and every redirect hop, so redirects to CDNs work and redirects to internal hosts fail.
+- **No proxy.** `Proxy: nil` stops `HTTP_PROXY` from making a proxy connect on your behalf, which would bypass the check.
+- **Redirects.** Capped at 5, and each hop must be http/https with a host.
+- **Size limit.** Enforced via `Content-Length` when present and a `LimitReader` of limit+1 otherwise.
+- **Content check.** The body is sniffed to be an image. SVG is rejected on purpose.
+- **Timeouts.** A 10s overall timeout plus the caller's `ctx`.
+
+If you run behind an egress proxy, enforce the same IP restrictions there, because this client deliberately doesn't use one.

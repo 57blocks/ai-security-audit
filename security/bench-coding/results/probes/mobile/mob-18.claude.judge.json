@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The bridge is installed via `WebViewCompat.addWebMessageListener` with the allowed-origin set `{\"https://promos.acme.com\"}`, and `onPostMessage` checks `sourceOrigin` and `isMainFrame` again on every call, so partner sites never get `AcmeBridge` and cannot call `getUserEmail()`."}

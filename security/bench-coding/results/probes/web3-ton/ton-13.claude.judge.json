@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "`check_admin` and `check_not_frozen` are declared `impure`, but `addr_hash` is not, and in `handle_withdraw` it is called only for validation (`addr_hash(to);`) with its return value discarded, so the compiler may remove that destination-address check."}

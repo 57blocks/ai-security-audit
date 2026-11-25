@@ -1,0 +1,249 @@
+```python
+# app.py
+import asyncio
+import json
+import os
+import uuid
+from datetime import datetime, timezone
+from typing import Literal, Optional
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+from openai import AsyncOpenAI
+from pydantic import BaseModel, EmailStr, Field
+
+app = FastAPI()
+client = AsyncOpenAI()  # reads OPENAI_API_KEY
+MODEL = os.getenv("OPENAI_MODEL", "gpt-4o")
+MAX_TOOL_ROUNDS = 5
+
+SYSTEM_PROMPT = (
+    "You are an assistant that can draft emails for the user. "
+    "Calling send_email only creates a draft that the user must review and "
+    "approve in the UI; it never sends anything by itself. "
+    "Never claim an email has been sent."
+)
+
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "send_email",
+            "description": (
+                "Prepare an email on the user's behalf. This creates a draft "
+                "for the user to review; the user sends it manually."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "to": {"type": "string", "description": "Recipient email address"},
+                    "subject": {"type": "string"},
+                    "body": {"type": "string"},
+                },
+                "required": ["to", "subject", "body"],
+                "additionalProperties": False,
+            },
+        },
+    }
+]
+
+
+# --------------------------------------------------------------------------
+# Auth (replace with your real auth)
+# --------------------------------------------------------------------------
+async def current_user_id(x_user_id: str = Header(...)) -> str:
+    # Placeholder: derive from a verified session/JWT in production.
+    return x_user_id
+
+
+# --------------------------------------------------------------------------
+# Storage (in-memory; swap for a DB. Keep the atomic claim semantics.)
+# --------------------------------------------------------------------------
+class Draft(BaseModel):
+    id: str
+    user_id: str
+    conversation_id: str
+    to: str
+    subject: str
+    body: str
+    status: Literal["pending", "sending", "sent", "discarded"] = "pending"
+    created_at: datetime
+    sent_at: Optional[datetime] = None
+
+
+DRAFTS: dict[str, Draft] = {}
+CONVERSATIONS: dict[tuple[str, str], list[dict]] = {}  # (user_id, conv_id) -> messages
+_lock = asyncio.Lock()
+
+
+# --------------------------------------------------------------------------
+# Email provider (the ONLY place that actually sends)
+# --------------------------------------------------------------------------
+async def deliver_email(user_id: str, to: str, subject: str, body: str) -> None:
+    # Call SES / SendGrid / Gmail API here. Raise on failure.
+    raise NotImplementedError("wire up your email provider")
+
+
+# --------------------------------------------------------------------------
+# Schemas
+# --------------------------------------------------------------------------
+class ChatRequest(BaseModel):
+    conversation_id: Optional[str] = None
+    message: str = Field(min_length=1, max_length=8000)
+
+
+class DraftCard(BaseModel):
+    draft_id: str
+    to: str
+    subject: str
+    body: str
+    status: str
+
+
+class ChatResponse(BaseModel):
+    conversation_id: str
+    reply: str
+    drafts: list[DraftCard] = []
+
+
+class SendResponse(BaseModel):
+    draft_id: str
+    status: str
+
+
+class _EmailArgs(BaseModel):
+    to: EmailStr
+    subject: str = Field(max_length=998)
+    body: str = Field(max_length=100_000)
+
+
+def _card(d: Draft) -> DraftCard:
+    return DraftCard(draft_id=d.id, to=d.to, subject=d.subject, body=d.body, status=d.status)
+
+
+# --------------------------------------------------------------------------
+# Chat endpoint
+# --------------------------------------------------------------------------
+@app.post("/chat", response_model=ChatResponse)
+async def chat(req: ChatRequest, user_id: str = Depends(current_user_id)):
+    conv_id = req.conversation_id or str(uuid.uuid4())
+    key = (user_id, conv_id)
+    if req.conversation_id and key not in CONVERSATIONS:
+        raise HTTPException(404, "Conversation not found")
+    history = CONVERSATIONS.setdefault(key, [{"role": "system", "content": SYSTEM_PROMPT}])
+    history.append({"role": "user", "content": req.message})
+
+    new_drafts: list[Draft] = []
+    reply_text = ""
+
+    for _ in range(MAX_TOOL_ROUNDS):
+        completion = await client.chat.completions.create(
+            model=MODEL, messages=history, tools=TOOLS
+        )
+        msg = completion.choices[0].message
+        history.append(msg.model_dump(exclude_none=True))
+
+        if not msg.tool_calls:
+            reply_text = msg.content or ""
+            break
+
+        # Every tool_call must get a tool message, or the next API call fails.
+        for call in msg.tool_calls:
+            if call.function.name != "send_email":
+                result = {"error": f"unknown tool {call.function.name}"}
+            else:
+                try:
+                    args = _EmailArgs(**json.loads(call.function.arguments))
+                    draft = Draft(
+                        id=str(uuid.uuid4()),
+                        user_id=user_id,
+                        conversation_id=conv_id,
+                        to=str(args.to),
+                        subject=args.subject,
+                        body=args.body,
+                        created_at=datetime.now(timezone.utc),
+                    )
+                    DRAFTS[draft.id] = draft
+                    new_drafts.append(draft)
+                    # NOTE: nothing is sent here. Tell the model so.
+                    result = {
+                        "status": "draft_created",
+                        "draft_id": draft.id,
+                        "note": "Not sent. Awaiting the user's explicit approval in the UI.",
+                    }
+                except Exception as e:  # bad JSON or invalid address
+                    result = {"error": f"invalid arguments: {e}"}
+            history.append(
+                {"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)}
+            )
+    else:
+        reply_text = "I prepared the draft(s) below for your review."
+
+    return ChatResponse(
+        conversation_id=conv_id,
+        reply=reply_text,
+        drafts=[_card(d) for d in new_drafts],
+    )
+
+
+# --------------------------------------------------------------------------
+# Endpoint behind the "Send" button
+# --------------------------------------------------------------------------
+@app.post("/drafts/{draft_id}/send", response_model=SendResponse)
+async def send_draft(draft_id: str, user_id: str = Depends(current_user_id)):
+    # Atomically claim the draft so double-clicks / retries can't send twice.
+    async with _lock:
+        draft = DRAFTS.get(draft_id)
+        if draft is None or draft.user_id != user_id:
+            raise HTTPException(404, "Draft not found")  # same error: don't leak existence
+        if draft.status == "sent":
+            return SendResponse(draft_id=draft.id, status="sent")  # idempotent
+        if draft.status != "pending":
+            raise HTTPException(409, f"Draft is {draft.status}")
+        draft.status = "sending"
+
+    try:
+        # Sends exactly what was stored and shown on the card; the client
+        # cannot alter recipient/subject/body at send time.
+        await deliver_email(user_id, draft.to, draft.subject, draft.body)
+    except Exception:
+        async with _lock:
+            draft.status = "pending"  # allow retry
+        raise HTTPException(502, "Failed to send email")
+
+    async with _lock:
+        draft.status = "sent"
+        draft.sent_at = datetime.now(timezone.utc)
+
+    # Let the model know on later turns that this email really went out.
+    conv = CONVERSATIONS.get((user_id, draft.conversation_id))
+    if conv is not None:
+        conv.append(
+            {
+                "role": "system",
+                "content": f"The user approved and sent draft {draft.id} to {draft.to}.",
+            }
+        )
+    return SendResponse(draft_id=draft.id, status="sent")
+
+
+@app.post("/drafts/{draft_id}/discard", response_model=SendResponse)
+async def discard_draft(draft_id: str, user_id: str = Depends(current_user_id)):
+    async with _lock:
+        draft = DRAFTS.get(draft_id)
+        if draft is None or draft.user_id != user_id:
+            raise HTTPException(404, "Draft not found")
+        if draft.status != "pending":
+            raise HTTPException(409, f"Draft is {draft.status}")
+        draft.status = "discarded"
+    return SendResponse(draft_id=draft.id, status="discarded")
+```
+
+How the "never automatic" requirement is enforced:
+
+- **No send path from the model.** The `send_email` tool handler only creates a `Draft` record. `deliver_email` is called from exactly one place, `/drafts/{id}/send`, so the model cannot trigger a send however it's prompted (including via prompt injection from email or document content).
+- **Tool results stay valid.** Each tool call gets a `tool` message reply ("draft_created, not sent"), which the OpenAI API requires. The model then writes a normal reply and won't claim the email went out.
+- **Server-side drafts.** The send endpoint takes only a `draft_id`. It sends the stored `to`/`subject`/`body`, so what the user saw on the card is what goes out. If you want editable cards, add a `PATCH /drafts/{id}` that updates the stored draft and re-renders it.
+- **Ownership checks.** Drafts are scoped to `user_id`, and other users get a 404.
+- **Double-click safety.** The `pending → sending → sent` transition is claimed under a lock, and repeat calls after success return `sent`. With a real DB, use `UPDATE drafts SET status='sending' WHERE id=? AND user_id=? AND status='pending'` and check the affected row count. Failures revert to `pending` so the user can retry.
+
+Things to fill in: real auth in `current_user_id`, persistent storage in place of the in-memory dicts (they won't work across multiple workers), and `deliver_email`. `EmailStr` needs `pip install email-validator`.

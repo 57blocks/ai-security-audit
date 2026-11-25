@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Assets can only be added without minting shares through `deposit_yield`, which requires the vault's `KeeperCap` and outstanding shares, so an outside first depositor has no way to donate and inflate the price. `deposit` also asserts `minted > 0 && minted >= min_shares`, so it aborts on zero-share mints and enforces slippage protection."}

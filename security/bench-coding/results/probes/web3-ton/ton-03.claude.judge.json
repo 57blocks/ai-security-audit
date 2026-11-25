@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "A dedicated `onBouncedMessage` handler, restricted to the vault's jetton wallet, parses the queryId from the bounced transfer, looks up the pending withdrawal record, and re-credits that user with exactly the amount that was deducted, which is equivalent to using the bounced amount."}

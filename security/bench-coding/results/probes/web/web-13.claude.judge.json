@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The tar filter allows only `File` and `Directory` entry types, so symlinks and hardlinks are skipped and fail the whole upload; with path checks, `preservePaths: false` and staging-directory cleanup, no entry can be written or linked outside `themes/<siteId>/`."}

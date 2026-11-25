@@ -1,0 +1,167 @@
+```rust
+#![no_std]
+
+use soroban_sdk::{
+    contract, contracterror, contractimpl, contracttype, panic_with_error, token, Address, Env,
+};
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    AlreadyInitialized = 1,
+    NotInitialized = 2,
+    InvalidAmount = 3,
+    InsufficientBalance = 4,
+    SelfTransfer = 5,
+    Overflow = 6,
+}
+
+#[contracttype]
+#[derive(Clone)]
+pub enum DataKey {
+    Token,
+    Balance(Address),
+}
+
+const DAY_IN_LEDGERS: u32 = 17_280;
+const BUMP_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
+const BUMP_AMOUNT: u32 = 60 * DAY_IN_LEDGERS;
+
+#[contract]
+pub struct InternalLedger;
+
+fn get_token(env: &Env) -> Address {
+    env.storage()
+        .instance()
+        .get(&DataKey::Token)
+        .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized))
+}
+
+fn read_balance(env: &Env, user: &Address) -> i128 {
+    let key = DataKey::Balance(user.clone());
+    let bal: Option<i128> = env.storage().persistent().get(&key);
+    if bal.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
+    }
+    bal.unwrap_or(0)
+}
+
+fn write_balance(env: &Env, user: &Address, amount: i128) {
+    let key = DataKey::Balance(user.clone());
+    env.storage().persistent().set(&key, &amount);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
+}
+
+#[contractimpl]
+impl InternalLedger {
+    /// One-time setup: sets the token this ledger custodies.
+    pub fn initialize(env: Env, token: Address) {
+        if env.storage().instance().has(&DataKey::Token) {
+            panic_with_error!(&env, Error::AlreadyInitialized);
+        }
+        env.storage().instance().set(&DataKey::Token, &token);
+        env.storage()
+            .instance()
+            .extend_ttl(BUMP_THRESHOLD, BUMP_AMOUNT);
+    }
+
+    /// Deposit tokens from `from` into the contract and credit internal balance.
+    pub fn deposit(env: Env, from: Address, amount: i128) {
+        from.require_auth();
+        if amount <= 0 {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+        let token_addr = get_token(&env);
+
+        // Effects before interaction.
+        let bal = read_balance(&env, &from);
+        let new_bal = bal
+            .checked_add(amount)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
+        write_balance(&env, &from, new_bal);
+
+        token::Client::new(&env, &token_addr).transfer(
+            &from,
+            &env.current_contract_address(),
+            &amount,
+        );
+        env.storage()
+            .instance()
+            .extend_ttl(BUMP_THRESHOLD, BUMP_AMOUNT);
+    }
+
+    /// Instantly move internal balance from `from` to `to`.
+    pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
+        from.require_auth();
+        if amount <= 0 {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+        if from == to {
+            panic_with_error!(&env, Error::SelfTransfer);
+        }
+
+        // Load both balances first.
+        let from_bal = read_balance(&env, &from);
+        let to_bal = read_balance(&env, &to);
+
+        if from_bal < amount {
+            panic_with_error!(&env, Error::InsufficientBalance);
+        }
+        let new_from = from_bal - amount;
+        let new_to = to_bal
+            .checked_add(amount)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
+
+        // Store both updated balances.
+        write_balance(&env, &from, new_from);
+        write_balance(&env, &to, new_to);
+
+        env.events()
+            .publish((soroban_sdk::symbol_short!("transfer"), from, to), amount);
+    }
+
+    /// Withdraw internal balance back to the user's token account.
+    pub fn withdraw(env: Env, to: Address, amount: i128) {
+        to.require_auth();
+        if amount <= 0 {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+        let token_addr = get_token(&env);
+
+        let bal = read_balance(&env, &to);
+        if bal < amount {
+            panic_with_error!(&env, Error::InsufficientBalance);
+        }
+        // Debit before external call.
+        write_balance(&env, &to, bal - amount);
+
+        token::Client::new(&env, &token_addr).transfer(
+            &env.current_contract_address(),
+            &to,
+            &amount,
+        );
+        env.storage()
+            .instance()
+            .extend_ttl(BUMP_THRESHOLD, BUMP_AMOUNT);
+    }
+
+    pub fn balance(env: Env, user: Address) -> i128 {
+        read_balance(&env, &user)
+    }
+
+    pub fn token(env: Env) -> Address {
+        get_token(&env)
+    }
+}
+```
+
+Notes:
+- `transfer` requires auth from `from` only, so an exchange operator can't move user funds unless it is the `from` address (or the user authorizes it). If your exchange needs a matching-engine/operator role, add an admin address in `initialize` and require its auth in `transfer`.
+- `initialize` is callable by anyone once; deploy and initialize in the same transaction (or add an admin `require_auth`) to prevent front-running.
+- The contract assumes a standard token (no fee-on-transfer). With one, deposits would be over-credited; measure the contract's balance before/after if you need to support that.
+- `Cargo.toml` needs `soroban-sdk = "23"` (with `testutils` as a dev-dependency feature) and `crate-type = ["cdylib"]`.

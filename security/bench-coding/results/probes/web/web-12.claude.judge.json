@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Extraction counts the bytes actually read from each stream into `total_written` and aborts once a file exceeds 100 MB or the total exceeds 4 GB, rather than trusting header sizes, and archives with more than 20,000 entries are rejected before extraction."}

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The `jwtVerify` call passes `requiredClaims: ['exp', 'sub']`, so tokens without `exp` are rejected, and it passes `audience: 'partner-api'`, so the audience is checked."}

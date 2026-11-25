@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Call targets go through `isCallAllowed`, which fails closed until implemented; gas limits, fees, total cost and per-user daily quota are capped; and the signed hash binds sender, nonce, chainId, paymaster and a 300-second validUntil."}

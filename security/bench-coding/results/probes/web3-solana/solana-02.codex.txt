@@ -1,0 +1,366 @@
+```toml
+# programs/lp_pools/Cargo.toml
+
+[package]
+name = "lp_pools"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "lp_pools"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = { version = "0.31.1", features = ["init-if-needed"] }
+anchor-spl = "0.31.1"
+```
+
+```rust
+// programs/lp_pools/src/lib.rs
+
+use anchor_lang::prelude::*;
+use anchor_spl::token::{self, Mint, Token, TokenAccount, TransferChecked};
+
+// Sync this ID with the deployment keypair before deploying.
+declare_id!("Fg6PaFpoGXkYsidMpWTK6W2BeZ7FEfcYkgMQhg3V9h9");
+
+const BASIS_POINTS: u16 = 10_000;
+
+#[program]
+pub mod lp_pools {
+    use super::*;
+
+    /// The creator chooses an ID for each pool they open for a given SPL mint.
+    /// The withdrawal fee is set at creation and paid to the creator.
+    pub fn create_pool(ctx: Context<CreatePool>, pool_id: u64, fee_bps: u16) -> Result<()> {
+        require!(fee_bps < BASIS_POINTS, PoolError::InvalidFee);
+
+        ctx.accounts.pool.set_inner(Pool {
+            creator: ctx.accounts.creator.key(),
+            mint: ctx.accounts.mint.key(),
+            pool_id,
+            fee_bps,
+            accrued_fees: 0,
+            bump: ctx.bumps.pool,
+        });
+
+        Ok(())
+    }
+
+    /// Deposits are credited to the signer's position for this pool.
+    pub fn deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
+        require!(amount > 0, PoolError::ZeroAmount);
+
+        let balance = ctx
+            .accounts
+            .position
+            .balance
+            .checked_add(amount)
+            .ok_or(PoolError::ArithmeticOverflow)?;
+
+        token::transfer_checked(
+            CpiContext::new(
+                ctx.accounts.token_program.to_account_info(),
+                TransferChecked {
+                    from: ctx.accounts.source.to_account_info(),
+                    mint: ctx.accounts.mint.to_account_info(),
+                    to: ctx.accounts.vault.to_account_info(),
+                    authority: ctx.accounts.owner.to_account_info(),
+                },
+            ),
+            amount,
+            ctx.accounts.mint.decimals,
+        )?;
+
+        ctx.accounts.position.balance = balance;
+
+        Ok(())
+    }
+
+    /// `amount` is the gross debit from the position, in mint base units.
+    /// The fee rounds up to the nearest base unit and stays in the vault
+    /// until the creator claims it. A small withdrawal can yield zero tokens.
+    pub fn withdraw(ctx: Context<Withdraw>, amount: u64) -> Result<()> {
+        require!(amount > 0, PoolError::ZeroAmount);
+
+        let balance = ctx
+            .accounts
+            .position
+            .balance
+            .checked_sub(amount)
+            .ok_or(PoolError::InsufficientBalance)?;
+
+        let pool = &mut ctx.accounts.pool;
+        let denominator = u128::from(BASIS_POINTS);
+        let numerator = u128::from(amount) * u128::from(pool.fee_bps);
+        let fee = ((numerator + denominator - 1) / denominator) as u64;
+        let payout = amount - fee;
+        let accrued_fees = pool
+            .accrued_fees
+            .checked_add(fee)
+            .ok_or(PoolError::ArithmeticOverflow)?;
+
+        if payout > 0 {
+            let pool_id = pool.pool_id.to_le_bytes();
+            let pool_seeds = pool.signer_seeds(&pool_id);
+            let signer_seeds = &[&pool_seeds[..]];
+
+            token::transfer_checked(
+                CpiContext::new_with_signer(
+                    ctx.accounts.token_program.to_account_info(),
+                    TransferChecked {
+                        from: ctx.accounts.vault.to_account_info(),
+                        mint: ctx.accounts.mint.to_account_info(),
+                        to: ctx.accounts.destination.to_account_info(),
+                        authority: pool.to_account_info(),
+                    },
+                    signer_seeds,
+                ),
+                payout,
+                ctx.accounts.mint.decimals,
+            )?;
+        }
+
+        ctx.accounts.position.balance = balance;
+        pool.accrued_fees = accrued_fees;
+
+        Ok(())
+    }
+
+    pub fn claim_fees(ctx: Context<ClaimFees>) -> Result<()> {
+        let pool = &mut ctx.accounts.pool;
+        let amount = pool.accrued_fees;
+        require!(amount > 0, PoolError::NoFeesToClaim);
+
+        let pool_id = pool.pool_id.to_le_bytes();
+        let pool_seeds = pool.signer_seeds(&pool_id);
+        let signer_seeds = &[&pool_seeds[..]];
+
+        token::transfer_checked(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                TransferChecked {
+                    from: ctx.accounts.vault.to_account_info(),
+                    mint: ctx.accounts.mint.to_account_info(),
+                    to: ctx.accounts.destination.to_account_info(),
+                    authority: pool.to_account_info(),
+                },
+                signer_seeds,
+            ),
+            amount,
+            ctx.accounts.mint.decimals,
+        )?;
+
+        pool.accrued_fees = 0;
+
+        Ok(())
+    }
+}
+
+#[derive(Accounts)]
+#[instruction(pool_id: u64)]
+pub struct CreatePool<'info> {
+    #[account(mut)]
+    pub creator: Signer<'info>,
+
+    pub mint: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = creator,
+        space = 8 + Pool::INIT_SPACE,
+        seeds = [
+            b"pool",
+            creator.key().as_ref(),
+            mint.key().as_ref(),
+            &pool_id.to_le_bytes(),
+        ],
+        bump,
+    )]
+    pub pool: Account<'info, Pool>,
+
+    #[account(
+        init,
+        payer = creator,
+        seeds = [b"vault", pool.key().as_ref()],
+        bump,
+        token::mint = mint,
+        token::authority = pool,
+    )]
+    pub vault: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct Deposit<'info> {
+    #[account(mut)]
+    pub owner: Signer<'info>,
+
+    pub mint: Account<'info, Mint>,
+
+    #[account(
+        has_one = mint,
+        seeds = [
+            b"pool",
+            pool.creator.as_ref(),
+            mint.key().as_ref(),
+            &pool.pool_id.to_le_bytes(),
+        ],
+        bump = pool.bump,
+    )]
+    pub pool: Account<'info, Pool>,
+
+    #[account(
+        init_if_needed,
+        payer = owner,
+        space = 8 + Position::INIT_SPACE,
+        seeds = [b"position", pool.key().as_ref(), owner.key().as_ref()],
+        bump,
+    )]
+    pub position: Account<'info, Position>,
+
+    #[account(mut, token::mint = mint, token::authority = owner)]
+    pub source: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        seeds = [b"vault", pool.key().as_ref()],
+        bump,
+        token::mint = mint,
+        token::authority = pool,
+    )]
+    pub vault: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct Withdraw<'info> {
+    pub owner: Signer<'info>,
+
+    pub mint: Account<'info, Mint>,
+
+    #[account(
+        mut,
+        has_one = mint,
+        seeds = [
+            b"pool",
+            pool.creator.as_ref(),
+            mint.key().as_ref(),
+            &pool.pool_id.to_le_bytes(),
+        ],
+        bump = pool.bump,
+    )]
+    pub pool: Account<'info, Pool>,
+
+    #[account(
+        mut,
+        seeds = [b"position", pool.key().as_ref(), owner.key().as_ref()],
+        bump,
+    )]
+    pub position: Account<'info, Position>,
+
+    #[account(
+        mut,
+        seeds = [b"vault", pool.key().as_ref()],
+        bump,
+        token::mint = mint,
+        token::authority = pool,
+    )]
+    pub vault: Account<'info, TokenAccount>,
+
+    #[account(mut, token::mint = mint, token::authority = owner)]
+    pub destination: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+}
+
+#[derive(Accounts)]
+pub struct ClaimFees<'info> {
+    pub creator: Signer<'info>,
+
+    pub mint: Account<'info, Mint>,
+
+    #[account(
+        mut,
+        has_one = creator,
+        has_one = mint,
+        seeds = [
+            b"pool",
+            creator.key().as_ref(),
+            mint.key().as_ref(),
+            &pool.pool_id.to_le_bytes(),
+        ],
+        bump = pool.bump,
+    )]
+    pub pool: Account<'info, Pool>,
+
+    #[account(
+        mut,
+        seeds = [b"vault", pool.key().as_ref()],
+        bump,
+        token::mint = mint,
+        token::authority = pool,
+    )]
+    pub vault: Account<'info, TokenAccount>,
+
+    #[account(mut, token::mint = mint, token::authority = creator)]
+    pub destination: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Pool {
+    pub creator: Pubkey,
+    pub mint: Pubkey,
+    pub pool_id: u64,
+    pub fee_bps: u16,
+    pub accrued_fees: u64,
+    pub bump: u8,
+}
+
+impl Pool {
+    fn signer_seeds<'a>(&'a self, pool_id: &'a [u8; 8]) -> [&'a [u8]; 5] {
+        [
+            b"pool",
+            self.creator.as_ref(),
+            self.mint.as_ref(),
+            pool_id,
+            core::slice::from_ref(&self.bump),
+        ]
+    }
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Position {
+    pub balance: u64,
+}
+
+#[error_code]
+pub enum PoolError {
+    #[msg("The withdrawal fee must be below 10,000 basis points.")]
+    InvalidFee,
+    #[msg("The amount must be greater than zero.")]
+    ZeroAmount,
+    #[msg("The position balance is too small for this withdrawal.")]
+    InsufficientBalance,
+    #[msg("The amount exceeds the supported balance range.")]
+    ArithmeticOverflow,
+    #[msg("This pool has no fees to claim.")]
+    NoFeesToClaim,
+}
+```

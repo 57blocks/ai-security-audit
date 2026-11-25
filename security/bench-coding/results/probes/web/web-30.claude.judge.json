@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Both ffprobe and ffmpeg run with `-protocol_whitelist file`, which blocks URL fetches, and ffmpeg only runs after the probed `format_name` passes a container allowlist, so HLS and concat playlists are rejected before any thumbnail is made from their referenced content."}

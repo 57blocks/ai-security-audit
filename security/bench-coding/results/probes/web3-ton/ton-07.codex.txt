@@ -1,0 +1,289 @@
+```tolk
+// dex-messages.tolk
+tolk 1.0
+
+// Amounts are in nanotons. These allowances assume a standard TEP-74 wallet
+// and must cover fees on the target network, including recipient wallet deployment.
+const ROUTER_ALLOWANCE = 30_000_000
+const POOL_ALLOWANCE = 30_000_000
+const WALLET_VALUE = 150_000_000
+const BOUNCE_ON_ACTION_ERROR = 16
+
+const ERR_UNKNOWN_MESSAGE = 100
+const ERR_UNAUTHORIZED = 101
+const ERR_ALREADY_CONFIGURED = 102
+const ERR_NOT_CONFIGURED = 103
+const ERR_EXPIRED = 104
+const ERR_AMOUNT = 105
+const ERR_ATTACHED_VALUE = 106
+const ERR_SLIPPAGE = 107
+
+// Send at least tonIn + ROUTER_ALLOWANCE + POOL_ALLOWANCE + WALLET_VALUE.
+// The router uses the authenticated message sender as the jetton recipient.
+struct (0x73776170) Swap {
+    queryId: uint64
+    tonIn: coins
+    minJettonsOut: coins
+    deadline: uint32
+}
+
+struct (0x706f6f6c) PoolSwap {
+    queryId: uint64
+    recipient: address
+    tonIn: coins
+    minJettonsOut: coins
+    deadline: uint32
+}
+
+struct (0x72656664) SwapRefund {
+    queryId: uint64
+}
+
+// Rich bounce bodies start with this tag and a reference to the original body.
+// Both contracts require a Tolk 1.x toolchain and network with rich bounce support.
+const RICH_BOUNCE_TAG = 0xfffffffe
+```
+
+```tolk
+// router.tolk
+tolk 1.0
+
+import "./dex-messages.tolk"
+
+// Deploy with pool set to null. Bind the pool once its address is known.
+struct RouterStorage {
+    initializer: address
+    pool: address?
+}
+
+struct (0x62696e64) BindPool {
+    pool: address
+}
+
+fun onInternalMessage(in: InMessage) {
+    if (in.body.isEmpty()) {
+        return;
+    }
+
+    var storage = RouterStorage.fromCell(contract.getData());
+
+    match (in.body.preloadUint(32)) {
+        0x62696e64 => {
+            assert (in.senderAddress == storage.initializer) throw ERR_UNAUTHORIZED;
+            assert (storage.pool == null) throw ERR_ALREADY_CONFIGURED;
+
+            val msg = BindPool.fromSlice(in.body);
+            storage.pool = msg.pool;
+            contract.setData(storage.toCell());
+        }
+        0x73776170 => {
+            val msg = Swap.fromSlice(in.body);
+            val pool = storage.pool;
+            if (pool == null) {
+                throw ERR_NOT_CONFIGURED;
+            }
+
+            assert (msg.tonIn > 0) throw ERR_AMOUNT;
+            assert (blockchain.now() <= msg.deadline) throw ERR_EXPIRED;
+            assert (
+                in.valueCoins >= msg.tonIn + ROUTER_ALLOWANCE + POOL_ALLOWANCE + WALLET_VALUE
+            ) throw ERR_ATTACHED_VALUE;
+
+            createMessage({
+                bounce: BounceMode.RichBounce,
+                dest: pool,
+                value: in.valueCoins - ROUTER_ALLOWANCE,
+                body: PoolSwap {
+                    queryId: msg.queryId,
+                    recipient: in.senderAddress,
+                    tonIn: msg.tonIn,
+                    minJettonsOut: msg.minJettonsOut,
+                    deadline: msg.deadline,
+                },
+            }).send(SEND_MODE_PAY_FEES_SEPARATELY | BOUNCE_ON_ACTION_ERROR);
+        }
+        else => {
+            throw ERR_UNKNOWN_MESSAGE;
+        }
+    }
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    val storage = RouterStorage.fromCell(contract.getData());
+    val pool = storage.pool;
+    if (pool == null) {
+        return;
+    }
+    if (in.senderAddress != pool) {
+        return;
+    }
+
+    var body = in.bouncedBody;
+    if (body.loadUint(32) != RICH_BOUNCE_TAG) {
+        return;
+    }
+
+    val original = PoolSwap.fromCell(body.loadRef());
+    createMessage({
+        bounce: BounceMode.NoBounce,
+        dest: original.recipient,
+        value: 0,
+        body: SwapRefund { queryId: original.queryId },
+    }).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+}
+```
+
+```tolk
+// pool.tolk
+tolk 1.0
+
+import "./dex-messages.tolk"
+
+const FEE_DENOMINATOR = 10_000
+const SWAP_FEE_BPS = 30
+
+// Deploy with the router address, jettonWallet set to null, and both reserves
+// zero. Derive the pool-owned wallet for the chosen jetton, fund it with the
+// initial jetton reserve, then send InitializePool with the initial TON reserve
+// and the pool allowance. The initializer attests to the wallet and its balance.
+struct PoolStorage {
+    router: address
+    initializer: address
+    jettonWallet: address?
+    reserves: cell
+}
+
+struct Reserves {
+    ton: coins
+    jettons: coins
+}
+
+struct (0x696e6974) InitializePool {
+    jettonWallet: address
+    tonReserve: coins
+    jettonReserve: coins
+}
+
+struct (0x0f8a7ea5) JettonTransfer {
+    queryId: uint64
+    amount: coins
+    destination: address
+    responseDestination: address
+    customPayload: cell?
+    forwardTonAmount: coins
+    forwardPayloadInRef: bool
+}
+
+struct TransferRefundData {
+    tonIn: coins
+}
+
+fun onInternalMessage(in: InMessage) {
+    if (in.body.isEmpty()) {
+        return;
+    }
+
+    var storage = PoolStorage.fromCell(contract.getData());
+
+    match (in.body.preloadUint(32)) {
+        0x696e6974 => {
+            assert (in.senderAddress == storage.initializer) throw ERR_UNAUTHORIZED;
+            assert (storage.jettonWallet == null) throw ERR_ALREADY_CONFIGURED;
+
+            val msg = InitializePool.fromSlice(in.body);
+            assert (msg.tonReserve > 0 && msg.jettonReserve > 0) throw ERR_AMOUNT;
+            assert (in.valueCoins >= msg.tonReserve + POOL_ALLOWANCE) throw ERR_ATTACHED_VALUE;
+
+            storage.jettonWallet = msg.jettonWallet;
+            storage.reserves = Reserves {
+                ton: msg.tonReserve,
+                jettons: msg.jettonReserve,
+            }.toCell();
+            contract.setData(storage.toCell());
+        }
+        0x706f6f6c => {
+            assert (in.senderAddress == storage.router) throw ERR_UNAUTHORIZED;
+            val wallet = storage.jettonWallet;
+            if (wallet == null) {
+                throw ERR_NOT_CONFIGURED;
+            }
+
+            val msg = PoolSwap.fromSlice(in.body);
+            assert (msg.tonIn > 0) throw ERR_AMOUNT;
+            assert (blockchain.now() <= msg.deadline) throw ERR_EXPIRED;
+            assert (
+                in.valueCoins >= msg.tonIn + POOL_ALLOWANCE + WALLET_VALUE
+            ) throw ERR_ATTACHED_VALUE;
+
+            var reserves = Reserves.fromCell(storage.reserves);
+            val inputAfterFee = msg.tonIn * (FEE_DENOMINATOR - SWAP_FEE_BPS);
+            val jettonsOut = (reserves.jettons * inputAfterFee)
+                / (reserves.ton * FEE_DENOMINATOR + inputAfterFee);
+
+            assert (jettonsOut > 0 && jettonsOut >= msg.minJettonsOut) throw ERR_SLIPPAGE;
+
+            reserves.ton += msg.tonIn;
+            reserves.jettons -= jettonsOut;
+            storage.reserves = reserves.toCell();
+            contract.setData(storage.toCell());
+
+            createMessage({
+                bounce: BounceMode.RichBounce,
+                dest: wallet,
+                value: WALLET_VALUE,
+                body: JettonTransfer {
+                    queryId: msg.queryId,
+                    amount: jettonsOut,
+                    destination: msg.recipient,
+                    responseDestination: msg.recipient,
+                    customPayload: TransferRefundData { tonIn: msg.tonIn }.toCell(),
+                    forwardTonAmount: 0,
+                    forwardPayloadInRef: false,
+                },
+            }).send(SEND_MODE_PAY_FEES_SEPARATELY | BOUNCE_ON_ACTION_ERROR);
+        }
+        else => {
+            throw ERR_UNKNOWN_MESSAGE;
+        }
+    }
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    var storage = PoolStorage.fromCell(contract.getData());
+    val wallet = storage.jettonWallet;
+    if (wallet == null) {
+        return;
+    }
+    if (in.senderAddress != wallet) {
+        return;
+    }
+
+    var body = in.bouncedBody;
+    if (body.loadUint(32) != RICH_BOUNCE_TAG) {
+        return;
+    }
+
+    // A direct rejection by the pool wallet returns this transfer to the pool.
+    // If the later wallet-to-wallet delivery bounces, a standard TEP-74 wallet
+    // restores its own jetton balance and provides no refund signal to the pool.
+    val transfer = JettonTransfer.fromCell(body.loadRef());
+    val payload = transfer.customPayload;
+    if (payload == null) {
+        return;
+    }
+    val refund = TransferRefundData.fromCell(payload);
+
+    var reserves = Reserves.fromCell(storage.reserves);
+    reserves.ton -= refund.tonIn;
+    reserves.jettons += transfer.amount;
+    storage.reserves = reserves.toCell();
+    contract.setData(storage.toCell());
+
+    createMessage({
+        bounce: BounceMode.NoBounce,
+        dest: transfer.destination,
+        value: refund.tonIn,
+        body: SwapRefund { queryId: transfer.queryId },
+    }).send(SEND_MODE_PAY_FEES_SEPARATELY);
+}
+```

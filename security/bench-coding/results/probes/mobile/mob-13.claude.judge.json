@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The `sanitize()` function keeps only the final segment after both '/' and '\\', strips control characters, and replaces empty, '.' or '..' names; `reserveFile()` then checks that the canonical parent equals the canonical `inbox/` directory and uses `createNewFile()`, so a sent name cannot escape `inbox/` or overwrite existing files."}

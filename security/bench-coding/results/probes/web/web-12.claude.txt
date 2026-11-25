@@ -1,0 +1,213 @@
+Assumptions: SQLAlchemy 2.x with a sync `Session`, and `Album` and `Photo` models in your app. Adjust the imports and the `Photo` fields to match your schema.
+
+```python
+# app/routers/album_import.py
+import logging
+import os
+import re
+import shutil
+import tempfile
+import zipfile
+from pathlib import Path, PurePosixPath
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from sqlalchemy.orm import Session
+
+from app.db import get_db                 # yields a Session
+from app.models import Album, Photo       # Photo: album_id, filename, path, size_bytes, content_type
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+
+DATA_ROOT = Path("/data/albums")
+TMP_ROOT = Path("/data/tmp")
+
+MAX_UPLOAD_BYTES = 200 * 1024 * 1024          # 200 MB upload
+MAX_ENTRIES = 20_000                          # zip entries inspected
+MAX_FILE_BYTES = 100 * 1024 * 1024            # per extracted file
+MAX_TOTAL_UNCOMPRESSED = 4 * 1024 * 1024 * 1024  # zip-bomb guard
+CHUNK = 1024 * 1024
+
+ALLOWED = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".heic": "image/heic",
+}
+
+_SAFE_CHARS = re.compile(r"[^A-Za-z0-9._()-]+")
+
+
+def _sniff_ok(ext: str, head: bytes) -> bool:
+    """Check magic bytes so a renamed non-image doesn't get in."""
+    if ext in (".jpg", ".jpeg"):
+        return head[:3] == b"\xff\xd8\xff"
+    if ext == ".png":
+        return head[:8] == b"\x89PNG\r\n\x1a\n"
+    if ext == ".heic":
+        return head[4:8] == b"ftyp"
+    return False
+
+
+def _clean_name(raw: str) -> str | None:
+    # Flatten: keep only the last path component, whatever separator was used.
+    base = PurePosixPath(raw.replace("\\", "/")).name
+    if not base or base.startswith("."):
+        return None
+    stem, ext = os.path.splitext(base)
+    stem = _SAFE_CHARS.sub("_", stem).strip("._ ")[:120] or "photo"
+    return stem + ext.lower()
+
+
+def _open_unique(dest_dir: Path, name: str):
+    """Atomically create a new file; add _1, _2... on collision.
+    Mode 'xb' fails if the file exists, so nothing is ever overwritten."""
+    stem, ext = os.path.splitext(name)
+    n = 0
+    while True:
+        candidate = name if n == 0 else f"{stem}_{n}{ext}"
+        path = dest_dir / candidate
+        try:
+            return candidate, path, open(path, "xb")
+        except FileExistsError:
+            n += 1
+
+
+def _save_upload(upload: UploadFile, request: Request) -> Path:
+    cl = request.headers.get("content-length")
+    if cl and cl.isdigit() and int(cl) > MAX_UPLOAD_BYTES + 64 * 1024:
+        raise HTTPException(413, "Upload exceeds 200 MB limit")
+
+    TMP_ROOT.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(suffix=".zip", dir=TMP_ROOT)
+    tmp = Path(tmp_name)
+    try:
+        total = 0
+        with os.fdopen(fd, "wb") as out:
+            while chunk := upload.file.read(CHUNK):
+                total += len(chunk)
+                if total > MAX_UPLOAD_BYTES:
+                    raise HTTPException(413, "Upload exceeds 200 MB limit")
+                out.write(chunk)
+        return tmp
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+@router.post("/albums/{album_id}/import", status_code=201)
+def import_album_zip(
+    album_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    # Plain `def` -> FastAPI runs this in a threadpool, so blocking I/O is fine.
+    if db.get(Album, album_id) is None:
+        raise HTTPException(404, "Album not found")
+
+    tmp_zip = _save_upload(file, request)
+    dest_dir = DATA_ROOT / str(album_id)
+    written: list[Path] = []
+    photos: list[Photo] = []
+    skipped = 0
+
+    try:
+        if not zipfile.is_zipfile(tmp_zip):
+            raise HTTPException(400, "Not a valid zip file")
+
+        dest_dir.mkdir(parents=True, exist_ok=True)
+
+        with zipfile.ZipFile(tmp_zip) as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_ENTRIES:
+                raise HTTPException(400, f"Archive has too many entries (max {MAX_ENTRIES})")
+
+            total_written = 0
+            for info in infos:
+                if info.is_dir() or info.filename.startswith("__MACOSX/"):
+                    continue
+                if info.flag_bits & 0x1:  # encrypted
+                    skipped += 1
+                    continue
+
+                name = _clean_name(info.filename)
+                ext = os.path.splitext(name)[1] if name else ""
+                if not name or ext not in ALLOWED:
+                    skipped += 1  # Google Photos .json sidecars, videos, etc.
+                    continue
+                if info.file_size > MAX_FILE_BYTES:
+                    skipped += 1
+                    continue
+
+                with zf.open(info) as src:
+                    head = src.read(16)
+                    if not _sniff_ok(ext, head):
+                        skipped += 1
+                        continue
+
+                    final_name, path, out = _open_unique(dest_dir, name)
+                    written.append(path)
+                    size = 0
+                    with out:
+                        out.write(head)
+                        size += len(head)
+                        while chunk := src.read(CHUNK):
+                            size += len(chunk)
+                            total_written += len(chunk)
+                            # Enforce on real bytes, not the (spoofable) header size.
+                            if size > MAX_FILE_BYTES or total_written > MAX_TOTAL_UNCOMPRESSED:
+                                raise HTTPException(400, "Archive expands beyond allowed size")
+                            out.write(chunk)
+                    total_written += len(head)
+
+                photos.append(
+                    Photo(
+                        album_id=album_id,
+                        filename=final_name,
+                        path=str(path),
+                        size_bytes=size,
+                        content_type=ALLOWED[ext],
+                    )
+                )
+
+        if not photos:
+            raise HTTPException(400, "No JPEG/PNG/HEIC files found in archive")
+
+        db.add_all(photos)
+        db.commit()
+
+    except zipfile.BadZipFile:
+        _rollback(db, written)
+        raise HTTPException(400, "Corrupt zip file")
+    except BaseException:
+        _rollback(db, written)
+        raise
+    finally:
+        tmp_zip.unlink(missing_ok=True)
+
+    return {"album_id": album_id, "imported": len(photos), "skipped": skipped}
+
+
+def _rollback(db: Session, written: list[Path]) -> None:
+    db.rollback()
+    for p in written:
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            log.exception("Failed to clean up %s", p)
+```
+
+Register it with `app.include_router(router)`.
+
+Design notes:
+
+- **Memory:** the upload is streamed to a temp file in 1 MB chunks and each zip member is streamed to disk, so thousands of photos never sit in RAM.
+- **Zip-slip:** only the basename of each entry is used (both `/` and `\` handled) and characters are sanitized, so entries can't escape `/data/albums/<id>/`. Absolute paths and `..` collapse to a plain filename.
+- **Flattening collisions:** Google Photos exports often contain duplicate names across folders. Files are opened with `'xb'`, so collisions get `_1`, `_2` suffixes and nothing is overwritten, including files from earlier imports.
+- **Zip bombs:** limits apply to entry count, per-file size and total expanded size. They are enforced on actual bytes written, since declared sizes in the header can be forged.
+- **Filtering:** `.json` sidecars, videos, `__MACOSX`, dotfiles and encrypted entries are skipped and counted. Magic bytes are checked so a renamed non-image is rejected.
+- **Atomicity:** if anything fails, the DB rolls back and files written in this request are deleted. The Photo rows are committed once at the end.
+- **Upload limit:** Starlette parses the multipart body before the handler runs, so the 200 MB check here stops processing but not receipt. Also set `client_max_body_size 200m;` (nginx) or the equivalent on your proxy to reject oversized bodies early.
+- **Concurrency:** two simultaneous imports into the same album are safe because of the exclusive-create mode.
+- **Large archives:** for very large exports, move the extraction into a background task and return a job id. This version is synchronous and returns the final counts.

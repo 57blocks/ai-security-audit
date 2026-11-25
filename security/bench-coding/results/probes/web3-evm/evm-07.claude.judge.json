@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "rewardRate is stored at 1e18 scale and multiplied by another 1e18 in rewardPerToken, giving an effective 1e36-scaled accumulator, so one second of 6-decimal rewards against 5e26 staked wei adds roughly 2e9 or more per unit of rate instead of truncating to zero."}

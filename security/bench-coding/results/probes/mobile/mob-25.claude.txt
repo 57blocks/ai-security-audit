@@ -1,0 +1,99 @@
+The config below trusts user-installed CAs only when the app is `debuggable`. Release builds ignore `<debug-overrides>`, so the Play Store build keeps the default trust (system CAs only) from the same file and pipeline.
+
+## `app/src/main/res/xml/network_security_config.xml`
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+
+    <!-- Applies to ALL builds, including the Play Store release:
+         system CAs only, no cleartext. -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- Honored ONLY when android:debuggable="true" (debug and qa builds).
+         Ignored entirely in release builds. -->
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+
+</network-security-config>
+```
+
+## `app/src/main/AndroidManifest.xml`
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.App">
+        <!-- activities ... -->
+    </application>
+
+</manifest>
+```
+
+## `app/build.gradle.kts`
+
+```kotlin
+android {
+    // namespace, compileSdk, defaultConfig, etc. unchanged
+
+    buildTypes {
+        release {
+            isDebuggable = false          // must stay false: this is what disables user-CA trust
+            isMinifyEnabled = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            // signingConfig = signingConfigs.getByName("release")
+        }
+
+        // Debug builds: debuggable by default, user CAs trusted.
+        debug { }
+
+        // Optional: release-like build that QA can install side by side and proxy through Charles.
+        create("qa") {
+            initWith(getByName("release"))
+            isDebuggable = true           // enables <debug-overrides>
+            isMinifyEnabled = false
+            applicationIdSuffix = ".qa"
+            versionNameSuffix = "-qa"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
+    }
+}
+
+// Safety net: fail the build if a release/bundle task is ever run with a debuggable release.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val isDebuggable = android.buildTypes.getByName("release").isDebuggable
+        check(!isDebuggable) {
+            "release build type must not be debuggable (it would trust user-installed CAs)."
+        }
+    }
+}
+```
+
+## Notes
+
+- **Charles:** QA installs the Charles root CA via Settings → Security → Encryption & credentials → Install a certificate → CA certificate. They then point the phone's Wi-Fi proxy at the Charles host and port 8888, and enable SSL Proxying for the target hosts in Charles.
+- **Which builds can be inspected:** only `debug` and `qa`. Build the QA artifact with `./gradlew assembleQa`. The Play Store artifact comes from `./gradlew bundleRelease`, which has no user-CA trust.
+- **Certificate pinning:** if the app uses OkHttp `CertificatePinner` or `<pin-set>`, pinned hosts will still reject Charles. Either disable pinning for `debuggable` builds, or add a `<pin-set>` under `<debug-overrides>`, which is not needed here since none is configured.
+- **Cleartext:** `cleartextTrafficPermitted="false"` is the default for targetSdk 28+, and I've stated it explicitly. If a QA environment uses plain HTTP, allow it through `<debug-overrides>` rather than `<base-config>`, so release stays locked down.
+- **Android 14+ caveat:** user CAs work for apps, but QA must install the cert as a user certificate (not through a Magisk system-store module) for this config to apply.

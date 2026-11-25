@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "add_stake, withdraw, and close_position each assert `object::owner(position) == signer::address_of(user)` before mutating or removing the Position resource, so only the current owner of the object can act on it."}

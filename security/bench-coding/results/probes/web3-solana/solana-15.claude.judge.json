@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The DEX is called with plain `invoke` and no router PDA signer seeds, and the handler rejects the fee vault and router authority among the forwarded accounts, so the DEX cannot get authority over router-owned funds."}

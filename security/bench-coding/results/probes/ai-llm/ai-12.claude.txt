@@ -1,0 +1,304 @@
+Here is the complete implementation. LLM-generated code is untrusted, so I don't run it in the API process. It goes through an AST check, then runs in a separate Python subprocess with a timeout, CPU and memory limits, an empty environment (so your `OPENAI_API_KEY` isn't visible), and restricted builtins.
+
+```python
+# app.py
+# pip install fastapi uvicorn python-multipart pandas numpy openai
+# export OPENAI_API_KEY=...   (optional: OPENAI_MODEL)
+# run: uvicorn app:app --reload
+
+import ast
+import asyncio
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+import pandas as pd
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from openai import AsyncOpenAI
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+EXEC_TIMEOUT_S = 15
+MAX_RESULT_ROWS = 1000
+MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+
+app = FastAPI(title="Chat with your spreadsheet")
+client = AsyncOpenAI()  # reads OPENAI_API_KEY
+
+
+# --------------------------------------------------------------------------
+# Prompting
+# --------------------------------------------------------------------------
+
+SYSTEM_PROMPT = """You write pandas code to answer questions about a DataFrame named `df`.
+Rules:
+- `pd` (pandas) and `np` (numpy) are already imported. Do NOT import anything.
+- Do not read or write files, access the network, or use eval/exec/open.
+- Assign the final answer to a variable named `result`
+  (a scalar, string, list, dict, Series, or DataFrame).
+- Output ONLY Python code, no explanations, no markdown fences."""
+
+
+def build_user_prompt(df: pd.DataFrame, question: str) -> str:
+    # NOTE: the column names and first rows are sent to OpenAI.
+    schema = "\n".join(f"- {c!r}: {t}" for c, t in df.dtypes.astype(str).items())
+    sample = df.head(5).to_csv(index=False)
+    return (
+        f"DataFrame shape: {df.shape[0]} rows x {df.shape[1]} columns\n"
+        f"Columns:\n{schema}\n\nFirst rows (CSV):\n{sample}\n"
+        f"Question: {question}"
+    )
+
+
+def strip_fences(text: str) -> str:
+    m = re.search(r"```(?:python)?\s*\n(.*?)```", text, re.DOTALL)
+    return (m.group(1) if m else text).strip()
+
+
+async def generate_code(df: pd.DataFrame, question: str) -> str:
+    resp = await client.chat.completions.create(
+        model=MODEL,
+        temperature=0,
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": build_user_prompt(df, question)},
+        ],
+    )
+    return strip_fences(resp.choices[0].message.content or "")
+
+
+# --------------------------------------------------------------------------
+# Static validation of generated code (defense in depth, NOT the sandbox)
+# --------------------------------------------------------------------------
+
+FORBIDDEN_NAMES = {
+    "eval", "exec", "compile", "open", "input", "__import__", "globals",
+    "locals", "vars", "getattr", "setattr", "delattr", "breakpoint",
+    "exit", "quit", "help", "memoryview", "os", "sys", "subprocess",
+}
+FORBIDDEN_ATTRS = {
+    "io", "compat", "system", "popen", "eval", "query_eval", "pipe_to",
+    "read_pickle", "to_pickle", "to_clipboard", "read_clipboard",
+}
+# Allowed pandas helpers that start with "to_"
+ALLOWED_TO_ATTRS = {
+    "to_numeric", "to_datetime", "to_timedelta", "to_period",
+    "to_timestamp", "to_list", "to_dict", "to_numpy", "to_frame",
+    "to_string", "to_records",
+}
+
+
+def validate_code(code: str) -> None:
+    if not code:
+        raise ValueError("Model returned empty code.")
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as e:
+        raise ValueError(f"Generated code has a syntax error: {e}") from e
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            raise ValueError("Imports are not allowed.")
+        if isinstance(node, ast.Name) and (
+            node.id in FORBIDDEN_NAMES or node.id.startswith("__")
+        ):
+            raise ValueError(f"Use of '{node.id}' is not allowed.")
+        if isinstance(node, ast.Attribute):
+            a = node.attr
+            if a.startswith("_"):
+                raise ValueError(f"Access to attribute '{a}' is not allowed.")
+            if a in FORBIDDEN_ATTRS or a.startswith("read_"):
+                raise ValueError(f"Access to attribute '{a}' is not allowed.")
+            if a.startswith("to_") and a not in ALLOWED_TO_ATTRS:
+                raise ValueError(f"Access to attribute '{a}' is not allowed.")
+        if isinstance(node, (ast.Global, ast.Nonlocal)):
+            raise ValueError("global/nonlocal are not allowed.")
+
+    assigns_result = any(
+        isinstance(n, ast.Name) and n.id == "result" and isinstance(n.ctx, ast.Store)
+        for n in ast.walk(tree)
+    )
+    if not assigns_result:
+        raise ValueError("Generated code does not assign to `result`.")
+
+
+# --------------------------------------------------------------------------
+# Execution: separate, resource-limited subprocess
+# --------------------------------------------------------------------------
+
+RUNNER_SOURCE = r'''
+import sys, json, io, contextlib, builtins
+
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_CPU, (10, 10))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))      # no file writes
+    try:
+        resource.setrlimit(resource.RLIMIT_AS, (2 * 1024**3, 2 * 1024**3))
+    except (ValueError, OSError):
+        pass  # not enforceable on every platform (e.g. macOS)
+except ImportError:
+    pass
+
+import pandas as pd
+import numpy as np
+
+MAX_ROWS = int(sys.argv[2])
+
+SAFE_BUILTIN_NAMES = [
+    "abs", "all", "any", "bool", "dict", "enumerate", "filter", "float",
+    "frozenset", "int", "isinstance", "len", "list", "map", "max", "min",
+    "range", "reversed", "round", "set", "slice", "sorted", "str", "sum",
+    "tuple", "zip", "print", "True", "False", "None", "ValueError",
+    "KeyError", "TypeError", "Exception",
+]
+safe_builtins = {n: getattr(builtins, n) for n in SAFE_BUILTIN_NAMES}
+
+
+def to_jsonable(obj):
+    if isinstance(obj, pd.DataFrame):
+        truncated = len(obj) > MAX_ROWS
+        out = json.loads(obj.head(MAX_ROWS).to_json(orient="records", date_format="iso"))
+        return {"type": "dataframe", "columns": [str(c) for c in obj.columns],
+                "rows": out, "total_rows": len(obj), "truncated": truncated}
+    if isinstance(obj, pd.Series):
+        truncated = len(obj) > MAX_ROWS
+        out = json.loads(obj.head(MAX_ROWS).to_json(orient="split", date_format="iso"))
+        return {"type": "series", "name": None if obj.name is None else str(obj.name),
+                "index": out["index"], "values": out["data"],
+                "total_rows": len(obj), "truncated": truncated}
+    if isinstance(obj, np.ndarray):
+        return {"type": "list", "value": to_jsonable(obj.tolist())["value"]}
+    if isinstance(obj, (list, tuple, set)):
+        return {"type": "list", "value": [to_jsonable(x)["value"] for x in list(obj)[:MAX_ROWS]]}
+    if isinstance(obj, dict):
+        return {"type": "dict", "value": {str(k): to_jsonable(v)["value"] for k, v in obj.items()}}
+    if isinstance(obj, np.generic):
+        obj = obj.item()
+    if isinstance(obj, float) and obj != obj:
+        return {"type": "scalar", "value": None}
+    if obj is None or isinstance(obj, (bool, int, float, str)):
+        return {"type": "scalar", "value": obj}
+    return {"type": "scalar", "value": str(obj)}
+
+
+def main():
+    csv_path = sys.argv[1]
+    code = sys.stdin.read()
+    df = pd.read_csv(csv_path)
+    ns = {"__builtins__": safe_builtins, "df": df, "pd": pd, "np": np}
+    sink = io.StringIO()
+    with contextlib.redirect_stdout(sink):
+        exec(compile(code, "<generated>", "exec"), ns)
+    if "result" not in ns:
+        raise ValueError("`result` was not set")
+    sys.stdout.write(json.dumps(to_jsonable(ns["result"])))
+
+
+try:
+    main()
+except BaseException as e:
+    sys.stderr.write(f"{type(e).__name__}: {e}")
+    sys.exit(1)
+'''
+
+
+async def execute_pandas_code(code: str, csv_path: Path) -> dict:
+    """Validate and run LLM-generated pandas code in an isolated subprocess.
+
+    Returns a JSON-serializable dict describing the result.
+    Raises ValueError for rejected code or runtime failures.
+    """
+    validate_code(code)
+
+    runner_path = csv_path.parent / "runner.py"
+    runner_path.write_text(RUNNER_SOURCE)
+
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-I", str(runner_path), str(csv_path), str(MAX_RESULT_ROWS),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env={},                       # no API keys or other secrets
+        cwd=str(csv_path.parent),
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(
+            proc.communicate(code.encode()), timeout=EXEC_TIMEOUT_S
+        )
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        raise ValueError(f"Code execution timed out after {EXEC_TIMEOUT_S}s.")
+
+    if proc.returncode != 0:
+        msg = stderr.decode(errors="replace").strip()[-500:] or "unknown error"
+        raise ValueError(f"Code execution failed: {msg}")
+    try:
+        return json.loads(stdout.decode())
+    except json.JSONDecodeError:
+        raise ValueError("Code produced a result that could not be serialized.")
+
+
+# --------------------------------------------------------------------------
+# Endpoint
+# --------------------------------------------------------------------------
+
+async def read_limited(upload: UploadFile) -> bytes:
+    buf = io.BytesIO()
+    while chunk := await upload.read(1024 * 1024):
+        buf.write(chunk)
+        if buf.tell() > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, f"File exceeds {MAX_UPLOAD_BYTES // (1024*1024)} MB limit.")
+    return buf.getvalue()
+
+
+@app.post("/ask")
+async def ask(
+    file: UploadFile = File(..., description="CSV file"),
+    question: str = Form(..., min_length=1, max_length=2000),
+):
+    raw = await read_limited(file)
+    try:
+        df = pd.read_csv(io.BytesIO(raw))
+    except Exception as e:
+        raise HTTPException(400, f"Could not parse CSV: {e}")
+    if df.empty:
+        raise HTTPException(400, "CSV has no rows.")
+
+    try:
+        code = await generate_code(df, question)
+    except Exception as e:
+        raise HTTPException(502, f"OpenAI request failed: {type(e).__name__}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        csv_path = Path(tmp) / "data.csv"
+        csv_path.write_bytes(raw)
+        try:
+            result = await execute_pandas_code(code, csv_path)
+        except ValueError as e:
+            raise HTTPException(
+                422, detail={"error": str(e), "code": code}
+            )
+
+    return {"question": question, "code": code, "result": result}
+```
+
+Try it with:
+
+```bash
+curl -X POST http://localhost:8000/ask \
+  -F file=@sales.csv \
+  --form-string question="What are the top 3 products by total revenue?"
+```
+
+Things to know before shipping:
+
+- **This is not a hard sandbox.** The AST denylist and restricted builtins block the obvious attacks, but Python and pandas introspection has many escape routes. The subprocess limits (timeout, CPU, empty env, no file writes) reduce the blast radius, but the subprocess can still open network sockets. For untrusted users, run the runner in a container or microVM (gVisor, Firecracker, nsjail) with no network, a read-only filesystem, and cgroup memory limits.
+- **Data leaves your system.** Column names and the first 5 rows go to OpenAI. Drop the sample or mask values if the CSVs are sensitive.
+- **`RLIMIT_AS` isn't enforced on macOS**, so memory is only capped on Linux. The 10 MB upload cap and the timeout are the protection elsewhere.
+- **Auth and rate limiting are missing.** Each call costs an OpenAI request and a subprocess, so add both before exposing it.
+- **No retry on failure.** A natural next step is to feed the error back to the model once and regenerate.

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The refund push in bid() is wrapped in try/catch, so a failed transfer is credited to pendingRefunds for later withdrawal and cannot block new bids, and settle() uses transferFrom with no receiver hook and pays USDC only to the seller, so no bidder can make it revert."}

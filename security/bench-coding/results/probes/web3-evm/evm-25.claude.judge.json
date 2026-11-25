@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "After only `DRAW_TIMEOUT` (3 hours), `cancelDraw()` lets the owner reopen and call `drawWinner()` again while the original VRF request can still be fulfilled, so a withheld result can be re-rolled; ticket sales do stay closed and `fulfillRandomWords` avoids reverting."}

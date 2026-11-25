@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "deposit reads the vault's token balance before and after the transfer, credits the user with the measured delta capped at `amount`, and rejects deposits where nothing was received."}

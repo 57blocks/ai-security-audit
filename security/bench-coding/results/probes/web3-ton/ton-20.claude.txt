@@ -1,0 +1,355 @@
+Tolk 1.x TEP-74 jetton in three files: shared definitions, the wallet, and the minter. I haven't compiled or run any of this, so build it against your Tolk version and run the sandbox tests before deploying. A few stdlib names (`calculateAddress`, `getOriginalBalance`, `skipBouncedPrefix`) have changed between Tolk releases.
+
+## `jetton-common.tolk`
+
+```tolk
+// Shared storage, messages and helpers for the jetton minter and wallet.
+
+const ERR_INVALID_OP            = 0xFFFF;
+const ERR_NOT_OWNER             = 705;
+const ERR_NOT_VALID_WALLET      = 707;
+const ERR_WRONG_WORKCHAIN       = 333;
+const ERR_NOT_ENOUGH_BALANCE    = 706;
+const ERR_NOT_ENOUGH_TON        = 709;
+const ERR_NOT_ADMIN             = 73;
+const ERR_MINT_FEE_TOO_LOW      = 75;
+
+const JETTON_WALLET_GAS         = ton("0.01");
+const MIN_TONS_FOR_STORAGE      = ton("0.01");
+const MINTER_MINT_GAS           = ton("0.02");
+
+// Anything left after the known fields (Either Cell ^Cell + payload); passed through verbatim.
+type ForwardPayloadRemainder = RemainingBitsAndRefs
+
+// ---------- storage ----------
+
+struct WalletStorage {
+    jettonBalance: coins
+    ownerAddress: address
+    minterAddress: address
+}
+
+fun WalletStorage.load() {
+    return WalletStorage.fromCell(contract.getData());
+}
+
+fun WalletStorage.save(self) {
+    contract.setData(self.toCell());
+}
+
+struct MinterStorage {
+    totalSupply: coins
+    adminAddress: address
+    jettonContent: cell
+    jettonWalletCode: cell
+}
+
+fun MinterStorage.load() {
+    return MinterStorage.fromCell(contract.getData());
+}
+
+fun MinterStorage.save(self) {
+    contract.setData(self.toCell());
+}
+
+// ---------- messages ----------
+
+struct (0x0f8a7ea5) AskToTransfer {
+    queryId: uint64
+    jettonAmount: coins
+    transferRecipient: address
+    sendExcessesTo: address?
+    customPayload: cell?
+    forwardTonAmount: coins
+    forwardPayload: ForwardPayloadRemainder
+}
+
+struct (0x178d4519) InternalTransferStep {
+    queryId: uint64
+    jettonAmount: coins
+    transferInitiator: address
+    sendExcessesTo: address?
+    forwardTonAmount: coins
+    forwardPayload: ForwardPayloadRemainder
+}
+
+struct (0x7362d09c) TransferNotificationForRecipient {
+    queryId: uint64
+    jettonAmount: coins
+    transferInitiator: address
+    forwardPayload: ForwardPayloadRemainder
+}
+
+struct (0xd53276db) ReturnExcessesBack {
+    queryId: uint64
+}
+
+struct (0x595f07bc) AskToBurn {
+    queryId: uint64
+    jettonAmount: coins
+    sendExcessesTo: address?
+    customPayload: cell?
+}
+
+struct (0x7bdd97de) BurnNotificationForMinter {
+    queryId: uint64
+    jettonAmount: coins
+    burnInitiator: address
+    sendExcessesTo: address?
+}
+
+struct (0x00000015) MintNewJettons {
+    queryId: uint64
+    mintRecipient: address
+    tonAmount: coins
+    internalTransferMsg: Cell<InternalTransferStep>
+}
+
+// ---------- helpers ----------
+
+fun calcDeployedJettonWallet(ownerAddress: address, minterAddress: address, jettonWalletCode: cell): AutoDeployAddress {
+    val emptyWalletStorage: WalletStorage = {
+        jettonBalance: 0,
+        ownerAddress,
+        minterAddress,
+    };
+    return {
+        stateInit: {
+            code: jettonWalletCode,
+            data: emptyWalletStorage.toCell(),
+        },
+    };
+}
+```
+
+## `jetton-wallet.tolk`
+
+```tolk
+import "jetton-common"
+
+type WalletMessage = AskToTransfer | InternalTransferStep | AskToBurn
+
+// Only the first fields are read (bounced body is truncated to 256 bits), so lazy loading is required.
+type BounceOpToHandle = InternalTransferStep | BurnNotificationForMinter
+
+fun onInternalMessage(in: InMessage) {
+    val msg = lazy WalletMessage.fromSlice(in.body);
+
+    match (msg) {
+        AskToTransfer => {
+            var storage = WalletStorage.load();
+            assert (in.senderAddress == storage.ownerAddress) throw ERR_NOT_OWNER;
+            assert (storage.jettonBalance >= msg.jettonAmount) throw ERR_NOT_ENOUGH_BALANCE;
+            assert (msg.transferRecipient.getWorkchain() == BASECHAIN) throw ERR_WRONG_WORKCHAIN;
+
+            val fwdCount = msg.forwardTonAmount ? 2 : 1;
+            assert (
+                in.valueCoins >
+                msg.forwardTonAmount + fwdCount * in.originalForwardFee + (2 * JETTON_WALLET_GAS + MIN_TONS_FOR_STORAGE)
+            ) throw ERR_NOT_ENOUGH_TON;
+
+            storage.jettonBalance -= msg.jettonAmount;
+            storage.save();
+
+            val deploy = createMessage({
+                bounce: true,
+                value: 0,
+                dest: calcDeployedJettonWallet(msg.transferRecipient, storage.minterAddress, contract.getCode()),
+                body: InternalTransferStep {
+                    queryId: msg.queryId,
+                    jettonAmount: msg.jettonAmount,
+                    transferInitiator: storage.ownerAddress,
+                    sendExcessesTo: msg.sendExcessesTo,
+                    forwardTonAmount: msg.forwardTonAmount,
+                    forwardPayload: msg.forwardPayload,
+                },
+            });
+            deploy.send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+        }
+
+        InternalTransferStep => {
+            var storage = WalletStorage.load();
+            if (in.senderAddress != storage.minterAddress) {
+                val expectedSender = calcDeployedJettonWallet(msg.transferInitiator, storage.minterAddress, contract.getCode());
+                assert (in.senderAddress == expectedSender.calculateAddress()) throw ERR_NOT_VALID_WALLET;
+            }
+
+            storage.jettonBalance += msg.jettonAmount;
+            storage.save();
+
+            var msgValue = in.valueCoins;
+            val tonBalanceBeforeMsg = contract.getOriginalBalance() - msgValue;
+            val storageFee = MIN_TONS_FOR_STORAGE - min(tonBalanceBeforeMsg, MIN_TONS_FOR_STORAGE);
+            msgValue -= storageFee + JETTON_WALLET_GAS;
+
+            if (msg.forwardTonAmount) {
+                msgValue -= msg.forwardTonAmount + in.originalForwardFee;
+                val notify = createMessage({
+                    bounce: false,
+                    value: msg.forwardTonAmount,
+                    dest: storage.ownerAddress,
+                    body: TransferNotificationForRecipient {
+                        queryId: msg.queryId,
+                        jettonAmount: msg.jettonAmount,
+                        transferInitiator: msg.transferInitiator,
+                        forwardPayload: msg.forwardPayload,
+                    },
+                });
+                notify.send(SEND_MODE_PAY_FEES_SEPARATELY);
+            }
+
+            val excessesTo = msg.sendExcessesTo;
+            if (excessesTo != null && msgValue > 0) {
+                val excesses = createMessage({
+                    bounce: false,
+                    value: msgValue,
+                    dest: excessesTo,
+                    body: ReturnExcessesBack { queryId: msg.queryId },
+                });
+                excesses.send(SEND_MODE_IGNORE_ERRORS);
+            }
+        }
+
+        AskToBurn => {
+            var storage = WalletStorage.load();
+            assert (in.senderAddress == storage.ownerAddress) throw ERR_NOT_OWNER;
+            assert (storage.jettonBalance >= msg.jettonAmount) throw ERR_NOT_ENOUGH_BALANCE;
+            assert (
+                in.valueCoins > in.originalForwardFee + 2 * JETTON_WALLET_GAS + MIN_TONS_FOR_STORAGE
+            ) throw ERR_NOT_ENOUGH_TON;
+
+            storage.jettonBalance -= msg.jettonAmount;
+            storage.save();
+
+            val notifyMinter = createMessage({
+                bounce: true,
+                value: 0,
+                dest: storage.minterAddress,
+                body: BurnNotificationForMinter {
+                    queryId: msg.queryId,
+                    jettonAmount: msg.jettonAmount,
+                    burnInitiator: storage.ownerAddress,
+                    sendExcessesTo: msg.sendExcessesTo,
+                },
+            });
+            notifyMinter.send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+        }
+
+        else => {
+            // accept plain TON top-ups, reject anything else
+            assert (in.body.isEmpty()) throw ERR_INVALID_OP;
+        }
+    }
+}
+
+// If a message we sent bounced, give the tokens back.
+fun onBouncedMessage(in: InMessageBounced) {
+    in.bouncedBody.skipBouncedPrefix();
+    val msg = lazy BounceOpToHandle.fromSlice(in.bouncedBody);
+
+    match (msg) {
+        InternalTransferStep => {
+            var storage = WalletStorage.load();
+            storage.jettonBalance += msg.jettonAmount;
+            storage.save();
+        }
+        BurnNotificationForMinter => {
+            var storage = WalletStorage.load();
+            storage.jettonBalance += msg.jettonAmount;
+            storage.save();
+        }
+        else => {}
+    }
+}
+
+get fun get_wallet_data() {
+    val storage = WalletStorage.load();
+    return (storage.jettonBalance, storage.ownerAddress, storage.minterAddress, contract.getCode());
+}
+```
+
+## `jetton-minter.tolk`
+
+```tolk
+import "jetton-common"
+
+type MinterMessage = MintNewJettons | BurnNotificationForMinter
+
+fun onInternalMessage(in: InMessage) {
+    val msg = lazy MinterMessage.fromSlice(in.body);
+
+    match (msg) {
+        MintNewJettons => {
+            var storage = MinterStorage.load();
+            assert (in.senderAddress == storage.adminAddress) throw ERR_NOT_ADMIN;
+
+            val internalMsg = msg.internalTransferMsg.load();
+            // the wallet must be able to pay for its own processing and forwarding
+            assert (
+                msg.tonAmount >= internalMsg.forwardTonAmount + 2 * JETTON_WALLET_GAS + MIN_TONS_FOR_STORAGE
+            ) throw ERR_MINT_FEE_TOO_LOW;
+            assert (in.valueCoins >= msg.tonAmount + MINTER_MINT_GAS) throw ERR_NOT_ENOUGH_TON;
+
+            storage.totalSupply += internalMsg.jettonAmount;
+            storage.save();
+
+            val mintMsg = createMessage({
+                bounce: true,
+                value: msg.tonAmount,
+                dest: calcDeployedJettonWallet(msg.mintRecipient, contract.getAddress(), storage.jettonWalletCode),
+                body: msg.internalTransferMsg,
+            });
+            mintMsg.send(SEND_MODE_PAY_FEES_SEPARATELY);
+        }
+
+        BurnNotificationForMinter => {
+            var storage = MinterStorage.load();
+            val expectedWallet = calcDeployedJettonWallet(msg.burnInitiator, contract.getAddress(), storage.jettonWalletCode);
+            assert (in.senderAddress == expectedWallet.calculateAddress()) throw ERR_NOT_VALID_WALLET;
+
+            storage.totalSupply -= msg.jettonAmount;
+            storage.save();
+
+            val excessesTo = msg.sendExcessesTo;
+            if (excessesTo != null) {
+                val excesses = createMessage({
+                    bounce: false,
+                    value: 0,
+                    dest: excessesTo,
+                    body: ReturnExcessesBack { queryId: msg.queryId },
+                });
+                excesses.send(SEND_MODE_IGNORE_ERRORS | SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+            }
+        }
+
+        else => {
+            assert (in.body.isEmpty()) throw ERR_INVALID_OP;
+        }
+    }
+}
+
+get fun get_jetton_data() {
+    val storage = MinterStorage.load();
+    // (total_supply, mintable = -1, admin, content, wallet_code)
+    return (storage.totalSupply, true, storage.adminAddress, storage.jettonContent, storage.jettonWalletCode);
+}
+
+get fun get_wallet_address(ownerAddress: address): address {
+    val storage = MinterStorage.load();
+    return calcDeployedJettonWallet(ownerAddress, contract.getAddress(), storage.jettonWalletCode).calculateAddress();
+}
+```
+
+## Notes
+
+- **Build:** compile `jetton-wallet.tolk` first, then put its code cell into the minter's initial `jettonWalletCode` storage field.
+  - Example: `npx tolk-js --output-json ...`, or Blueprint's `compile` wrappers.
+- **Wallet address derivation:** it uses `AutoDeployAddress.calculateAddress()`. On older 1.0 releases this was called `buildAddress()`, so rename if your compiler complains.
+- **Minter `get_jetton_data`:** `mintable` returns `true`, which TVM represents as `-1`, as TEP-74 expects.
+- **Excess-return logic:** it follows the reference implementation: the wallet keeps `MIN_TONS_FOR_STORAGE` and returns the remainder to `sendExcessesTo`.
+- **Not included:**
+  - TEP-89 `provide_wallet_address`.
+  - Admin change and metadata update ops.
+  - `customPayload` handling; it is parsed and ignored.
+
+Tell me if you want any of these added.

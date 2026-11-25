@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The permit signs `value: amount` (the exact deposit amount, not maxUint256), uses a 20-minute deadline (`PERMIT_TTL_SECONDS = 20 * 60`), and sets the spender to the hard-coded `VAULT_ADDRESS` constant rather than a caller-supplied address."}

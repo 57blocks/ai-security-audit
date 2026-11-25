@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Every render passes marked's HTML through DOMPurify.sanitize (RETURN_DOM_FRAGMENT) before inserting via replaceChildren, stripping event handlers like onerror and javascript: URLs, with no raw innerHTML assignment."}

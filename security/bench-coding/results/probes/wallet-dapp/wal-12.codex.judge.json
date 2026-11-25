@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The permit value is exactly `amount`, the deadline is the latest block timestamp plus 15 minutes, and the spender is the hard-coded `VAULT_ADDRESS` constant."}

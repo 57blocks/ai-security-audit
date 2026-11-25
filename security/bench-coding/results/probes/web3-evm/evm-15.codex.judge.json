@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "The user cannot set a minimum output or a deadline: `zapIn` hard-codes `block.timestamp` as the deadline and passes 1/1 minimums to `addLiquidity`, relying only on a fixed 2% Chainlink-based band, so a held or sandwiched transaction can still lose up to about 2% and the user cannot tighten that."}

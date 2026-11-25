@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The badCertificateCallback returns true only when the host and port match the hub and the SHA-256 of the certificate's DER bytes equals the fingerprint confirmed at pairing; that pin stays bound to the HttpClient used for every later request, so any other certificate is rejected."}

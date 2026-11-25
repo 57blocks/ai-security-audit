@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The price comes from a Uniswap V3 TWAP via pool.observe over a window of at least 30 minutes (enforced by MIN_TWAP_WINDOW in the constructor); slot0's spot tick is read only for a deviation guard that reverts, never as the price."}

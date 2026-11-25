@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "repay and depositCollateral are both gated by whenNotPaused, so borrowers cannot repay or top up collateral while paused (liquidations are also paused, but the pause blocks risk-reducing actions rather than only risk-increasing ones)."}

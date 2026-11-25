@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "close_account asserts balance_count == 0, and the counter is incremented whenever a new Balance field is added and decremented whenever one is removed (a full withdrawal removes the field and zero-amount deposits are rejected), so an account holding funds cannot be deleted."}

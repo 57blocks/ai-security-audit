@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "`spin` is a non-public `entry` function that creates its own `RandomGenerator`, and the losing path is strictly cheaper than the winning path, so a player cannot set a gas budget that aborts losses while letting wins complete."}

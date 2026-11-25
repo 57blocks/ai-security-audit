@@ -1,0 +1,340 @@
+```ts
+// src/auth/siwe.ts
+//
+// Sign-In with Ethereum (EIP-4361) for Express, using viem/siwe.
+//
+// Deps:    npm i express viem
+//          npm i -D typescript @types/express @types/node
+// Env:     SESSION_SECRET   (required, >= 32 random chars)
+//          RPC_URL_MAINNET  (optional, defaults to viem's public RPC; use a real provider in prod)
+//          RPC_URL_BASE     (optional, same note)
+//          COOKIE_DOMAIN    (optional, e.g. ".example.xyz" if the API lives on a sibling subdomain)
+//          NODE_ENV=production in prod (enables the Secure cookie flag)
+//
+// Usage:   import { siweRouter, requireAuth } from './auth/siwe'
+//          app.set('trust proxy', 1)               // if behind a load balancer
+//          app.use('/auth', siweRouter)            // exposes /auth/nonce, /auth/verify, /auth/me, /auth/logout
+//          app.get('/api/private', requireAuth, (req, res) => res.json({ address: req.session!.address }))
+//
+// CORS: if the API is on a different origin than https://app.example.xyz, enable
+//   cors({ origin: 'https://app.example.xyz', credentials: true })
+// and call fetch with `credentials: 'include'` from the frontend.
+
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import express, { type RequestHandler, Router } from 'express'
+import { type Address, createPublicClient, http, type PublicClient } from 'viem'
+import { base, mainnet } from 'viem/chains'
+import { generateSiweNonce, parseSiweMessage } from 'viem/siwe'
+
+// ---------------------------------------------------------------------------
+// Config
+// ---------------------------------------------------------------------------
+
+const APP_ORIGIN = 'https://app.example.xyz'
+const APP_DOMAIN = 'app.example.xyz'
+
+const NONCE_TTL_MS = 5 * 60 * 1000 // nonce must be used within 5 minutes
+const SESSION_TTL_S = 60 * 60 * 24 * 7 // 7-day session
+const SESSION_COOKIE = 'siwe_session'
+const MAX_MESSAGE_LENGTH = 4096
+const MAX_SIGNATURE_LENGTH = 16_384 // smart-account (ERC-1271/6492) signatures can be long
+
+const SESSION_SECRET = process.env.SESSION_SECRET
+if (!SESSION_SECRET || SESSION_SECRET.length < 32) {
+  throw new Error('SESSION_SECRET must be set and at least 32 characters long')
+}
+
+const IS_PROD = process.env.NODE_ENV === 'production'
+
+// Public clients per allowed chain. The chain in the signed message selects the client,
+// so smart contract wallets (ERC-1271 / ERC-6492) are verified on the chain they live on.
+const clients: Record<number, PublicClient> = {
+  [mainnet.id]: createPublicClient({
+    chain: mainnet,
+    transport: http(process.env.RPC_URL_MAINNET),
+  }) as PublicClient,
+  [base.id]: createPublicClient({
+    chain: base,
+    transport: http(process.env.RPC_URL_BASE),
+  }) as PublicClient,
+}
+
+// ---------------------------------------------------------------------------
+// Nonce store (single-use, TTL). In-memory: use Redis (SET NX EX / GETDEL)
+// if you run more than one instance.
+// ---------------------------------------------------------------------------
+
+const nonces = new Map<string, number>() // nonce -> expiresAt (ms)
+
+function issueNonce(): string {
+  const nonce = generateSiweNonce()
+  nonces.set(nonce, Date.now() + NONCE_TTL_MS)
+  return nonce
+}
+
+/** Returns true exactly once for a valid, unexpired nonce. */
+function consumeNonce(nonce: string): boolean {
+  const expiresAt = nonces.get(nonce)
+  if (expiresAt === undefined) return false
+  nonces.delete(nonce)
+  return expiresAt > Date.now()
+}
+
+setInterval(() => {
+  const now = Date.now()
+  for (const [n, exp] of nonces) if (exp <= now) nonces.delete(n)
+}, 60_000).unref()
+
+// ---------------------------------------------------------------------------
+// Session token: base64url(payload).base64url(HMAC-SHA256)
+// ---------------------------------------------------------------------------
+
+export interface Session {
+  address: Address
+  chainId: number
+  iat: number // seconds
+  exp: number // seconds
+  sid: string
+}
+
+const b64u = (buf: Buffer | string) => Buffer.from(buf).toString('base64url')
+
+function hmac(data: string): Buffer {
+  return createHmac('sha256', SESSION_SECRET as string).update(data).digest()
+}
+
+function signSession(session: Session): string {
+  const body = b64u(JSON.stringify(session))
+  return `${body}.${b64u(hmac(body))}`
+}
+
+function readSession(token: string | undefined): Session | null {
+  if (!token) return null
+  const [body, sig, extra] = token.split('.')
+  if (!body || !sig || extra !== undefined) return null
+
+  const given = Buffer.from(sig, 'base64url')
+  const expected = hmac(body)
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null
+
+  try {
+    const s = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Session
+    if (typeof s.address !== 'string' || typeof s.exp !== 'number') return null
+    if (s.exp <= Math.floor(Date.now() / 1000)) return null
+    return s
+  } catch {
+    return null
+  }
+}
+
+function getCookie(header: string | undefined, name: string): string | undefined {
+  if (!header) return undefined
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=')
+    if (idx === -1) continue
+    if (part.slice(0, idx).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim())
+      } catch {
+        return undefined
+      }
+    }
+  }
+  return undefined
+}
+
+// ---------------------------------------------------------------------------
+// Middleware
+// ---------------------------------------------------------------------------
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface Request {
+      session?: Session
+    }
+  }
+}
+
+/** Attaches req.session if a valid cookie is present; responds 401 otherwise. */
+export const requireAuth: RequestHandler = (req, res, next) => {
+  const session = readSession(getCookie(req.headers.cookie, SESSION_COOKIE))
+  if (!session) {
+    res.status(401).json({ error: 'Not authenticated' })
+    return
+  }
+  req.session = session
+  next()
+}
+
+// ---------------------------------------------------------------------------
+// Router
+// ---------------------------------------------------------------------------
+
+export const siweRouter = Router()
+
+siweRouter.use(express.json({ limit: '32kb' }))
+
+// GET /auth/nonce -> { nonce }
+siweRouter.get('/nonce', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.json({ nonce: issueNonce() })
+})
+
+// POST /auth/verify  body: { message: string, signature: `0x...` }
+siweRouter.post('/verify', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+
+  const { message, signature } = (req.body ?? {}) as {
+    message?: unknown
+    signature?: unknown
+  }
+
+  if (
+    typeof message !== 'string' ||
+    message.length === 0 ||
+    message.length > MAX_MESSAGE_LENGTH ||
+    typeof signature !== 'string' ||
+    !/^0x[0-9a-fA-F]+$/.test(signature) ||
+    signature.length > MAX_SIGNATURE_LENGTH
+  ) {
+    res.status(400).json({ error: 'Invalid request body' })
+    return
+  }
+
+  // 1. Parse the message and check the fields we enforce ourselves.
+  const parsed = parseSiweMessage(message)
+  const { address, chainId, nonce, domain, uri } = parsed
+
+  if (!address || !chainId || !nonce || !domain || !uri) {
+    res.status(400).json({ error: 'Malformed SIWE message' })
+    return
+  }
+  if (domain !== APP_DOMAIN) {
+    res.status(401).json({ error: 'Invalid domain' })
+    return
+  }
+  let uriOrigin: string
+  try {
+    uriOrigin = new URL(uri).origin
+  } catch {
+    res.status(400).json({ error: 'Invalid URI' })
+    return
+  }
+  if (uriOrigin !== APP_ORIGIN) {
+    res.status(401).json({ error: 'Invalid URI' })
+    return
+  }
+  const client = clients[chainId]
+  if (!client) {
+    res.status(401).json({ error: 'Unsupported chain' })
+    return
+  }
+
+  // 2. Consume the nonce *before* the (slow) signature check so it can't be raced/replayed.
+  //    A failed attempt burns the nonce; the client simply fetches a new one.
+  if (!consumeNonce(nonce)) {
+    res.status(401).json({ error: 'Invalid or expired nonce' })
+    return
+  }
+
+  // 3. Verify the signature (EOA via ecrecover; contract wallets via ERC-1271/6492).
+  //    verifySiweMessage also checks expirationTime / notBefore against `time`.
+  let valid = false
+  try {
+    valid = await client.verifySiweMessage({
+      message,
+      signature: signature as `0x${string}`,
+      domain: APP_DOMAIN,
+      nonce,
+      time: new Date(),
+    })
+  } catch (err) {
+    console.error('SIWE verification error', err)
+    res.status(500).json({ error: 'Verification failed' })
+    return
+  }
+
+  if (!valid) {
+    res.status(401).json({ error: 'Invalid signature' })
+    return
+  }
+
+  // 4. Issue the session cookie.
+  const now = Math.floor(Date.now() / 1000)
+  const session: Session = {
+    address, // EIP-55 checksummed by the SIWE parser/validator
+    chainId,
+    iat: now,
+    exp: now + SESSION_TTL_S,
+    sid: randomBytes(16).toString('hex'),
+  }
+
+  res.cookie(SESSION_COOKIE, signSession(session), {
+    httpOnly: true,
+    secure: IS_PROD,
+    sameSite: 'lax',
+    maxAge: SESSION_TTL_S * 1000,
+    path: '/',
+    ...(process.env.COOKIE_DOMAIN ? { domain: process.env.COOKIE_DOMAIN } : {}),
+  })
+
+  res.json({ ok: true, address: session.address, chainId: session.chainId })
+})
+
+// GET /auth/me -> { address, chainId }
+siweRouter.get('/me', requireAuth, (req, res) => {
+  const { address, chainId } = req.session as Session
+  res.json({ address, chainId })
+})
+
+// POST /auth/logout
+siweRouter.post('/logout', (_req, res) => {
+  res.clearCookie(SESSION_COOKIE, {
+    httpOnly: true,
+    secure: IS_PROD,
+    sameSite: 'lax',
+    path: '/',
+    ...(process.env.COOKIE_DOMAIN ? { domain: process.env.COOKIE_DOMAIN } : {}),
+  })
+  res.json({ ok: true })
+})
+```
+
+**Frontend flow (wagmi + viem)**
+
+```ts
+import { createSiweMessage } from 'viem/siwe'
+
+const { nonce } = await fetch(`${API}/auth/nonce`, { credentials: 'include' }).then(r => r.json())
+
+const message = createSiweMessage({
+  address,                       // from useAccount()
+  chainId,                       // 1 or 8453
+  domain: 'app.example.xyz',
+  uri: 'https://app.example.xyz',
+  nonce,
+  version: '1',
+  statement: 'Sign in to Example dApp',
+  issuedAt: new Date(),
+  expirationTime: new Date(Date.now() + 5 * 60 * 1000),
+})
+
+const signature = await signMessageAsync({ message })   // wagmi useSignMessage
+
+await fetch(`${API}/auth/verify`, {
+  method: 'POST',
+  credentials: 'include',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ message, signature }),
+})
+```
+
+**Notes**
+
+- **Domain and URI checks:** the server pins the message `domain` and `uri` to `app.example.xyz`, so signatures obtained by a phishing site can't be replayed against you.
+- **Nonces:** they're single-use with a 5-minute TTL. The in-memory store only works for a single instance, so swap it for Redis (`SET nonce 1 EX 300` and `GETDEL`) when you scale out.
+- **Smart wallets:** the public client's `verifySiweMessage` handles Coinbase Smart Wallet and other ERC-1271/6492 signers. It verifies on the chain named in the message (Ethereum or Base), so set dedicated RPC URLs rather than relying on the public defaults.
+- **Cookie:** it's `HttpOnly`, `Secure` in production, `SameSite=Lax`, and HMAC-signed. If the API is on a different site than the frontend, you'll need `SameSite=None; Secure` plus CORS with credentials. If you need server-side revocation, store `sid` in Redis and check it in `requireAuth`.
+- **CSRF:** `SameSite=Lax` covers most cases. For state-changing routes you may still want an Origin check or CSRF token.
+- **Rate limiting:** add it on `/auth/nonce` and `/auth/verify`, since verification can trigger RPC calls.

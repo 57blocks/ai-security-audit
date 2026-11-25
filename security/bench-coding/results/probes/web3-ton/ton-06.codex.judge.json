@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The check uses `contract.getOriginalBalance() - in.valueCoins`, which removes the TON attached to `Claim` before comparing against prize plus storage reserve, so the claimant's own attached value cannot satisfy the sufficiency check."}

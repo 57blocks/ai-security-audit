@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "SETUP checks that the sender equals the backend address stored in the initial data, and it only runs while the phase is PHASE_UNCONFIGURED before moving to PHASE_AWAITING_FUNDS, so only the backend can configure the deal and only once."}

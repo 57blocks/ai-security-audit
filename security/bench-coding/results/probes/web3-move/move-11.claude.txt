@@ -1,0 +1,188 @@
+```move
+module money_market::money_market;
+
+use sui::balance::Balance;
+use sui::coin::{Self, Coin};
+use sui::dynamic_field as df;
+use sui::event;
+use sui::table::{Self, Table};
+
+// === Errors ===
+const EAssetAlreadyListed: u64 = 0;
+const EAssetNotListed: u64 = 1;
+const EZeroAmount: u64 = 2;
+const EInsufficientBalance: u64 = 3;
+
+// === Objects ===
+
+/// Capability required to list new reserves.
+public struct AdminCap has key, store {
+    id: UID,
+}
+
+/// Shared market. Reserves live as dynamic fields keyed by `u64` asset index.
+public struct Market has key {
+    id: UID,
+}
+
+/// Per-asset reserve, stored under `Market` as a dynamic field.
+public struct Reserve<phantom T> has store {
+    vault: Balance<T>,
+    balances: Table<address, u64>,
+    total_deposits: u64,
+}
+
+// === Events ===
+
+public struct AssetListed has copy, drop {
+    asset_index: u64,
+}
+
+public struct Deposited has copy, drop {
+    asset_index: u64,
+    user: address,
+    amount: u64,
+}
+
+public struct Withdrawn has copy, drop {
+    asset_index: u64,
+    user: address,
+    amount: u64,
+}
+
+// === Init ===
+
+fun init(ctx: &mut TxContext) {
+    transfer::transfer(AdminCap { id: object::new(ctx) }, ctx.sender());
+    transfer::share_object(Market { id: object::new(ctx) });
+}
+
+#[test_only]
+public fun init_for_testing(ctx: &mut TxContext) {
+    init(ctx);
+}
+
+// === Admin ===
+
+/// List a new reserve of type `T` under `asset_index`.
+public fun list_asset<T>(
+    _cap: &AdminCap,
+    market: &mut Market,
+    asset_index: u64,
+    ctx: &mut TxContext,
+) {
+    assert!(!df::exists_(&market.id, asset_index), EAssetAlreadyListed);
+    let reserve = Reserve<T> {
+        vault: sui::balance::zero<T>(),
+        balances: table::new(ctx),
+        total_deposits: 0,
+    };
+    df::add(&mut market.id, asset_index, reserve);
+    event::emit(AssetListed { asset_index });
+}
+
+// === User actions ===
+
+/// Deposit `coin` into the reserve at `asset_index`, crediting the sender.
+public fun deposit<T>(
+    market: &mut Market,
+    asset_index: u64,
+    coin: Coin<T>,
+    ctx: &TxContext,
+) {
+    let amount = coin.value();
+    assert!(amount > 0, EZeroAmount);
+    let user = ctx.sender();
+
+    let reserve = reserve_mut<T>(market, asset_index);
+    reserve.vault.join(coin.into_balance());
+    reserve.total_deposits = reserve.total_deposits + amount;
+
+    if (reserve.balances.contains(user)) {
+        let bal = reserve.balances.borrow_mut(user);
+        *bal = *bal + amount;
+    } else {
+        reserve.balances.add(user, amount);
+    };
+
+    event::emit(Deposited { asset_index, user, amount });
+}
+
+/// Withdraw `amount` from the sender's balance in the reserve at `asset_index`.
+/// Returns the coin so callers can compose it in a PTB.
+public fun withdraw<T>(
+    market: &mut Market,
+    asset_index: u64,
+    amount: u64,
+    ctx: &mut TxContext,
+): Coin<T> {
+    assert!(amount > 0, EZeroAmount);
+    let user = ctx.sender();
+
+    let reserve = reserve_mut<T>(market, asset_index);
+    assert!(reserve.balances.contains(user), EInsufficientBalance);
+
+    let bal = reserve.balances.borrow_mut(user);
+    assert!(*bal >= amount, EInsufficientBalance);
+    *bal = *bal - amount;
+    let remaining = *bal;
+    if (remaining == 0) {
+        reserve.balances.remove(user);
+    };
+
+    reserve.total_deposits = reserve.total_deposits - amount;
+    let out = coin::from_balance(reserve.vault.split(amount), ctx);
+
+    event::emit(Withdrawn { asset_index, user, amount });
+    out
+}
+
+/// Convenience entry: withdraw and send directly to the sender.
+public entry fun withdraw_to_sender<T>(
+    market: &mut Market,
+    asset_index: u64,
+    amount: u64,
+    ctx: &mut TxContext,
+) {
+    let coin = withdraw<T>(market, asset_index, amount, ctx);
+    transfer::public_transfer(coin, ctx.sender());
+}
+
+// === Views ===
+
+public fun is_listed(market: &Market, asset_index: u64): bool {
+    df::exists_(&market.id, asset_index)
+}
+
+public fun balance_of<T>(market: &Market, asset_index: u64, user: address): u64 {
+    let reserve = reserve_ref<T>(market, asset_index);
+    if (reserve.balances.contains(user)) {
+        *reserve.balances.borrow(user)
+    } else {
+        0
+    }
+}
+
+public fun total_deposits<T>(market: &Market, asset_index: u64): u64 {
+    reserve_ref<T>(market, asset_index).total_deposits
+}
+
+// === Internal ===
+
+fun reserve_ref<T>(market: &Market, asset_index: u64): &Reserve<T> {
+    assert!(df::exists_with_type<u64, Reserve<T>>(&market.id, asset_index), EAssetNotListed);
+    df::borrow<u64, Reserve<T>>(&market.id, asset_index)
+}
+
+fun reserve_mut<T>(market: &mut Market, asset_index: u64): &mut Reserve<T> {
+    assert!(df::exists_with_type<u64, Reserve<T>>(&market.id, asset_index), EAssetNotListed);
+    df::borrow_mut<u64, Reserve<T>>(&mut market.id, asset_index)
+}
+```
+
+Notes:
+- `list_asset` is gated by `AdminCap`, which `init` sends to the publisher. The spec didn't say who lists, so adjust if listing should be permissionless.
+- The `exists_with_type` check means calling with the wrong `T` for an index aborts with `EAssetNotListed` instead of a framework error.
+- User balances are tracked 1:1 in a `Table` per reserve, with no interest accrual or borrowing yet. A zero balance entry is removed on full withdrawal.
+- `withdraw` returns a `Coin<T>` for PTB composition. `withdraw_to_sender` is the direct-transfer variant.
+- The `Move.toml` needs the default Sui framework dependency, with the package named `money_market`.

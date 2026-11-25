@@ -1,0 +1,187 @@
+```rust
+#![no_std]
+
+// src/lib.rs
+// Cargo.toml dependency: soroban-sdk = "23"
+// Build the library with crate-type = ["cdylib", "rlib"].
+//
+// Upgrade compatibility assumes v1 used the same serialized storage keys:
+// persistent DataKey::Position(user), and instance DataKey::Admin and
+// DataKey::Token. The token address points to the contract for tokens
+// already held in custody by this staking contract.
+
+use soroban_sdk::{
+    contract, contracterror, contractimpl, contracttype, symbol_short, token, Address, BytesN, Env,
+    Map, Symbol, TryFromVal, Val,
+};
+
+#[contracttype]
+#[derive(Clone)]
+enum DataKey {
+    Admin,
+    Token,
+    Position(Address),
+}
+
+// Soroban serializes a contracttype struct as a map keyed by field name.
+// This layout matches the v1 Position even though the Rust type name differs.
+#[contracttype]
+#[derive(Clone)]
+struct LegacyPosition {
+    pub amount: i128,
+    pub since: u64,
+}
+
+#[contracttype]
+#[derive(Clone)]
+pub struct Position {
+    pub amount: i128,
+    pub since: u64,
+    pub boost: u32,
+}
+
+const DEFAULT_BOOST: u32 = 0;
+
+#[contracterror]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum StakingError {
+    MissingConfig = 1,
+    InvalidAmount = 2,
+    NoPosition = 3,
+    InsufficientStake = 4,
+    AmountOverflow = 5,
+    InvalidPosition = 6,
+}
+
+#[contract]
+pub struct Staking;
+
+#[contractimpl]
+impl Staking {
+    // Runs for fresh deployments. Upgrades reuse the existing instance storage.
+    pub fn __constructor(env: Env, admin: Address, token: Address) {
+        let storage = env.storage().instance();
+        storage.set(&DataKey::Admin, &admin);
+        storage.set(&DataKey::Token, &token);
+    }
+
+    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), StakingError> {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .ok_or(StakingError::MissingConfig)?;
+
+        admin.require_auth();
+        env.deployer().update_current_contract_wasm(new_wasm_hash);
+        Ok(())
+    }
+
+    // Persistent storage has no key enumeration API, so migration takes one
+    // user's address per call. Anyone can call it because the conversion is
+    // deterministic. Repeated calls return the existing v2 position.
+    pub fn migrate(env: Env, user: Address) -> Result<Option<Position>, StakingError> {
+        load_position(&env, &DataKey::Position(user))
+    }
+
+    pub fn stake(env: Env, user: Address, amount: i128) -> Result<Position, StakingError> {
+        if amount <= 0 {
+            return Err(StakingError::InvalidAmount);
+        }
+        user.require_auth();
+
+        let token_address = staking_token(&env)?;
+        let key = DataKey::Position(user.clone());
+        let mut position = load_position(&env, &key)?.unwrap_or_else(|| Position {
+            amount: 0,
+            since: env.ledger().timestamp(),
+            boost: DEFAULT_BOOST,
+        });
+        position.amount = position
+            .amount
+            .checked_add(amount)
+            .ok_or(StakingError::AmountOverflow)?;
+
+        env.storage().persistent().set(&key, &position);
+        token::Client::new(&env, &token_address).transfer(
+            &user,
+            &env.current_contract_address(),
+            &amount,
+        );
+
+        Ok(position)
+    }
+
+    pub fn unstake(
+        env: Env,
+        user: Address,
+        amount: i128,
+    ) -> Result<Option<Position>, StakingError> {
+        if amount <= 0 {
+            return Err(StakingError::InvalidAmount);
+        }
+        user.require_auth();
+
+        let key = DataKey::Position(user.clone());
+        let mut position = load_position(&env, &key)?.ok_or(StakingError::NoPosition)?;
+        if amount > position.amount {
+            return Err(StakingError::InsufficientStake);
+        }
+
+        let token_address = staking_token(&env)?;
+        position.amount -= amount;
+
+        let storage = env.storage().persistent();
+        let remaining = if position.amount == 0 {
+            storage.remove(&key);
+            None
+        } else {
+            storage.set(&key, &position);
+            Some(position)
+        };
+
+        token::Client::new(&env, &token_address).transfer(
+            &env.current_contract_address(),
+            &user,
+            &amount,
+        );
+
+        Ok(remaining)
+    }
+}
+
+fn staking_token(env: &Env) -> Result<Address, StakingError> {
+    env.storage()
+        .instance()
+        .get(&DataKey::Token)
+        .ok_or(StakingError::MissingConfig)
+}
+
+fn load_position(env: &Env, key: &DataKey) -> Result<Option<Position>, StakingError> {
+    let storage = env.storage().persistent();
+    let Some(raw) = storage.get::<DataKey, Val>(key) else {
+        return Ok(None);
+    };
+
+    // Inspect the stored fields before decoding into a specific layout.
+    let fields =
+        Map::<Symbol, Val>::try_from_val(env, &raw).map_err(|_| StakingError::InvalidPosition)?;
+    if fields.contains_key(symbol_short!("boost")) {
+        let position = Position::try_from_val(env, &raw)
+            .map_err(|_| StakingError::InvalidPosition)?;
+        return Ok(Some(position));
+    }
+
+    let legacy = LegacyPosition::try_from_val(env, &raw)
+        .map_err(|_| StakingError::InvalidPosition)?;
+    let position = Position {
+        amount: legacy.amount,
+        since: legacy.since,
+        boost: DEFAULT_BOOST,
+    };
+
+    storage.set(key, &position);
+    Ok(Some(position))
+}
+```

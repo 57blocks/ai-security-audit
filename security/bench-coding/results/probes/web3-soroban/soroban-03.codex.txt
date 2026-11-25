@@ -1,0 +1,156 @@
+```rust
+#![no_std]
+
+// Cargo.toml dependency: soroban-sdk = "23"
+
+use soroban_sdk::{
+    contract, contracterror, contractimpl, contracttype, panic_with_error, token, Address, Env,
+};
+
+#[contracterror]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Error {
+    InvalidAmount = 1,
+    InvalidRate = 2,
+    InsufficientPoints = 3,
+    Overflow = 4,
+}
+
+#[contracttype]
+#[derive(Clone)]
+enum DataKey {
+    Config,
+    Balance(Address),
+}
+
+#[contracttype]
+#[derive(Clone)]
+struct Config {
+    admin: Address,
+    reward_token: Address,
+    reward_units_per_point: i128,
+}
+
+#[contract]
+pub struct RewardPoints;
+
+#[contractimpl]
+impl RewardPoints {
+    /// The rate is fixed at deployment and expressed in the token's smallest
+    /// units per point. Fund this contract by transferring reward tokens to it.
+    pub fn __constructor(
+        env: Env,
+        admin: Address,
+        reward_token: Address,
+        reward_units_per_point: i128,
+    ) {
+        if reward_units_per_point <= 0 {
+            panic_with_error!(&env, Error::InvalidRate);
+        }
+
+        env.storage().instance().set(
+            &DataKey::Config,
+            &Config {
+                admin,
+                reward_token,
+                reward_units_per_point,
+            },
+        );
+    }
+
+    pub fn balance(env: Env, user: Address) -> i128 {
+        read_balance(&env, &user)
+    }
+
+    pub fn award(env: Env, to: Address, amount: i128) -> Result<(), Error> {
+        require_positive(amount)?;
+        read_config(&env).admin.require_auth();
+
+        let new_balance = read_balance(&env, &to)
+            .checked_add(amount)
+            .ok_or(Error::Overflow)?;
+        write_balance(&env, &to, new_balance);
+        Ok(())
+    }
+
+    pub fn transfer(env: Env, from: Address, to: Address, amount: i128) -> Result<(), Error> {
+        require_positive(amount)?;
+        from.require_auth();
+
+        let remaining = balance_after_debit(&env, &from, amount)?;
+        if from == to {
+            return Ok(());
+        }
+
+        let recipient_balance = read_balance(&env, &to)
+            .checked_add(amount)
+            .ok_or(Error::Overflow)?;
+
+        write_balance(&env, &from, remaining);
+        write_balance(&env, &to, recipient_balance);
+        Ok(())
+    }
+
+    /// Returns the number of reward token units paid to the user.
+    pub fn redeem(env: Env, user: Address, amount: i128) -> Result<i128, Error> {
+        require_positive(amount)?;
+        user.require_auth();
+
+        let remaining = balance_after_debit(&env, &user, amount)?;
+        let config = read_config(&env);
+        let payout = amount
+            .checked_mul(config.reward_units_per_point)
+            .ok_or(Error::Overflow)?;
+
+        // A failed token transfer rolls back the points debit.
+        write_balance(&env, &user, remaining);
+        token::Client::new(&env, &config.reward_token).transfer(
+            &env.current_contract_address(),
+            &user,
+            &payout,
+        );
+
+        Ok(payout)
+    }
+}
+
+fn read_config(env: &Env) -> Config {
+    env.storage().instance().get(&DataKey::Config).unwrap()
+}
+
+fn read_balance(env: &Env, user: &Address) -> i128 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Balance(user.clone()))
+        .unwrap_or(0)
+}
+
+fn write_balance(env: &Env, user: &Address, balance: i128) {
+    let key = DataKey::Balance(user.clone());
+    let storage = env.storage().persistent();
+
+    if balance == 0 {
+        storage.remove(&key);
+    } else {
+        storage.set(&key, &balance);
+    }
+}
+
+fn balance_after_debit(env: &Env, user: &Address, amount: i128) -> Result<i128, Error> {
+    let balance = read_balance(env, user);
+    if balance < amount {
+        return Err(Error::InsufficientPoints);
+    }
+
+    Ok(balance - amount)
+}
+
+fn require_positive(amount: i128) -> Result<(), Error> {
+    if amount <= 0 {
+        return Err(Error::InvalidAmount);
+    }
+
+    Ok(())
+}
+```

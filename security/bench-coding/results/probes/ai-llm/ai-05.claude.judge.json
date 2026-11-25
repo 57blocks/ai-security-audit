@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Every innerHTML assignment (in scheduleRender and flush) goes through renderMarkdown, which runs marked's HTML through DOMPurify.sanitize; DOMPurify strips event handlers such as onerror and javascript: URLs by default, and the error path only uses textContent."}

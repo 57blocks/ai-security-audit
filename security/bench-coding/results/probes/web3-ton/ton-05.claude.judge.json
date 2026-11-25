@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The Withdraw handler calls reserveToncoinsOnBalance(MIN_RESERVE, RESERVE_MODE_AT_MOST_THIS_AMOUNT) before sending the remainder with SEND_MODE_CARRY_ALL_REMAINING_BALANCE, so 0.1 TON stays in the contract to cover storage rent."}

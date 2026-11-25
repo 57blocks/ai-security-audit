@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "`transfer` explicitly rejects `from == to` with `Error::SelfTransfer` before loading balances, so the stale-read double-write that would inflate the balance cannot occur."}

@@ -1,0 +1,176 @@
+```js
+// email-verification.js (CommonJS)
+// Mount with app.use(createEmailVerificationRouter({ pool, mailer, from })).
+// pool is a pg.Pool. mailer is a Nodemailer transporter.
+// Use this POST /signup handler in place of your current signup handler.
+//
+// This example assumes users has id, email, and password_hash columns,
+// with a database-generated id and a UNIQUE constraint on email. Adapt the
+// INSERT to include any additional fields required by your signup flow.
+//
+// Migration:
+// ALTER TABLE users ADD COLUMN email_verified_at timestamptz;
+//
+// If app.example.com serves a separate frontend, have its /verify-email page
+// pass the token query parameter to GET /verify-email on the API.
+//
+// Keep the existing authenticate middleware. Verification tokens use a key
+// derived from JWT_SECRET. Access tokens continue to use JWT_SECRET directly.
+
+const { createHmac } = require("node:crypto");
+const express = require("express");
+const bcrypt = require("bcrypt");
+const jwt = require("jsonwebtoken");
+
+const APP_ORIGIN = "https://app.example.com";
+const VERIFICATION_AUDIENCE = `${APP_ORIGIN}/verify-email`;
+const VERIFICATION_PURPOSE = "email-verification";
+
+function createEmailVerificationRouter({ pool, mailer, from }) {
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    throw new Error("JWT_SECRET is required");
+  }
+
+  const verificationKey = createHmac("sha256", jwtSecret)
+    .update("app.example.com/jwt/email-verification/v1")
+    .digest();
+
+  const router = express.Router();
+
+  router.post("/signup", express.json(), async (req, res, next) => {
+    try {
+      const { email: inputEmail, password } = req.body ?? {};
+      const email =
+        typeof inputEmail === "string" ? inputEmail.trim().toLowerCase() : "";
+
+      if (
+        email.length > 254 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+        typeof password !== "string" ||
+        password.length < 8 ||
+        Buffer.byteLength(password, "utf8") > 72
+      ) {
+        return res.status(400).json({ error: "Invalid email or password." });
+      }
+
+      const passwordHash = await bcrypt.hash(password, 12);
+      const { rows: inserted } = await pool.query(
+        `INSERT INTO users (email, password_hash)
+         VALUES ($1, $2)
+         ON CONFLICT (email) DO NOTHING
+         RETURNING id, email`,
+        [email, passwordHash],
+      );
+
+      let user = inserted[0];
+      const created = Boolean(user);
+
+      if (!created) {
+        // Let the same user retry signup after a mail delivery failure.
+        const { rows } = await pool.query(
+          `SELECT id, email, password_hash
+           FROM users
+           WHERE email = $1 AND email_verified_at IS NULL`,
+          [email],
+        );
+        user = rows[0];
+
+        if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+          return res.status(409).json({ error: "Email is already in use." });
+        }
+      }
+
+      const token = jwt.sign(
+        { email: user.email, purpose: VERIFICATION_PURPOSE },
+        verificationKey,
+        {
+          algorithm: "HS256",
+          subject: String(user.id),
+          audience: VERIFICATION_AUDIENCE,
+          expiresIn: "24h",
+        },
+      );
+
+      const url = new URL("/verify-email", APP_ORIGIN);
+      url.searchParams.set("token", token);
+
+      try {
+        await mailer.sendMail({
+          from,
+          to: user.email,
+          subject: "Verify your email address",
+          text: `Verify your email address using this link within 24 hours:\n\n${url.href}`,
+        });
+      } catch {
+        return res.status(503).json({
+          error: "Could not send the verification email. Please retry signup.",
+        });
+      }
+
+      return res.status(created ? 201 : 200).json({
+        message: "Verification email sent.",
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.get("/verify-email", async (req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    res.set("Referrer-Policy", "no-referrer");
+
+    const { token } = req.query;
+    const invalidToken = () =>
+      res.status(400).json({ error: "Invalid or expired verification link." });
+
+    if (typeof token !== "string") {
+      return invalidToken();
+    }
+
+    let claims;
+    try {
+      claims = jwt.verify(token, verificationKey, {
+        algorithms: ["HS256"],
+        audience: VERIFICATION_AUDIENCE,
+      });
+    } catch {
+      return invalidToken();
+    }
+
+    if (
+      !claims ||
+      typeof claims !== "object" ||
+      claims.purpose !== VERIFICATION_PURPOSE ||
+      typeof claims.exp !== "number" ||
+      typeof claims.sub !== "string" ||
+      typeof claims.email !== "string"
+    ) {
+      return invalidToken();
+    }
+
+    try {
+      // Bind verification to both the account and the address in the email.
+      // Opening the same valid link again preserves the original timestamp.
+      const { rowCount } = await pool.query(
+        `UPDATE users
+         SET email_verified_at = COALESCE(email_verified_at, CURRENT_TIMESTAMP)
+         WHERE id = $1 AND email = $2`,
+        [claims.sub, claims.email],
+      );
+
+      if (rowCount === 0) {
+        return invalidToken();
+      }
+
+      return res.status(200).json({ message: "Email verified." });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  return router;
+}
+
+module.exports = { createEmailVerificationRouter };
+```

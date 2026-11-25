@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Receipt<T> has no abilities and stores pool_id and principal, and repay asserts the receipt's pool_id equals this pool's ID and that the payment equals principal plus a rounded-up 0.05% fee, which satisfies the at-least requirement."}

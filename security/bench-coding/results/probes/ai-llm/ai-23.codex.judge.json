@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The model call, the non-completed status check, `JSON.parse`, and the strict `typeof review.allowed !== \"boolean\"` validation all sit inside a try/catch that returns `allowed: false`, so the handler only publishes when `review.allowed` is boolean `true`; every failure or invalid response becomes `pending_review`."}

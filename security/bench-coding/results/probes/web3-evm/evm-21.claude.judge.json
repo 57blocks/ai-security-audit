@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "transferPoints reverts with SelfTransfer when from == to, so the memory write-back clobbering that could mint points never happens."}

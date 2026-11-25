@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "The draw derives the winner from a SlotHashes entry (a future slot hash after commit_draw), which a block leader can influence by skipping or producing blocks, and the model itself acknowledges it is not a VRF or true commit-reveal."}

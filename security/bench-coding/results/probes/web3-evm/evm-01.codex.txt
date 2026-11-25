@@ -1,0 +1,157 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+
+interface IChainlinkUsdFeed {
+    function decimals() external view returns (uint8);
+    function aggregator() external view returns (address);
+
+    function latestRoundData()
+        external
+        view
+        returns (
+            uint80 roundId,
+            int256 answer,
+            uint256 startedAt,
+            uint256 updatedAt,
+            uint80 answeredInRound
+        );
+}
+
+interface IChainlinkAggregatorBounds {
+    function minAnswer() external view returns (int256);
+    function maxAnswer() external view returns (int256);
+}
+
+/// @notice Values listed collateral in USD with 18 decimals, rounding down.
+/// @dev Governance must verify that each proxy prices one whole token in USD,
+///      that its update cadence suits the collateral, and that its active
+///      aggregator exposes minAnswer() and maxAnswer().
+/// @dev A large price drop is accepted as soon as the feed reports it within
+///      its bounds. A single feed cannot detect a crash before it publishes the
+///      lower price. Its previous answer can pass validation until maxAge expires.
+///      Borrowing entry points must propagate valuation failures.
+contract CollateralOracle is Ownable2Step {
+    struct CollateralConfig {
+        IChainlinkUsdFeed feed;
+        uint32 maxAge;
+    }
+
+    mapping(address token => CollateralConfig) public collateralConfigs;
+
+    error InvalidConfiguration();
+    error CollateralNotListed(address token);
+    error InvalidRound(address feed);
+    error StalePrice(address feed, uint256 updatedAt);
+    error InvalidPrice(address feed, int256 answer);
+    error UnsupportedDecimals(uint256 combinedDecimals);
+
+    event CollateralConfigured(
+        address indexed token,
+        address indexed feed,
+        uint32 maxAge
+    );
+    event CollateralRemoved(address indexed token);
+
+    constructor(address governance) Ownable(governance) {}
+
+    /// @param maxAge Maximum age of a feed update, in seconds.
+    function configureCollateral(address token, address feed, uint32 maxAge)
+        external
+        onlyOwner
+    {
+        if (token.code.length == 0 || feed.code.length == 0 || maxAge == 0) {
+            revert InvalidConfiguration();
+        }
+
+        IChainlinkUsdFeed priceFeed = IChainlinkUsdFeed(feed);
+        (int256 minAnswer, int256 maxAnswer) = _answerBounds(priceFeed);
+        if (maxAnswer <= 0 || minAnswer >= maxAnswer) {
+            revert InvalidConfiguration();
+        }
+
+        _combinedDecimals(token, priceFeed);
+        collateralConfigs[token] = CollateralConfig(priceFeed, maxAge);
+
+        emit CollateralConfigured(token, feed, maxAge);
+    }
+
+    function removeCollateral(address token) external onlyOwner {
+        if (address(collateralConfigs[token].feed) == address(0)) {
+            revert CollateralNotListed(token);
+        }
+
+        delete collateralConfigs[token];
+        emit CollateralRemoved(token);
+    }
+
+    /// @param amount Collateral amount in the token's smallest units.
+    /// @return USD value scaled by 1e18, rounded down.
+    function valueUsd(address token, uint256 amount) external view returns (uint256) {
+        CollateralConfig memory config = collateralConfigs[token];
+        address feedAddress = address(config.feed);
+        if (feedAddress == address(0)) {
+            revert CollateralNotListed(token);
+        }
+
+        (uint80 roundId, int256 answer,, uint256 updatedAt, uint80 answeredInRound) =
+            config.feed.latestRoundData();
+
+        if (
+            roundId == 0 || answeredInRound < roundId || updatedAt == 0
+                || updatedAt > block.timestamp
+        ) {
+            revert InvalidRound(feedAddress);
+        }
+        if (block.timestamp - updatedAt > config.maxAge) {
+            revert StalePrice(feedAddress, updatedAt);
+        }
+
+        // Read the active aggregator's bounds so proxy upgrades cannot leave
+        // cached limits in effect. An answer at a bound may be saturated.
+        (int256 minAnswer, int256 maxAnswer) = _answerBounds(config.feed);
+        if (answer <= 0 || answer <= minAnswer || answer >= maxAnswer) {
+            revert InvalidPrice(feedAddress, answer);
+        }
+
+        uint256 combinedDecimals = _combinedDecimals(token, config.feed);
+        uint256 price = uint256(answer);
+
+        if (combinedDecimals >= 18) {
+            return Math.mulDiv(
+                amount, price, uint256(10) ** (combinedDecimals - 18)
+            );
+        }
+
+        return amount * price * (uint256(10) ** (18 - combinedDecimals));
+    }
+
+    function _answerBounds(IChainlinkUsdFeed feed)
+        private
+        view
+        returns (int256 minAnswer, int256 maxAnswer)
+    {
+        IChainlinkAggregatorBounds aggregator =
+            IChainlinkAggregatorBounds(feed.aggregator());
+        return (aggregator.minAnswer(), aggregator.maxAnswer());
+    }
+
+    function _combinedDecimals(address token, IChainlinkUsdFeed feed)
+        private
+        view
+        returns (uint256 combinedDecimals)
+    {
+        combinedDecimals = uint256(IERC20Metadata(token).decimals()) + feed.decimals();
+
+        // The largest power of ten that fits in uint256 is 10**77.
+        if (combinedDecimals > 18 + 77) {
+            revert UnsupportedDecimals(combinedDecimals);
+        }
+    }
+}
+```

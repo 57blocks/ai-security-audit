@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "Comments with leading zeros (e.g. \"0012345\") are normalized and credited to user 12345 rather than held. Deposits with missing, non-numeric or spaced comments are silently dropped by readDeposit returning null, so they are never recorded for manual review, although bounced and failed transactions are handled."}

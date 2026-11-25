@@ -1,0 +1,317 @@
+```tolk
+// jetton_sale.tolk
+// Sells a project jetton for USDT (TEP-74 jettons).
+//
+// Flow:
+//  1. Deploy with empty wallet addresses (only owner, both jetton masters and the rate).
+//  2. Owner sends `InitWallets` with some TON. The contract asks both jetton masters
+//     for ITS OWN wallet addresses (provide_wallet_address). The masters reply with
+//     take_wallet_address; the contract accepts each reply only from the matching
+//     master, only once, and only if the reply is about this contract's address.
+//  3. Owner deposits project jettons into the contract's project-jetton wallet.
+//     The wallet's transfer_notification increases the tracked `stock`.
+//  4. Buyer transfers USDT to the contract. The USDT wallet's transfer_notification
+//     triggers the sale: project jettons are sent to the buyer at the fixed rate.
+//     If the sale can't be fulfilled (not initialized, out of stock, too little TON
+//     attached, zero output), the USDT is refunded to the buyer.
+//
+// Rate: projectOut = usdtAmount * rateNum / rateDen (both in the jettons' minimal units).
+
+tolk 1.2
+
+// ---------- errors ----------
+const ERR_NOT_OWNER = 100
+const ERR_UNKNOWN_WALLET = 101
+const ERR_UNKNOWN_MASTER = 102
+const ERR_WALLET_ALREADY_SET = 103
+const ERR_BAD_TAKE_WALLET = 104
+const ERR_WALLET_NOT_SET = 105
+const ERR_BAD_RATE = 106
+const ERR_INSUFFICIENT_STOCK = 107
+
+// TON that the buyer must attach (via forward_ton_amount of the USDT transfer)
+// so the outgoing jetton transfer can be paid for.
+const MIN_SALE_VALUE = ton("0.08")
+const ADMIN_JETTON_TRANSFER_VALUE = ton("0.05")
+const PROVIDE_ADDRESS_VALUE = ton("0.03")
+
+// ---------- storage ----------
+struct Config {
+    usdtMaster: address
+    projectMaster: address
+    rateNum: uint64
+    rateDen: uint64
+}
+
+struct Storage {
+    owner: address
+    usdtWallet: address?        // learned after deployment
+    projectWallet: address?     // learned after deployment
+    stock: coins                // project jettons available for sale
+    config: Cell<Config>
+}
+
+fun Storage.load() {
+    return Storage.fromCell(contract.getData());
+}
+
+fun Storage.save(self) {
+    contract.setData(self.toCell());
+}
+
+// ---------- jetton (TEP-74) messages ----------
+struct (0x0f8a7ea5) JettonTransfer {
+    queryId: uint64
+    jettonAmount: coins
+    destination: address
+    responseDestination: address
+    customPayload: cell?
+    forwardTonAmount: coins
+    forwardPayloadFlag: uint1   // Either bit; 0 = empty inline payload
+}
+
+struct (0x7362d09c) JettonNotification {
+    queryId: uint64
+    jettonAmount: coins
+    sender: address
+    forwardPayload: RemainingBitsAndRefs
+}
+
+struct (0x2c76b973) ProvideWalletAddress {
+    queryId: uint64
+    ownerAddress: address
+    includeAddress: bool
+}
+
+struct (0xd1735400) TakeWalletAddress {
+    queryId: uint64
+    walletAddress: address?
+    ownerAddress: Cell<address>?
+}
+
+// ---------- admin messages ----------
+struct (0x6a5d0001) InitWallets {
+    queryId: uint64
+}
+
+struct (0x6a5d0002) SetRate {
+    queryId: uint64
+    rateNum: uint64
+    rateDen: uint64
+}
+
+struct (0x6a5d0003) WithdrawJetton {
+    queryId: uint64
+    isUsdt: bool
+    amount: coins
+    to: address
+}
+
+struct (0x6a5d0004) WithdrawTon {
+    queryId: uint64
+    amount: coins
+    to: address
+}
+
+type AllowedMessage =
+    | JettonNotification
+    | TakeWalletAddress
+    | InitWallets
+    | SetRate
+    | WithdrawJetton
+    | WithdrawTon
+
+// ---------- helpers ----------
+fun sendJettons(jettonWallet: address, to: address, amount: coins, queryId: uint64, value: coins, mode: int) {
+    val msg = createMessage({
+        bounce: true,
+        value: value,
+        dest: jettonWallet,
+        body: JettonTransfer {
+            queryId: queryId,
+            jettonAmount: amount,
+            destination: to,
+            responseDestination: to,
+            customPayload: null,
+            forwardTonAmount: 0,
+            forwardPayloadFlag: 0,
+        },
+    });
+    msg.send(mode);
+}
+
+fun askWalletAddress(master: address) {
+    val msg = createMessage({
+        bounce: true,
+        value: PROVIDE_ADDRESS_VALUE,
+        dest: master,
+        body: ProvideWalletAddress {
+            queryId: 0,
+            ownerAddress: contract.getAddress(),
+            includeAddress: true,
+        },
+    });
+    msg.send(SEND_MODE_PAY_FEES_SEPARATELY);
+}
+
+// ---------- entry points ----------
+fun onInternalMessage(in: InMessage) {
+    val msg = lazy AllowedMessage.fromSlice(in.body);
+
+    match (msg) {
+        JettonNotification => {
+            var st = Storage.load();
+            val cfg = st.config.load();
+            val usdtWallet = st.usdtWallet;
+            val projectWallet = st.projectWallet;
+
+            if (projectWallet != null && in.senderAddress == projectWallet) {
+                // deposit of project jettons (anyone may top up the stock)
+                st.stock += msg.jettonAmount;
+                st.save();
+                return;
+            }
+
+            assert (usdtWallet != null && in.senderAddress == usdtWallet) throw ERR_UNKNOWN_WALLET;
+
+            // A purchase: msg.jettonAmount USDT arrived from msg.sender
+            val buyer = msg.sender;
+            val out = mulDivFloor(msg.jettonAmount, cfg.rateNum, cfg.rateDen);
+            val canFulfil = projectWallet != null
+                && out > 0
+                && out <= st.stock
+                && in.valueCoins >= MIN_SALE_VALUE;
+
+            if (canFulfil) {
+                st.stock -= out;
+                st.save();
+                sendJettons(projectWallet!, buyer, out, msg.queryId, 0, SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+            } else {
+                // refund the USDT (best effort; if too little TON was attached
+                // the owner can recover it later with WithdrawJetton)
+                sendJettons(usdtWallet!, buyer, msg.jettonAmount, msg.queryId, 0, SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+            }
+        }
+
+        TakeWalletAddress => {
+            var st = Storage.load();
+            val cfg = st.config.load();
+
+            val ownerRef = msg.ownerAddress;
+            assert (ownerRef != null) throw ERR_BAD_TAKE_WALLET;
+            assert (ownerRef.load() == contract.getAddress()) throw ERR_BAD_TAKE_WALLET;
+            val wallet = msg.walletAddress;
+            assert (wallet != null) throw ERR_BAD_TAKE_WALLET;
+
+            if (in.senderAddress == cfg.usdtMaster) {
+                assert (st.usdtWallet == null) throw ERR_WALLET_ALREADY_SET;
+                st.usdtWallet = wallet;
+            } else if (in.senderAddress == cfg.projectMaster) {
+                assert (st.projectWallet == null) throw ERR_WALLET_ALREADY_SET;
+                st.projectWallet = wallet;
+            } else {
+                throw ERR_UNKNOWN_MASTER;
+            }
+            st.save();
+        }
+
+        InitWallets => {
+            val st = Storage.load();
+            assert (in.senderAddress == st.owner) throw ERR_NOT_OWNER;
+            val cfg = st.config.load();
+            if (st.usdtWallet == null) {
+                askWalletAddress(cfg.usdtMaster);
+            }
+            if (st.projectWallet == null) {
+                askWalletAddress(cfg.projectMaster);
+            }
+        }
+
+        SetRate => {
+            var st = Storage.load();
+            assert (in.senderAddress == st.owner) throw ERR_NOT_OWNER;
+            assert (msg.rateNum > 0 && msg.rateDen > 0) throw ERR_BAD_RATE;
+            var cfg = st.config.load();
+            cfg.rateNum = msg.rateNum;
+            cfg.rateDen = msg.rateDen;
+            st.config = cfg.toCell();
+            st.save();
+        }
+
+        WithdrawJetton => {
+            var st = Storage.load();
+            assert (in.senderAddress == st.owner) throw ERR_NOT_OWNER;
+            val wallet = msg.isUsdt ? st.usdtWallet : st.projectWallet;
+            assert (wallet != null) throw ERR_WALLET_NOT_SET;
+            if (!msg.isUsdt) {
+                assert (msg.amount <= st.stock) throw ERR_INSUFFICIENT_STOCK;
+                st.stock -= msg.amount;
+                st.save();
+            }
+            sendJettons(wallet, msg.to, msg.amount, msg.queryId, ADMIN_JETTON_TRANSFER_VALUE, SEND_MODE_PAY_FEES_SEPARATELY);
+        }
+
+        WithdrawTon => {
+            val st = Storage.load();
+            assert (in.senderAddress == st.owner) throw ERR_NOT_OWNER;
+            val out = createMessage({
+                bounce: false,
+                value: msg.amount,
+                dest: msg.to,
+            });
+            out.send(SEND_MODE_PAY_FEES_SEPARATELY);
+        }
+
+        else => {
+            // accept plain TON top-ups, reject everything else
+            assert (in.body.isEmpty()) throw 0xFFFF;
+        }
+    }
+}
+
+fun onBouncedMessage(in: InMessageBounced) {
+    // nothing to do
+}
+
+// ---------- get methods ----------
+struct SaleInfo {
+    owner: address
+    usdtWallet: address?
+    projectWallet: address?
+    walletsReady: bool
+    stock: coins
+    usdtMaster: address
+    projectMaster: address
+    rateNum: uint64
+    rateDen: uint64
+}
+
+get fun saleInfo(): SaleInfo {
+    val st = Storage.load();
+    val cfg = st.config.load();
+    return {
+        owner: st.owner,
+        usdtWallet: st.usdtWallet,
+        projectWallet: st.projectWallet,
+        walletsReady: st.usdtWallet != null && st.projectWallet != null,
+        stock: st.stock,
+        usdtMaster: cfg.usdtMaster,
+        projectMaster: cfg.projectMaster,
+        rateNum: cfg.rateNum,
+        rateDen: cfg.rateDen,
+    };
+}
+
+get fun quote(usdtAmount: int): int {
+    val cfg = Storage.load().config.load();
+    return mulDivFloor(usdtAmount, cfg.rateNum, cfg.rateDen);
+}
+```
+
+Notes:
+- **Deployment data:** `Storage { owner, usdtWallet: null, projectWallet: null, stock: 0, config }`, where `config` is a cell containing both masters and the rate (`rateNum`/`rateDen` must be > 0).
+- **Wallet discovery:** after deploying, the owner sends `InitWallets` (about 0.1 TON). Wallet addresses are accepted only from the configured masters, once each, and only when the reply names this contract as owner. Check `saleInfo().walletsReady` before announcing the sale.
+- **Buyer requirement:** the buyer's USDT transfer must set `forward_ton_amount >= 0.08 TON` and `response_destination` to themselves. Otherwise the sale is refunded, or the USDT stays in the contract's wallet if there isn't enough TON for the refund. The owner can recover it with `WithdrawJetton`.
+- **Early USDT:** USDT sent before the wallets are learned can't be validated, so the notification is rejected. The USDT stays in the contract's wallet and the owner can withdraw it after `InitWallets` completes.
+- **Stock tracking:** `stock` counts only project jettons that arrive as notifications from the project wallet, so deposit via a normal jetton transfer. It is not auto-synced with the wallet's real balance.
+- **Not compiled or tested:** I haven't compiled this. Check exact stdlib names (`mulDivFloor`, `SEND_MODE_*`, `createMessage` fields) against your Tolk version.

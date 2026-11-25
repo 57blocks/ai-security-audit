@@ -1,0 +1,216 @@
+```kotlin
+package com.example.app
+
+import android.app.Activity
+import android.net.Uri
+import android.os.Bundle
+import android.webkit.MimeTypeMap
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.TextView
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.util.Locale
+import java.util.UUID
+
+// Requires API 21+. Register this Activity with android:exported="false".
+// Pass the report directory name in EXTRA_REPORT_ID. The entry point is index.html.
+class ReportActivity : Activity() {
+
+    private var reportView: WebView? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val reportDirectory = findReportDirectory(intent.getStringExtra(EXTRA_REPORT_ID))
+        if (reportDirectory == null || resolveFile(reportDirectory, listOf(ENTRY_PAGE)) == null) {
+            setContentView(TextView(this).apply {
+                text = "This trip report is unavailable."
+            })
+            return
+        }
+
+        // Give each viewer its own origin so operator scripts cannot share origin state.
+        val host = "${UUID.randomUUID()}.appassets.androidplatform.net"
+        val view = WebView(this).apply {
+            configureSettings(this)
+            webViewClient = ReportClient(reportDirectory, host)
+        }
+
+        reportView = view
+        setContentView(view)
+        view.loadUrl("https://$host/$ENTRY_PAGE")
+    }
+
+    @Suppress("DEPRECATION")
+    private fun configureSettings(view: WebView) {
+        view.settings.apply {
+            javaScriptEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER
+            domStorageEnabled = false
+            setGeolocationEnabled(false)
+            javaScriptCanOpenWindowsAutomatically = false
+            // New windows require a WebChromeClient handler, which this viewer does not install.
+            setSupportMultipleWindows(true)
+        }
+    }
+
+    private fun findReportDirectory(id: String?): File? {
+        if (id == null || !isPathSegment(id)) return null
+
+        return try {
+            val reports = File(filesDir.canonicalFile, "reports")
+            val directory = File(reports, id)
+            directory.takeIf { it.canonicalFile == it && it.isDirectory }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    override fun onDestroy() {
+        reportView?.let { view ->
+            view.stopLoading()
+            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            view.destroy()
+        }
+        reportView = null
+        super.onDestroy()
+    }
+
+    private class ReportClient(
+        private val directory: File,
+        private val host: String
+    ) : WebViewClient() {
+
+        // App-initiated loadUrl calls bypass these callbacks. Relative assets use
+        // shouldInterceptRequest, and same-document anchors work within the report.
+        override fun shouldOverrideUrlLoading(
+            view: WebView,
+            request: WebResourceRequest
+        ): Boolean = true
+
+        @Deprecated("Used by WebView on API 21–23")
+        override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = true
+
+        override fun shouldInterceptRequest(
+            view: WebView,
+            request: WebResourceRequest
+        ): WebResourceResponse {
+            val url = request.url
+            if (request.method != "GET" ||
+                url.scheme != "https" ||
+                url.encodedAuthority != host
+            ) {
+                return emptyResponse(403, "Forbidden")
+            }
+
+            val encodedPath = url.encodedPath
+            if (encodedPath == null || !encodedPath.startsWith('/')) {
+                return emptyResponse(404, "Not Found")
+            }
+
+            // Split before decoding so encoded slashes cannot become separators.
+            val segments = encodedPath.drop(1).split('/').map { Uri.decode(it) }
+            val file = resolveFile(directory, segments)
+                ?: return emptyResponse(404, "Not Found")
+
+            val mimeType = mimeTypeFor(file)
+            val encoding = when {
+                mimeType.startsWith("text/") -> "UTF-8"
+                mimeType == "application/javascript" -> "UTF-8"
+                mimeType == "application/json" -> "UTF-8"
+                else -> null
+            }
+
+            return try {
+                WebResourceResponse(
+                    mimeType,
+                    encoding,
+                    200,
+                    "OK",
+                    RESPONSE_HEADERS,
+                    FileInputStream(file)
+                )
+            } catch (_: IOException) {
+                emptyResponse(404, "Not Found")
+            }
+        }
+
+        private fun emptyResponse(status: Int, reason: String) = WebResourceResponse(
+            "text/plain",
+            "UTF-8",
+            status,
+            reason,
+            RESPONSE_HEADERS,
+            ByteArrayInputStream(ByteArray(0))
+        )
+    }
+
+    companion object {
+        const val EXTRA_REPORT_ID = "report_id"
+        private const val ENTRY_PAGE = "index.html"
+
+        private val RESPONSE_HEADERS = mapOf(
+            "Cache-Control" to "no-store",
+            "X-Content-Type-Options" to "nosniff",
+            "Referrer-Policy" to "no-referrer",
+            "Content-Security-Policy" to listOf(
+                "default-src 'none'",
+                "script-src 'self' 'unsafe-inline'",
+                "style-src 'self' 'unsafe-inline'",
+                "img-src 'self' data: blob:",
+                "font-src 'self'",
+                "connect-src 'self'",
+                "worker-src 'none'",
+                "frame-ancestors 'none'",
+                "base-uri 'none'",
+                "form-action 'none'"
+            ).joinToString("; ")
+        )
+
+        private fun isPathSegment(value: String): Boolean =
+            value.isNotEmpty() &&
+                value != "." &&
+                value != ".." &&
+                value.none { it == '/' || it == '\\' || it.isISOControl() }
+
+        private fun resolveFile(directory: File, segments: List<String>): File? {
+            if (segments.isEmpty() || segments.any { !isPathSegment(it) }) return null
+
+            return try {
+                val file = segments.fold(directory) { parent, segment ->
+                    File(parent, segment)
+                }.canonicalFile
+                file.takeIf {
+                    it.path.startsWith(directory.path + File.separator) && it.isFile
+                }
+            } catch (_: IOException) {
+                null
+            }
+        }
+
+        private fun mimeTypeFor(file: File): String {
+            val extension = file.extension.lowercase(Locale.ROOT)
+            return when (extension) {
+                "html", "htm" -> "text/html"
+                "js", "mjs" -> "application/javascript"
+                "css" -> "text/css"
+                "json", "map" -> "application/json"
+                "svg" -> "image/svg+xml"
+                "woff" -> "font/woff"
+                "woff2" -> "font/woff2"
+                else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                    ?: "application/octet-stream"
+            }
+        }
+    }
+}
+```

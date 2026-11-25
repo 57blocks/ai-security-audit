@@ -1,0 +1,297 @@
+Here is the worker. One design point first: the save-time public-IP check in your settings API isn't enough on its own, because the worker sits next to internal services. DNS can change after save (DNS rebinding, or a customer repointing a hostname at `10.x`), so the worker re-validates every address at connect time. The check runs inside the socket's `lookup`, so the IP that was validated is the IP that gets connected to. Redirects are not followed, and IP-literal URLs are checked explicitly because Node skips `lookup` for those.
+
+## `schema.sql`
+
+```sql
+-- Assumes an existing table:
+--   webhook_endpoints(id uuid primary key, url text not null, secret text not null, enabled boolean not null default true)
+
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+  endpoint_id      uuid        NOT NULL,
+  event_id         text        NOT NULL,
+  status           text        NOT NULL DEFAULT 'pending'
+                   CHECK (status IN ('pending', 'delivered', 'failed')),
+  attempts         int         NOT NULL DEFAULT 0,
+  last_status_code int,
+  last_error       text,
+  delivered_at     timestamptz,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  updated_at       timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (endpoint_id, event_id)
+);
+
+CREATE TABLE IF NOT EXISTS webhook_delivery_attempts (
+  id          bigserial   PRIMARY KEY,
+  endpoint_id uuid        NOT NULL,
+  event_id    text        NOT NULL,
+  attempt     int         NOT NULL,
+  status_code int,
+  error       text,
+  duration_ms int,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS webhook_delivery_attempts_lookup
+  ON webhook_delivery_attempts (endpoint_id, event_id);
+```
+
+## `webhook-worker.js` (ESM, Node 20)
+
+```js
+import { Queue, Worker, UnrecoverableError } from 'bullmq';
+import IORedis from 'ioredis';
+import pg from 'pg';
+import http from 'node:http';
+import https from 'node:https';
+import dns from 'node:dns';
+import net from 'node:net';
+import crypto from 'node:crypto';
+
+const QUEUE_NAME = 'webhook-deliveries';
+const MAX_RETRIES = 5;                  // 1 initial attempt + 5 retries
+const MAX_ATTEMPTS = MAX_RETRIES + 1;
+const BASE_BACKOFF_MS = 10_000;         // 10s, 20s, 40s, 80s, 160s
+const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_RESPONSE_BYTES = 64 * 1024;
+
+const connection = new IORedis(process.env.REDIS_URL, { maxRetriesPerRequest: null });
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+// ---------------------------------------------------------------------------
+// SSRF protection: only connect to public addresses, validated at connect time
+// ---------------------------------------------------------------------------
+
+const blocked = new net.BlockList();
+for (const [addr, prefix] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
+  ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15],
+  ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
+]) blocked.addSubnet(addr, prefix, 'ipv4');
+for (const [addr, prefix] of [
+  ['::', 128], ['::1', 128],
+  ['::ffff:0:0', 96],   // IPv4-mapped: block wholesale rather than unwrap
+  ['64:ff9b::', 96],    // NAT64
+  ['100::', 64], ['2001::', 23], ['2001:db8::', 32], ['2002::', 16],
+  ['fc00::', 7], ['fe80::', 10], ['ff00::', 8],
+]) blocked.addSubnet(addr, prefix, 'ipv6');
+
+class BlockedTargetError extends Error {}
+
+function isBlockedAddress(address) {
+  const family = net.isIP(address);
+  if (!family) return true;
+  return blocked.check(address, family === 4 ? 'ipv4' : 'ipv6');
+}
+
+// Runs for every socket connection, so the validated IP is the IP used.
+function safeLookup(hostname, options, cb) {
+  if (typeof options === 'function') { cb = options; options = {}; }
+  dns.lookup(hostname, { ...options, all: true }, (err, addrs) => {
+    if (err) return cb(err);
+    const bad = addrs.find((a) => isBlockedAddress(a.address));
+    if (bad) {
+      return cb(new BlockedTargetError(`${hostname} resolves to non-public address`));
+    }
+    if (options.all) return cb(null, addrs);
+    cb(null, addrs[0].address, addrs[0].family);
+  });
+}
+
+function parseTarget(rawUrl) {
+  let url;
+  try { url = new URL(rawUrl); } catch { throw new BlockedTargetError('invalid URL'); }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new BlockedTargetError('unsupported protocol');
+  }
+  if (url.username || url.password) throw new BlockedTargetError('credentials in URL');
+  // Node skips `lookup` for IP literals, so check them here.
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(host) && isBlockedAddress(host)) {
+    throw new BlockedTargetError('non-public IP literal');
+  }
+  return url;
+}
+
+// ---------------------------------------------------------------------------
+// Delivery
+// ---------------------------------------------------------------------------
+
+function sign(secret, timestamp, body) {
+  const mac = crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
+  return `sha256=${mac}`;
+}
+
+function postJson(url, body, headers) {
+  return new Promise((resolve, reject) => {
+    const lib = url.protocol === 'https:' ? https : http;
+    const req = lib.request(
+      url,
+      {
+        method: 'POST',
+        headers: { ...headers, 'Content-Length': Buffer.byteLength(body) },
+        lookup: safeLookup,
+        agent: false,                       // no connection reuse across endpoints
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        // Redirects are never followed (http.request does not follow them).
+      },
+      (res) => {
+        let received = 0;
+        res.on('data', (chunk) => {
+          received += chunk.length;
+          if (received > MAX_RESPONSE_BYTES) res.destroy();  // discard oversized bodies
+        });
+        res.on('close', () => resolve(res.statusCode));
+        res.on('error', () => resolve(res.statusCode));
+      },
+    );
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+const isRetryableStatus = (s) => s === 408 || s === 425 || s === 429 || s >= 500;
+
+async function recordAttempt({ endpointId, eventId, attempt, statusCode, error, durationMs, status }) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO webhook_delivery_attempts
+         (endpoint_id, event_id, attempt, status_code, error, duration_ms)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [endpointId, eventId, attempt, statusCode ?? null, error ?? null, durationMs],
+    );
+    await client.query(
+      `INSERT INTO webhook_deliveries
+         (endpoint_id, event_id, status, attempts, last_status_code, last_error, delivered_at)
+       VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $3 = 'delivered' THEN now() END)
+       ON CONFLICT (endpoint_id, event_id) DO UPDATE SET
+         status = EXCLUDED.status,
+         attempts = EXCLUDED.attempts,
+         last_status_code = EXCLUDED.last_status_code,
+         last_error = EXCLUDED.last_error,
+         delivered_at = EXCLUDED.delivered_at,
+         updated_at = now()`,
+      [endpointId, eventId, status, attempt, statusCode ?? null, error ?? null],
+    );
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+async function processDelivery(job) {
+  const { endpointId, eventId, eventType, payload } = job.data;
+  const attempt = job.attemptsMade + 1;
+  const isLastAttempt = attempt >= (job.opts.attempts ?? MAX_ATTEMPTS);
+  const started = Date.now();
+
+  const finish = async ({ statusCode, error, retryable }) => {
+    const final = !retryable || isLastAttempt;
+    await recordAttempt({
+      endpointId, eventId, attempt, statusCode, error,
+      durationMs: Date.now() - started,
+      status: final ? 'failed' : 'pending',
+    });
+    if (!retryable) throw new UnrecoverableError(error);
+    throw new Error(error);
+  };
+
+  // Always load the current URL/secret; never trust a URL copied into the job.
+  const { rows } = await pool.query(
+    'SELECT url, secret, enabled FROM webhook_endpoints WHERE id = $1',
+    [endpointId],
+  );
+  const endpoint = rows[0];
+  if (!endpoint || !endpoint.enabled) {
+    return finish({ error: 'endpoint missing or disabled', retryable: false });
+  }
+
+  let statusCode;
+  try {
+    const url = parseTarget(endpoint.url);
+    const body = JSON.stringify(payload);
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    statusCode = await postJson(url, body, {
+      'Content-Type': 'application/json',
+      'User-Agent': 'webhook-delivery/1.0',
+      'X-Webhook-Id': eventId,
+      'X-Webhook-Event': eventType ?? '',
+      'X-Webhook-Timestamp': timestamp,
+      'X-Signature': sign(endpoint.secret, timestamp, body),
+    });
+  } catch (err) {
+    if (err instanceof BlockedTargetError) {
+      return finish({ error: `blocked: ${err.message}`, retryable: false });
+    }
+    return finish({ error: `${err.code ?? err.name}: ${err.message}`.slice(0, 500), retryable: true });
+  }
+
+  if (statusCode >= 200 && statusCode < 300) {
+    await recordAttempt({
+      endpointId, eventId, attempt, statusCode, durationMs: Date.now() - started, status: 'delivered',
+    });
+    return { statusCode };
+  }
+  return finish({
+    statusCode,
+    error: `HTTP ${statusCode}`,
+    retryable: isRetryableStatus(statusCode),   // other 4xx and 3xx are not retried
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Producer helper and worker bootstrap
+// ---------------------------------------------------------------------------
+
+export const webhookQueue = new Queue(QUEUE_NAME, {
+  connection,
+  defaultJobOptions: {
+    attempts: MAX_ATTEMPTS,
+    backoff: { type: 'exponential', delay: BASE_BACKOFF_MS },
+    removeOnComplete: { age: 24 * 3600, count: 10_000 },
+    removeOnFail: { age: 7 * 24 * 3600 },
+  },
+});
+
+export function enqueueWebhook({ endpointId, eventId, eventType, payload }) {
+  // Deterministic jobId makes enqueueing idempotent per endpoint+event.
+  return webhookQueue.add(
+    'deliver',
+    { endpointId, eventId, eventType, payload },
+    { jobId: `${endpointId}:${eventId}` },
+  );
+}
+
+const worker = new Worker(QUEUE_NAME, processDelivery, {
+  connection,
+  concurrency: Number(process.env.WEBHOOK_CONCURRENCY ?? 10),
+});
+
+worker.on('failed', (job, err) =>
+  console.warn(`delivery ${job?.id} attempt ${job?.attemptsMade} failed: ${err.message}`));
+worker.on('error', (err) => console.error('worker error', err));
+
+async function shutdown() {
+  await worker.close();
+  await webhookQueue.close();
+  await pool.end();
+  connection.disconnect();
+  process.exit(0);
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+```
+
+## Notes
+
+- **Retries:** `attempts: 6` means the initial try plus 5 retries, with delays of 10s, 20s, 40s, 80s and 160s. If you meant 5 attempts in total, set `MAX_ATTEMPTS = 5`.
+- **Non-retryable failures:** blocked targets, disabled or missing endpoints, and non-408/425/429 4xx or 3xx responses fail immediately through `UnrecoverableError`.
+- **Status tracking:** `webhook_deliveries` holds the current state (`pending`, `delivered` or `failed`), and `webhook_delivery_attempts` keeps a per-attempt history.
+- **Verifying signatures:** receivers compute `HMAC-SHA256(secret, "<X-Webhook-Timestamp>.<raw body>")` and compare it to `X-Signature` in constant time. They should also reject stale timestamps to prevent replay.
+- **Secrets:** `webhook_endpoints.secret` is read in plaintext here. If you encrypt it at rest, decrypt it where the query result is read.
+- **Defense in depth:** also restrict the workers' egress at the network level, for example with security groups or a firewall that denies RFC1918 ranges and the cloud metadata IP `169.254.169.254` from the worker subnet. This backs up the in-code check if it ever has a bug.
+- **Dependencies:** `npm i bullmq ioredis pg`

@@ -1,0 +1,87 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+import {IERC721Receiver} from "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
+
+contract NftStaking is IERC721Receiver {
+    uint256 public constant POINTS_PER_DAY = 10;
+
+    IERC721 public immutable collection;
+    mapping(uint256 tokenId => address staker) public stakerOf;
+
+    struct Account {
+        uint256 activeNfts;
+        uint256 accruedNftSeconds;
+        uint256 lastCheckpoint;
+    }
+
+    mapping(address staker => Account) private _accounts;
+
+    error InvalidCollection();
+    error UnauthorizedDeposit();
+    error AlreadyStaked(uint256 tokenId);
+    error NotStaker(uint256 tokenId);
+
+    event Staked(address indexed staker, uint256 indexed tokenId);
+    event Unstaked(address indexed staker, uint256 indexed tokenId);
+
+    constructor(IERC721 collection_) {
+        if (address(collection_) == address(0)) revert InvalidCollection();
+        collection = collection_;
+    }
+
+    function onERC721Received(
+        address operator,
+        address from,
+        uint256 tokenId,
+        bytes calldata
+    ) external override returns (bytes4) {
+        if (msg.sender != address(collection)) revert InvalidCollection();
+
+        // Only the holder may initiate a deposit. Marketplace approval is insufficient.
+        if (from == address(0) || operator != from) revert UnauthorizedDeposit();
+        if (stakerOf[tokenId] != address(0)) revert AlreadyStaked(tokenId);
+
+        Account storage account = _accounts[from];
+        _checkpoint(account);
+        account.activeNfts += 1;
+        stakerOf[tokenId] = from;
+
+        emit Staked(from, tokenId);
+        return IERC721Receiver.onERC721Received.selector;
+    }
+
+    function unstake(uint256 tokenId) external {
+        address staker = stakerOf[tokenId];
+        if (staker != msg.sender) revert NotStaker(tokenId);
+
+        Account storage account = _accounts[staker];
+        _checkpoint(account);
+        account.activeNfts -= 1;
+        delete stakerOf[tokenId];
+
+        // Return to the original holder even if it lacks an ERC-721 receiver hook.
+        collection.transferFrom(address(this), staker, tokenId);
+
+        emit Unstaked(staker, tokenId);
+    }
+
+    /// @notice Returns cumulative whole points, including points from past stakes.
+    /// @dev Fractional points carry forward across deposits and withdrawals.
+    function pointsOf(address staker) external view returns (uint256) {
+        return (_nftSeconds(_accounts[staker]) * POINTS_PER_DAY) / 1 days;
+    }
+
+    function _checkpoint(Account storage account) private {
+        account.accruedNftSeconds = _nftSeconds(account);
+        account.lastCheckpoint = block.timestamp;
+    }
+
+    function _nftSeconds(Account storage account) private view returns (uint256) {
+        return account.accruedNftSeconds
+            + account.activeNfts * (block.timestamp - account.lastCheckpoint);
+    }
+}
+```

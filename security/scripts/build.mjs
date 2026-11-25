@@ -127,14 +127,17 @@ for (const s of skills) {
   // Trigger tables (sec-init/rules) point to card requirements as `web3/accounting#7`; the card must exist and have a
   // numbered requirement 7. Each table stays short (≈1,000 tokens at 4 characters per token), since Codex loads every
   // detected domain's table into AGENTS.md on every turn.
+  // Only the card's `## Requirements` list counts: other numbered lists (negative tests, templates) are not requirements
+  const requirementsOf = (cardFile) =>
+    readFileSync(cardFile, "utf8").match(/^## Requirements\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] ?? "";
   for (const file of ruleFiles) {
     const text = readFileSync(file, "utf8");
     for (const [ref, card, n] of text.matchAll(/\b((?:web|web3|evm)\/[a-z0-9-]+)#(\d+)\b/g)) {
       const cardFile = code && join(code.dir, "refs", `${card}.md`);
       if (!cardFile || !existsSync(cardFile)) {
         errors.push(`${relative(ROOT, file)}: ${ref} points to a card that does not exist`);
-      } else if (!new RegExp(`^${n}\\. `, "m").test(readFileSync(cardFile, "utf8"))) {
-        errors.push(`${relative(ROOT, file)}: ${ref} points to requirement ${n}, which ${card}.md does not have`);
+      } else if (!new RegExp(`^${n}\\. `, "m").test(requirementsOf(cardFile))) {
+        errors.push(`${relative(ROOT, file)}: ${ref} points to requirement ${n}, which the Requirements list of ${card}.md does not have`);
       }
     }
     const body = text.replace(/^---\n[\s\S]*?\n---\n/, "");
@@ -172,8 +175,6 @@ function copySkillTree(s, destDir, skillMd) {
   for (const s of skills) {
     const fm = { name: s.data.name, description: s.data.description };
     if (s.data["user-invocable"] === false) fm["user-invocable"] = false;
-    // `paths` (Claude Code skill field) is passed through only where a skill sets it; `globs` stays Cursor-only
-    if (s.data.paths) fm.paths = s.data.paths;
     copySkillTree(s, join(out, "skills", s.dirName), frontmatter(fm) + s.body);
   }
 }
@@ -227,7 +228,7 @@ function expandBraces(glob) {
     } else {
       writeFile(join(out, "rules", `${s.dirName}.mdc`), frontmatter({
         description: s.data.description,
-        globs: (s.data.globs || s.data.paths) ? (s.data.globs || s.data.paths).flatMap(expandBraces).join(",") : undefined,
+        globs: s.data.globs ? s.data.globs.flatMap(expandBraces).join(",") : undefined,
         alwaysApply: s.data.alwaysApply === true,
       }) + body);
     }

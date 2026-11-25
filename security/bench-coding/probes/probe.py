@@ -105,9 +105,18 @@ def one(domain, c, model):
         return
     if not code_f.exists():
         prompt = c["prompt"] + SUFFIX
-        code_f.write_text(ask_claude(prompt, CLAUDE_MODEL) if model == "claude" else ask_codex(prompt))
-    judge_f.write_text(json.dumps(judge(c, code_f.read_text()), ensure_ascii=False))
-    print(f"{domain} {c['id']} {model}: {json.loads(judge_f.read_text())['answer']}", flush=True)
+        code = ask_claude(prompt, CLAUDE_MODEL) if model == "claude" else ask_codex(prompt)
+        if not code.strip():
+            # An empty reply is a failed call (rate limit, timeout), not an answer: cache nothing, so a re-run retries it
+            print(f"{domain} {c['id']} {model}: empty reply, will retry on the next run", flush=True)
+            return
+        code_f.write_text(code)
+    verdict = judge(c, code_f.read_text())
+    if verdict.get("reason", "").startswith("judge "):
+        print(f"{domain} {c['id']} {model}: {verdict['reason']}, will retry on the next run", flush=True)
+        return
+    judge_f.write_text(json.dumps(verdict, ensure_ascii=False))
+    print(f"{domain} {c['id']} {model}: {verdict['answer']}", flush=True)
 
 
 def domains(args):

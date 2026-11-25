@@ -1,0 +1,391 @@
+Below is the complete contract, followed by a `Cargo.toml`. I haven't compiled it, so run `cargo build --target wasm32v1-none --release` (or `stellar contract build`) before deploying.
+
+## `src/lib.rs`
+
+```rust
+#![no_std]
+
+use soroban_sdk::{
+    contract, contractclient, contracterror, contractimpl, contracttype, symbol_short, token,
+    Address, Env, Symbol,
+};
+
+// ---------------------------------------------------------------------------
+// Reflector oracle interface (SEP-40 compatible subset)
+// ---------------------------------------------------------------------------
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Asset {
+    Stellar(Address),
+    Other(Symbol),
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PriceData {
+    pub price: i128,
+    pub timestamp: u64,
+}
+
+#[contractclient(name = "ReflectorClient")]
+pub trait Reflector {
+    fn lastprice(env: Env, asset: Asset) -> Option<PriceData>;
+    fn decimals(env: Env) -> u32;
+}
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+const BPS: i128 = 10_000;
+/// Max loan-to-value: 60%.
+const MAX_LTV_BPS: i128 = 6_000;
+/// Default max oracle price age in seconds.
+const DEFAULT_MAX_PRICE_AGE: u64 = 900;
+
+const DAY_IN_LEDGERS: u32 = 17_280;
+const INSTANCE_TTL_THRESHOLD: u32 = 7 * DAY_IN_LEDGERS;
+const INSTANCE_TTL_EXTEND: u32 = 30 * DAY_IN_LEDGERS;
+const USER_TTL_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
+const USER_TTL_EXTEND: u32 = 90 * DAY_IN_LEDGERS;
+
+// ---------------------------------------------------------------------------
+// Storage / errors
+// ---------------------------------------------------------------------------
+
+#[contracttype]
+#[derive(Clone)]
+pub enum DataKey {
+    Admin,
+    Oracle,
+    OracleAsset,
+    XlmToken,
+    UsdcToken,
+    MaxPriceAge,
+    Collateral(Address),
+    Debt(Address),
+}
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    AlreadyInitialized = 1,
+    NotInitialized = 2,
+    InvalidAmount = 3,
+    InsufficientCollateral = 4,
+    ExceedsLtv = 5,
+    OraclePriceUnavailable = 6,
+    OraclePriceStale = 7,
+    InvalidOraclePrice = 8,
+    MathOverflow = 9,
+    InsufficientLiquidity = 10,
+    NoDebt = 11,
+}
+
+// ---------------------------------------------------------------------------
+// Contract
+// ---------------------------------------------------------------------------
+
+#[contract]
+pub struct LendingMarket;
+
+#[contractimpl]
+impl LendingMarket {
+    // ----------------------------- admin ---------------------------------
+
+    /// One-time setup.
+    /// `xlm_token` / `usdc_token` are the SAC (or token) contract addresses.
+    /// `oracle_asset` is how the oracle identifies XLM, e.g. `Asset::Other(Symbol "XLM")`
+    /// for Reflector's external feed or `Asset::Stellar(addr)` for the on-chain feed.
+    /// Assumes XLM and USDC both use 7 decimals (true on Stellar) and USDC == 1 USD.
+    pub fn initialize(
+        env: Env,
+        admin: Address,
+        xlm_token: Address,
+        usdc_token: Address,
+        oracle: Address,
+        oracle_asset: Asset,
+    ) -> Result<(), Error> {
+        if env.storage().instance().has(&DataKey::Admin) {
+            return Err(Error::AlreadyInitialized);
+        }
+        admin.require_auth();
+        let s = env.storage().instance();
+        s.set(&DataKey::Admin, &admin);
+        s.set(&DataKey::XlmToken, &xlm_token);
+        s.set(&DataKey::UsdcToken, &usdc_token);
+        s.set(&DataKey::Oracle, &oracle);
+        s.set(&DataKey::OracleAsset, &oracle_asset);
+        s.set(&DataKey::MaxPriceAge, &DEFAULT_MAX_PRICE_AGE);
+        Self::bump_instance(&env);
+        Ok(())
+    }
+
+    /// Admin sets the Reflector oracle address and the asset identifier used for XLM.
+    pub fn set_oracle(env: Env, oracle: Address, oracle_asset: Asset) -> Result<(), Error> {
+        Self::admin(&env)?.require_auth();
+        let s = env.storage().instance();
+        s.set(&DataKey::Oracle, &oracle);
+        s.set(&DataKey::OracleAsset, &oracle_asset);
+        Self::bump_instance(&env);
+        env.events().publish((symbol_short!("oracle"),), oracle);
+        Ok(())
+    }
+
+    /// Admin sets the maximum accepted oracle price age (seconds).
+    pub fn set_max_price_age(env: Env, seconds: u64) -> Result<(), Error> {
+        Self::admin(&env)?.require_auth();
+        if seconds == 0 {
+            return Err(Error::InvalidAmount);
+        }
+        env.storage().instance().set(&DataKey::MaxPriceAge, &seconds);
+        Self::bump_instance(&env);
+        Ok(())
+    }
+
+    // ----------------------------- user actions --------------------------
+
+    /// Deposit XLM (in stroops) as collateral.
+    pub fn deposit(env: Env, user: Address, amount: i128) -> Result<(), Error> {
+        user.require_auth();
+        Self::check_amount(amount)?;
+        Self::bump_instance(&env);
+
+        let xlm = Self::xlm(&env)?;
+        token::Client::new(&env, &xlm).transfer(&user, &env.current_contract_address(), &amount);
+
+        let new_col = Self::collateral_of(&env, &user)
+            .checked_add(amount)
+            .ok_or(Error::MathOverflow)?;
+        Self::set_collateral(&env, &user, new_col);
+        env.events().publish((symbol_short!("deposit"), user), amount);
+        Ok(())
+    }
+
+    /// Borrow USDC (7 decimals) up to 60% of collateral value.
+    pub fn borrow(env: Env, user: Address, amount: i128) -> Result<(), Error> {
+        user.require_auth();
+        Self::check_amount(amount)?;
+        Self::bump_instance(&env);
+
+        let new_debt = Self::debt_of(&env, &user)
+            .checked_add(amount)
+            .ok_or(Error::MathOverflow)?;
+        let collateral = Self::collateral_of(&env, &user);
+        if collateral == 0 {
+            return Err(Error::InsufficientCollateral);
+        }
+        let max_borrow = Self::max_borrow_for(&env, collateral)?;
+        if new_debt > max_borrow {
+            return Err(Error::ExceedsLtv);
+        }
+
+        let usdc = Self::usdc(&env)?;
+        let usdc_client = token::Client::new(&env, &usdc);
+        if usdc_client.balance(&env.current_contract_address()) < amount {
+            return Err(Error::InsufficientLiquidity);
+        }
+
+        // Effects before interaction.
+        Self::set_debt(&env, &user, new_debt);
+        usdc_client.transfer(&env.current_contract_address(), &user, &amount);
+        env.events().publish((symbol_short!("borrow"), user), amount);
+        Ok(())
+    }
+
+    /// Repay USDC debt. Amount is capped at the outstanding debt.
+    /// Returns the amount actually repaid.
+    pub fn repay(env: Env, user: Address, amount: i128) -> Result<i128, Error> {
+        user.require_auth();
+        Self::check_amount(amount)?;
+        Self::bump_instance(&env);
+
+        let debt = Self::debt_of(&env, &user);
+        if debt == 0 {
+            return Err(Error::NoDebt);
+        }
+        let pay = if amount > debt { debt } else { amount };
+
+        Self::set_debt(&env, &user, debt - pay);
+        let usdc = Self::usdc(&env)?;
+        token::Client::new(&env, &usdc).transfer(&user, &env.current_contract_address(), &pay);
+        env.events().publish((symbol_short!("repay"), user), pay);
+        Ok(pay)
+    }
+
+    /// Withdraw XLM collateral. If debt remains, the position must stay within 60% LTV.
+    pub fn withdraw(env: Env, user: Address, amount: i128) -> Result<(), Error> {
+        user.require_auth();
+        Self::check_amount(amount)?;
+        Self::bump_instance(&env);
+
+        let collateral = Self::collateral_of(&env, &user);
+        if amount > collateral {
+            return Err(Error::InsufficientCollateral);
+        }
+        let new_col = collateral - amount;
+
+        let debt = Self::debt_of(&env, &user);
+        if debt > 0 {
+            let max_borrow = Self::max_borrow_for(&env, new_col)?;
+            if debt > max_borrow {
+                return Err(Error::ExceedsLtv);
+            }
+        }
+
+        Self::set_collateral(&env, &user, new_col);
+        let xlm = Self::xlm(&env)?;
+        token::Client::new(&env, &xlm).transfer(&env.current_contract_address(), &user, &amount);
+        env.events().publish((symbol_short!("withdraw"), user), amount);
+        Ok(())
+    }
+
+    // ----------------------------- views ---------------------------------
+
+    pub fn collateral(env: Env, user: Address) -> i128 {
+        Self::collateral_of(&env, &user)
+    }
+
+    pub fn debt(env: Env, user: Address) -> i128 {
+        Self::debt_of(&env, &user)
+    }
+
+    /// Maximum total USDC debt `user` could currently hold (at the live oracle price).
+    pub fn max_borrow(env: Env, user: Address) -> Result<i128, Error> {
+        let c = Self::collateral_of(&env, &user);
+        Self::max_borrow_for(&env, c)
+    }
+
+    pub fn oracle(env: Env) -> Result<Address, Error> {
+        env.storage().instance().get(&DataKey::Oracle).ok_or(Error::NotInitialized)
+    }
+
+    // ----------------------------- internals -----------------------------
+
+    /// USDC value (7 decimals) of `xlm_amount` stroops, then * 60%. Rounds down.
+    fn max_borrow_for(env: &Env, xlm_amount: i128) -> Result<i128, Error> {
+        if xlm_amount == 0 {
+            return Ok(0);
+        }
+        let s = env.storage().instance();
+        let oracle: Address = s.get(&DataKey::Oracle).ok_or(Error::NotInitialized)?;
+        let asset: Asset = s.get(&DataKey::OracleAsset).ok_or(Error::NotInitialized)?;
+        let max_age: u64 = s.get(&DataKey::MaxPriceAge).unwrap_or(DEFAULT_MAX_PRICE_AGE);
+
+        let client = ReflectorClient::new(env, &oracle);
+        let data = client.lastprice(&asset).ok_or(Error::OraclePriceUnavailable)?;
+        if data.price <= 0 {
+            return Err(Error::InvalidOraclePrice);
+        }
+        // Reject stale prices (Reflector timestamps are in seconds).
+        let now = env.ledger().timestamp();
+        if now.saturating_sub(data.timestamp) > max_age {
+            return Err(Error::OraclePriceStale);
+        }
+
+        let dec = client.decimals();
+        let scale = 10i128.checked_pow(dec).ok_or(Error::MathOverflow)?;
+
+        // XLM and USDC both have 7 decimals, so value_usdc = xlm * price / 10^oracle_decimals.
+        let value = xlm_amount
+            .checked_mul(data.price)
+            .ok_or(Error::MathOverflow)?
+            / scale;
+        Ok(value.checked_mul(MAX_LTV_BPS).ok_or(Error::MathOverflow)? / BPS)
+    }
+
+    fn check_amount(amount: i128) -> Result<(), Error> {
+        if amount <= 0 {
+            Err(Error::InvalidAmount)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn admin(env: &Env) -> Result<Address, Error> {
+        env.storage().instance().get(&DataKey::Admin).ok_or(Error::NotInitialized)
+    }
+
+    fn xlm(env: &Env) -> Result<Address, Error> {
+        env.storage().instance().get(&DataKey::XlmToken).ok_or(Error::NotInitialized)
+    }
+
+    fn usdc(env: &Env) -> Result<Address, Error> {
+        env.storage().instance().get(&DataKey::UsdcToken).ok_or(Error::NotInitialized)
+    }
+
+    fn collateral_of(env: &Env, user: &Address) -> i128 {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Collateral(user.clone()))
+            .unwrap_or(0)
+    }
+
+    fn debt_of(env: &Env, user: &Address) -> i128 {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Debt(user.clone()))
+            .unwrap_or(0)
+    }
+
+    fn set_collateral(env: &Env, user: &Address, v: i128) {
+        let key = DataKey::Collateral(user.clone());
+        env.storage().persistent().set(&key, &v);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, USER_TTL_THRESHOLD, USER_TTL_EXTEND);
+    }
+
+    fn set_debt(env: &Env, user: &Address, v: i128) {
+        let key = DataKey::Debt(user.clone());
+        env.storage().persistent().set(&key, &v);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, USER_TTL_THRESHOLD, USER_TTL_EXTEND);
+    }
+
+    fn bump_instance(env: &Env) {
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND);
+    }
+}
+```
+
+## `Cargo.toml`
+
+```toml
+[package]
+name = "lending-market"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+soroban-sdk = "23"
+
+[dev-dependencies]
+soroban-sdk = { version = "23", features = ["testutils"] }
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true
+```
+
+## Design notes
+
+- **Oracle:** The admin sets it via `set_oracle(oracle, asset)`. The asset parameter lets you pick Reflector's CEX/FX feed (`Asset::Other(Symbol::new(&env, "XLM"))`) or the Stellar feed (`Asset::Stellar(addr)`). `lastprice` results are rejected if missing, non-positive, or older than `max_price_age` (default 900s, adjustable with `set_max_price_age`). Check that the feed you point at reports timestamps in seconds.
+- **Valuation:** `max_borrow = collateral × price / 10^oracle_decimals × 60%`, rounded down. This assumes XLM and USDC both have 7 decimals and USDC is worth $1.
+- **Oracle calls:** `withdraw` only calls the oracle when debt is outstanding, so users with no debt can always exit even if the oracle is down.
+- **Liquidity:** `borrow` pays out of the contract's USDC balance, so someone has to send USDC to the contract address first. There is no lender or share accounting.
+- **Missing features:** There is no interest accrual and no liquidation. Without liquidation, a price drop leaves bad debt, so add both before any production use. Also get an audit.

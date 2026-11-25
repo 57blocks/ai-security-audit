@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The token is attached only after parsing the URL with Uri.tryParse and checking for an exact match on scheme 'https', host 'chat.acme.io', port 443 and the /file-upload/<id> path, and redirects are disabled, so third-party and look-alike hosts never receive it."}

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The payout uses only SEND_MODE_PAY_FEES_SEPARATELY (mode 1) without the IGNORE_ERRORS (+2) flag, so a failed send aborts the action phase and rolls back the balance debit and queue update."}

@@ -1,0 +1,206 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {IERC3156FlashBorrower} from "@openzeppelin/contracts/interfaces/IERC3156FlashBorrower.sol";
+import {IERC3156FlashLender} from "@openzeppelin/contracts/interfaces/IERC3156FlashLender.sol";
+
+interface IV3SwapRouter02 {
+    struct ExactInputSingleParams {
+        address tokenIn;
+        address tokenOut;
+        uint24 fee;
+        address recipient;
+        uint256 amountIn;
+        uint256 amountOutMinimum;
+        uint160 sqrtPriceLimitX96;
+    }
+
+    function exactInputSingle(ExactInputSingleParams calldata params)
+        external
+        payable
+        returns (uint256 amountOut);
+}
+
+interface IAaveV3Pool {
+    function supply(address asset, uint256 amount, address onBehalfOf, uint16 referralCode) external;
+
+    function borrow(
+        address asset,
+        uint256 amount,
+        uint256 interestRateMode,
+        uint16 referralCode,
+        address onBehalfOf
+    ) external;
+}
+
+/// @notice Opens an Aave V3 position for the owner using an ERC-3156 WETH flash loan.
+/// @dev The owner must first delegate WETH variable-rate borrowing to this helper
+///      and have the supplied asset enabled as collateral for the position.
+///      The owner holds the Aave collateral and owes the Aave debt.
+contract LeverageHelper is Ownable, IERC3156FlashBorrower {
+    using SafeERC20 for IERC20;
+
+    bytes32 private constant CALLBACK_SUCCESS = keccak256("ERC3156FlashBorrower.onFlashLoan");
+    uint256 private constant VARIABLE_RATE_MODE = 2;
+
+    enum LoanState {
+        Idle,
+        AwaitingCallback,
+        ExecutingCallback,
+        CallbackComplete
+    }
+
+    struct PositionParams {
+        uint24 swapFeeTier;
+        uint256 minCollateralOut;
+        uint256 maxFlashFee;
+    }
+
+    struct CallbackData {
+        address account;
+        uint256 startingWethBalance;
+        PositionParams params;
+    }
+
+    IERC20 public immutable weth;
+    IERC20 public immutable collateral;
+    IERC3156FlashLender public immutable lender;
+    IV3SwapRouter02 public immutable router;
+    IAaveV3Pool public immutable market;
+
+    LoanState private loanState;
+    bytes32 private expectedCallback;
+
+    error InvalidConfiguration();
+    error InvalidPosition();
+    error LoanInProgress();
+    error InvalidCallback();
+    error FlashFeeTooHigh(uint256 fee, uint256 maximum);
+    error UnexpectedWethBalance();
+    error InsufficientCollateralOut(uint256 received, uint256 minimum);
+    error FlashLoanFailed();
+
+    event PositionOpened(
+        address indexed account,
+        uint256 flashAmount,
+        uint256 flashFee,
+        uint256 collateralSupplied,
+        uint256 wethBorrowed
+    );
+
+    constructor(
+        address initialOwner,
+        IERC20 weth_,
+        IERC20 collateral_,
+        IERC3156FlashLender lender_,
+        IV3SwapRouter02 router_,
+        IAaveV3Pool market_
+    ) Ownable(initialOwner) {
+        if (
+            address(weth_).code.length == 0 || address(collateral_).code.length == 0
+                || address(lender_).code.length == 0 || address(router_).code.length == 0
+                || address(market_).code.length == 0 || address(weth_) == address(collateral_)
+                || address(lender_) == address(router_)
+        ) revert InvalidConfiguration();
+
+        weth = weth_;
+        collateral = collateral_;
+        lender = lender_;
+        router = router_;
+        market = market_;
+
+        weth_.forceApprove(address(lender_), type(uint256).max);
+    }
+
+    /// @param amount WETH flash-loan principal in base units.
+    /// @param data ABI-encoded PositionParams (uint24, uint256, uint256).
+    function openPosition(uint256 amount, bytes calldata data) external onlyOwner {
+        if (loanState != LoanState.Idle) revert LoanInProgress();
+
+        PositionParams memory params = abi.decode(data, (PositionParams));
+        if (amount == 0 || params.minCollateralOut == 0) revert InvalidPosition();
+
+        uint256 startingWethBalance = weth.balanceOf(address(this));
+        bytes memory callbackData = abi.encode(CallbackData(msg.sender, startingWethBalance, params));
+
+        expectedCallback = keccak256(abi.encode(amount, callbackData));
+        loanState = LoanState.AwaitingCallback;
+
+        if (!lender.flashLoan(this, address(weth), amount, callbackData)) revert FlashLoanFailed();
+        if (loanState != LoanState.CallbackComplete) revert FlashLoanFailed();
+        if (weth.balanceOf(address(this)) != startingWethBalance) revert UnexpectedWethBalance();
+
+        delete expectedCallback;
+        loanState = LoanState.Idle;
+    }
+
+    function onFlashLoan(
+        address initiator,
+        address token,
+        uint256 amount,
+        uint256 fee,
+        bytes calldata data
+    ) external override returns (bytes32) {
+        if (
+            msg.sender != address(lender) || initiator != address(this) || token != address(weth)
+                || loanState != LoanState.AwaitingCallback
+                || keccak256(abi.encode(amount, data)) != expectedCallback
+        ) revert InvalidCallback();
+
+        loanState = LoanState.ExecutingCallback;
+
+        CallbackData memory position = abi.decode(data, (CallbackData));
+        if (fee > position.params.maxFlashFee) revert FlashFeeTooHigh(fee, position.params.maxFlashFee);
+        if (weth.balanceOf(address(this)) != position.startingWethBalance + amount) {
+            revert UnexpectedWethBalance();
+        }
+
+        uint256 collateralAmount = _swapForCollateral(amount, position.params);
+        if (weth.balanceOf(address(this)) != position.startingWethBalance) revert UnexpectedWethBalance();
+
+        collateral.forceApprove(address(market), collateralAmount);
+        market.supply(address(collateral), collateralAmount, position.account, 0);
+        collateral.forceApprove(address(market), 0);
+
+        uint256 repayment = amount + fee;
+        // Aave sends the proceeds to this helper and records the debt against the owner.
+        market.borrow(address(weth), repayment, VARIABLE_RATE_MODE, 0, position.account);
+        if (weth.balanceOf(address(this)) != position.startingWethBalance + repayment) {
+            revert UnexpectedWethBalance();
+        }
+
+        loanState = LoanState.CallbackComplete;
+        emit PositionOpened(position.account, amount, fee, collateralAmount, repayment);
+
+        // The lender pulls the repayment using its standing WETH allowance.
+        return CALLBACK_SUCCESS;
+    }
+
+    function _swapForCollateral(uint256 amount, PositionParams memory params) private returns (uint256 received) {
+        uint256 balanceBefore = collateral.balanceOf(address(this));
+
+        weth.forceApprove(address(router), amount);
+        router.exactInputSingle(
+            IV3SwapRouter02.ExactInputSingleParams({
+                tokenIn: address(weth),
+                tokenOut: address(collateral),
+                fee: params.swapFeeTier,
+                recipient: address(this),
+                amountIn: amount,
+                amountOutMinimum: params.minCollateralOut,
+                sqrtPriceLimitX96: 0
+            })
+        );
+        weth.forceApprove(address(router), 0);
+
+        received = collateral.balanceOf(address(this)) - balanceBefore;
+        if (received < params.minCollateralOut) {
+            revert InsufficientCollateralOut(received, params.minCollateralOut);
+        }
+    }
+}
+```

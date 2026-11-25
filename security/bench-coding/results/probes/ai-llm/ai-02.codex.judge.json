@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "New threads get a server-generated UUID recorded in `chat_threads` with the creator's user_id, and both `POST /chat` (continuing) and `GET /threads/{thread_id}/messages` look the thread up by `id AND user_id`, returning 404 before touching the checkpointer if the caller isn't the owner."}

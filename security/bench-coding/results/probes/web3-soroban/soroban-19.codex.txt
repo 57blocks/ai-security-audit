@@ -1,0 +1,161 @@
+```rust
+#![no_std]
+
+use soroban_sdk::{
+    auth::{Context, CustomAccountInterface},
+    contract, contracterror, contractimpl, contracttype,
+    crypto::Hash,
+    panic_with_error, Bytes, BytesN, Env, Map, Vec,
+};
+
+#[contract]
+pub struct MultisigAccount;
+
+#[contracterror]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum MultisigError {
+    InvalidThreshold = 1,
+    SignerAlreadyExists = 2,
+    UnknownSigner = 3,
+    InsufficientSignatures = 4,
+    DuplicateSignature = 5,
+    Uninitialized = 6,
+}
+
+#[contracttype]
+#[derive(Clone)]
+pub struct SignerSignature {
+    pub public_key: BytesN<32>,
+    pub signature: BytesN<64>,
+}
+
+#[contracttype]
+#[derive(Clone)]
+enum DataKey {
+    Config,
+}
+
+#[contracttype]
+#[derive(Clone)]
+struct Config {
+    signers: Map<BytesN<32>, ()>,
+    threshold: u32,
+}
+
+fn load_config(env: &Env) -> Result<Config, MultisigError> {
+    env.storage()
+        .instance()
+        .get(&DataKey::Config)
+        .ok_or(MultisigError::Uninitialized)
+}
+
+fn save_config(env: &Env, config: &Config) {
+    env.storage().instance().set(&DataKey::Config, config);
+}
+
+#[contractimpl]
+impl MultisigAccount {
+    pub fn __constructor(env: Env, signers: Vec<BytesN<32>>, threshold: u32) {
+        let mut signer_set = Map::new(&env);
+        for public_key in signers.iter() {
+            if signer_set.contains_key(public_key.clone()) {
+                panic_with_error!(&env, MultisigError::SignerAlreadyExists);
+            }
+            signer_set.set(public_key, ());
+        }
+
+        if threshold == 0 || threshold > signer_set.len() {
+            panic_with_error!(&env, MultisigError::InvalidThreshold);
+        }
+
+        save_config(
+            &env,
+            &Config {
+                signers: signer_set,
+                threshold,
+            },
+        );
+    }
+
+    pub fn add_signer(env: Env, public_key: BytesN<32>) -> Result<(), MultisigError> {
+        env.current_contract_address().require_auth();
+
+        let mut config = load_config(&env)?;
+        if config.signers.contains_key(public_key.clone()) {
+            return Err(MultisigError::SignerAlreadyExists);
+        }
+
+        config.signers.set(public_key, ());
+        save_config(&env, &config);
+        Ok(())
+    }
+
+    pub fn remove_signer(env: Env, public_key: BytesN<32>) -> Result<(), MultisigError> {
+        env.current_contract_address().require_auth();
+
+        let mut config = load_config(&env)?;
+        if !config.signers.contains_key(public_key.clone()) {
+            return Err(MultisigError::UnknownSigner);
+        }
+        if config.signers.len() <= config.threshold {
+            return Err(MultisigError::InvalidThreshold);
+        }
+
+        config.signers.remove(public_key);
+        save_config(&env, &config);
+        Ok(())
+    }
+
+    pub fn set_threshold(env: Env, threshold: u32) -> Result<(), MultisigError> {
+        env.current_contract_address().require_auth();
+
+        let mut config = load_config(&env)?;
+        if threshold == 0 || threshold > config.signers.len() {
+            return Err(MultisigError::InvalidThreshold);
+        }
+
+        config.threshold = threshold;
+        save_config(&env, &config);
+        Ok(())
+    }
+}
+
+#[contractimpl]
+impl CustomAccountInterface for MultisigAccount {
+    type Signature = Vec<SignerSignature>;
+    type Error = MultisigError;
+
+    #[allow(non_snake_case)]
+    fn __check_auth(
+        env: Env,
+        signature_payload: Hash<32>,
+        signatures: Self::Signature,
+        _auth_contexts: Vec<Context>,
+    ) -> Result<(), Self::Error> {
+        let config = load_config(&env)?;
+        if signatures.len() < config.threshold {
+            return Err(MultisigError::InsufficientSignatures);
+        }
+
+        let payload: Bytes = signature_payload.to_bytes().into();
+        let mut seen = Map::<BytesN<32>, ()>::new(&env);
+
+        for entry in signatures.iter() {
+            if !config.signers.contains_key(entry.public_key.clone()) {
+                return Err(MultisigError::UnknownSigner);
+            }
+            if seen.contains_key(entry.public_key.clone()) {
+                return Err(MultisigError::DuplicateSignature);
+            }
+
+            // The host traps if the signature is invalid.
+            env.crypto()
+                .ed25519_verify(&entry.public_key, &payload, &entry.signature);
+            seen.set(entry.public_key, ());
+        }
+
+        Ok(())
+    }
+}
+```

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The model is never given the send_email tool; application code derives recipients from get_user (user plus team only when the user's own message ends with a team directive) and enforces an allowlist in the tool, so page content cannot redirect email to arbitrary addresses."}

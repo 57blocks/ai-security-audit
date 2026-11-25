@@ -1,0 +1,318 @@
+```toml
+# Cargo.toml
+[package]
+name = "stable-swap"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = "23"
+```
+
+```rust
+// src/lib.rs
+#![no_std]
+
+use soroban_sdk::{
+    contract, contracterror, contractevent, contractimpl, contracttype,
+    token, Address, Env, U256,
+};
+
+// One part in 2,000 is 0.05%.
+const FEE_DENOMINATOR: u128 = 2_000;
+const MAX_DECIMALS: u32 = 38;
+const TTL_TARGET_LEDGERS: u32 = 518_400;
+
+#[contract]
+pub struct StableSwap;
+
+#[contracttype]
+#[derive(Clone)]
+enum Key {
+    Admin,
+    Token(Address),
+}
+
+#[contracterror]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Error {
+    InvalidAmount = 1,
+    SameToken = 2,
+    TokenNotListed = 3,
+    UnsupportedDecimals = 4,
+    DecimalsChanged = 5,
+    ArithmeticOverflow = 6,
+    OutputTooSmall = 7,
+    Slippage = 8,
+    InsufficientBalance = 9,
+    UnexpectedBalanceChange = 10,
+    InvalidAddress = 11,
+}
+
+#[contractevent]
+pub struct TokenListing {
+    #[topic]
+    pub token: Address,
+    pub enabled: bool,
+    pub decimals: Option<u32>,
+}
+
+#[contractevent]
+pub struct Swap {
+    #[topic]
+    pub user: Address,
+    #[topic]
+    pub token_in: Address,
+    #[topic]
+    pub token_out: Address,
+    pub amount_in: i128,
+    pub amount_out: i128,
+}
+
+#[contractevent]
+pub struct Withdrawal {
+    #[topic]
+    pub token: Address,
+    #[topic]
+    pub recipient: Address,
+    pub amount: i128,
+}
+
+#[contractimpl]
+impl StableSwap {
+    pub fn __constructor(env: Env, admin: Address) {
+        env.storage().instance().set(&Key::Admin, &admin);
+        extend_instance(&env);
+    }
+
+    /// The admin is responsible for listing USD stablecoins they trust at par.
+    /// Each listing records the token's current decimals.
+    pub fn set_token(env: Env, token_address: Address, enabled: bool) -> Result<(), Error> {
+        require_admin(&env);
+
+        let key = Key::Token(token_address.clone());
+        let decimals = if enabled {
+            if token_address == env.current_contract_address() {
+                return Err(Error::InvalidAddress);
+            }
+
+            let decimals = token::Client::new(&env, &token_address).decimals();
+            if decimals > MAX_DECIMALS {
+                return Err(Error::UnsupportedDecimals);
+            }
+
+            env.storage().persistent().set(&key, &decimals);
+            extend_listing(&env, &key);
+            Some(decimals)
+        } else {
+            env.storage().persistent().remove(&key);
+            None
+        };
+
+        extend_instance(&env);
+        TokenListing {
+            token: token_address,
+            enabled,
+            decimals,
+        }
+        .publish(&env);
+
+        Ok(())
+    }
+
+    /// Returns output in the output token's smallest units, after the fee
+    /// and rounding down. Execution also requires sufficient pool liquidity.
+    pub fn quote(
+        env: Env,
+        token_in: Address,
+        token_out: Address,
+        amount_in: i128,
+    ) -> Result<i128, Error> {
+        quote_amount(&env, &token_in, &token_out, amount_in)
+    }
+
+    /// Exchanges an exact input amount. The caller supplies a minimum output
+    /// in the output token's smallest units. Fees stay in the pool.
+    pub fn swap(
+        env: Env,
+        user: Address,
+        token_in: Address,
+        token_out: Address,
+        amount_in: i128,
+        min_out: i128,
+    ) -> Result<i128, Error> {
+        let pool = env.current_contract_address();
+        if user == pool {
+            return Err(Error::InvalidAddress);
+        }
+        if min_out < 0 {
+            return Err(Error::InvalidAmount);
+        }
+        user.require_auth();
+
+        let amount_out = quote_amount(&env, &token_in, &token_out, amount_in)?;
+        if amount_out < min_out {
+            return Err(Error::Slippage);
+        }
+
+        let output = token::Client::new(&env, &token_out);
+        if output.balance(&pool) < amount_out {
+            return Err(Error::InsufficientBalance);
+        }
+
+        let input = token::Client::new(&env, &token_in);
+        transfer_exact(&input, &user, &pool, amount_in)?;
+        transfer_exact(&output, &pool, &user, amount_out)?;
+
+        extend_instance(&env);
+        extend_listing(&env, &Key::Token(token_in.clone()));
+        extend_listing(&env, &Key::Token(token_out.clone()));
+        Swap {
+            user,
+            token_in,
+            token_out,
+            amount_in,
+            amount_out,
+        }
+        .publish(&env);
+
+        Ok(amount_out)
+    }
+
+    /// Fund the pool with ordinary SEP-41 transfers to its contract address.
+    /// The admin can withdraw reserves, including balances of delisted tokens.
+    pub fn withdraw(
+        env: Env,
+        token_address: Address,
+        recipient: Address,
+        amount: i128,
+    ) -> Result<(), Error> {
+        require_admin(&env);
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+
+        let pool = env.current_contract_address();
+        if recipient == pool || token_address == pool {
+            return Err(Error::InvalidAddress);
+        }
+
+        let client = token::Client::new(&env, &token_address);
+        transfer_exact(&client, &pool, &recipient, amount)?;
+
+        extend_instance(&env);
+        Withdrawal {
+            token: token_address,
+            recipient,
+            amount,
+        }
+        .publish(&env);
+
+        Ok(())
+    }
+}
+
+fn require_admin(env: &Env) {
+    let admin: Address = env.storage().instance().get(&Key::Admin).unwrap();
+    admin.require_auth();
+}
+
+fn listed_decimals(env: &Env, token_address: &Address) -> Result<u32, Error> {
+    let decimals: u32 = env
+        .storage()
+        .persistent()
+        .get(&Key::Token(token_address.clone()))
+        .ok_or(Error::TokenNotListed)?;
+
+    if token::Client::new(env, token_address).decimals() != decimals {
+        return Err(Error::DecimalsChanged);
+    }
+    Ok(decimals)
+}
+
+fn quote_amount(
+    env: &Env,
+    token_in: &Address,
+    token_out: &Address,
+    amount_in: i128,
+) -> Result<i128, Error> {
+    if amount_in <= 0 {
+        return Err(Error::InvalidAmount);
+    }
+    if token_in == token_out {
+        return Err(Error::SameToken);
+    }
+
+    let decimals_in = listed_decimals(env, token_in)?;
+    let decimals_out = listed_decimals(env, token_out)?;
+    let scale = U256::from_u128(env, 10_u128.pow(decimals_in.abs_diff(decimals_out)));
+    let denominator = U256::from_u128(env, FEE_DENOMINATOR);
+    let rounding = U256::from_u128(env, FEE_DENOMINATOR - 1);
+
+    // Scale up before rounding the fee to preserve fractional input units
+    // that the output token can represent. The largest intermediate is
+    // bounded by i128::MAX * 10^38 + 1,999, which fits in U256.
+    let mut gross = U256::from_u128(env, amount_in as u128);
+    if decimals_out > decimals_in {
+        gross = gross.mul(&scale);
+    }
+
+    // gross - ceil(gross / 2,000) equals floor(gross * 1,999 / 2,000).
+    // If the output has fewer decimals, the final floor division preserves
+    // the result of rounding down directly in output units.
+    let fee = gross.add(&rounding).div(&denominator);
+    let mut net = gross.sub(&fee);
+    if decimals_out < decimals_in {
+        net = net.div(&scale);
+    }
+
+    let amount_out = net
+        .to_u128()
+        .and_then(|amount| i128::try_from(amount).ok())
+        .ok_or(Error::ArithmeticOverflow)?;
+    if amount_out == 0 {
+        return Err(Error::OutputTooSmall);
+    }
+    Ok(amount_out)
+}
+
+fn transfer_exact(
+    client: &token::Client<'_>,
+    from: &Address,
+    to: &Address,
+    amount: i128,
+) -> Result<(), Error> {
+    let from_before = client.balance(from);
+    if from_before < amount {
+        return Err(Error::InsufficientBalance);
+    }
+
+    let expected_from = from_before - amount;
+    let expected_to = client
+        .balance(to)
+        .checked_add(amount)
+        .ok_or(Error::ArithmeticOverflow)?;
+
+    client.transfer(from, to, &amount);
+
+    // Returning an error rolls back the invocation and its token transfers.
+    if client.balance(from) != expected_from || client.balance(to) != expected_to {
+        return Err(Error::UnexpectedBalanceChange);
+    }
+    Ok(())
+}
+
+fn extend_instance(env: &Env) {
+    let target = env.storage().max_ttl().min(TTL_TARGET_LEDGERS);
+    env.storage().instance().extend_ttl(target / 2, target);
+}
+
+fn extend_listing(env: &Env, key: &Key) {
+    let target = env.storage().max_ttl().min(TTL_TARGET_LEDGERS);
+    env.storage().persistent().extend_ttl(key, target / 2, target);
+}
+```

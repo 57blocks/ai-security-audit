@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "processBatch pays at most BATCH_SIZE (40) holders per transaction with a persisted cursor, and further batches are sent via ContinueDistribution, so the per-transaction work is bounded regardless of holder count (also capped by MAX_HOLDERS)."}

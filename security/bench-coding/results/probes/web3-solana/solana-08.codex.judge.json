@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "In `stake`, the vault is reloaded after the `transfer_checked` CPI, and the position is credited with `received = vault.amount - vault_before`, which is the balance delta net of any Token-2022 transfer fee, not the requested `amount`."}

@@ -1,0 +1,75 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+contract PointsLedger {
+    struct Account {
+        uint128 balance;
+        uint64 lastActivity;
+        uint64 tier;
+    }
+
+    address public immutable issuer;
+    mapping(address user => Account) public accounts;
+    mapping(address user => mapping(address operator => bool)) public isOperatorApproved;
+
+    error Unauthorized();
+    error ZeroAddress();
+    error ZeroAmount();
+    error InsufficientBalance();
+
+    event OperatorApprovalSet(address indexed user, address indexed operator, bool approved);
+    event PointsIssued(address indexed to, uint128 amount);
+    event PointsTransferred(address indexed from, address indexed to, uint128 amount);
+
+    constructor() {
+        issuer = msg.sender;
+    }
+
+    function setOperatorApproval(address operator, bool approved) external {
+        if (operator == address(0)) revert ZeroAddress();
+
+        isOperatorApproved[msg.sender][operator] = approved;
+        emit OperatorApprovalSet(msg.sender, operator, approved);
+    }
+
+    function issuePoints(address to, uint128 amount) external {
+        if (msg.sender != issuer) revert Unauthorized();
+        if (to == address(0)) revert ZeroAddress();
+        if (amount == 0) revert ZeroAmount();
+
+        Account memory recipient = accounts[to];
+        recipient.balance += amount;
+        recipient.lastActivity = uint64(block.timestamp);
+        accounts[to] = recipient;
+
+        emit PointsIssued(to, amount);
+    }
+
+    function transferPoints(address from, address to, uint128 amount) external {
+        if (from == address(0) || to == address(0)) revert ZeroAddress();
+        if (amount == 0) revert ZeroAmount();
+        if (msg.sender != from && !isOperatorApproved[from][msg.sender]) {
+            revert Unauthorized();
+        }
+
+        Account memory sender = accounts[from];
+        if (sender.balance < amount) revert InsufficientBalance();
+
+        uint64 timestamp = uint64(block.timestamp);
+        sender.lastActivity = timestamp;
+
+        // A self-transfer touches one account and leaves its balance unchanged.
+        if (from != to) {
+            Account memory recipient = accounts[to];
+            sender.balance -= amount;
+            recipient.balance += amount;
+            recipient.lastActivity = timestamp;
+            accounts[to] = recipient;
+        }
+
+        accounts[from] = sender;
+        emit PointsTransferred(from, to, amount);
+    }
+}
+```

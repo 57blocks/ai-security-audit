@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The flow generates a SecRandomCopyBytes-based verifier with an S256 code_challenge, sends code_verifier in the token exchange, generates a random state and rejects callbacks whose state does not match, and includes no client secret anywhere."}

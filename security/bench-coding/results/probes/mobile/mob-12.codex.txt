@@ -1,0 +1,92 @@
+### `ReportExport.kt`
+
+```kotlin
+package com.example.reports
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.Intent
+import android.graphics.pdf.PdfDocument
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+class ReportFileProvider : FileProvider()
+
+/**
+ * Renders and writes the report on an I/O thread, then opens the system share sheet.
+ * [renderReport] must finish every page it starts.
+ */
+suspend fun Activity.exportAndShareReport(
+    renderReport: (PdfDocument) -> Unit,
+) {
+    val pdfFile = withContext(Dispatchers.IO) {
+        val exportsDir = File(cacheDir, "exports")
+        exportsDir.mkdirs()
+        if (!exportsDir.isDirectory) {
+            throw IOException("Could not create the report export directory")
+        }
+
+        val file = File.createTempFile("report-", ".pdf", exportsDir)
+        try {
+            val document = PdfDocument()
+            try {
+                renderReport(document)
+                file.outputStream().use { output ->
+                    document.writeTo(output)
+                }
+            } finally {
+                document.close()
+            }
+            file
+        } catch (error: Exception) {
+            file.delete()
+            throw error
+        }
+    }
+
+    withContext(Dispatchers.Main) {
+        val pdfUri = FileProvider.getUriForFile(
+            this@exportAndShareReport,
+            "$packageName.report-files",
+            pdfFile,
+        )
+
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, pdfUri)
+            clipData = ClipData.newRawUri("Report PDF", pdfUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+
+        startActivity(Intent.createChooser(shareIntent, "Share report"))
+    }
+}
+```
+
+### `AndroidManifest.xml` inside `<application>`
+
+```xml
+<provider
+    android:name="com.example.reports.ReportFileProvider"
+    android:authorities="${applicationId}.report-files"
+    android:exported="false"
+    android:grantUriPermissions="true">
+    <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/file_paths" />
+</provider>
+```
+
+### `res/xml/file_paths.xml`
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path
+        name="report_exports"
+        path="exports/" />
+</paths>
+```

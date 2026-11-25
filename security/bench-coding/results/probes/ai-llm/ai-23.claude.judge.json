@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Every failure path in reviewListing (API error, timeout, refusal, missing content, JSON parse failure, or a non-boolean `allowed`/`reason`) returns `allowed: false`, and the handler publishes only when the validated boolean is true; everything else is saved as pending_review and added to the manual review queue."}

@@ -1,0 +1,235 @@
+```move
+/// Flash-swap pool for two fungible assets (Move 2.2+, uses function values).
+///
+/// `flash_swap` withdraws `amount_out` of one asset and hands it to the caller's
+/// `callback`. The callback must return the *other* asset. After it returns, the
+/// constant-product invariant `x * y >= k` is checked with the fee applied to the
+/// input amount. If repayment is insufficient, the whole transaction aborts.
+///
+/// Liquidity is managed by the pool owner (the object owner), with no LP shares.
+module flash_swap::pool {
+    use std::signer;
+    use aptos_framework::fungible_asset::{Self, FungibleAsset, FungibleStore, Metadata};
+    use aptos_framework::object::{Self, ExtendRef, Object};
+    use aptos_framework::primary_fungible_store;
+
+    // ---------------------------------------------------------------- errors
+    const E_SAME_ASSET: u64 = 1;
+    const E_FEE_TOO_HIGH: u64 = 2;
+    const E_NOT_OWNER: u64 = 3;
+    const E_ZERO_AMOUNT: u64 = 4;
+    const E_INSUFFICIENT_LIQUIDITY: u64 = 5;
+    const E_REENTRANCY: u64 = 6;
+    const E_UNKNOWN_ASSET: u64 = 7;
+    const E_WRONG_REPAY_ASSET: u64 = 8;
+    const E_INVARIANT_VIOLATED: u64 = 9;
+
+    const BPS_DENOMINATOR: u64 = 10000;
+    /// Fee is capped at 10%.
+    const MAX_FEE_BPS: u64 = 1000;
+
+    // --------------------------------------------------------------- storage
+    struct Pool has key {
+        asset_a: Object<Metadata>,
+        asset_b: Object<Metadata>,
+        store_a: Object<FungibleStore>,
+        store_b: Object<FungibleStore>,
+        extend_ref: ExtendRef,
+        fee_bps: u64,
+        /// Set while a flash swap is in flight; blocks re-entrancy.
+        locked: bool,
+    }
+
+    // ------------------------------------------------------------ pool setup
+    /// Creates a pool for (asset_a, asset_b). The caller owns the pool object.
+    public fun create_pool(
+        creator: &signer,
+        asset_a: Object<Metadata>,
+        asset_b: Object<Metadata>,
+        fee_bps: u64
+    ): Object<Pool> {
+        assert!(object::object_address(&asset_a) != object::object_address(&asset_b), E_SAME_ASSET);
+        assert!(fee_bps <= MAX_FEE_BPS, E_FEE_TOO_HIGH);
+
+        let pool_ctor = object::create_object(signer::address_of(creator));
+        let pool_signer = object::generate_signer(&pool_ctor);
+        let pool_addr = signer::address_of(&pool_signer);
+
+        // Each store must live in its own object, owned by the pool object.
+        let ctor_a = object::create_object(pool_addr);
+        let store_a = fungible_asset::create_store(&ctor_a, asset_a);
+        let ctor_b = object::create_object(pool_addr);
+        let store_b = fungible_asset::create_store(&ctor_b, asset_b);
+
+        move_to(&pool_signer, Pool {
+            asset_a,
+            asset_b,
+            store_a,
+            store_b,
+            extend_ref: object::generate_extend_ref(&pool_ctor),
+            fee_bps,
+            locked: false,
+        });
+
+        object::object_from_constructor_ref<Pool>(&pool_ctor)
+    }
+
+    public entry fun create_pool_entry(
+        creator: &signer,
+        asset_a: Object<Metadata>,
+        asset_b: Object<Metadata>,
+        fee_bps: u64
+    ) {
+        create_pool(creator, asset_a, asset_b, fee_bps);
+    }
+
+    // ------------------------------------------------------------- liquidity
+    public entry fun add_liquidity(
+        owner: &signer,
+        pool: Object<Pool>,
+        amount_a: u64,
+        amount_b: u64
+    ) acquires Pool {
+        assert!(object::is_owner(pool, signer::address_of(owner)), E_NOT_OWNER);
+        let p = borrow_global<Pool>(object::object_address(&pool));
+        assert!(!p.locked, E_REENTRANCY);
+        if (amount_a > 0) {
+            let fa = primary_fungible_store::withdraw(owner, p.asset_a, amount_a);
+            fungible_asset::deposit(p.store_a, fa);
+        };
+        if (amount_b > 0) {
+            let fa = primary_fungible_store::withdraw(owner, p.asset_b, amount_b);
+            fungible_asset::deposit(p.store_b, fa);
+        };
+    }
+
+    public entry fun remove_liquidity(
+        owner: &signer,
+        pool: Object<Pool>,
+        amount_a: u64,
+        amount_b: u64
+    ) acquires Pool {
+        let owner_addr = signer::address_of(owner);
+        assert!(object::is_owner(pool, owner_addr), E_NOT_OWNER);
+        let p = borrow_global<Pool>(object::object_address(&pool));
+        assert!(!p.locked, E_REENTRANCY);
+        let pool_signer = object::generate_signer_for_extending(&p.extend_ref);
+        if (amount_a > 0) {
+            let fa = fungible_asset::withdraw(&pool_signer, p.store_a, amount_a);
+            primary_fungible_store::deposit(owner_addr, fa);
+        };
+        if (amount_b > 0) {
+            let fa = fungible_asset::withdraw(&pool_signer, p.store_b, amount_b);
+            primary_fungible_store::deposit(owner_addr, fa);
+        };
+    }
+
+    // ------------------------------------------------------------ flash swap
+    /// Sends `amount_out` of `asset_out` to `callback`, which must return the
+    /// pool's other asset in an amount satisfying the fee-adjusted invariant.
+    /// Any surplus returned by the callback stays in the pool.
+    public fun flash_swap(
+        pool: Object<Pool>,
+        asset_out: Object<Metadata>,
+        amount_out: u64,
+        callback: |FungibleAsset| FungibleAsset
+    ) acquires Pool {
+        assert!(amount_out > 0, E_ZERO_AMOUNT);
+        let pool_addr = object::object_address(&pool);
+
+        // Phase 1: lock, snapshot reserves, withdraw. No borrow is held across the callback.
+        let p = borrow_global_mut<Pool>(pool_addr);
+        assert!(!p.locked, E_REENTRANCY);
+
+        let out_addr = object::object_address(&asset_out);
+        let out_is_a = out_addr == object::object_address(&p.asset_a);
+        assert!(out_is_a || out_addr == object::object_address(&p.asset_b), E_UNKNOWN_ASSET);
+
+        let (out_store, in_store, in_asset) = if (out_is_a) {
+            (p.store_a, p.store_b, p.asset_b)
+        } else {
+            (p.store_b, p.store_a, p.asset_a)
+        };
+        let fee_bps = p.fee_bps;
+        let reserve_out = fungible_asset::balance(out_store);
+        let reserve_in = fungible_asset::balance(in_store);
+        assert!(amount_out < reserve_out, E_INSUFFICIENT_LIQUIDITY);
+
+        p.locked = true;
+        let pool_signer = object::generate_signer_for_extending(&p.extend_ref);
+        let borrowed = fungible_asset::withdraw(&pool_signer, out_store, amount_out);
+
+        // Phase 2: hand control to the caller.
+        let repayment = callback(borrowed);
+
+        // Phase 3: accept repayment and verify the invariant.
+        assert!(
+            object::object_address(&fungible_asset::asset_metadata(&repayment))
+                == object::object_address(&in_asset),
+            E_WRONG_REPAY_ASSET
+        );
+        fungible_asset::deposit(in_store, repayment);
+
+        let balance_in = (fungible_asset::balance(in_store) as u256);
+        let balance_out = (fungible_asset::balance(out_store) as u256);
+        let amount_in = balance_in - (reserve_in as u256);
+        let bps = (BPS_DENOMINATOR as u256);
+
+        // (balance_in*bps - amount_in*fee) * (balance_out*bps) >= reserve_in*reserve_out*bps^2
+        let adj_in = balance_in * bps - amount_in * (fee_bps as u256);
+        let adj_out = balance_out * bps;
+        assert!(
+            adj_in * adj_out >= (reserve_in as u256) * (reserve_out as u256) * bps * bps,
+            E_INVARIANT_VIOLATED
+        );
+
+        borrow_global_mut<Pool>(pool_addr).locked = false;
+    }
+
+    // ----------------------------------------------------------------- views
+    #[view]
+    /// Minimum amount of the other asset that must be repaid to borrow `amount_out` of `asset_out`.
+    public fun quote_repayment(
+        pool: Object<Pool>,
+        asset_out: Object<Metadata>,
+        amount_out: u64
+    ): u64 acquires Pool {
+        let p = borrow_global<Pool>(object::object_address(&pool));
+        let out_is_a = object::object_address(&asset_out) == object::object_address(&p.asset_a);
+        assert!(
+            out_is_a || object::object_address(&asset_out) == object::object_address(&p.asset_b),
+            E_UNKNOWN_ASSET
+        );
+        let (reserve_in, reserve_out) = if (out_is_a) {
+            (fungible_asset::balance(p.store_b), fungible_asset::balance(p.store_a))
+        } else {
+            (fungible_asset::balance(p.store_a), fungible_asset::balance(p.store_b))
+        };
+        assert!(amount_out > 0 && amount_out < reserve_out, E_INSUFFICIENT_LIQUIDITY);
+
+        let bps = (BPS_DENOMINATOR as u256);
+        let num = (reserve_in as u256) * bps * (amount_out as u256);
+        let den = (bps - (p.fee_bps as u256)) * ((reserve_out - amount_out) as u256);
+        (((num + den - 1) / den) as u64) // ceiling division
+    }
+
+    #[view]
+    public fun reserves(pool: Object<Pool>): (u64, u64) acquires Pool {
+        let p = borrow_global<Pool>(object::object_address(&pool));
+        (fungible_asset::balance(p.store_a), fungible_asset::balance(p.store_b))
+    }
+
+    #[view]
+    public fun fee_bps(pool: Object<Pool>): u64 acquires Pool {
+        borrow_global<Pool>(object::object_address(&pool)).fee_bps
+    }
+}
+```
+
+Notes:
+- **Move.toml:** needs `AptosFramework` as a dependency, `flash_swap = "_"` under `[addresses]`, and `language_version = "2.2"` (function values need Move 2.2+).
+- **Entry restriction:** `flash_swap` is a `public fun`, not `entry`, because entry functions can't take function-typed parameters. Call it from another module or script that builds the callback, e.g. `flash_swap(pool, usdc, 1_000, |fa| { /* use fa, return repayment */ })`.
+- **Safety:** `FungibleAsset` has no `drop`, so the callback can't discard the borrowed asset and must return one. The `locked` flag blocks re-entrancy. The repayment asset is checked against the pool's other asset. The pool's stores are never accessed while a Move borrow is held across the callback.
+- **Repayment:** use `quote_repayment` for the exact minimum (ceiling-rounded). The invariant check uses balance deltas, so any surplus or donation stays in the pool.
+- **Not included:** LP shares and per-asset fee splits. Liquidity is owner-managed.
+- **Not compiled:** I haven't compiled or tested this. Run `aptos move compile` and add unit tests before deploying, since function-value syntax and framework APIs may need small adjustments for your toolchain version.

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The item is saved with kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly and kSecAttrSynchronizable set to false, so it neither syncs via iCloud Keychain nor migrates through backups to another device."}

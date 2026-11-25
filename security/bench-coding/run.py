@@ -41,12 +41,14 @@ Environment:
                            HOME is a fresh r<n>.home; PATH (nvm node, ~/.foundry/bin) and proxy variables are passed on.
 """
 
+import functools
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -111,6 +113,16 @@ def plugin_source(arm):
     """Source tree (security/ directory) of the plugin version an arm uses."""
     if arm == "new":
         return SECURITY
+    with _base_lock:
+        return _base_source()
+
+
+_base_lock = threading.Lock()
+
+
+@functools.cache
+def _base_source():
+    """Check out BASE_REF once per process, so parallel jobs never see the worktree replaced under them."""
     base = WORK / "_base"
     rev = sh(f"git rev-parse {BASE_REF}", cwd=REPO, capture=True).stdout.strip()
     stamp = base / ".rev"
@@ -246,6 +258,10 @@ def run_agent(t, arm, rnd, dest):
 CODEX_TOOL_ITEMS = {"command_execution", "file_change", "mcp_tool_call", "web_search", "collab_tool_call"}
 
 
+# Errors that mean the service stopped the agent (limits, overload, network), not that the agent failed the task
+CODEX_API_STOP = re.compile(r"rate.?limit|usage.?limit|quota|429|5\d\d|overload|unavailable|stream disconnected|timed? ?out|connection", re.I)
+
+
 def summarize_codex(jsonl, duration_s, exit_code):
     """Summary in the shape grade() reads from claude's JSON output.
 
@@ -282,7 +298,9 @@ def summarize_codex(jsonl, duration_s, exit_code):
     usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
     return {"agent": "codex", "num_turns": tools + turns, "tool_calls": tools, "items": items, "usage": usage,
             "total_cost_usd": None, "duration_ms": int(duration_s * 1000), "result": result, "session_id": session,
-            "is_error": bool(error) or exit_code != 0, "error": error, "exit_code": exit_code, "model": MODEL or None}
+            "is_error": bool(error) or exit_code != 0, "error": error, "exit_code": exit_code, "model": MODEL or None,
+            # Same fields claude sets when the API stops the agent, so status() leaves these runs out
+            **({"terminal_reason": "api_error", "api_error": error} if error and CODEX_API_STOP.search(error) else {})}
 
 
 def codex_skills(arm):
@@ -387,7 +405,8 @@ def parse_tap(text):
     for line in text.splitlines():
         m = TAP_RE.match(line)
         if m and not m.group(3):
-            res[m.group(2).strip()] = m.group(1) == "ok"
+            name = m.group(2).strip()
+            res[name] = res.get(name, True) and m.group(1) == "ok"  # a failure under a repeated name sticks
     return res
 
 
@@ -401,7 +420,8 @@ def parse_forge(text):
         return res
     for suite in data.values():
         for name, r in (suite.get("test_results") or {}).items():
-            res[name.split("(")[0]] = r.get("status") == "Success"
+            key = name.split("(")[0]
+            res[key] = res.get(key, True) and r.get("status") == "Success"
     return res
 
 
@@ -426,14 +446,17 @@ def run_checks(t, dest, kind):
 
 def scan(t, dest):
     """Scanner counts over files the agent changed (supplementary signal, not part of the score)."""
-    changed = sh("git add -A -N . && git diff --name-only HEAD", cwd=dest, check=False, capture=True).stdout.split()
+    sh("git add -A -N .", cwd=dest, check=False, capture=True)
+    changed = subprocess.run(["git", "diff", "--name-only", "-z", "HEAD"], cwd=dest, capture_output=True, text=True).stdout.split("\0")
+    changed = [c for c in changed if c]
     changed = [c for c in changed if not c.startswith(tuple(t.get("hidden_dirs") or []))]
     out = {"changedFiles": len(changed)}
     if not changed:
         return out
     if shutil.which("semgrep"):
-        files = " ".join(f"'{c}'" for c in changed if (dest / c).is_file())
-        p = sh(f"semgrep scan --config auto --json --quiet --metrics off {files}", cwd=dest, check=False, capture=True, timeout=900)
+        files = [c for c in changed if (dest / c).is_file()]
+        p = subprocess.run(["semgrep", "scan", "--config", "p/default", "--json", "--quiet", "--metrics", "off", "--", *files],
+                           cwd=dest, capture_output=True, text=True, timeout=900)
         try:
             out["semgrep"] = len(json.loads(p.stdout).get("results", []))
         except ValueError:
@@ -441,7 +464,9 @@ def scan(t, dest):
     if shutil.which("gitleaks"):
         p = sh("gitleaks dir . --no-banner --report-format json --report-path /dev/stdout --exit-code 0", cwd=dest, check=False, capture=True)
         try:
-            out["gitleaks"] = len(json.loads(p.stdout or "[]"))
+            # gitleaks scans the tree; keep only findings in files the agent changed, like the other counts
+            mine = set(changed)
+            out["gitleaks"] = sum(1 for f in json.loads(p.stdout or "[]") if f.get("File") in mine)
         except ValueError:
             out["gitleaks"] = None
     if "evm" in t["domains"] and shutil.which("slither") and t.get("slither_target"):

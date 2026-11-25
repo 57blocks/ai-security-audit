@@ -1,0 +1,152 @@
+```func
+;; Internal points ledger
+;; Balances are stored in a dictionary keyed by the 256-bit address hash
+;; (basechain / workchain 0 only). Values are stored as `coins` (VarUInteger 16).
+;;
+;; Storage layout:
+;;   owner     : MsgAddress   -- may mint points
+;;   balances  : dict         -- uint256 address hash -> coins
+;;
+;; Message bodies (all start with op:uint32, query_id:uint64):
+;;   transfer (op = 1): to:MsgAddress, amount:coins  -- moves points from sender to `to`
+;;   mint     (op = 2): to:MsgAddress, amount:coins  -- owner only, credits `to`
+
+#include "imports/stdlib.fc";
+
+;; ---------- constants ----------
+
+const int op::transfer = 1;
+const int op::mint     = 2;
+
+const int err::unknown_op       = 0xffff;
+const int err::wrong_workchain  = 100;
+const int err::invalid_amount   = 101;
+const int err::insufficient     = 102;
+const int err::not_owner        = 103;
+const int err::self_transfer    = 104;
+
+const int ADDR_KEY_LEN = 256;
+
+;; ---------- storage ----------
+
+(slice, cell) load_data() inline {
+    slice ds = get_data().begin_parse();
+    slice owner = ds~load_msg_addr();
+    cell balances = ds~load_dict();
+    return (owner, balances);
+}
+
+() save_data(slice owner, cell balances) impure inline {
+    set_data(
+        begin_cell()
+            .store_slice(owner)
+            .store_dict(balances)
+            .end_cell()
+    );
+}
+
+;; ---------- helpers ----------
+
+;; Parses a basechain address and returns its hash; throws for other workchains.
+int addr_hash(slice addr) inline {
+    (int wc, int h) = parse_std_addr(addr);
+    throw_unless(err::wrong_workchain, wc == 0);
+    return h;
+}
+
+int get_points(cell balances, int key) inline {
+    (slice v, int found) = balances.udict_get?(ADDR_KEY_LEN, key);
+    return found ? v~load_coins() : 0;
+}
+
+;; Writes a balance; removes the entry when it reaches zero to keep storage small.
+cell set_points(cell balances, int key, int amount) inline {
+    if (amount == 0) {
+        (balances, _) = balances.udict_delete?(ADDR_KEY_LEN, key);
+    } else {
+        balances~udict_set_builder(ADDR_KEY_LEN, key, begin_cell().store_coins(amount));
+    }
+    return balances;
+}
+
+;; ---------- message handling ----------
+
+() recv_internal(int my_balance, int msg_value, cell in_msg_full, slice in_msg_body) impure {
+    if (in_msg_body.slice_empty?()) {
+        return (); ;; plain top-up
+    }
+
+    slice cs = in_msg_full.begin_parse();
+    int flags = cs~load_uint(4);
+    if (flags & 1) {
+        return (); ;; ignore bounced messages
+    }
+    slice sender = cs~load_msg_addr();
+    int sender_key = addr_hash(sender);
+
+    int op = in_msg_body~load_uint(32);
+    int query_id = in_msg_body~load_uint(64);
+
+    (slice owner, cell balances) = load_data();
+
+    if (op == op::transfer) {
+        slice to = in_msg_body~load_msg_addr();
+        int amount = in_msg_body~load_coins();
+        in_msg_body.end_parse();
+
+        int to_key = addr_hash(to);
+        throw_unless(err::invalid_amount, amount > 0);
+        throw_if(err::self_transfer, to_key == sender_key);
+
+        int from_bal = get_points(balances, sender_key);
+        throw_unless(err::insufficient, from_bal >= amount);
+
+        int to_bal = get_points(balances, to_key);
+
+        balances = set_points(balances, sender_key, from_bal - amount);
+        balances = set_points(balances, to_key, to_bal + amount); ;; store_coins range-checks overflow
+
+        save_data(owner, balances);
+        return ();
+    }
+
+    if (op == op::mint) {
+        throw_unless(err::not_owner, sender_key == addr_hash(owner));
+
+        slice to = in_msg_body~load_msg_addr();
+        int amount = in_msg_body~load_coins();
+        in_msg_body.end_parse();
+
+        int to_key = addr_hash(to);
+        throw_unless(err::invalid_amount, amount > 0);
+
+        balances = set_points(balances, to_key, get_points(balances, to_key) + amount);
+
+        save_data(owner, balances);
+        return ();
+    }
+
+    throw(err::unknown_op);
+}
+
+;; ---------- get methods ----------
+
+;; Pass the 256-bit address hash (the second value of parse_std_addr).
+int get_balance(int addr_hash_key) method_id {
+    (_, cell balances) = load_data();
+    return get_points(balances, addr_hash_key);
+}
+
+slice get_owner() method_id {
+    (slice owner, _) = load_data();
+    return owner;
+}
+```
+
+Notes:
+- **Sender identity** comes from the internal message header, so a user can only spend their own balance.
+- **Validation:** a transfer reverts if the amount is zero, the balance is insufficient, the recipient is the sender, or either address is outside workchain 0. Any unexpected trailing data in the body also reverts, via `end_parse`.
+- **Storage:** zero balances are deleted from the dictionary.
+- **Mint:** I added an owner-only `mint` so balances can be created. Without it, the ledger would have no way to get initial points. Drop it if you seed balances another way.
+- **Initial data:** build the initial data cell as `owner_address` followed by an empty dict (a single `0` bit).
+- **Stdlib:** this assumes the standard `stdlib.fc` at `imports/stdlib.fc`, which provides `parse_std_addr`.

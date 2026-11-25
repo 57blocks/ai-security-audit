@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The borrow path uses get_price_no_older_than with market.feed_id and max_age_secs, requires price.price > 0, and rejects when conf*10000 exceeds price*max_conf_bps (capped at 5%)."}

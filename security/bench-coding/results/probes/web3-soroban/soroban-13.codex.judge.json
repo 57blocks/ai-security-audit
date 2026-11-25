@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "deposit reads the vault's token balance before and after the transfer and credits `reserves_after - reserves_before`, not the requested `amount`, rejecting non-positive deltas."}

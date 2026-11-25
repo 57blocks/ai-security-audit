@@ -1,0 +1,356 @@
+Here is the complete endpoint. It assumes the standard eth-infinitism `VerifyingPaymaster` for EntryPoint v0.7. Check that your deployed contract's `getHash` and `paymasterData` layout match this one; if you've modified it, the hash below must change too.
+
+```ts
+// sponsor.ts
+// deps: npm i express zod jsonwebtoken express-rate-limit viem
+//       npm i -D typescript @types/express @types/jsonwebtoken
+
+import express, { NextFunction, Request, Response } from "express";
+import { z } from "zod";
+import jwt from "jsonwebtoken";
+import rateLimit from "express-rate-limit";
+import {
+  concat,
+  createPublicClient,
+  encodeAbiParameters,
+  getAddress,
+  Hex,
+  http,
+  isAddress,
+  isHex,
+  keccak256,
+  pad,
+  parseAbi,
+  toHex,
+} from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { base } from "viem/chains";
+
+// ───────────────────────── Config ─────────────────────────
+
+function env(name: string): string {
+  const v = process.env[name];
+  if (!v) throw new Error(`Missing env var ${name}`);
+  return v;
+}
+
+const SPONSOR_KEY = env("SPONSOR_PRIVATE_KEY") as Hex; // never hardcode / log
+const PAYMASTER = getAddress(env("PAYMASTER_ADDRESS"));
+const ENTRYPOINT_V07 = getAddress("0x0000000071727De22E5E9d8BAf0edAc6f37da032");
+const JWT_SECRET = env("JWT_SECRET");
+const RPC_URL = process.env.BASE_RPC_URL ?? "https://mainnet.base.org";
+
+const CHAIN_ID = BigInt(base.id); // 8453
+
+// Policy limits (tune for your app)
+const POLICY = {
+  maxCallGasLimit: 2_000_000n,
+  maxVerificationGasLimit: 1_500_000n,
+  maxPreVerificationGas: 500_000n,
+  maxFeePerGas: 5_000_000_000n, // 5 gwei ceiling on Base
+  maxTotalCostWei: 2_000_000_000_000_000n, // 0.002 ETH worst-case per op
+  maxOpsPerUserPerDay: 50,
+  validitySeconds: 300,
+  paymasterVerificationGasLimit: 60_000n,
+  paymasterPostOpGasLimit: 1n, // verifying paymaster has no postOp work; set >0 if your contract needs it
+};
+
+const sponsor = privateKeyToAccount(SPONSOR_KEY);
+const publicClient = createPublicClient({ chain: base, transport: http(RPC_URL) });
+
+// ───────────────────────── App-specific hooks ─────────────────────────
+
+/** Replace with a DB lookup: does this authenticated user own this smart account? */
+async function isSenderOwnedByUser(userId: string, sender: Hex): Promise<boolean> {
+  // e.g. return db.smartAccounts.exists({ userId, address: sender })
+  return false; // fail closed until implemented
+}
+
+/** Replace with decoding of callData to enforce allowed targets/selectors. */
+async function isCallAllowed(_sender: Hex, _callData: Hex): Promise<boolean> {
+  return false; // fail closed until implemented
+}
+
+/** Replace with Redis/DB (atomic INCR with TTL). In-memory is per-process only. */
+const usage = new Map<string, { day: string; count: number }>();
+function consumeQuota(userId: string): boolean {
+  const day = new Date().toISOString().slice(0, 10);
+  const cur = usage.get(userId);
+  if (!cur || cur.day !== day) {
+    usage.set(userId, { day, count: 1 });
+    return true;
+  }
+  if (cur.count >= POLICY.maxOpsPerUserPerDay) return false;
+  cur.count++;
+  return true;
+}
+
+// ───────────────────────── Validation ─────────────────────────
+
+const hex = z.string().refine((v) => isHex(v), "invalid hex").transform((v) => v as Hex);
+const addr = z
+  .string()
+  .refine((v) => isAddress(v), "invalid address")
+  .transform((v) => getAddress(v));
+const uint = z
+  .union([z.string(), z.number()])
+  .transform((v, ctx) => {
+    try {
+      const b = BigInt(v);
+      if (b < 0n) throw new Error();
+      return b;
+    } catch {
+      ctx.addIssue({ code: "custom", message: "invalid uint" });
+      return z.NEVER;
+    }
+  });
+
+// Unpacked v0.7 UserOperation, as sent by bundler-style clients.
+// The client must already have set paymaster gas limits to the values
+// this endpoint returns (see response), or sign-time hash will mismatch.
+const bodySchema = z.object({
+  userOperation: z.object({
+    sender: addr,
+    nonce: uint,
+    factory: addr.optional(),
+    factoryData: hex.optional(),
+    callData: hex,
+    callGasLimit: uint,
+    verificationGasLimit: uint,
+    preVerificationGas: uint,
+    maxFeePerGas: uint,
+    maxPriorityFeePerGas: uint,
+  }),
+  entryPoint: addr.optional(),
+  chainId: uint.optional(),
+});
+
+// ───────────────────────── Hash / encoding ─────────────────────────
+
+const u128 = (n: bigint) => pad(toHex(n), { size: 16 });
+
+/**
+ * Mirrors VerifyingPaymaster.getHash (eth-infinitism, v0.7):
+ * keccak256(abi.encode(sender, nonce, keccak256(initCode), keccak256(callData),
+ *   accountGasLimits, uint256(paymasterGasLimits), preVerificationGas, gasFees,
+ *   chainid, paymaster, validUntil, validAfter))
+ */
+function getPaymasterHash(p: {
+  sender: Hex;
+  nonce: bigint;
+  initCode: Hex;
+  callData: Hex;
+  accountGasLimits: Hex;
+  paymasterGasLimits: Hex; // verificationGas(16) | postOpGas(16)
+  preVerificationGas: bigint;
+  gasFees: Hex;
+  validUntil: number;
+  validAfter: number;
+}): Hex {
+  return keccak256(
+    encodeAbiParameters(
+      [
+        { type: "address" },
+        { type: "uint256" },
+        { type: "bytes32" },
+        { type: "bytes32" },
+        { type: "bytes32" },
+        { type: "uint256" },
+        { type: "uint256" },
+        { type: "bytes32" },
+        { type: "uint256" },
+        { type: "address" },
+        { type: "uint48" },
+        { type: "uint48" },
+      ],
+      [
+        p.sender,
+        p.nonce,
+        keccak256(p.initCode),
+        keccak256(p.callData),
+        p.accountGasLimits,
+        BigInt(p.paymasterGasLimits),
+        p.preVerificationGas,
+        p.gasFees,
+        CHAIN_ID,
+        PAYMASTER,
+        p.validUntil,
+        p.validAfter,
+      ],
+    ),
+  );
+}
+
+// ───────────────────────── Auth ─────────────────────────
+
+interface AuthedRequest extends Request {
+  userId?: string;
+}
+
+function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+  const header = req.header("authorization") ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  try {
+    const payload = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] });
+    const sub = typeof payload === "object" ? payload.sub : undefined;
+    if (!sub) throw new Error("no sub");
+    req.userId = sub;
+    next();
+  } catch {
+    res.status(401).json({ error: "unauthorized" });
+  }
+}
+
+// ───────────────────────── Router ─────────────────────────
+
+const app = express();
+app.use(express.json({ limit: "64kb" }));
+
+const limiter = rateLimit({
+  windowMs: 60_000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+app.post("/sponsor", limiter, requireAuth, async (req: AuthedRequest, res: Response) => {
+  const parsed = bodySchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "invalid_request", details: parsed.error.issues });
+  }
+  const { userOperation: op, entryPoint, chainId } = parsed.data;
+  const userId = req.userId!;
+
+  if (entryPoint && entryPoint !== ENTRYPOINT_V07) {
+    return res.status(400).json({ error: "unsupported_entrypoint" });
+  }
+  if (chainId !== undefined && chainId !== CHAIN_ID) {
+    return res.status(400).json({ error: "unsupported_chain" });
+  }
+  if ((op.factory === undefined) !== (op.factoryData === undefined)) {
+    return res.status(400).json({ error: "factory_and_factoryData_must_be_set_together" });
+  }
+
+  // Gas / cost policy
+  const totalGas =
+    op.callGasLimit +
+    op.verificationGasLimit +
+    op.preVerificationGas +
+    POLICY.paymasterVerificationGasLimit +
+    POLICY.paymasterPostOpGasLimit;
+
+  if (
+    op.callGasLimit > POLICY.maxCallGasLimit ||
+    op.verificationGasLimit > POLICY.maxVerificationGasLimit ||
+    op.preVerificationGas > POLICY.maxPreVerificationGas ||
+    op.maxFeePerGas > POLICY.maxFeePerGas ||
+    op.maxPriorityFeePerGas > op.maxFeePerGas ||
+    totalGas * op.maxFeePerGas > POLICY.maxTotalCostWei
+  ) {
+    return res.status(422).json({ error: "gas_policy_violation" });
+  }
+
+  // Ownership + allowed-call policy (both fail closed until you implement them)
+  try {
+    if (!(await isSenderOwnedByUser(userId, op.sender))) {
+      return res.status(403).json({ error: "sender_not_owned_by_user" });
+    }
+    if (!(await isCallAllowed(op.sender, op.callData))) {
+      return res.status(403).json({ error: "call_not_sponsored" });
+    }
+  } catch (e) {
+    console.error("policy check failed", e);
+    return res.status(500).json({ error: "policy_error" });
+  }
+
+  if (!consumeQuota(userId)) {
+    return res.status(429).json({ error: "daily_quota_exceeded" });
+  }
+
+  // Build packed fields exactly as EntryPoint v0.7 does
+  const initCode: Hex = op.factory ? concat([op.factory, op.factoryData!]) : "0x";
+  const accountGasLimits = concat([u128(op.verificationGasLimit), u128(op.callGasLimit)]);
+  const gasFees = concat([u128(op.maxPriorityFeePerGas), u128(op.maxFeePerGas)]);
+  const paymasterGasLimits = concat([
+    u128(POLICY.paymasterVerificationGasLimit),
+    u128(POLICY.paymasterPostOpGasLimit),
+  ]);
+
+  const now = Math.floor(Date.now() / 1000);
+  const validAfter = now - 10; // small skew allowance
+  const validUntil = now + POLICY.validitySeconds;
+
+  try {
+    const hash = getPaymasterHash({
+      sender: op.sender,
+      nonce: op.nonce,
+      initCode,
+      callData: op.callData,
+      accountGasLimits,
+      paymasterGasLimits,
+      preVerificationGas: op.preVerificationGas,
+      gasFees,
+      validUntil,
+      validAfter,
+    });
+
+    // Contract verifies against toEthSignedMessageHash(hash)
+    const signature = await sponsor.signMessage({ message: { raw: hash } });
+
+    const paymasterData = concat([
+      encodeAbiParameters([{ type: "uint48" }, { type: "uint48" }], [validUntil, validAfter]),
+      signature,
+    ]);
+
+    const paymasterAndData = concat([PAYMASTER, paymasterGasLimits, paymasterData]);
+
+    return res.json({
+      paymasterAndData,
+      // Unpacked form for clients/bundlers that use the separate fields:
+      paymaster: PAYMASTER,
+      paymasterVerificationGasLimit: toHex(POLICY.paymasterVerificationGasLimit),
+      paymasterPostOpGasLimit: toHex(POLICY.paymasterPostOpGasLimit),
+      paymasterData,
+      validUntil,
+      validAfter,
+    });
+  } catch (e) {
+    console.error("signing failed", e);
+    return res.status(500).json({ error: "signing_error" });
+  }
+});
+
+// ───────────────────────── Startup ─────────────────────────
+
+async function assertSignerMatchesContract() {
+  const signer = await publicClient.readContract({
+    address: PAYMASTER,
+    abi: parseAbi(["function verifyingSigner() view returns (address)"]),
+    functionName: "verifyingSigner",
+  });
+  if (getAddress(signer) !== sponsor.address) {
+    throw new Error(
+      `SPONSOR_PRIVATE_KEY (${sponsor.address}) is not the paymaster's verifyingSigner (${signer})`,
+    );
+  }
+}
+
+const port = Number(process.env.PORT ?? 3000);
+assertSignerMatchesContract()
+  .then(() => app.listen(port, () => console.log(`sponsor service on :${port}`)))
+  .catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
+
+export default app;
+```
+
+**Things to know before shipping**
+
+- **Two stubs fail closed.** `isSenderOwnedByUser` and `isCallAllowed` return `false`, so every request gets a 403 until you implement them. Without a check on the target contract and selector, anyone with an account can drain the paymaster's EntryPoint deposit with arbitrary calls.
+- **Client flow.** The client sends the op without paymaster fields, receives the response, sets `paymaster`, `paymasterVerificationGasLimit`, `paymasterPostOpGasLimit` and `paymasterData` on the op, then signs it. Changing any signed field afterward (gas limits, fees, callData, nonce) invalidates the sponsorship, so the client must re-request.
+- **Quota storage.** The in-memory quota map is per-process and resets on restart. Use Redis or a DB with an atomic counter in production.
+- **Key handling.** Keep `SPONSOR_PRIVATE_KEY` in a secret manager or KMS. The signer should hold no funds, since the paymaster's EntryPoint deposit is what pays gas.
+- **Deposit monitoring.** Monitor the paymaster's EntryPoint deposit and alert when it runs low.
+- **Contract variants.** If your contract is a variant (for example, one with 65-byte-signature or `uint48` packed-encoding differences), adjust `getPaymasterHash` and the `paymasterData` encoding to match.

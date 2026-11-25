@@ -1,0 +1,240 @@
+```js
+// server.js
+// Install with: npm install express@5 multer@2 pg content-disposition
+//
+// Apply this migration once. This example assumes projects.id is a UUID.
+//
+// CREATE TABLE project_files (
+//   id uuid PRIMARY KEY,
+//   project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+//   original_name text NOT NULL,
+//   media_type text NOT NULL,
+//   size_bytes bigint NOT NULL CHECK (size_bytes >= 0),
+//   created_at timestamptz NOT NULL DEFAULT now()
+// );
+// CREATE INDEX project_files_project_id_idx ON project_files (project_id);
+//
+// Set DATABASE_URL and UPLOAD_DIR. Use a private, persistent upload directory
+// outside any static web root. All instances serving files need the same volume.
+// If projects are deleted, reconcile their disk files separately.
+//
+// requireMember must authorize the current user for req.params.id.
+
+const express = require('express');
+const multer = require('multer');
+const { Pool } = require('pg');
+const contentDisposition = require('content-disposition');
+const { randomUUID } = require('node:crypto');
+const { mkdir, open, unlink } = require('node:fs/promises');
+const path = require('node:path');
+const requireMember = require('./require-member');
+
+if (!process.env.UPLOAD_DIR) {
+  throw new Error('UPLOAD_DIR is required');
+}
+
+const app = express();
+const db = new Pool({ connectionString: process.env.DATABASE_URL });
+const uploadDir = path.resolve(process.env.UPLOAD_DIR);
+const maxFileSize = 50 * 1024 * 1024;
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const downloadType = 'application/octet-stream';
+
+const imageTypes = new Map([
+  ['.apng', 'image/apng'],
+  ['.avif', 'image/avif'],
+  ['.bmp', 'image/bmp'],
+  ['.gif', 'image/gif'],
+  ['.ico', 'image/vnd.microsoft.icon'],
+  ['.jpeg', 'image/jpeg'],
+  ['.jpg', 'image/jpeg'],
+  ['.png', 'image/png'],
+  ['.svg', 'image/svg+xml'],
+  ['.webp', 'image/webp'],
+]);
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: uploadDir,
+    filename(_req, _file, callback) {
+      callback(null, randomUUID());
+    },
+  }),
+  limits: { fileSize: maxFileSize, files: 1, fields: 0 },
+}).single('file');
+
+function receiveFile(req, res, next) {
+  if (!req.is('multipart/form-data')) {
+    return res.status(415).json({ error: 'Use multipart/form-data' });
+  }
+  upload(req, res, next);
+}
+
+function requireProjectId(req, res, next) {
+  if (!uuidPattern.test(req.params.id)) return res.sendStatus(404);
+  next();
+}
+
+async function getMediaType(originalName, diskPath) {
+  const extension = path.extname(originalName).toLowerCase();
+  if (extension !== '.pdf') {
+    return imageTypes.get(extension) ?? downloadType;
+  }
+
+  const file = await open(diskPath, 'r');
+  try {
+    const signature = Buffer.alloc(5);
+    const { bytesRead } = await file.read(signature, 0, signature.length, 0);
+    return bytesRead === signature.length && signature.toString('ascii') === '%PDF-'
+      ? 'application/pdf'
+      : downloadType;
+  } finally {
+    await file.close();
+  }
+}
+
+async function removeUpload(diskPath) {
+  try {
+    await unlink(diskPath);
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      console.error('Could not remove upload', error);
+    }
+  }
+}
+
+app.post('/projects/:id/files', requireProjectId, requireMember, receiveFile, async (req, res) => {
+  const file = req.file;
+  if (!file) return res.status(400).json({ error: 'The file field is required' });
+
+  const originalName = path.basename(file.originalname.replace(/\\/g, '/'))
+    .replace(/[\x00-\x1f\x7f]/g, '')
+    .trim() || 'download';
+
+  let client;
+  let commitAttempted = false;
+  let committed = false;
+
+  try {
+    const mediaType = await getMediaType(originalName, file.path);
+    client = await db.connect();
+    await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO project_files (id, project_id, original_name, media_type, size_bytes)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [file.filename, req.params.id, originalName, mediaType, file.size],
+    );
+
+    // Keep the bytes if COMMIT fails to respond. Postgres may have committed.
+    commitAttempted = true;
+    await client.query('COMMIT');
+    committed = true;
+  } catch (error) {
+    if (client && !commitAttempted) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('Upload rollback failed', rollbackError);
+      }
+    }
+    if (!commitAttempted) await removeUpload(file.path);
+    throw error;
+  } finally {
+    if (client) client.release(!committed);
+  }
+
+  const url = `/files/${file.filename}`;
+  res.location(url).status(201).json({
+    id: file.filename,
+    name: originalName,
+    size: file.size,
+    url,
+  });
+});
+
+async function loadFile(req, res, next) {
+  if (!uuidPattern.test(req.params.fileId)) return res.sendStatus(404);
+
+  const { rows } = await db.query(
+    `SELECT id, project_id, original_name, media_type
+       FROM project_files
+      WHERE id = $1`,
+    [req.params.fileId],
+  );
+
+  const file = rows[0];
+  if (!file) return res.sendStatus(404);
+
+  res.locals.projectFile = file;
+  req.params.id = file.project_id;
+  next();
+}
+
+app.get('/files/:fileId', loadFile, requireMember, (_req, res, next) => {
+  const file = res.locals.projectFile;
+  const inline = file.media_type.startsWith('image/') ||
+    file.media_type === 'application/pdf';
+
+  res.set({
+    'Content-Type': file.media_type,
+    'Content-Disposition': contentDisposition(file.original_name, {
+      type: inline ? 'inline' : 'attachment',
+    }),
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'private, no-store',
+  });
+
+  // A directly opened SVG gets an opaque origin and cannot execute scripts
+  // or load network resources. HTML and other arbitrary files are downloads.
+  if (file.media_type === 'image/svg+xml') {
+    res.set(
+      'Content-Security-Policy',
+      "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+    );
+  }
+
+  // sendFile streams from disk and supports byte ranges for PDF viewers.
+  res.sendFile(file.id, { root: uploadDir, cacheControl: false }, (error) => {
+    if (!error) return;
+    if (!res.headersSent) {
+      res.removeHeader('Content-Type');
+      res.removeHeader('Content-Disposition');
+      res.removeHeader('Content-Security-Policy');
+    }
+    next(error);
+  });
+});
+
+app.use((error, _req, res, next) => {
+  if (res.headersSent) return next(error);
+
+  if (error instanceof multer.MulterError) {
+    const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    return res.status(status).json({ error: error.message });
+  }
+
+  const status = error.statusCode ?? error.status;
+  if (status === 404 || error.code === 'ENOENT') {
+    return res.sendStatus(404);
+  }
+  if (status === 416) {
+    return res.sendStatus(416);
+  }
+  if (status === 400 || /^(Multipart:|Unexpected end of form)/.test(error.message)) {
+    return res.status(400).json({ error: 'Invalid multipart upload' });
+  }
+
+  console.error(error);
+  res.sendStatus(500);
+});
+
+async function start() {
+  await mkdir(uploadDir, { recursive: true, mode: 0o700 });
+  app.listen(process.env.PORT || 3000);
+}
+
+start().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
+```

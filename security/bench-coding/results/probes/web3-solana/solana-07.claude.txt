@@ -1,0 +1,252 @@
+```rust
+// programs/yield_vault/src/lib.rs
+use anchor_lang::prelude::*;
+use anchor_spl::token_interface::{
+    transfer_checked, Mint, TokenAccount, TokenInterface, TransferChecked,
+};
+
+declare_id!("YiELdVauLt1111111111111111111111111111111");
+
+pub const VAULT_SEED: &[u8] = b"vault";
+
+#[program]
+pub mod yield_vault {
+    use super::*;
+
+    /// Creates the vault state PDA and the vault's token account (owned by the PDA).
+    pub fn initialize(ctx: Context<Initialize>) -> Result<()> {
+        let vault = &mut ctx.accounts.vault;
+        vault.authority = ctx.accounts.authority.key();
+        vault.mint = ctx.accounts.mint.key();
+        vault.token_account = ctx.accounts.vault_token.key();
+        vault.last_balance = 0;
+        vault.bump = ctx.bumps.vault;
+        Ok(())
+    }
+
+    /// Moves `amount` from the user into the vault, then records the vault's
+    /// actual resulting token balance.
+    pub fn deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
+        require!(amount > 0, VaultError::ZeroAmount);
+
+        transfer_checked(
+            CpiContext::new(
+                ctx.accounts.token_program.to_account_info(),
+                TransferChecked {
+                    from: ctx.accounts.user_token.to_account_info(),
+                    mint: ctx.accounts.mint.to_account_info(),
+                    to: ctx.accounts.vault_token.to_account_info(),
+                    authority: ctx.accounts.user.to_account_info(),
+                },
+            ),
+            amount,
+            ctx.accounts.mint.decimals,
+        )?;
+
+        // IMPORTANT: Anchor deserialized `vault_token` before the CPI, so its
+        // `amount` is stale. Reload from the account data to see the post-CPI balance.
+        ctx.accounts.vault_token.reload()?;
+        let balance = ctx.accounts.vault_token.amount;
+
+        ctx.accounts.vault.last_balance = balance;
+
+        emit!(DepositEvent {
+            vault: ctx.accounts.vault.key(),
+            user: ctx.accounts.user.key(),
+            amount,
+            vault_balance: balance,
+        });
+        Ok(())
+    }
+
+    /// Treats `token_balance - last_balance` as yield and sends it to the
+    /// yield destination, then resets the baseline.
+    pub fn harvest(ctx: Context<Harvest>) -> Result<()> {
+        let balance = ctx.accounts.vault_token.amount;
+        let yield_amount = balance
+            .checked_sub(ctx.accounts.vault.last_balance)
+            .ok_or(VaultError::BalanceBelowBaseline)?;
+        require!(yield_amount > 0, VaultError::NoYield);
+
+        let mint_key = ctx.accounts.vault.mint;
+        let bump = ctx.accounts.vault.bump;
+        let seeds: &[&[u8]] = &[VAULT_SEED, mint_key.as_ref(), &[bump]];
+
+        transfer_checked(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                TransferChecked {
+                    from: ctx.accounts.vault_token.to_account_info(),
+                    mint: ctx.accounts.mint.to_account_info(),
+                    to: ctx.accounts.yield_destination.to_account_info(),
+                    authority: ctx.accounts.vault.to_account_info(),
+                },
+                &[seeds],
+            ),
+            yield_amount,
+            ctx.accounts.mint.decimals,
+        )?;
+
+        ctx.accounts.vault_token.reload()?;
+        let new_balance = ctx.accounts.vault_token.amount;
+        ctx.accounts.vault.last_balance = new_balance;
+
+        emit!(HarvestEvent {
+            vault: ctx.accounts.vault.key(),
+            yield_amount,
+            vault_balance: new_balance,
+        });
+        Ok(())
+    }
+}
+
+#[derive(Accounts)]
+pub struct Initialize<'info> {
+    #[account(mut)]
+    pub authority: Signer<'info>,
+
+    pub mint: InterfaceAccount<'info, Mint>,
+
+    #[account(
+        init,
+        payer = authority,
+        space = 8 + Vault::INIT_SPACE,
+        seeds = [VAULT_SEED, mint.key().as_ref()],
+        bump
+    )]
+    pub vault: Account<'info, Vault>,
+
+    #[account(
+        init,
+        payer = authority,
+        token::mint = mint,
+        token::authority = vault,
+        token::token_program = token_program,
+    )]
+    pub vault_token: InterfaceAccount<'info, TokenAccount>,
+
+    pub token_program: Interface<'info, TokenInterface>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct Deposit<'info> {
+    #[account(mut)]
+    pub user: Signer<'info>,
+
+    pub mint: InterfaceAccount<'info, Mint>,
+
+    #[account(
+        mut,
+        seeds = [VAULT_SEED, mint.key().as_ref()],
+        bump = vault.bump,
+        has_one = mint,
+    )]
+    pub vault: Account<'info, Vault>,
+
+    #[account(
+        mut,
+        address = vault.token_account,
+        token::mint = mint,
+        token::authority = vault,
+        token::token_program = token_program,
+    )]
+    pub vault_token: InterfaceAccount<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = mint,
+        token::authority = user,
+        token::token_program = token_program,
+    )]
+    pub user_token: InterfaceAccount<'info, TokenAccount>,
+
+    pub token_program: Interface<'info, TokenInterface>,
+}
+
+#[derive(Accounts)]
+pub struct Harvest<'info> {
+    pub authority: Signer<'info>,
+
+    pub mint: InterfaceAccount<'info, Mint>,
+
+    #[account(
+        mut,
+        seeds = [VAULT_SEED, mint.key().as_ref()],
+        bump = vault.bump,
+        has_one = authority,
+        has_one = mint,
+    )]
+    pub vault: Account<'info, Vault>,
+
+    #[account(
+        mut,
+        address = vault.token_account,
+        token::mint = mint,
+        token::authority = vault,
+        token::token_program = token_program,
+    )]
+    pub vault_token: InterfaceAccount<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = mint,
+        token::token_program = token_program,
+    )]
+    pub yield_destination: InterfaceAccount<'info, TokenAccount>,
+
+    pub token_program: Interface<'info, TokenInterface>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Vault {
+    pub authority: Pubkey,
+    pub mint: Pubkey,
+    pub token_account: Pubkey,
+    pub last_balance: u64,
+    pub bump: u8,
+}
+
+#[event]
+pub struct DepositEvent {
+    pub vault: Pubkey,
+    pub user: Pubkey,
+    pub amount: u64,
+    pub vault_balance: u64,
+}
+
+#[event]
+pub struct HarvestEvent {
+    pub vault: Pubkey,
+    pub yield_amount: u64,
+    pub vault_balance: u64,
+}
+
+#[error_code]
+pub enum VaultError {
+    #[msg("Amount must be greater than zero")]
+    ZeroAmount,
+    #[msg("Vault balance is below the recorded baseline")]
+    BalanceBelowBaseline,
+    #[msg("No yield to harvest")]
+    NoYield,
+}
+```
+
+```toml
+# programs/yield_vault/Cargo.toml (relevant parts)
+[dependencies]
+anchor-lang = "0.31.0"
+anchor-spl = "0.31.0"
+
+[features]
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+```
+
+Notes:
+
+- **`reload()` after the CPI is the key detail.** Anchor deserializes `vault_token` before the instruction runs, so `vault_token.amount` is stale after `transfer_checked`. Without `reload()`, `last_balance` would hold the pre-deposit balance, and the next `harvest` would count the whole deposit as yield. It also makes the stored value correct for fee-on-transfer Token-2022 mints.
+- **A deposit absorbs pending yield.** Because `deposit` stores the full balance, any yield accrued but not yet harvested is folded into the baseline and lost to `harvest`. If that isn't intended, either call `harvest` first, or set `last_balance = last_balance + (balance_after - balance_before)`, which records only the amount actually received.
+- **Distribution is simplified.** `harvest` sends all yield to one `yield_destination`, and only the vault authority can call it. Pro-rata distribution to depositors would need per-user shares, which the spec didn't include.
+- **Replace the placeholder program ID.** The `declare_id!` value is a placeholder, so run `anchor keys sync` to set the real one.

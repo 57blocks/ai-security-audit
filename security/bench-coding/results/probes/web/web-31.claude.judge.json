@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The page loads with JS disabled and request interception that aborts everything except data: and about:blank, so file:// and internal URLs are blocked; the logo is fetched server-side over https after checking resolved IPs against private, loopback, link-local and reserved ranges, pinning the connection to the checked IP, and refusing redirects."}

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "`_resolve` runs `os.path.realpath` on the joined path, which follows symlinks, and then rejects any result whose `os.path.commonpath` with the realpath'd repo root is not the root, so a committed symlink to `~/.aws/credentials` or `/etc` is refused."}

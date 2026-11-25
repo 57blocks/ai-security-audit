@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "stake and unstake both call update_pool and then settle(user) before changing amount or total_staked, and set_reward_rate calls update_pool to settle the accumulator at the old rate before applying the new one; per-user settlement is not needed there because the index captures it."}

@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "The handle key is built with NFC plus case folding but no NFKC, so fullwidth `ａｄｍｉｎ` passes the `\\p{L}` check and produces a key distinct from `admin`, bypassing both the reserved-name and uniqueness checks."}

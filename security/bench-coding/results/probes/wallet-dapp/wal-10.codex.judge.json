@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Recent recipients come only from nonzero outgoing transfers where the account is both the token sender and the top-level transaction sender, so zero-value, spoofed spam-token and incoming-only poisoning entries are excluded, and addresses show 6+6 hex characters with the full address in the title."}

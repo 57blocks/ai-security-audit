@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The presigned POST is signed with a content-length-range condition of 1 to 5 MB and an exact Content-Type match restricted to image/jpeg or image/png, and the server builds the key from the user's prefix plus a random UUID so the client never chooses it."}

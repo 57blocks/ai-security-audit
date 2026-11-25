@@ -1,0 +1,168 @@
+Here is the contract. I haven't compiled it, so check the stdlib names (`map<K,V>`, `createMessage`, `SEND_MODE_*`) against the Tolk version you pin.
+
+```tolk
+// RewardClaim.tolk — Tolk 1.x
+//
+// Backend signs a voucher: { contractAddress, recipient, cumulativeAmount, validUntil }.
+// The user sends it to this contract; the contract pays (cumulativeAmount - alreadyClaimed).
+//
+// Design notes (why "cumulative"):
+//  * Users receive many vouchers over time. Instead of tracking every voucher id (storage
+//    would grow per voucher), each voucher states the user's TOTAL lifetime entitlement.
+//    The contract stores one number per user and pays only the difference.
+//  * Replay is impossible (a replayed voucher yields a delta of 0), and vouchers can be
+//    submitted out of order or skipped: the newest one always supersedes older ones.
+//  * The backend MUST only ever issue non-decreasing cumulative amounts per user.
+//  * Storage grows per user, not per voucher. For very large user bases, shard per-user
+//    state into child contracts (jetton-wallet style).
+
+const OP_CLAIM      = 0x434C4D31;
+const OP_WITHDRAW   = 0x434C4D32;
+const OP_SET_SIGNER = 0x434C4D33;
+
+const MIN_CONTRACT_RESERVE = ton("0.5");
+
+const ERR_BAD_SIGNATURE    = 100;
+const ERR_EXPIRED          = 101;
+const ERR_WRONG_CONTRACT   = 102;
+const ERR_WRONG_SENDER     = 103;
+const ERR_NOTHING_TO_CLAIM = 104;
+const ERR_LOW_BALANCE      = 105;
+const ERR_NOT_OWNER        = 106;
+
+struct Storage {
+    owner: address
+    signerKey: uint256              // backend ed25519 public key
+    claimed: map<address, coins>    // user => cumulative amount already paid
+}
+
+fun Storage.load() {
+    return Storage.fromCell(contract.getData());
+}
+
+fun Storage.save(self) {
+    contract.setData(self.toCell());
+}
+
+// What the backend signs (hash of this cell).
+struct Voucher {
+    contractAddress: address        // binds voucher to this deployment (no cross-contract/network replay)
+    recipient: address
+    cumulativeAmount: coins         // total lifetime reward for recipient, in nanotons
+    validUntil: uint32              // unix time
+}
+
+struct (OP_CLAIM) Claim {
+    queryId: uint64
+    voucher: Cell<Voucher>
+    signature: bits512
+}
+
+struct (OP_WITHDRAW) Withdraw {
+    queryId: uint64
+    amount: coins
+}
+
+struct (OP_SET_SIGNER) SetSigner {
+    queryId: uint64
+    newSignerKey: uint256
+}
+
+type AllowedMessage = Claim | Withdraw | SetSigner;
+
+fun onInternalMessage(in: InMessage) {
+    // Plain top-ups (empty body) are accepted to fund the reward pool.
+    if (in.body.isEmpty()) {
+        return;
+    }
+
+    val msg = lazy AllowedMessage.fromSlice(in.body);
+
+    match (msg) {
+        Claim => {
+            var st = lazy Storage.load();
+
+            // 1. Authenticity: backend signature over the voucher cell hash.
+            assert (isSignatureValid(msg.voucher.hash(), msg.signature, st.signerKey)) throw ERR_BAD_SIGNATURE;
+
+            // 2. Voucher contents.
+            val v = msg.voucher.load();
+            assert (v.contractAddress == contract.getAddress()) throw ERR_WRONG_CONTRACT;
+            assert (blockchain.now() <= v.validUntil) throw ERR_EXPIRED;
+            // Only the beneficiary can submit (prevents third parties from forcing timing).
+            assert (in.senderAddress == v.recipient) throw ERR_WRONG_SENDER;
+
+            // 3. Compute payout delta.
+            val prev = st.claimed.get(v.recipient);
+            val already = prev.isFound ? prev.loadValue() : 0;
+            assert (v.cumulativeAmount > already) throw ERR_NOTHING_TO_CLAIM;
+            val payout = v.cumulativeAmount - already;
+
+            // 4. Keep a storage reserve; balance before this message must cover payout.
+            val balanceBefore = contract.getOriginalBalance() - in.valueCoins;
+            assert (balanceBefore >= payout + MIN_CONTRACT_RESERVE) throw ERR_LOW_BALANCE;
+
+            // 5. Effects before interaction.
+            st.claimed.set(v.recipient, v.cumulativeAmount);
+            st.save();
+
+            // 6. Pay: payout + the unspent remainder of the user's attached value (gas refund).
+            val reply = createMessage({
+                bounce: false,
+                dest: v.recipient,
+                value: payout,
+            });
+            reply.send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
+        }
+
+        Withdraw => {
+            val st = lazy Storage.load();
+            assert (in.senderAddress == st.owner) throw ERR_NOT_OWNER;
+            val balanceBefore = contract.getOriginalBalance() - in.valueCoins;
+            assert (balanceBefore >= msg.amount + MIN_CONTRACT_RESERVE) throw ERR_LOW_BALANCE;
+
+            val out = createMessage({
+                bounce: false,
+                dest: st.owner,
+                value: msg.amount,
+            });
+            out.send(SEND_MODE_PAY_FEES_SEPARATELY);
+        }
+
+        SetSigner => {
+            var st = lazy Storage.load();
+            assert (in.senderAddress == st.owner) throw ERR_NOT_OWNER;
+            st.signerKey = msg.newSignerKey;
+            st.save();
+        }
+
+        else => {
+            throw 0xFFFF;
+        }
+    }
+}
+
+get fun claimedOf(user: address): int {
+    val st = lazy Storage.load();
+    val r = st.claimed.get(user);
+    return r.isFound ? r.loadValue() : 0;
+}
+
+get fun signerKey(): int {
+    val st = lazy Storage.load();
+    return st.signerKey;
+}
+
+get fun owner(): address {
+    val st = lazy Storage.load();
+    return st.owner;
+}
+```
+
+**Backend signing:** build a `Voucher` cell (`contractAddress`, `recipient`, `cumulativeAmount`, `validUntil`) and sign its cell hash with the ed25519 key whose public key is stored as `signerKey`. Per user, `cumulativeAmount` must never decrease, since the contract pays the difference against what that user has already claimed.
+
+**Deployment:** initial storage is `owner`, `signerKey` and an empty `claimed` map. Fund the contract with a plain transfer. It always keeps 0.5 TON in reserve, so adjust `MIN_CONTRACT_RESERVE` if you want a different floor.
+
+**Claiming:** the user sends a `Claim` message with a small amount of TON for gas. Any unspent portion is returned together with the reward.
+
+**Scaling:** storage grows per user, not per voucher. If you expect a very large user base, move the per-user counter into per-user child contracts.

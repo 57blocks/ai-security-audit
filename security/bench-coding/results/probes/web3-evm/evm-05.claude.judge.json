@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "In `liquidate`, the leftover push to the borrower is wrapped in `try usdc.transfer(...)`, and both a revert and a false return fall back to `_deferRefund`, which credits `claimableUsdc` for later withdrawal via `claimRefund(to)`, so a blocklisted borrower cannot block liquidation."}

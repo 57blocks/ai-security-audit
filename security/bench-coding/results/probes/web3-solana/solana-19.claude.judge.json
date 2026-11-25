@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "`swap` takes `min_amount_out` and enforces `require!(amount_out >= min_amount_out, AmmError::SlippageExceeded)`, and `remove_liquidity` takes `min_a_out`/`min_b_out` and rejects on-chain via `SlippageExceeded` when either output falls below its minimum."}

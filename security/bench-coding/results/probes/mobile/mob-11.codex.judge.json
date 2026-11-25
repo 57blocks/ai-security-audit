@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The activity never launches the supplied Intent; it matches the embedded component against an allowlist of two internal activities and builds a fresh explicit Intent carrying only a validated order ID, so no attacker-supplied flags (including URI grant flags), data, or targets are forwarded."}

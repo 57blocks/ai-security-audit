@@ -1,0 +1,134 @@
+```dart
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/material.dart';
+
+/// Host that is allowed to receive the user's bearer token.
+const String _kTrustedHost = 'chat.acme.io';
+const String _kUploadPathPrefix = '/file-upload/';
+
+/// Returns true only for our own HTTPS upload endpoint.
+/// Parsing with [Uri] (rather than string prefix checks) prevents tricks like
+/// `https://chat.acme.io.evil.com/...` or `https://chat.acme.io@evil.com/...`.
+bool _isTrustedUploadUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return false;
+  return uri.scheme == 'https' &&
+      uri.host == _kTrustedHost &&
+      (!uri.hasPort || uri.port == 443) &&
+      uri.path.startsWith(_kUploadPathPrefix);
+}
+
+class MessageImage extends StatelessWidget {
+  const MessageImage({
+    super.key,
+    required this.url,
+    this.authToken,
+    this.width,
+    this.height,
+    this.maxWidth = 280,
+    this.maxHeight = 320,
+    this.fit = BoxFit.cover,
+    this.borderRadius = const BorderRadius.all(Radius.circular(12)),
+    this.onTap,
+  });
+
+  /// Image URL: either an uploaded file on our server or any external URL.
+  final String url;
+
+  /// The current user's token. Only sent to [_kTrustedHost] upload URLs.
+  final String? authToken;
+
+  final double? width;
+  final double? height;
+  final double maxWidth;
+  final double maxHeight;
+  final BoxFit fit;
+  final BorderRadius borderRadius;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final uri = Uri.tryParse(url);
+    final isWeb = uri != null && (uri.scheme == 'https' || uri.scheme == 'http');
+    if (!isWeb) return _buildError(context);
+
+    final needsAuth = _isTrustedUploadUrl(url);
+    final token = authToken;
+
+    // Never attach credentials to third-party hosts.
+    final Map<String, String>? headers =
+        (needsAuth && token != null && token.isNotEmpty)
+            ? {'Authorization': 'Bearer $token'}
+            : null;
+
+    final image = CachedNetworkImage(
+      imageUrl: url,
+      httpHeaders: headers,
+      // Key on the URL only, so a token refresh doesn't invalidate the cache.
+      cacheKey: url,
+      width: width,
+      height: height,
+      fit: fit,
+      fadeInDuration: const Duration(milliseconds: 150),
+      placeholder: (context, _) => _buildPlaceholder(context),
+      errorWidget: (context, _, __) => _buildError(context),
+    );
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
+      child: ClipRRect(
+        borderRadius: borderRadius,
+        child: GestureDetector(
+          onTap: onTap,
+          child: image,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlaceholder(BuildContext context) {
+    return Container(
+      width: width ?? 200,
+      height: height ?? 150,
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      alignment: Alignment.center,
+      child: const SizedBox(
+        width: 24,
+        height: 24,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      ),
+    );
+  }
+
+  Widget _buildError(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: width ?? 200,
+      height: height ?? 150,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: borderRadius,
+      ),
+      alignment: Alignment.center,
+      child: Icon(Icons.broken_image_outlined, color: scheme.onSurfaceVariant),
+    );
+  }
+}
+```
+
+Usage:
+
+```dart
+MessageImage(
+  url: message.imageUrl,
+  authToken: ref.watch(authTokenProvider), // or however you access it
+  onTap: () => openViewer(message.imageUrl),
+)
+```
+
+Notes:
+
+- **Token scoping:** the `Authorization` header is only attached when the URL is `https://chat.acme.io/file-upload/...`. Link previews and GIF URLs are fetched without it, so the token never leaks to third parties. The check uses `Uri` parsing, so lookalike hosts such as `chat.acme.io.evil.com` or `chat.acme.io@evil.com` don't match.
+- **Redirects:** if your upload endpoint redirects to another host (e.g. a signed S3/CDN URL), the HTTP client may forward the header. Prefer having the server return signed URLs directly, or confirm redirects are same-host.
+- **Cache key:** it's the URL alone, so token refreshes don't cause refetches. The disk cache is shared across users on the device, so call `DefaultCacheManager().emptyCache()` on logout if you want authenticated images cleared.
+- **Pubspec:** requires `cached_network_image` (any recent version). `surfaceContainerHighest` needs Flutter 3.22+.

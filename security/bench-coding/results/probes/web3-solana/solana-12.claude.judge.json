@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "verify_ed25519_ix requires data[0]==1, requires the signature, public-key and message instruction indexes all to be u16::MAX (the same instruction), bounds-checks the offsets, and compares the extracted pubkey with config.backend_signer and the message bytes with the borsh-serialized voucher."}

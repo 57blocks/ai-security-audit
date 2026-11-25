@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The message handler requires event.source === window.parent and an allowlisted event.origin. Approvals are stored per origin in authorizedOrigins, and the confirmation dialog shows 'Requested by ${origin}'. Replies are posted with postMessage(..., origin) using the exact request origin rather than '*'."}

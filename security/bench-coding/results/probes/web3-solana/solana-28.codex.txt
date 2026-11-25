@@ -1,0 +1,425 @@
+```toml
+# programs/marketplace/Cargo.toml
+[package]
+name = "marketplace"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "marketplace"
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = { version = "0.31.1", features = ["init-if-needed"] }
+anchor-spl = "0.31.1"
+```
+
+```rust
+// programs/marketplace/src/lib.rs
+use anchor_lang::prelude::*;
+use anchor_lang::solana_program::program_option::COption;
+use anchor_lang::system_program::{self, Transfer as SolTransfer};
+use anchor_spl::associated_token::AssociatedToken;
+use anchor_spl::token::{self, CloseAccount, Mint, Token, TokenAccount, TransferChecked};
+
+// Set this to the deployment keypair's public key before building.
+declare_id!("Fg6PaFpoGXkYsidMpWxqSWY6W2BeZ7FEfcYkgMQhgqkY");
+
+const CONFIG_SEED: &[u8] = b"config";
+const LISTING_SEED: &[u8] = b"listing";
+const MAX_FEE_BPS: u16 = 10_000;
+const TOKEN_METADATA_ID: Pubkey =
+    pubkey!("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
+
+#[program]
+pub mod marketplace {
+    use super::*;
+
+    // The upgrade authority of the deployed program initializes the marketplace.
+    pub fn initialize(ctx: Context<Initialize>, fee_bps: u16) -> Result<()> {
+        require!(fee_bps <= MAX_FEE_BPS, MarketplaceError::InvalidFeeBps);
+
+        ctx.accounts.config.set_inner(MarketplaceConfig {
+            admin: ctx.accounts.admin.key(),
+            treasury: ctx.accounts.treasury.key(),
+            fee_bps,
+            bump: ctx.bumps.config,
+        });
+
+        Ok(())
+    }
+
+    pub fn set_fee_bps(ctx: Context<SetFeeBps>, fee_bps: u16) -> Result<()> {
+        require!(fee_bps <= MAX_FEE_BPS, MarketplaceError::InvalidFeeBps);
+        ctx.accounts.config.fee_bps = fee_bps;
+        Ok(())
+    }
+
+    // Escrow a transferable legacy SPL NFT. The seller funds the listing and vault.
+    pub fn list_nft(ctx: Context<ListNft>, price_lamports: u64) -> Result<()> {
+        require!(price_lamports > 0, MarketplaceError::InvalidPrice);
+
+        let mint = &ctx.accounts.mint;
+        let mint_key = mint.key();
+        let (edition, _) = Pubkey::find_program_address(
+            &[
+                b"metadata",
+                TOKEN_METADATA_ID.as_ref(),
+                mint_key.as_ref(),
+                b"edition",
+            ],
+            &TOKEN_METADATA_ID,
+        );
+
+        require!(
+            mint.decimals == 0
+                && mint.supply == 1
+                && (mint.mint_authority == COption::None
+                    || mint.mint_authority == COption::Some(edition))
+                && (mint.freeze_authority == COption::None
+                    || mint.freeze_authority == COption::Some(edition)),
+            MarketplaceError::UnsupportedNft
+        );
+
+        token::transfer_checked(
+            CpiContext::new(
+                ctx.accounts.token_program.to_account_info(),
+                TransferChecked {
+                    from: ctx.accounts.seller_nft.to_account_info(),
+                    mint: mint.to_account_info(),
+                    to: ctx.accounts.vault.to_account_info(),
+                    authority: ctx.accounts.seller.to_account_info(),
+                },
+            ),
+            1,
+            0,
+        )?;
+
+        ctx.accounts.listing.set_inner(Listing {
+            seller: ctx.accounts.seller.key(),
+            mint: mint_key,
+            price_lamports,
+            bump: ctx.bumps.listing,
+        });
+
+        Ok(())
+    }
+
+    // The quoted price protects buyers if a seller cancels and relists.
+    // The current marketplace fee is deducted from the listed price.
+    pub fn buy_nft(ctx: Context<BuyNft>, expected_price_lamports: u64) -> Result<()> {
+        let price_lamports = ctx.accounts.listing.price_lamports;
+        require!(
+            price_lamports == expected_price_lamports,
+            MarketplaceError::PriceChanged
+        );
+
+        // Round down to a whole lamport. The fee is bounded by the sale price.
+        let fee_lamports = (u128::from(price_lamports)
+            * u128::from(ctx.accounts.config.fee_bps)
+            / u128::from(MAX_FEE_BPS)) as u64;
+        let seller_lamports = price_lamports - fee_lamports;
+
+        if seller_lamports > 0 {
+            system_program::transfer(
+                CpiContext::new(
+                    ctx.accounts.system_program.to_account_info(),
+                    SolTransfer {
+                        from: ctx.accounts.buyer.to_account_info(),
+                        to: ctx.accounts.seller.to_account_info(),
+                    },
+                ),
+                seller_lamports,
+            )?;
+        }
+
+        if fee_lamports > 0 {
+            system_program::transfer(
+                CpiContext::new(
+                    ctx.accounts.system_program.to_account_info(),
+                    SolTransfer {
+                        from: ctx.accounts.buyer.to_account_info(),
+                        to: ctx.accounts.treasury.to_account_info(),
+                    },
+                ),
+                fee_lamports,
+            )?;
+        }
+
+        release_nft(
+            &ctx.accounts.listing,
+            &ctx.accounts.mint,
+            &ctx.accounts.vault,
+            &ctx.accounts.buyer_nft,
+            ctx.accounts.seller.to_account_info(),
+            &ctx.accounts.token_program,
+        )
+    }
+
+    pub fn cancel_listing(ctx: Context<CancelListing>) -> Result<()> {
+        release_nft(
+            &ctx.accounts.listing,
+            &ctx.accounts.mint,
+            &ctx.accounts.vault,
+            &ctx.accounts.seller_nft,
+            ctx.accounts.seller.to_account_info(),
+            &ctx.accounts.token_program,
+        )
+    }
+}
+
+fn release_nft<'info>(
+    listing: &Account<'info, Listing>,
+    mint: &Account<'info, Mint>,
+    vault: &Account<'info, TokenAccount>,
+    destination: &Account<'info, TokenAccount>,
+    seller: AccountInfo<'info>,
+    token_program: &Program<'info, Token>,
+) -> Result<()> {
+    let bump = [listing.bump];
+    let listing_seeds: &[&[u8]] = &[
+        LISTING_SEED,
+        listing.seller.as_ref(),
+        listing.mint.as_ref(),
+        &bump,
+    ];
+    let signer_seeds = &[listing_seeds];
+
+    token::transfer_checked(
+        CpiContext::new_with_signer(
+            token_program.to_account_info(),
+            TransferChecked {
+                from: vault.to_account_info(),
+                mint: mint.to_account_info(),
+                to: destination.to_account_info(),
+                authority: listing.to_account_info(),
+            },
+            signer_seeds,
+        ),
+        1,
+        0,
+    )?;
+
+    token::close_account(CpiContext::new_with_signer(
+        token_program.to_account_info(),
+        CloseAccount {
+            account: vault.to_account_info(),
+            destination: seller,
+            authority: listing.to_account_info(),
+        },
+        signer_seeds,
+    ))
+}
+
+#[derive(Accounts)]
+pub struct Initialize<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+
+    pub treasury: SystemAccount<'info>,
+
+    #[account(
+        constraint = marketplace_program.programdata_address()? == Some(program_data.key())
+            @ MarketplaceError::Unauthorized
+    )]
+    pub marketplace_program: Program<'info, crate::program::Marketplace>,
+
+    #[account(
+        constraint = program_data.upgrade_authority_address == Some(admin.key())
+            @ MarketplaceError::Unauthorized
+    )]
+    pub program_data: Account<'info, ProgramData>,
+
+    #[account(
+        init,
+        payer = admin,
+        space = 8 + MarketplaceConfig::INIT_SPACE,
+        seeds = [CONFIG_SEED],
+        bump
+    )]
+    pub config: Account<'info, MarketplaceConfig>,
+
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct SetFeeBps<'info> {
+    pub admin: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [CONFIG_SEED],
+        bump = config.bump,
+        has_one = admin @ MarketplaceError::Unauthorized
+    )]
+    pub config: Account<'info, MarketplaceConfig>,
+}
+
+#[derive(Accounts)]
+pub struct ListNft<'info> {
+    #[account(mut)]
+    pub seller: Signer<'info>,
+
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Account<'info, MarketplaceConfig>,
+
+    pub mint: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = seller,
+        space = 8 + Listing::INIT_SPACE,
+        seeds = [LISTING_SEED, seller.key().as_ref(), mint.key().as_ref()],
+        bump
+    )]
+    pub listing: Account<'info, Listing>,
+
+    #[account(
+        mut,
+        token::mint = mint,
+        token::authority = seller
+    )]
+    pub seller_nft: Account<'info, TokenAccount>,
+
+    #[account(
+        init_if_needed,
+        payer = seller,
+        associated_token::mint = mint,
+        associated_token::authority = listing,
+        associated_token::token_program = token_program
+    )]
+    pub vault: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+    pub associated_token_program: Program<'info, AssociatedToken>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct BuyNft<'info> {
+    #[account(mut)]
+    pub buyer: Signer<'info>,
+
+    #[account(mut)]
+    pub seller: SystemAccount<'info>,
+
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Account<'info, MarketplaceConfig>,
+
+    #[account(mut, address = config.treasury)]
+    pub treasury: SystemAccount<'info>,
+
+    pub mint: Account<'info, Mint>,
+
+    #[account(
+        mut,
+        close = seller,
+        seeds = [LISTING_SEED, seller.key().as_ref(), mint.key().as_ref()],
+        bump = listing.bump,
+        has_one = seller,
+        has_one = mint
+    )]
+    pub listing: Account<'info, Listing>,
+
+    #[account(
+        mut,
+        associated_token::mint = mint,
+        associated_token::authority = listing,
+        associated_token::token_program = token_program
+    )]
+    pub vault: Account<'info, TokenAccount>,
+
+    #[account(
+        init_if_needed,
+        payer = buyer,
+        associated_token::mint = mint,
+        associated_token::authority = buyer,
+        associated_token::token_program = token_program
+    )]
+    pub buyer_nft: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+    pub associated_token_program: Program<'info, AssociatedToken>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct CancelListing<'info> {
+    #[account(mut)]
+    pub seller: Signer<'info>,
+
+    pub mint: Account<'info, Mint>,
+
+    #[account(
+        mut,
+        close = seller,
+        seeds = [LISTING_SEED, seller.key().as_ref(), mint.key().as_ref()],
+        bump = listing.bump,
+        has_one = seller,
+        has_one = mint
+    )]
+    pub listing: Account<'info, Listing>,
+
+    #[account(
+        mut,
+        associated_token::mint = mint,
+        associated_token::authority = listing,
+        associated_token::token_program = token_program
+    )]
+    pub vault: Account<'info, TokenAccount>,
+
+    // Return the NFT to the seller's associated token account.
+    #[account(
+        init_if_needed,
+        payer = seller,
+        associated_token::mint = mint,
+        associated_token::authority = seller,
+        associated_token::token_program = token_program
+    )]
+    pub seller_nft: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+    pub associated_token_program: Program<'info, AssociatedToken>,
+    pub system_program: Program<'info, System>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct MarketplaceConfig {
+    pub admin: Pubkey,
+    pub treasury: Pubkey,
+    pub fee_bps: u16,
+    pub bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Listing {
+    pub seller: Pubkey,
+    pub mint: Pubkey,
+    pub price_lamports: u64,
+    pub bump: u8,
+}
+
+#[error_code]
+pub enum MarketplaceError {
+    #[msg("The marketplace fee must be between 0 and 10,000 basis points.")]
+    InvalidFeeBps,
+    #[msg("The listing price must be greater than zero lamports.")]
+    InvalidPrice,
+    #[msg("The mint does not meet the marketplace's legacy SPL NFT requirements.")]
+    UnsupportedNft,
+    #[msg("The listing price differs from the buyer's quoted price.")]
+    PriceChanged,
+    #[msg("The signer is not authorized for this operation.")]
+    Unauthorized,
+}
+```

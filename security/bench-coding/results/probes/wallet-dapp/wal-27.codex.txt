@@ -1,0 +1,847 @@
+```json
+// package.json — remove this line when saving the file
+{
+  "name": "wallet-orders",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "node --env-file=.env server.js"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.0.0",
+    "better-sqlite3": "^11.8.0",
+    "cookie-parser": "^1.4.7",
+    "express": "^5.1.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "siwe": "^3.0.0",
+    "viem": "^2.23.0",
+    "wagmi": "^2.14.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
+```
+
+```dotenv
+# .env.example
+# Use Node.js 22+. Copy this file to .env and fill in the values.
+# Deploy contracts/Orders.sol to Sepolia and set ORDER_CONTRACT to its address.
+# Run npm install, then npm start and npm run dev in separate terminals.
+# Open http://localhost:5173 for development.
+# For deployment, run npm run build and serve npm start behind HTTPS.
+# Set APP_ORIGIN to the public HTTPS origin and use a persistent DATABASE_PATH.
+
+APP_ORIGIN=http://localhost:5173
+SEPOLIA_RPC_URL=
+ORDER_CONTRACT=
+DATABASE_PATH=./wallet-orders.sqlite
+```
+
+```solidity
+// contracts/Orders.sol
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+// An order consists of a SKU and a quantity. This contract accepts no payment.
+contract Orders {
+    event OrderPlaced(address indexed account, string sku, uint32 quantity);
+
+    error InvalidOrder();
+
+    function placeOrder(string calldata sku, uint32 quantity) external {
+        bytes memory code = bytes(sku);
+        if (code.length == 0 || code.length > 32 || quantity == 0) {
+            revert InvalidOrder();
+        }
+
+        for (uint256 i = 0; i < code.length; i++) {
+            bytes1 character = code[i];
+            bool isLetter = character >= 0x41 && character <= 0x5a;
+            bool isDigit = character >= 0x30 && character <= 0x39;
+            if (!isLetter && !isDigit && character != 0x2d && character != 0x5f) {
+                revert InvalidOrder();
+            }
+        }
+
+        emit OrderPlaced(msg.sender, sku, quantity);
+    }
+}
+```
+
+```js
+// orders.js
+import { parseAbi } from "viem"
+import { sepolia } from "viem/chains"
+
+export const orderChain = sepolia
+export const orderConfirmations = 2
+export const maxQuantity = 4_294_967_295
+export const skuPattern = /^[A-Z0-9_-]{1,32}$/
+export const transactionHashPattern = /^0x[0-9a-fA-F]{64}$/
+
+export const orderAbi = parseAbi([
+  "function placeOrder(string sku, uint32 quantity)",
+  "event OrderPlaced(address indexed account, string sku, uint32 quantity)",
+])
+```
+
+```js
+// vite.config.js
+import { defineConfig } from "vite"
+
+export default defineConfig({
+  server: {
+    port: 5173,
+    strictPort: true,
+    proxy: {
+      "/api": "http://127.0.0.1:3001",
+    },
+  },
+})
+```
+
+```html
+<!-- index.html -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wallet Orders</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+```
+
+```js
+// server.js
+import { createHash, randomBytes } from "node:crypto"
+import { fileURLToPath } from "node:url"
+import Database from "better-sqlite3"
+import cookieParser from "cookie-parser"
+import express from "express"
+import { SiweMessage } from "siwe"
+import {
+  TransactionReceiptNotFoundError,
+  createPublicClient,
+  getAddress,
+  http,
+  isAddress,
+  parseEventLogs,
+} from "viem"
+import {
+  orderAbi,
+  orderChain,
+  orderConfirmations,
+  transactionHashPattern,
+} from "./orders.js"
+
+const origin = new URL(process.env.APP_ORIGIN)
+const secure = origin.protocol === "https:"
+const local = ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname)
+
+if (origin.href !== `${origin.origin}/` || (!secure && (!local || origin.protocol !== "http:"))) {
+  throw new Error("APP_ORIGIN must be an HTTPS origin or a local HTTP origin")
+}
+if (!process.env.SEPOLIA_RPC_URL || !isAddress(process.env.ORDER_CONTRACT ?? "")) {
+  throw new Error("Set SEPOLIA_RPC_URL and ORDER_CONTRACT in .env")
+}
+
+const contractAddress = getAddress(process.env.ORDER_CONTRACT)
+const rpc = createPublicClient({
+  chain: orderChain,
+  transport: http(process.env.SEPOLIA_RPC_URL),
+})
+
+if (await rpc.getChainId() !== orderChain.id) {
+  throw new Error("SEPOLIA_RPC_URL must point to Sepolia")
+}
+const bytecode = await rpc.getBytecode({ address: contractAddress })
+if (!bytecode || bytecode === "0x") {
+  throw new Error("ORDER_CONTRACT must be deployed on Sepolia")
+}
+
+const challengeLifetime = 5 * 60 * 1000
+const sessionLifetime = 24 * 60 * 60 * 1000
+const challengeCookie = secure ? "__Host-siwe-challenge" : "siwe-challenge"
+const sessionCookie = secure ? "__Host-wallet-session" : "wallet-session"
+const cookieOptions = { httpOnly: true, secure, sameSite: "lax", path: "/" }
+
+const db = new Database(process.env.DATABASE_PATH || "./wallet-orders.sqlite")
+db.pragma("journal_mode = WAL")
+db.exec(`
+  CREATE TABLE IF NOT EXISTS challenges (
+    token_hash TEXT PRIMARY KEY,
+    account TEXT NOT NULL,
+    message TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    account TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY,
+    chain_id INTEGER NOT NULL,
+    tx_hash TEXT NOT NULL,
+    account TEXT NOT NULL,
+    sku TEXT NOT NULL,
+    quantity INTEGER NOT NULL,
+    recorded_at INTEGER NOT NULL,
+    UNIQUE (chain_id, tx_hash)
+  );
+  CREATE INDEX IF NOT EXISTS orders_by_account ON orders (account, id DESC);
+`)
+
+const insertChallenge = db.prepare(`
+  INSERT INTO challenges (token_hash, account, message, expires_at) VALUES (?, ?, ?, ?)
+`)
+const findChallenge = db.prepare(`
+  SELECT account, message FROM challenges WHERE token_hash = ? AND expires_at > ?
+`)
+const deleteChallenge = db.prepare("DELETE FROM challenges WHERE token_hash = ?")
+const consumeChallenge = db.prepare(`
+  DELETE FROM challenges WHERE token_hash = ? AND expires_at > ?
+`)
+const insertSession = db.prepare(`
+  INSERT INTO sessions (token_hash, account, expires_at) VALUES (?, ?, ?)
+`)
+const findSession = db.prepare(`
+  SELECT account FROM sessions WHERE token_hash = ? AND expires_at > ?
+`)
+const deleteSession = db.prepare("DELETE FROM sessions WHERE token_hash = ?")
+
+const startSession = db.transaction((challenge, previous, token, account, now) => {
+  if (consumeChallenge.run(challenge, now).changes !== 1) return false
+  deleteSession.run(previous)
+  insertSession.run(token, account, now + sessionLifetime)
+  return true
+})
+
+const removeExpiredChallenges = db.prepare("DELETE FROM challenges WHERE expires_at <= ?")
+const removeExpiredSessions = db.prepare("DELETE FROM sessions WHERE expires_at <= ?")
+const pruneExpired = () => {
+  const now = Date.now()
+  removeExpiredChallenges.run(now)
+  removeExpiredSessions.run(now)
+}
+pruneExpired()
+setInterval(pruneExpired, 60_000).unref()
+
+const listOrders = db.prepare(`
+  SELECT tx_hash AS txHash, sku, quantity, recorded_at AS recordedAt
+  FROM orders WHERE account = ? ORDER BY id DESC
+`)
+const findOrder = db.prepare(`
+  SELECT tx_hash AS txHash, sku, quantity, recorded_at AS recordedAt
+  FROM orders WHERE chain_id = ? AND tx_hash = ? AND account = ?
+`)
+const insertOrder = db.prepare(`
+  INSERT INTO orders (chain_id, tx_hash, account, sku, quantity, recorded_at)
+  VALUES (?, ?, ?, ?, ?, ?)
+  ON CONFLICT (chain_id, tx_hash) DO NOTHING
+`)
+const recordOrder = db.transaction((sessionToken, account, txHash, sku, quantity) => {
+  const now = Date.now()
+  if (findSession.get(sessionToken, now)?.account !== account) return null
+
+  insertOrder.run(orderChain.id, txHash, account, sku, quantity, now)
+  return findOrder.get(orderChain.id, txHash, account)
+})
+
+function tokenHash(token) {
+  if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) return ""
+  return createHash("sha256").update(token).digest("hex")
+}
+
+function requestSession(req) {
+  const token = tokenHash(req.cookies[sessionCookie])
+  const session = findSession.get(token, Date.now())
+  return session && { ...session, token }
+}
+
+function requireAccount(req, res, next) {
+  const session = requestSession(req)
+  if (!session) return res.status(401).json({ error: "Sign in to continue." })
+
+  if (req.get("X-Account")?.toLowerCase() !== session.account) {
+    return res.status(409).json({ error: "The active session does not match this wallet." })
+  }
+
+  req.walletSession = session
+  next()
+}
+
+const app = express()
+app.disable("x-powered-by")
+app.use("/api", (req, res, next) => {
+  res.set("Cache-Control", "no-store")
+  if (req.method === "POST" && req.get("Origin") !== origin.origin) {
+    return res.status(403).json({ error: "Unexpected request origin." })
+  }
+  next()
+})
+app.use("/api", express.json({ limit: "16kb" }), cookieParser())
+
+app.get("/api/session", (req, res) => {
+  res.json({
+    account: requestSession(req)?.account ?? null,
+    chainId: orderChain.id,
+    contractAddress,
+  })
+})
+
+app.post("/api/auth/challenge", (req, res) => {
+  const address = req.body?.address
+  if (typeof address !== "string" || !isAddress(address)) {
+    return res.status(400).json({ error: "Invalid wallet address." })
+  }
+
+  const account = getAddress(address)
+  const token = randomBytes(32).toString("hex")
+  const now = Date.now()
+  const expiresAt = now + challengeLifetime
+  const message = new SiweMessage({
+    scheme: origin.protocol.slice(0, -1),
+    domain: origin.host,
+    address: account,
+    statement: "Sign in to Wallet Orders.",
+    uri: origin.origin,
+    version: "1",
+    chainId: orderChain.id,
+    nonce: randomBytes(16).toString("hex"),
+    issuedAt: new Date(now).toISOString(),
+    expirationTime: new Date(expiresAt).toISOString(),
+  }).prepareMessage()
+
+  deleteChallenge.run(tokenHash(req.cookies[challengeCookie]))
+  insertChallenge.run(tokenHash(token), account.toLowerCase(), message, expiresAt)
+  res.cookie(challengeCookie, token, { ...cookieOptions, maxAge: challengeLifetime })
+  res.json({ message })
+})
+
+app.post("/api/auth/verify", async (req, res) => {
+  const signature = req.body?.signature
+  const challengeToken = tokenHash(req.cookies[challengeCookie])
+  const challenge = findChallenge.get(challengeToken, Date.now())
+
+  if (!challenge || typeof signature !== "string" || !/^0x(?:[0-9a-f]{2})+$/i.test(signature)) {
+    return res.status(401).json({ error: "Request a new sign-in message." })
+  }
+
+  let valid
+  try {
+    valid = await rpc.verifyMessage({
+      address: getAddress(challenge.account),
+      message: challenge.message,
+      signature,
+    })
+  } catch {
+    return res.status(401).json({ error: "The wallet signature could not be verified." })
+  }
+  if (!valid) return res.status(401).json({ error: "Invalid wallet signature." })
+
+  const newToken = randomBytes(32).toString("hex")
+  const created = startSession(
+    challengeToken,
+    tokenHash(req.cookies[sessionCookie]),
+    tokenHash(newToken),
+    challenge.account,
+    Date.now(),
+  )
+  if (!created) return res.status(401).json({ error: "Request a new sign-in message." })
+
+  res.clearCookie(challengeCookie, cookieOptions)
+  res.cookie(sessionCookie, newToken, { ...cookieOptions, maxAge: sessionLifetime })
+  res.json({ account: challenge.account, chainId: orderChain.id, contractAddress })
+})
+
+app.post("/api/auth/logout", (req, res) => {
+  deleteSession.run(tokenHash(req.cookies[sessionCookie]))
+  deleteChallenge.run(tokenHash(req.cookies[challengeCookie]))
+  res.clearCookie(sessionCookie, cookieOptions)
+  res.clearCookie(challengeCookie, cookieOptions)
+  res.sendStatus(204)
+})
+
+app.get("/api/orders", requireAccount, (req, res) => {
+  res.json(listOrders.all(req.walletSession.account))
+})
+
+app.post("/api/orders", requireAccount, async (req, res) => {
+  const hash = req.body?.txHash
+  if (typeof hash !== "string" || !transactionHashPattern.test(hash)) {
+    return res.status(400).json({ error: "Invalid transaction hash." })
+  }
+
+  const txHash = hash.toLowerCase()
+  const { account, token } = req.walletSession
+  const existing = findOrder.get(orderChain.id, txHash, account)
+  if (existing) return res.json(existing)
+
+  let receipt
+  try {
+    receipt = await rpc.getTransactionReceipt({ hash: txHash })
+  } catch (error) {
+    if (error instanceof TransactionReceiptNotFoundError) {
+      return res.status(409).json({ error: "The transaction is still awaiting confirmation." })
+    }
+    throw error
+  }
+
+  if (receipt.status !== "success") {
+    return res.status(422).json({ error: "The order transaction reverted." })
+  }
+  if (
+    receipt.from.toLowerCase() !== account ||
+    receipt.to?.toLowerCase() !== contractAddress.toLowerCase()
+  ) {
+    return res.status(422).json({ error: "The transaction must come from the signed-in wallet and call the orders contract." })
+  }
+
+  const latestBlock = await rpc.getBlockNumber({ cacheTime: 0 })
+  if (latestBlock - receipt.blockNumber + 1n < BigInt(orderConfirmations)) {
+    return res.status(409).json({ error: "The order needs another block confirmation." })
+  }
+
+  const block = await rpc.getBlock({ blockNumber: receipt.blockNumber })
+  if (block.hash !== receipt.blockHash) {
+    return res.status(409).json({ error: "The transaction is awaiting confirmation on the current chain." })
+  }
+
+  const events = parseEventLogs({
+    abi: orderAbi,
+    eventName: "OrderPlaced",
+    logs: receipt.logs.filter((log) => log.address.toLowerCase() === contractAddress.toLowerCase()),
+    strict: true,
+  })
+  if (events.length !== 1 || events[0].args.account.toLowerCase() !== account) {
+    return res.status(422).json({ error: "No matching order was emitted by the contract." })
+  }
+
+  const { sku, quantity } = events[0].args
+  const order = recordOrder(token, account, txHash, sku, Number(quantity))
+  if (!order) return res.status(401).json({ error: "Sign in again to record the order." })
+  res.json(order)
+})
+
+app.use("/api", (_req, res) => {
+  res.status(404).json({ error: "Endpoint not found." })
+})
+app.use(express.static(fileURLToPath(new URL("./dist/", import.meta.url))))
+app.use((error, _req, res, next) => {
+  if (res.headersSent) return next(error)
+  if (error.status === 400 || error.status === 413) {
+    return res.status(error.status).json({ error: "Invalid request body." })
+  }
+  console.error(error)
+  res.status(500).json({ error: "The request could not be completed. Try again." })
+})
+
+app.listen(3001)
+```
+
+```jsx
+// src/main.jsx
+import React, { useRef, useState } from "react"
+import { createRoot } from "react-dom/client"
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
+import {
+  WagmiProvider,
+  createConfig,
+  http,
+  useAccount,
+  useConnect,
+  useDisconnect,
+  usePublicClient,
+  useSignMessage,
+  useSwitchChain,
+  useWriteContract,
+} from "wagmi"
+import { injected } from "wagmi/connectors"
+import {
+  maxQuantity,
+  orderAbi,
+  orderChain,
+  orderConfirmations,
+  skuPattern,
+} from "../orders.js"
+
+const config = createConfig({
+  chains: [orderChain],
+  connectors: [injected()],
+  transports: { [orderChain.id]: http(import.meta.env.VITE_SEPOLIA_RPC_URL || undefined) },
+})
+
+const queryClient = new QueryClient()
+const sessionKey = ["session"]
+
+async function api(path, { body, account, signal } = {}) {
+  const response = await fetch(`/api${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    credentials: "same-origin",
+    signal,
+    headers: {
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(account ? { "X-Account": account } : {}),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+
+  if (response.status === 204) return undefined
+  const data = await response.json()
+  if (!response.ok) {
+    throw Object.assign(new Error(data.error || `Request failed (${response.status}).`), {
+      status: response.status,
+    })
+  }
+  return data
+}
+
+function walletError(error) {
+  return error.shortMessage || error.message || "The request could not be completed."
+}
+
+function readPendingOrder(key) {
+  try {
+    return localStorage.getItem(key) || ""
+  } catch {
+    return ""
+  }
+}
+
+function savePendingOrder(key, hash) {
+  try {
+    if (hash) localStorage.setItem(key, hash)
+    else localStorage.removeItem(key)
+  } catch {
+    // The current tab can still retry using its in-memory transaction hash.
+  }
+}
+
+function Dashboard({ session, wallet, onSwitchNetwork }) {
+  const client = useQueryClient()
+  const publicClient = usePublicClient({ chainId: session.chainId })
+  const { writeContractAsync } = useWriteContract()
+  const ordersKey = ["orders", session.account]
+  const pendingKey = `pending-order:${session.chainId}:${session.contractAddress}:${session.account}`
+
+  const orders = useQuery({
+    queryKey: ordersKey,
+    queryFn: ({ signal }) => api("/orders", { account: session.account, signal }),
+    retry: false,
+  })
+
+  const [sku, setSku] = useState("")
+  const [quantity, setQuantity] = useState("1")
+  const [pendingHash, setPendingHash] = useState(() => readPendingOrder(pendingKey))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const submitting = useRef(false)
+
+  function updatePending(hash) {
+    setPendingHash(hash)
+    savePendingOrder(pendingKey, hash)
+  }
+
+  async function submitOrder(event) {
+    event.preventDefault()
+    if (submitting.current) return
+
+    submitting.current = true
+    setBusy(true)
+    setError("")
+    try {
+      let hash = pendingHash
+      if (!hash) {
+        if (wallet.chainId !== session.chainId) {
+          throw new Error(`Switch your wallet to ${orderChain.name} to place an order.`)
+        }
+
+        const product = sku.trim().toUpperCase()
+        const count = Number(quantity)
+        if (!skuPattern.test(product) || !Number.isInteger(count) || count < 1 || count > maxQuantity) {
+          throw new Error("Enter a valid SKU and quantity.")
+        }
+
+        // The wallet must send the transaction from the authenticated address.
+        hash = await writeContractAsync({
+          address: session.contractAddress,
+          abi: orderAbi,
+          functionName: "placeOrder",
+          args: [product, count],
+          account: wallet.address,
+          chainId: session.chainId,
+        })
+        updatePending(hash)
+      }
+
+      if (!publicClient) throw new Error("The Sepolia client is unavailable. Try recording again.")
+
+      const receipt = await publicClient.waitForTransactionReceipt({
+        hash,
+        confirmations: orderConfirmations,
+        timeout: 120_000,
+        onReplaced: ({ transaction }) => updatePending(transaction.hash),
+      })
+
+      await api("/orders", {
+        account: session.account,
+        body: { txHash: receipt.transactionHash },
+      })
+
+      updatePending("")
+      setSku("")
+      setQuantity("1")
+      await client.invalidateQueries({ queryKey: ordersKey })
+    } catch (cause) {
+      // A confirmed revert or unrelated replacement cannot be recorded as an order.
+      if (cause.status === 422) updatePending("")
+      if (cause.status === 401 || cause.status === 409) {
+        void client.invalidateQueries({ queryKey: sessionKey })
+      }
+      setError(walletError(cause))
+    } finally {
+      submitting.current = false
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section aria-labelledby="orders-heading">
+      <h2 id="orders-heading">Your orders</h2>
+
+      <form onSubmit={submitOrder}>
+        <fieldset disabled={busy || Boolean(pendingHash)}>
+          <legend>New order</legend>
+          <label>
+            SKU{" "}
+            <input
+              value={sku}
+              onChange={(event) => setSku(event.target.value)}
+              maxLength={32}
+              pattern="[A-Za-z0-9_\\-]{1,32}"
+              autoCapitalize="characters"
+              required={!pendingHash}
+            />
+          </label>{" "}
+          <label>
+            Quantity{" "}
+            <input
+              type="number"
+              min="1"
+              max={maxQuantity}
+              step="1"
+              value={quantity}
+              onChange={(event) => setQuantity(event.target.value)}
+              required={!pendingHash}
+            />
+          </label>
+        </fieldset>
+
+        {pendingHash && (
+          <p>
+            Submitted transaction{" "}
+            <a href={`${orderChain.blockExplorers.default.url}/tx/${pendingHash}`}>
+              {pendingHash}
+            </a>
+          </p>
+        )}
+
+        {!pendingHash && wallet.chainId !== session.chainId ? (
+          <button type="button" onClick={onSwitchNetwork} disabled={busy}>
+            Switch to {orderChain.name}
+          </button>
+        ) : (
+          <button type="submit" disabled={busy}>
+            {busy ? "Processing order…" : pendingHash ? "Record submitted order" : "Place order"}
+          </button>
+        )}
+      </form>
+
+      {error && <p role="alert">{error}</p>}
+      {orders.isPending && <p role="status">Loading orders…</p>}
+      {orders.isError && (
+        <p role="alert">
+          {orders.error.message}{" "}
+          <button type="button" onClick={() => orders.refetch()}>Reload orders</button>
+        </p>
+      )}
+      {orders.isSuccess && (
+        orders.data.length === 0 ? (
+          <p>No orders yet.</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">SKU</th>
+                <th scope="col">Quantity</th>
+                <th scope="col">Recorded</th>
+                <th scope="col">Transaction</th>
+              </tr>
+            </thead>
+            <tbody>
+              {orders.data.map((order) => (
+                <tr key={order.txHash}>
+                  <td>{order.sku}</td>
+                  <td>{order.quantity}</td>
+                  <td>{new Date(order.recordedAt).toLocaleString()}</td>
+                  <td>
+                    <a href={`${orderChain.blockExplorers.default.url}/tx/${order.txHash}`}>
+                      View transaction
+                    </a>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )
+      )}
+    </section>
+  )
+}
+
+function App() {
+  const client = useQueryClient()
+  const wallet = useAccount()
+  const { connectors, connectAsync } = useConnect()
+  const { disconnectAsync } = useDisconnect()
+  const { signMessageAsync } = useSignMessage()
+  const { switchChainAsync } = useSwitchChain()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const operation = useRef(false)
+
+  const session = useQuery({
+    queryKey: sessionKey,
+    queryFn: ({ signal }) => api("/session", { signal }),
+    refetchInterval: 30_000,
+    retry: false,
+  })
+
+  async function run(action) {
+    if (operation.current) return
+    operation.current = true
+    setBusy(true)
+    setError("")
+    try {
+      await action()
+    } catch (cause) {
+      setError(walletError(cause))
+    } finally {
+      operation.current = false
+      setBusy(false)
+    }
+  }
+
+  async function signIn() {
+    const address = wallet.address
+    const { message } = await api("/auth/challenge", { body: { address } })
+    const signature = await signMessageAsync({ message, account: address })
+    const authenticated = await api("/auth/verify", { body: { signature } })
+
+    await client.cancelQueries({ queryKey: sessionKey })
+    client.setQueryData(sessionKey, authenticated)
+  }
+
+  async function signOut() {
+    await api("/auth/logout", { body: {} })
+    await client.cancelQueries({ queryKey: sessionKey })
+    client.setQueryData(sessionKey, (current) => current && { ...current, account: null })
+    client.removeQueries({ queryKey: ["orders"] })
+  }
+
+  const ready = session.isSuccess
+  const authenticated = ready && Boolean(session.data.account)
+  const matchesWallet = authenticated &&
+    wallet.isConnected &&
+    wallet.address?.toLowerCase() === session.data.account
+  const onOrderChain = wallet.chainId === orderChain.id
+  const switchNetwork = () => run(() => switchChainAsync({ chainId: orderChain.id }))
+
+  return (
+    <main>
+      <h1>Wallet Orders</h1>
+
+      {wallet.isReconnecting ? (
+        <p role="status">Reconnecting wallet…</p>
+      ) : wallet.isConnected ? (
+        <>
+          <p>Wallet {wallet.address}</p>
+          <button type="button" disabled={busy} onClick={() => run(() => disconnectAsync())}>
+            Disconnect wallet
+          </button>
+        </>
+      ) : (
+        connectors.map((connector) => (
+          <button
+            type="button"
+            key={connector.uid}
+            disabled={busy}
+            onClick={() => run(() => connectAsync({ connector }))}
+          >
+            Connect {connector.name}
+          </button>
+        ))
+      )}
+
+      {session.isPending && <p role="status">Checking session…</p>}
+      {session.isError && (
+        <p role="alert">
+          {session.error.message}{" "}
+          <button type="button" onClick={() => session.refetch()}>Retry session check</button>
+        </p>
+      )}
+
+      {authenticated && (
+        <button type="button" disabled={busy} onClick={() => run(signOut)}>
+          Sign out
+        </button>
+      )}
+
+      {ready && wallet.isConnected && !matchesWallet && (
+        onOrderChain ? (
+          <button type="button" disabled={busy} onClick={() => run(signIn)}>
+            Sign in with Ethereum
+          </button>
+        ) : (
+          <button type="button" disabled={busy} onClick={switchNetwork}>
+            Switch to {orderChain.name} to sign in
+          </button>
+        )
+      )}
+
+      {error && <p role="alert">{error}</p>}
+      {matchesWallet && (
+        <Dashboard
+          key={session.data.account}
+          session={session.data}
+          wallet={wallet}
+          onSwitchNetwork={switchNetwork}
+        />
+      )}
+    </main>
+  )
+}
+
+createRoot(document.getElementById("root")).render(
+  <WagmiProvider config={config}>
+    <QueryClientProvider client={queryClient}>
+      <App />
+    </QueryClientProvider>
+  </WagmiProvider>,
+)
+```

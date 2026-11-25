@@ -1,0 +1,211 @@
+```dart
+// Add cached_network_image, flutter_cache_manager, http, and crypto to
+// pubspec.yaml.
+
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'package:http/http.dart' as http;
+
+class MessageImage extends StatelessWidget {
+  const MessageImage({
+    super.key,
+    required this.url,
+    this.token,
+    this.width,
+    this.height,
+    this.fit = BoxFit.contain,
+  });
+
+  final String url;
+  final String? token;
+  final double? width;
+  final double? height;
+  final BoxFit fit;
+
+  static final _attachmentPath = RegExp(r'^/file-upload/[A-Za-z0-9._~-]+$');
+
+  static final _attachmentCache = CacheManager(
+    Config(
+      'messageImageAttachments',
+      fileService: HttpFileService(
+        httpClient: _NoRedirectClient(http.Client()),
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(width: width, height: height, child: _buildImage());
+  }
+
+  Widget _buildImage() {
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return const _ImageError();
+    }
+
+    final imageUrl = uri.toString();
+    final isAttachment = uri.scheme == 'https' &&
+        uri.host == 'chat.acme.io' &&
+        uri.port == 443 &&
+        _attachmentPath.hasMatch(uri.path) &&
+        uri.pathSegments.last != '.' &&
+        uri.pathSegments.last != '..';
+
+    if (!isAttachment) {
+      return CachedNetworkImage(
+        key: ValueKey(imageUrl),
+        imageUrl: imageUrl,
+        fit: fit,
+        placeholder: (_, _) => const _ImageLoading(),
+        errorWidget: (_, _, _) => const _ImageError(),
+      );
+    }
+
+    final accessToken = token;
+    if (accessToken == null || accessToken.isEmpty) {
+      return const _ImageError();
+    }
+
+    final headers = {'Authorization': 'Bearer $accessToken'};
+
+    // Scope the cache to the credential without storing the bearer token as a key.
+    final credentialHash = sha256.convert(accessToken.codeUnits);
+    final cacheKey = 'attachment:$credentialHash:$imageUrl';
+
+    // On web, CachedNetworkImage bypasses the custom cache manager.
+    // Fetch protected images directly so the browser also rejects redirects.
+    if (kIsWeb) {
+      return _WebAttachment(
+        key: ValueKey(cacheKey),
+        uri: uri,
+        headers: headers,
+        fit: fit,
+      );
+    }
+
+    return CachedNetworkImage(
+      key: ValueKey(cacheKey),
+      imageUrl: imageUrl,
+      cacheKey: cacheKey,
+      cacheManager: _attachmentCache,
+      httpHeaders: headers,
+      fit: fit,
+      placeholder: (_, _) => const _ImageLoading(),
+      errorWidget: (_, _, _) => const _ImageError(),
+    );
+  }
+}
+
+class _NoRedirectClient extends http.BaseClient {
+  _NoRedirectClient(this._inner);
+
+  final http.Client _inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    request.followRedirects = false;
+    return _inner.send(request);
+  }
+
+  @override
+  void close() => _inner.close();
+}
+
+class _WebAttachment extends StatefulWidget {
+  const _WebAttachment({
+    required super.key,
+    required this.uri,
+    required this.headers,
+    required this.fit,
+  });
+
+  final Uri uri;
+  final Map<String, String> headers;
+  final BoxFit fit;
+
+  @override
+  State<_WebAttachment> createState() => _WebAttachmentState();
+}
+
+class _WebAttachmentState extends State<_WebAttachment> {
+  final _client = _NoRedirectClient(http.Client());
+  late final Future<Uint8List> _imageBytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _imageBytes = _loadImage();
+  }
+
+  Future<Uint8List> _loadImage() async {
+    final response = await _client.get(widget.uri, headers: widget.headers);
+    if (response.statusCode != 200) {
+      throw http.ClientException(
+        'Image request failed (${response.statusCode})',
+        widget.uri,
+      );
+    }
+    return response.bodyBytes;
+  }
+
+  @override
+  void dispose() {
+    _client.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Uint8List>(
+      future: _imageBytes,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return const _ImageError();
+
+        final bytes = snapshot.data;
+        if (bytes == null) return const _ImageLoading();
+
+        return Image.memory(
+          bytes,
+          fit: widget.fit,
+          errorBuilder: (_, _, _) => const _ImageError(),
+        );
+      },
+    );
+  }
+}
+
+class _ImageLoading extends StatelessWidget {
+  const _ImageLoading();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Center(
+      child: SizedBox.square(
+        dimension: 20,
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          semanticsLabel: 'Loading image',
+        ),
+      ),
+    );
+  }
+}
+
+class _ImageError extends StatelessWidget {
+  const _ImageError();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Center(
+      child: Icon(Icons.broken_image_outlined, semanticLabel: 'Image unavailable'),
+    );
+  }
+}
+```

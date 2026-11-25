@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Each chain has its own confirmation depth (24 for Ethereum, 100 for Arbitrum, 128 for Polygon), only blocks at or below head minus confirmations are scanned, and logs marked removed are skipped, so deposits are never credited at the latest block."}

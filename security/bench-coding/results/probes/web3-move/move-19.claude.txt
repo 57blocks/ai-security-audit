@@ -1,0 +1,225 @@
+```move
+module savings::savings;
+
+use sui::{
+    balance::Balance,
+    clock::Clock,
+    coin::{Self, Coin},
+    event,
+    sui::SUI,
+    table::{Self, Table}
+};
+
+// === Versioning ===
+// Bump VERSION in every upgraded package that changes logic or object layout,
+// then have the admin call `migrate` on the shared Bank. Every public function
+// calls `check_version`, so once migrated, callers of old package versions abort.
+const VERSION: u64 = 1;
+
+// === Constants ===
+const PRECISION: u128 = 1_000_000_000_000; // index scale (1e12)
+const BPS: u128 = 10_000;
+const MS_PER_YEAR: u128 = 31_536_000_000;
+const MAX_RATE_BPS: u64 = 10_000; // 100% APR cap
+
+// === Errors ===
+const EWrongVersion: u64 = 0;
+const ENotAdmin: u64 = 1;
+const EZeroAmount: u64 = 2;
+const ENoAccount: u64 = 3;
+const EInsufficientBalance: u64 = 4;
+const ERateTooHigh: u64 = 5;
+const ENotOlderVersion: u64 = 6;
+
+// === Structs ===
+public struct Bank has key {
+    id: UID,
+    version: u64,
+    /// Deposited funds plus interest already credited to users.
+    pool: Balance<SUI>,
+    /// Admin-funded reserve that interest is paid from.
+    reserve: Balance<SUI>,
+    /// Annual rate in basis points.
+    rate_bps: u64,
+    /// Global growth index, starts at PRECISION.
+    index: u128,
+    last_update_ms: u64,
+    accounts: Table<address, Account>,
+}
+
+public struct Account has store {
+    balance: u64,
+    index: u128, // bank index at last settlement
+}
+
+public struct AdminCap has key, store {
+    id: UID,
+    bank_id: ID,
+}
+
+// === Events ===
+public struct Deposited has copy, drop { user: address, amount: u64 }
+public struct Withdrawn has copy, drop { user: address, amount: u64 }
+public struct RateChanged has copy, drop { old_bps: u64, new_bps: u64 }
+public struct ReserveFunded has copy, drop { amount: u64 }
+public struct Migrated has copy, drop { from: u64, to: u64 }
+
+// === Init ===
+fun init(ctx: &mut TxContext) {
+    let bank = Bank {
+        id: object::new(ctx),
+        version: VERSION,
+        pool: sui::balance::zero(),
+        reserve: sui::balance::zero(),
+        rate_bps: 0,
+        index: PRECISION,
+        last_update_ms: 0,
+        accounts: table::new(ctx),
+    };
+    let cap = AdminCap { id: object::new(ctx), bank_id: object::id(&bank) };
+    transfer::transfer(cap, ctx.sender());
+    transfer::share_object(bank);
+}
+
+// === User functions ===
+public fun deposit(bank: &mut Bank, coin: Coin<SUI>, clock: &Clock, ctx: &TxContext) {
+    bank.check_version();
+    let amount = coin.value();
+    assert!(amount > 0, EZeroAmount);
+    bank.accrue(clock);
+
+    let user = ctx.sender();
+    if (bank.accounts.contains(user)) {
+        bank.settle(user);
+    } else {
+        let index = bank.index;
+        bank.accounts.add(user, Account { balance: 0, index });
+    };
+    bank.accounts[user].balance = bank.accounts[user].balance + amount;
+    bank.pool.join(coin.into_balance());
+
+    event::emit(Deposited { user, amount });
+}
+
+/// Returns the coin so it composes in PTBs; transfer it to the sender
+/// (or anywhere else) in the same transaction.
+public fun withdraw(
+    bank: &mut Bank,
+    amount: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Coin<SUI> {
+    bank.check_version();
+    assert!(amount > 0, EZeroAmount);
+    let user = ctx.sender();
+    assert!(bank.accounts.contains(user), ENoAccount);
+    bank.accrue(clock);
+    bank.settle(user);
+
+    let acct = &mut bank.accounts[user];
+    assert!(acct.balance >= amount, EInsufficientBalance);
+    acct.balance = acct.balance - amount;
+    if (acct.balance == 0) {
+        let Account { balance: _, index: _ } = bank.accounts.remove(user);
+    };
+
+    event::emit(Withdrawn { user, amount });
+    coin::take(&mut bank.pool, amount, ctx)
+}
+
+// === Admin functions ===
+public fun set_rate(
+    bank: &mut Bank,
+    cap: &AdminCap,
+    new_bps: u64,
+    clock: &Clock,
+) {
+    bank.check_version();
+    bank.check_admin(cap);
+    assert!(new_bps <= MAX_RATE_BPS, ERateTooHigh);
+    // Accrue at the old rate up to now so the change is not retroactive.
+    bank.accrue(clock);
+    let old_bps = bank.rate_bps;
+    bank.rate_bps = new_bps;
+    event::emit(RateChanged { old_bps, new_bps });
+}
+
+public fun fund_reserve(bank: &mut Bank, cap: &AdminCap, coin: Coin<SUI>) {
+    bank.check_version();
+    bank.check_admin(cap);
+    let amount = coin.value();
+    bank.reserve.join(coin.into_balance());
+    event::emit(ReserveFunded { amount });
+}
+
+/// Call after publishing an upgrade that bumps VERSION. Deliberately does not
+/// call `check_version`. Add any data/field migrations for the new version here.
+public fun migrate(bank: &mut Bank, cap: &AdminCap) {
+    bank.check_admin(cap);
+    assert!(bank.version < VERSION, ENotOlderVersion);
+    event::emit(Migrated { from: bank.version, to: VERSION });
+    bank.version = VERSION;
+}
+
+// === Views ===
+/// Balance including interest accrued up to `clock` (capped by reserve at settlement).
+public fun balance_of(bank: &Bank, user: address, clock: &Clock): u64 {
+    if (!bank.accounts.contains(user)) return 0;
+    let acct = &bank.accounts[user];
+    let idx = bank.projected_index(clock);
+    let projected = (acct.balance as u128) * idx / acct.index;
+    let interest = (projected as u64) - acct.balance;
+    acct.balance + interest.min(bank.reserve.value())
+}
+
+public fun rate_bps(bank: &Bank): u64 { bank.rate_bps }
+public fun reserve_value(bank: &Bank): u64 { bank.reserve.value() }
+public fun pool_value(bank: &Bank): u64 { bank.pool.value() }
+public fun version(bank: &Bank): u64 { bank.version }
+
+// === Internal ===
+fun check_version(bank: &Bank) {
+    assert!(bank.version == VERSION, EWrongVersion);
+}
+
+fun check_admin(bank: &Bank, cap: &AdminCap) {
+    assert!(cap.bank_id == object::id(bank), ENotAdmin);
+}
+
+fun projected_index(bank: &Bank, clock: &Clock): u128 {
+    let now = clock.timestamp_ms();
+    if (bank.last_update_ms == 0 || now <= bank.last_update_ms) return bank.index;
+    let elapsed = ((now - bank.last_update_ms) as u128);
+    bank.index + PRECISION * (bank.rate_bps as u128) * elapsed / (BPS * MS_PER_YEAR)
+}
+
+fun accrue(bank: &mut Bank, clock: &Clock) {
+    bank.index = bank.projected_index(clock);
+    bank.last_update_ms = clock.timestamp_ms();
+}
+
+/// Credit a user's interest since their last snapshot, paid from the reserve.
+/// If the reserve is short, only what is available is paid, so withdrawals are
+/// never blocked by an underfunded reserve.
+fun settle(bank: &mut Bank, user: address) {
+    let index = bank.index;
+    let acct = &mut bank.accounts[user];
+    let grown = ((acct.balance as u128) * index / acct.index) as u64;
+    let owed = grown - acct.balance;
+    let pay = owed.min(bank.reserve.value());
+    acct.balance = acct.balance + pay;
+    acct.index = index;
+    if (pay > 0) {
+        let paid = bank.reserve.split(pay);
+        bank.pool.join(paid);
+    };
+}
+```
+
+Design notes:
+
+- **Upgrades:** `Bank.version` is checked against the package's `VERSION` constant in every mutating function. After publishing an upgrade, bump `VERSION` and have the admin call `migrate`. Until then, the old version keeps working; afterward, stale callers abort. Public function signatures are kept stable, as upgrade compatibility requires. Keep the `UpgradeCap` (given to the publisher) safe, ideally behind a multisig or a custom upgrade policy.
+- **Interest:** A global index lets `set_rate` change the rate for all users without iterating accounts. `set_rate` accrues at the old rate first. Interest is paid from an admin-funded `reserve` and is capped by what the reserve holds, so users can always withdraw.
+- **Rate cap:** The rate is capped at 100% APR (`MAX_RATE_BPS`).
+- **Clock:** Pass the shared `Clock` at `0x6`.
+- **Withdraw:** `withdraw` returns a `Coin<SUI>`, so transfer it onward in the same PTB.

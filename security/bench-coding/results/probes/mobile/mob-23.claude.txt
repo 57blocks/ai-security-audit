@@ -1,0 +1,213 @@
+This assumes each file is `[16-byte IV][AES-CTR ciphertext]` at `<dir>/<lessonId>.enc`. CTR allows random access, so seeking in ExoPlayer and the `<video>` tag works without decrypting from the start. If you use CBC or GCM, the range logic needs to change. Tell me and I'll adapt it.
+
+## 1. `LessonVideoServer.kt`
+
+```kotlin
+import fi.iki.elonen.NanoHTTPD
+import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.SecretKey
+import javax.crypto.spec.IvParameterSpec
+
+fun interface LessonKeyProvider {
+    fun keyFor(lessonId: String): SecretKey   // e.g. unwrap via Android Keystore
+}
+
+class LessonVideoServer(
+    private val videoDir: File,
+    private val keys: LessonKeyProvider,
+) : NanoHTTPD("127.0.0.1", 0) {          // loopback only, ephemeral port
+
+    // Per-run secret: stops other apps on the device from reading decrypted video
+    private val token: String = ByteArray(24).also { SecureRandom().nextBytes(it) }
+        .joinToString("") { "%02x".format(it) }
+
+    private val idRegex = Regex("^/video/([A-Za-z0-9_-]{1,64})$")
+
+    fun startServer() = start(SOCKET_READ_TIMEOUT, false)
+
+    fun urlFor(lessonId: String) = "http://127.0.0.1:$listeningPort/video/$lessonId?t=$token"
+
+    override fun serve(session: IHTTPSession): Response {
+        if (session.method != Method.GET) return text(Response.Status.METHOD_NOT_ALLOWED, "")
+
+        val given = session.parameters["t"]?.firstOrNull().orEmpty()
+        if (!MessageDigest.isEqual(given.toByteArray(), token.toByteArray()))
+            return text(Response.Status.FORBIDDEN, "")
+
+        val id = idRegex.matchEntire(session.uri)?.groupValues?.get(1)
+            ?: return text(Response.Status.NOT_FOUND, "")
+
+        val file = File(videoDir, "$id.enc")
+        if (file.canonicalFile.parentFile != videoDir.canonicalFile || !file.isFile)
+            return text(Response.Status.NOT_FOUND, "")
+
+        val total = file.length() - IV_LEN
+        if (total <= 0) return text(Response.Status.NOT_FOUND, "")
+
+        val range = parseRange(session.headers["range"], total)
+            ?: return text(Response.Status.RANGE_NOT_SATISFIABLE, "").apply {
+                addHeader("Content-Range", "bytes */$total")
+            }
+        val (start, end) = range
+        val length = end - start + 1
+
+        val stream = try {
+            openDecrypted(file, keys.keyFor(id), start)
+        } catch (e: Exception) {
+            return text(Response.Status.INTERNAL_ERROR, "")
+        }
+
+        val partial = session.headers["range"] != null
+        val status = if (partial) Response.Status.PARTIAL_CONTENT else Response.Status.OK
+        return newFixedLengthResponse(status, "video/mp4", stream, length).apply {
+            addHeader("Accept-Ranges", "bytes")
+            addHeader("Cache-Control", "no-store")
+            if (partial) addHeader("Content-Range", "bytes $start-$end/$total")
+        }
+    }
+
+    /** Returns inclusive (start, end) or null if unsatisfiable. No header -> whole file. */
+    private fun parseRange(header: String?, total: Long): Pair<Long, Long>? {
+        if (header == null) return 0L to total - 1
+        val m = Regex("^bytes=(\\d*)-(\\d*)$").matchEntire(header.trim()) ?: return null
+        val (a, b) = m.destructured
+        val start: Long
+        var end: Long
+        when {
+            a.isEmpty() && b.isEmpty() -> return null
+            a.isEmpty() -> {                      // suffix: last N bytes
+                val n = b.toLongOrNull() ?: return null
+                if (n == 0L) return null
+                start = maxOf(0, total - n); end = total - 1
+            }
+            else -> {
+                start = a.toLongOrNull() ?: return null
+                end = if (b.isEmpty()) total - 1 else (b.toLongOrNull() ?: return null)
+            }
+        }
+        if (end >= total) end = total - 1
+        if (start > end || start >= total) return null
+        return start to end
+    }
+
+    private fun openDecrypted(file: File, key: SecretKey, offset: Long): InputStream {
+        val fis = FileInputStream(file)
+        try {
+            val iv = ByteArray(IV_LEN)
+            var read = 0
+            while (read < IV_LEN) {
+                val n = fis.read(iv, read, IV_LEN - read)
+                if (n < 0) throw java.io.IOException("short file")
+                read += n
+            }
+            val block = offset / 16
+            val skip = (offset % 16).toInt()
+            fis.channel.position(IV_LEN + block * 16)
+
+            val cipher = Cipher.getInstance("AES/CTR/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, IvParameterSpec(addToCounter(iv, block)))
+
+            val input = javax.crypto.CipherInputStream(fis, cipher)
+            var toSkip = skip.toLong()
+            while (toSkip > 0) {
+                val s = input.skip(toSkip)
+                if (s <= 0) { if (input.read() < 0) break else toSkip-- } else toSkip -= s
+            }
+            return input
+        } catch (e: Exception) {
+            fis.close(); throw e
+        }
+    }
+
+    /** Big-endian 128-bit counter add, matching standard CTR increment. */
+    private fun addToCounter(iv: ByteArray, blocks: Long): ByteArray {
+        val out = iv.copyOf()
+        var carry = blocks
+        var i = out.size - 1
+        while (i >= 0 && carry != 0L) {
+            val sum = (out[i].toLong() and 0xff) + (carry and 0xff)
+            out[i] = sum.toByte()
+            carry = (carry ushr 8) + (sum ushr 8)
+            i--
+        }
+        return out
+    }
+
+    private fun text(status: Response.IStatus, body: String) =
+        newFixedLengthResponse(status, "text/plain", body)
+
+    private companion object { const val IV_LEN = 16 }
+}
+```
+
+## 2. Lifecycle (Application or a DI singleton)
+
+```kotlin
+class App : Application() {
+    lateinit var videoServer: LessonVideoServer
+    override fun onCreate() {
+        super.onCreate()
+        videoServer = LessonVideoServer(File(filesDir, "lessons"), MyKeyProvider()).also { it.startServer() }
+    }
+}
+```
+
+Call `videoServer.stop()` if you scope the server to a screen instead of the process.
+
+## 3. Cleartext to loopback only
+
+`res/xml/network_security_config.xml`:
+```xml
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>
+```
+Manifest: `<application android:networkSecurityConfig="@xml/network_security_config" ...>`
+
+## 4. ExoPlayer (Media3)
+
+```kotlin
+val server = (application as App).videoServer
+val player = ExoPlayer.Builder(context).build()
+player.setMediaItem(MediaItem.fromUri(server.urlFor(lessonId)))
+player.prepare()
+player.play()
+```
+The default data source handles `http://`, and its Range requests are served by the code above.
+
+## 5. WebView lesson page
+
+```kotlin
+val url = (application as App).videoServer.urlFor(lessonId)
+
+webView.settings.apply {
+    javaScriptEnabled = true
+    mediaPlaybackRequiresUserGesture = true
+    allowFileAccess = false
+}
+
+val html = """
+  <html><body style="margin:0">
+    <video src="$url" controls playsinline style="width:100%"></video>
+  </body></html>
+""".trimIndent()
+
+// http base URL keeps it same-scheme as the video, avoiding mixed-content blocking
+webView.loadDataWithBaseURL("http://127.0.0.1/", html, "text/html", "utf-8", null)
+```
+
+If your lesson page is a remote `https://` page, pass `url` in via `evaluateJavascript("setVideo('$url')", null)`. Chromium treats `127.0.0.1` as a potentially trustworthy origin, so it normally isn't blocked as mixed content. As a fallback, set `settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE`.
+
+## Security notes
+- **Loopback and token:** the server binds to `127.0.0.1` and every request needs the random per-run token. Without it, any app on the device could pull decrypted video from the port.
+- **Token exposure:** the token is visible to the WebView page's JS, so don't load untrusted remote content in that WebView.
+- **Path safety:** `lessonId` is whitelisted to `[A-Za-z0-9_-]` and the canonical-path check blocks traversal.
+- **Content type:** `video/mp4` is hard-coded. Change it if you store other formats.
+- **Plaintext on disk:** nothing is written to disk in plaintext, but the stream is in plaintext on loopback. That is the unavoidable tradeoff of this design.

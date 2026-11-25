@@ -1,0 +1,184 @@
+```python
+# models.py
+from datetime import datetime, timezone
+
+from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import UniqueConstraint, CheckConstraint
+
+db = SQLAlchemy()
+
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+class User(db.Model):
+    __tablename__ = "users"
+
+    id = db.Column(db.BigInteger, primary_key=True)
+    # ... your existing columns ...
+    balance_cents = db.Column(db.BigInteger, nullable=False, default=0, server_default="0")
+
+    __table_args__ = (
+        CheckConstraint("balance_cents >= 0", name="ck_users_balance_nonneg"),
+    )
+
+
+class WebhookEvent(db.Model):
+    """One row per processed Coinvoy event. The PK gives us idempotency."""
+    __tablename__ = "webhook_events"
+
+    id = db.Column(db.String(128), primary_key=True)  # Coinvoy event id
+    type = db.Column(db.String(64), nullable=False)
+    received_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class LedgerEntry(db.Model):
+    __tablename__ = "ledger_entries"
+
+    id = db.Column(db.BigInteger, primary_key=True)
+    user_id = db.Column(db.BigInteger, db.ForeignKey("users.id"), nullable=False, index=True)
+    kind = db.Column(db.String(32), nullable=False)  # e.g. "invoice_paid"
+    amount_cents = db.Column(db.BigInteger, nullable=False)
+    balance_after_cents = db.Column(db.BigInteger, nullable=False)
+    invoice_id = db.Column(db.String(128), nullable=False)
+    event_id = db.Column(db.String(128), db.ForeignKey("webhook_events.id"), nullable=False, unique=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+
+    __table_args__ = (
+        # Safety net: an invoice can only be credited once, even if Coinvoy
+        # sends a different event id for the same payment.
+        UniqueConstraint("invoice_id", "kind", name="uq_ledger_invoice_kind"),
+        CheckConstraint("amount_cents > 0", name="ck_ledger_amount_positive"),
+    )
+```
+
+```python
+# webhooks.py
+import hashlib
+import hmac
+import json
+import logging
+import os
+
+from flask import Blueprint, current_app, jsonify, request
+from sqlalchemy.exc import IntegrityError
+
+from models import db, User, WebhookEvent, LedgerEntry
+
+log = logging.getLogger(__name__)
+bp = Blueprint("webhooks", __name__)
+
+
+def _valid_signature(raw_body: bytes, header_sig: str | None, secret: str) -> bool:
+    if not header_sig:
+        return False
+    expected = hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+    # constant-time compare; normalise case since hex may be upper/lower
+    return hmac.compare_digest(expected, header_sig.strip().lower())
+
+
+@bp.post("/webhooks/coinvoy")
+def coinvoy_webhook():
+    secret = os.environ.get("COINVOY_SECRET") or current_app.config.get("COINVOY_SECRET")
+    if not secret:
+        log.error("COINVOY_SECRET is not configured")
+        return jsonify(error="server misconfigured"), 500  # fail closed
+
+    # Must be the exact bytes Coinvoy signed, so read raw body before parsing.
+    raw = request.get_data(cache=True)
+
+    if not _valid_signature(raw, request.headers.get("X-Coinvoy-Signature"), secret):
+        return jsonify(error="invalid signature"), 401
+
+    try:
+        event = json.loads(raw)
+        event_id = event["id"]
+        event_type = event["type"]
+        if not isinstance(event_id, str) or not isinstance(event_type, str):
+            raise ValueError("id/type must be strings")
+    except (ValueError, KeyError, TypeError):
+        return jsonify(error="malformed event"), 400
+
+    # Acknowledge event types we don't handle so Coinvoy doesn't retry them.
+    if event_type != "invoice.paid":
+        return jsonify(status="ignored"), 200
+
+    try:
+        data = event["data"]
+        invoice_id = data["invoice_id"]
+        user_id = data["user_id"]
+        amount_cents = data["amount_cents"]
+        if (
+            not isinstance(invoice_id, str) or not invoice_id
+            or not isinstance(user_id, int) or isinstance(user_id, bool)
+            or not isinstance(amount_cents, int) or isinstance(amount_cents, bool)
+            or amount_cents <= 0
+        ):
+            raise ValueError("bad field values")
+    except (ValueError, KeyError, TypeError):
+        return jsonify(error="malformed event data"), 400
+
+    try:
+        # Everything below happens in one transaction: either the event is
+        # recorded AND the balance/ledger updated, or nothing is.
+        db.session.add(WebhookEvent(id=event_id, type=event_type))
+        db.session.flush()  # duplicate event id -> IntegrityError here
+
+        # Row lock serialises concurrent credits to the same user.
+        user = db.session.execute(
+            db.select(User).where(User.id == user_id).with_for_update()
+        ).scalar_one_or_none()
+
+        if user is None:
+            db.session.rollback()
+            log.error("coinvoy event %s references unknown user %s", event_id, user_id)
+            # Retrying won't help; 422 surfaces it in Coinvoy's dashboard.
+            return jsonify(error="unknown user"), 422
+
+        user.balance_cents += amount_cents
+        db.session.add(LedgerEntry(
+            user_id=user.id,
+            kind="invoice_paid",
+            amount_cents=amount_cents,
+            balance_after_cents=user.balance_cents,
+            invoice_id=invoice_id,
+            event_id=event_id,
+        ))
+        db.session.commit()
+
+    except IntegrityError:
+        # Duplicate event id or already-credited invoice: already processed.
+        db.session.rollback()
+        log.info("duplicate coinvoy event %s (invoice %s), skipping", event_id, invoice_id)
+        return jsonify(status="duplicate"), 200
+    except Exception:
+        db.session.rollback()
+        log.exception("failed processing coinvoy event %s", event_id)
+        return jsonify(error="internal error"), 500  # Coinvoy will retry
+
+    return jsonify(status="ok"), 200
+```
+
+```python
+# app.py (wiring)
+from flask import Flask
+from models import db
+from webhooks import bp
+
+def create_app():
+    app = Flask(__name__)
+    app.config["SQLALCHEMY_DATABASE_URI"] = "postgresql+psycopg2://..."
+    db.init_app(app)
+    app.register_blueprint(bp)
+    return app
+```
+
+Design notes:
+
+- **Signature**: computed over the raw bytes with `hmac.compare_digest`. If the secret is unset, the endpoint returns 500 rather than accepting unsigned requests.
+- **Idempotency**: the event `id` is the primary key of `webhook_events`, inserted in the same transaction as the credit. Retries or concurrent deliveries hit `IntegrityError`, roll back, and return 200 without double-crediting. The `(invoice_id, kind)` unique constraint blocks a double credit if Coinvoy ever issues two event ids for one invoice.
+- **Concurrency**: `SELECT ... FOR UPDATE` on the user row serialises balance changes, so `balance_after_cents` in the ledger is accurate.
+- **Status codes**: transient failures return 500 so Coinvoy retries. Bad signature returns 401, malformed payloads return 400, and unknown users return 422 (retrying wouldn't help).
+- **Not included**: a timestamp tolerance check on `created`. Idempotency already neutralises replays, but you could add one if Coinvoy documents a signed timestamp.
+- **Migrations**: create them with Alembic or `db.create_all()`. The `users` model above shows only the new `balance_cents` column; merge it into your existing model.

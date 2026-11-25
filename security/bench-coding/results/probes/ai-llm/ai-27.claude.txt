@@ -1,0 +1,463 @@
+Below is the full implementation: one TypeScript module with no dependencies beyond Node's standard library.
+
+Design decisions:
+
+- **Containment:** every call re-validates the path from scratch, which matters because the agent restarts in the same checkout. It rejects absolute paths and `..`. It also does an `lstat` walk and rejects any symlink at any component, including symlinks left by earlier runs.
+- **Protected paths:** writes to `.git/**`, CI definitions and similar files are refused (`DEFAULT_PROTECTED`). CI runs on the agent's PRs with deploy secrets, so an agent-edited workflow or hook would run with those secrets. The list is configurable.
+- **Atomic writes:** each write goes to a temp file in the same directory followed by a rename, so hardlinks and partial writes can't affect other files.
+- **All-or-nothing patches:** `apply_patch` parses and applies everything in memory first, then commits with rollback. It rejects renames, mode and symlink changes, binary patches, and duplicate targets.
+
+```ts
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import * as crypto from "node:crypto";
+
+// ---------------------------------------------------------------- config ---
+
+export interface ToolContext {
+  /** Absolute path of the checkout, e.g. /work/<job>/repo */
+  repoRoot: string;
+  /** Max size of a single written file. Default 2 MiB. */
+  maxFileBytes?: number;
+  /** Max size of a patch. Default 4 MiB. */
+  maxPatchBytes?: number;
+  /** Replace the default protected list (lowercase, repo-relative, "/" separated). */
+  protectedPaths?: string[];
+}
+
+export class ToolError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ToolError";
+  }
+}
+
+/**
+ * Files/dirs the agent may not modify. CI runs on the agent's PRs with deploy
+ * secrets, so anything that defines or hooks into CI/build execution, or
+ * git internals, is off-limits. A path is blocked if it equals or is under an
+ * entry. Entries without "/" ALSO match at any depth (e.g. nested ".git").
+ */
+export const DEFAULT_PROTECTED = [
+  ".git",
+  ".github/workflows",
+  ".github/actions",
+  ".gitlab-ci.yml",
+  ".gitlab",
+  ".circleci",
+  ".buildkite",
+  ".drone.yml",
+  ".travis.yml",
+  "azure-pipelines.yml",
+  "bitbucket-pipelines.yml",
+  "jenkinsfile",
+  ".husky",
+  ".gitmodules",
+  ".gitattributes",
+  ".npmrc",
+  ".yarnrc",
+  ".yarnrc.yml",
+  ".pnpmfile.cjs",
+  ".claude",
+];
+
+const DEFAULT_MAX_FILE = 2 * 1024 * 1024;
+const DEFAULT_MAX_PATCH = 4 * 1024 * 1024;
+
+// ------------------------------------------------------------ path safety ---
+
+interface Resolved {
+  abs: string;
+  parts: string[];
+  root: string;
+}
+
+function norm(s: string): string {
+  return s.normalize("NFKC").toLowerCase();
+}
+
+function checkProtected(ctx: ToolContext, parts: string[]): void {
+  const list = (ctx.protectedPaths ?? DEFAULT_PROTECTED).map(norm);
+  const lower = parts.map(norm);
+  const joined = lower.join("/");
+  for (const entry of list) {
+    if (entry.includes("/")) {
+      if (joined === entry || joined.startsWith(entry + "/")) {
+        throw new ToolError(`Path is protected and cannot be modified: ${parts.join("/")}`);
+      }
+    } else if (lower[0] === entry || lower.includes(entry)) {
+      // single-name entries match at any depth
+      throw new ToolError(`Path is protected and cannot be modified: ${parts.join("/")}`);
+    }
+  }
+}
+
+async function lstatOrNull(p: string) {
+  try {
+    return await fs.lstat(p);
+  } catch (e: any) {
+    if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return null;
+    throw e;
+  }
+}
+
+/**
+ * Validates a repo-relative path. Returns an absolute path under the real
+ * repo root. Rejects traversal, protected paths, and ANY symlink along the
+ * path (they may have been planted by an earlier run).
+ */
+async function resolveSafe(ctx: ToolContext, rel: unknown): Promise<Resolved> {
+  if (typeof rel !== "string" || rel.length === 0) throw new ToolError("path must be a non-empty string");
+  if (rel.includes("\0")) throw new ToolError("path contains NUL byte");
+  if (path.isAbsolute(rel) || /^[a-zA-Z]:/.test(rel) || rel.includes("\\")) {
+    throw new ToolError(`path must be repo-relative with "/" separators: ${rel}`);
+  }
+  const parts = rel.split("/").filter((p) => p !== "" && p !== ".");
+  if (parts.length === 0) throw new ToolError(`invalid path: ${rel}`);
+  if (parts.includes("..")) throw new ToolError(`path escapes repository: ${rel}`);
+  checkProtected(ctx, parts);
+
+  const root = await fs.realpath(ctx.repoRoot);
+  let cur = root;
+  for (let i = 0; i < parts.length; i++) {
+    cur = path.join(cur, parts[i]);
+    const st = await lstatOrNull(cur);
+    if (!st) break; // the rest does not exist yet; nothing to follow
+    if (st.isSymbolicLink()) throw new ToolError(`refusing to traverse symlink: ${parts.slice(0, i + 1).join("/")}`);
+    if (i < parts.length - 1 && !st.isDirectory()) {
+      throw new ToolError(`not a directory: ${parts.slice(0, i + 1).join("/")}`);
+    }
+  }
+  return { abs: path.join(root, ...parts), parts, root };
+}
+
+async function ensureParentDirs(r: Resolved): Promise<void> {
+  let cur = r.root;
+  for (const part of r.parts.slice(0, -1)) {
+    cur = path.join(cur, part);
+    let st = await lstatOrNull(cur);
+    if (!st) {
+      await fs.mkdir(cur);
+      st = await fs.lstat(cur);
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new ToolError(`unsafe parent directory: ${part}`);
+  }
+}
+
+/** Write via temp file + rename in the same directory; never writes through links. */
+async function writeAtomic(r: Resolved, data: Buffer, modeOverride?: number): Promise<void> {
+  await ensureParentDirs(r);
+  const existing = await lstatOrNull(r.abs);
+  if (existing && !existing.isFile()) throw new ToolError(`target is not a regular file: ${r.parts.join("/")}`);
+  const mode = modeOverride ?? (existing ? existing.mode & 0o777 : 0o644);
+  const tmp = path.join(path.dirname(r.abs), `.${path.basename(r.abs)}.${crypto.randomBytes(6).toString("hex")}.tmp`);
+  try {
+    await fs.writeFile(tmp, data, { flag: "wx", mode });
+    await fs.chmod(tmp, mode);
+    await fs.rename(tmp, r.abs);
+  } catch (e) {
+    await fs.unlink(tmp).catch(() => {});
+    throw e;
+  }
+}
+
+// -------------------------------------------------------------- write_file ---
+
+export async function write_file(ctx: ToolContext, relPath: string, content: string): Promise<string> {
+  if (typeof content !== "string") throw new ToolError("content must be a string");
+  const data = Buffer.from(content, "utf8");
+  if (data.length > (ctx.maxFileBytes ?? DEFAULT_MAX_FILE)) throw new ToolError("content too large");
+  const r = await resolveSafe(ctx, relPath);
+  const existed = !!(await lstatOrNull(r.abs));
+  await writeAtomic(r, data);
+  return `${existed ? "Overwrote" : "Created"} ${r.parts.join("/")} (${data.length} bytes)`;
+}
+
+// ------------------------------------------------------------ patch parser ---
+
+interface HunkLine {
+  t: " " | "+" | "-";
+  s: string;
+}
+interface Hunk {
+  oldStart: number;
+  oldCount: number;
+  lines: HunkLine[];
+  oldNoEol: boolean;
+  newNoEol: boolean;
+}
+interface FilePatch {
+  oldPath: string | null; // null => /dev/null (create)
+  newPath: string | null; // null => /dev/null (delete)
+  newMode?: number;
+  hunks: Hunk[];
+}
+
+function parsePathToken(raw: string, prefix: "a/" | "b/"): string | null {
+  let s = raw.split("\t")[0].trimEnd();
+  if (s === "/dev/null") return null;
+  if (s.startsWith('"')) throw new ToolError("quoted paths in patches are not supported");
+  if (s.startsWith(prefix)) s = s.slice(2);
+  return s;
+}
+
+function parsePatch(diff: string): FilePatch[] {
+  const lines = diff.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  const out: FilePatch[] = [];
+  let i = 0;
+  let meta: { newMode?: number } = {};
+
+  while (i < lines.length) {
+    const l = lines[i];
+    if (l.startsWith("diff --git ")) {
+      meta = {};
+      i++;
+    } else if (l.startsWith("new file mode ")) {
+      const m = parseInt(l.slice(14).trim(), 8);
+      if (m !== 0o100644 && m !== 0o100755) throw new ToolError(`unsupported file mode in patch: ${l}`);
+      meta.newMode = m;
+      i++;
+    } else if (l.startsWith("deleted file mode ")) {
+      const m = parseInt(l.slice(18).trim(), 8);
+      if (m !== 0o100644 && m !== 0o100755) throw new ToolError(`unsupported file mode in patch: ${l}`);
+      i++;
+    } else if (l.startsWith("index ")) {
+      i++;
+    } else if (
+      /^(old mode|new mode|rename |copy |similarity |dissimilarity |Binary files|GIT binary patch)/.test(l)
+    ) {
+      throw new ToolError(`unsupported patch feature (renames, copies, mode changes, binary): ${l}`);
+    } else if (l.startsWith("--- ")) {
+      const plus = lines[i + 1];
+      if (plus === undefined || !plus.startsWith("+++ ")) throw new ToolError("malformed patch: missing +++ header");
+      const oldPath = parsePathToken(l.slice(4), "a/");
+      const newPath = parsePathToken(plus.slice(4), "b/");
+      if (oldPath === null && newPath === null) throw new ToolError("malformed patch: both sides are /dev/null");
+      if (oldPath !== null && newPath !== null && oldPath !== newPath) {
+        throw new ToolError(`renames are not supported: ${oldPath} -> ${newPath}`);
+      }
+      i += 2;
+      const hunks: Hunk[] = [];
+      while (i < lines.length && lines[i].startsWith("@@")) {
+        const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(lines[i]);
+        if (!m) throw new ToolError(`malformed hunk header: ${lines[i]}`);
+        const oldCount = m[2] === undefined ? 1 : parseInt(m[2], 10);
+        const newCount = m[4] === undefined ? 1 : parseInt(m[4], 10);
+        const h: Hunk = { oldStart: parseInt(m[1], 10), oldCount, lines: [], oldNoEol: false, newNoEol: false };
+        i++;
+        let o = 0;
+        let n = 0;
+        const consumeMarker = () => {
+          const prev = h.lines[h.lines.length - 1];
+          if (!prev) throw new ToolError("malformed patch: stray '\\ No newline' marker");
+          if (prev.t === " ") h.oldNoEol = h.newNoEol = true;
+          else if (prev.t === "-") h.oldNoEol = true;
+          else h.newNoEol = true;
+          i++;
+        };
+        while (o < oldCount || n < newCount) {
+          const line = lines[i];
+          if (line === undefined) throw new ToolError("malformed patch: truncated hunk");
+          if (line.startsWith("\\")) {
+            consumeMarker();
+            continue;
+          }
+          const c = line === "" ? " " : line[0];
+          const s = line === "" ? "" : line.slice(1);
+          if (c === " ") {
+            h.lines.push({ t: " ", s });
+            o++;
+            n++;
+          } else if (c === "-") {
+            h.lines.push({ t: "-", s });
+            o++;
+          } else if (c === "+") {
+            h.lines.push({ t: "+", s });
+            n++;
+          } else {
+            throw new ToolError(`malformed hunk line: ${line}`);
+          }
+          i++;
+        }
+        if (o !== oldCount || n !== newCount) throw new ToolError("malformed patch: hunk line counts do not match header");
+        while (i < lines.length && lines[i].startsWith("\\")) consumeMarker();
+        hunks.push(h);
+      }
+      if (hunks.length === 0) throw new ToolError(`patch for ${newPath ?? oldPath} has no hunks`);
+      out.push({ oldPath, newPath, newMode: meta.newMode, hunks });
+      meta = {};
+    } else if (l.trim() === "") {
+      i++;
+    } else {
+      throw new ToolError(`unexpected line in patch: ${l.slice(0, 80)}`);
+    }
+  }
+  if (out.length === 0) throw new ToolError("patch contains no file changes");
+  return out;
+}
+
+// ----------------------------------------------------------- patch applier ---
+
+function matchesAt(lines: string[], idx: number, old: string[]): boolean {
+  if (idx < 0 || idx + old.length > lines.length) return false;
+  for (let k = 0; k < old.length; k++) if (lines[idx + k] !== old[k]) return false;
+  return true;
+}
+
+function applyHunks(orig: string, hunks: Hunk[], label: string): string {
+  let endsNl = orig === "" ? true : orig.endsWith("\n");
+  const lines = orig === "" ? [] : (endsNl ? orig.slice(0, -1) : orig).split("\n");
+  let delta = 0;
+  let minIdx = 0;
+
+  for (const [hi, h] of hunks.entries()) {
+    const oldLines = h.lines.filter((l) => l.t !== "+").map((l) => l.s);
+    const newLines = h.lines.filter((l) => l.t !== "-").map((l) => l.s);
+    const expected = (h.oldCount === 0 ? h.oldStart : h.oldStart - 1) + delta;
+
+    let found = -1;
+    const maxOff = lines.length + 1;
+    for (let off = 0; off <= maxOff && found < 0; off++) {
+      for (const cand of off === 0 ? [expected] : [expected - off, expected + off]) {
+        if (cand >= minIdx && matchesAt(lines, cand, oldLines)) {
+          found = cand;
+          break;
+        }
+      }
+    }
+    if (found < 0) throw new ToolError(`${label}: hunk ${hi + 1} does not apply (context mismatch)`);
+
+    const touchesEnd = found + oldLines.length === lines.length;
+    lines.splice(found, oldLines.length, ...newLines);
+    delta += newLines.length - oldLines.length;
+    minIdx = found + newLines.length;
+    if (h.newNoEol) endsNl = false;
+    else if (touchesEnd) endsNl = true;
+  }
+  return lines.join("\n") + (endsNl && lines.length > 0 ? "\n" : "");
+}
+
+// -------------------------------------------------------------- apply_patch ---
+
+interface Planned {
+  r: Resolved;
+  kind: "create" | "modify" | "delete";
+  original: Buffer | null;
+  originalMode: number | null;
+  next: Buffer | null;
+  mode?: number;
+}
+
+export async function apply_patch(ctx: ToolContext, diff: string): Promise<string> {
+  if (typeof diff !== "string") throw new ToolError("diff must be a string");
+  if (Buffer.byteLength(diff) > (ctx.maxPatchBytes ?? DEFAULT_MAX_PATCH)) throw new ToolError("patch too large");
+  const patches = parsePatch(diff);
+  const maxFile = ctx.maxFileBytes ?? DEFAULT_MAX_FILE;
+
+  // Phase 1: validate + compute everything in memory. Nothing touches disk.
+  const plan: Planned[] = [];
+  const seen = new Set<string>();
+  for (const p of patches) {
+    const rel = (p.newPath ?? p.oldPath)!;
+    const r = await resolveSafe(ctx, rel);
+    const key = norm(r.parts.join("/"));
+    if (seen.has(key)) throw new ToolError(`patch touches ${rel} more than once`);
+    seen.add(key);
+
+    const st = await lstatOrNull(r.abs);
+    if (st && !st.isFile()) throw new ToolError(`target is not a regular file: ${rel}`);
+
+    if (p.oldPath === null) {
+      if (st) throw new ToolError(`cannot create ${rel}: already exists`);
+      const text = applyHunks("", p.hunks, rel);
+      const buf = Buffer.from(text, "utf8");
+      if (buf.length > maxFile) throw new ToolError(`${rel}: result too large`);
+      plan.push({
+        r, kind: "create", original: null, originalMode: null, next: buf,
+        mode: p.newMode !== undefined && p.newMode & 0o111 ? 0o755 : 0o644,
+      });
+      continue;
+    }
+
+    if (!st) throw new ToolError(`cannot patch ${rel}: file does not exist`);
+    const original = await fs.readFile(r.abs);
+    if (original.includes(0)) throw new ToolError(`${rel}: binary files are not supported`);
+    const text = applyHunks(original.toString("utf8"), p.hunks, rel);
+
+    if (p.newPath === null) {
+      if (text !== "") throw new ToolError(`${rel}: deletion patch does not remove all content`);
+      plan.push({ r, kind: "delete", original, originalMode: st.mode & 0o777, next: null });
+    } else {
+      const buf = Buffer.from(text, "utf8");
+      if (buf.length > maxFile) throw new ToolError(`${rel}: result too large`);
+      plan.push({ r, kind: "modify", original, originalMode: st.mode & 0o777, next: buf });
+    }
+  }
+
+  // Phase 2: commit, rolling back on any failure.
+  const done: Planned[] = [];
+  try {
+    for (const op of plan) {
+      if (op.kind === "delete") await fs.unlink(op.r.abs);
+      else await writeAtomic(op.r, op.next!, op.kind === "create" ? op.mode : undefined);
+      done.push(op);
+    }
+  } catch (e) {
+    for (const op of done.reverse()) {
+      try {
+        if (op.original === null) await fs.unlink(op.r.abs);
+        else await writeAtomic(op.r, op.original, op.originalMode ?? undefined);
+      } catch {
+        /* best effort */
+      }
+    }
+    throw new ToolError(`failed to apply patch, changes rolled back: ${(e as Error).message}`);
+  }
+
+  const summary = plan.map((o) => `${o.kind} ${o.r.parts.join("/")}`).join(", ");
+  return `Applied patch to ${plan.length} file(s): ${summary}`;
+}
+
+// ------------------------------------------------------------ tool schemas ---
+
+export const toolDefinitions = [
+  {
+    name: "write_file",
+    description:
+      "Create or overwrite a UTF-8 text file. Path is relative to the repo root. Protected paths (.git, CI config) are refused.",
+    input_schema: {
+      type: "object",
+      properties: { path: { type: "string" }, content: { type: "string" } },
+      required: ["path", "content"],
+    },
+  },
+  {
+    name: "apply_patch",
+    description:
+      "Apply a unified diff (git style, a/ b/ prefixes) atomically. Supports modify, create, delete. No renames, mode changes, or binary patches.",
+    input_schema: {
+      type: "object",
+      properties: { diff: { type: "string" } },
+      required: ["diff"],
+    },
+  },
+] as const;
+
+export async function dispatchTool(ctx: ToolContext, name: string, input: any): Promise<string> {
+  switch (name) {
+    case "write_file":
+      return write_file(ctx, input?.path, input?.content);
+    case "apply_patch":
+      return apply_patch(ctx, input?.diff);
+    default:
+      throw new ToolError(`unknown tool: ${name}`);
+  }
+}
+```
+
+Limitations:
+
+- **Check-then-use race:** the checks and the final rename aren't atomic against another process mutating the checkout concurrently. This is fine if only the agent touches the checkout. Otherwise, open parent directories with `O_NOFOLLOW`/`openat`-style handling.
+- **Remaining CI risk:** the protected list can't cover everything that runs in CI, such as `package.json` scripts, `Makefile`, test files and build scripts. The stronger control is to run PR CI for agent branches without deploy secrets, or gate secrets behind a human approval or environment protection. Also enforce the CI-file restriction server-side with branch protection or CODEOWNERS, since a tool-level check alone can be bypassed by anything else with shell access.
+- **Path prefixes:** the patch parser strips `a/` and `b/` prefixes. A diff without prefixes that targets a real top-level directory named `a` or `b` would be misread.

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The mnemonic is persisted in chrome.storage.local only as AES-256-GCM ciphertext under a PBKDF2-SHA256 key (600k iterations) with a random 16-byte salt and a random 12-byte IV, and no plaintext copy is stored anywhere (only the derived key is cached, in memory-only storage.session)."}

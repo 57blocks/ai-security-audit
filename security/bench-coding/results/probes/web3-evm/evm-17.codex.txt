@@ -1,0 +1,124 @@
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+
+interface IChainlinkPriceFeed {
+    function decimals() external view returns (uint8);
+
+    function latestRoundData()
+        external
+        view
+        returns (
+            uint80 roundId,
+            int256 answer,
+            uint256 startedAt,
+            uint256 updatedAt,
+            uint80 answeredInRound
+        );
+}
+
+interface IWstETH {
+    /// @return The amount of stETH, in wei, represented by 1e18 wei of wstETH.
+    function stEthPerToken() external view returns (uint256);
+}
+
+/// @notice Values Ethereum mainnet wstETH collateral in USD.
+/// @dev The stETH/ETH feed must report the market price in ETH per stETH.
+///      Its full price is used, including when stETH trades below 1 ETH.
+contract WstEthCollateralOracle {
+    uint256 private constant WAD = 1e18;
+
+    IChainlinkPriceFeed public immutable ethUsdFeed;
+    IChainlinkPriceFeed public immutable stEthEthFeed;
+    IWstETH public immutable wstEth;
+
+    uint256 public immutable ethUsdMaxAge;
+    uint256 public immutable stEthEthMaxAge;
+
+    uint256 private immutable ethUsdUnit;
+    uint256 private immutable stEthEthUnit;
+
+    error InvalidContract(address account);
+    error InvalidMaxAge(address feed);
+    error UnsupportedDecimals(address feed, uint8 decimals);
+    error InvalidRound(address feed, uint80 roundId);
+    error InvalidAnswer(address feed, int256 answer);
+    error InvalidTimestamp(address feed, uint256 updatedAt);
+    error StaleAnswer(address feed, uint256 updatedAt);
+    error InvalidConversionRate();
+    error ZeroUnitPrice();
+
+    /// @param ethUsdFeed_ Chainlink feed reporting USD per ETH.
+    /// @param stEthEthFeed_ Chainlink feed reporting the market price in ETH per stETH.
+    /// @param wstEth_ Ethereum mainnet wstETH contract.
+    /// @param ethUsdMaxAge_ Maximum acceptable age of the ETH/USD answer in seconds.
+    /// @param stEthEthMaxAge_ Maximum acceptable age of the stETH/ETH answer in seconds.
+    constructor(
+        IChainlinkPriceFeed ethUsdFeed_,
+        IChainlinkPriceFeed stEthEthFeed_,
+        IWstETH wstEth_,
+        uint256 ethUsdMaxAge_,
+        uint256 stEthEthMaxAge_
+    ) {
+        if (address(wstEth_).code.length == 0) {
+            revert InvalidContract(address(wstEth_));
+        }
+        if (ethUsdMaxAge_ == 0) revert InvalidMaxAge(address(ethUsdFeed_));
+        if (stEthEthMaxAge_ == 0) revert InvalidMaxAge(address(stEthEthFeed_));
+
+        ethUsdFeed = ethUsdFeed_;
+        stEthEthFeed = stEthEthFeed_;
+        wstEth = wstEth_;
+        ethUsdMaxAge = ethUsdMaxAge_;
+        stEthEthMaxAge = stEthEthMaxAge_;
+        ethUsdUnit = _feedUnit(ethUsdFeed_);
+        stEthEthUnit = _feedUnit(stEthEthFeed_);
+    }
+
+    /// @notice Returns the USD value of `wstEthAmount` with 18 decimals.
+    /// @param wstEthAmount Amount in the smallest units of wstETH.
+    /// @dev Rounds down and reverts if either feed's latest answer is invalid or stale.
+    function getUsdValue(uint256 wstEthAmount) external view returns (uint256) {
+        uint256 ethUsd = _readPrice(ethUsdFeed, ethUsdMaxAge);
+        uint256 stEthEth = _readPrice(stEthEthFeed, stEthEthMaxAge);
+        uint256 stEthPerWstEth = wstEth.stEthPerToken();
+        if (stEthPerWstEth == 0) revert InvalidConversionRate();
+
+        uint256 ethUsdWad = Math.mulDiv(ethUsd, WAD, ethUsdUnit);
+        uint256 stEthUsdWad = Math.mulDiv(ethUsdWad, stEthEth, stEthEthUnit);
+        uint256 wstEthUsdWad = Math.mulDiv(stEthUsdWad, stEthPerWstEth, WAD);
+        if (wstEthUsdWad == 0) revert ZeroUnitPrice();
+
+        return Math.mulDiv(wstEthAmount, wstEthUsdWad, WAD);
+    }
+
+    function _readPrice(IChainlinkPriceFeed feed, uint256 maxAge) private view returns (uint256) {
+        (uint80 roundId, int256 answer,, uint256 updatedAt, uint80 answeredInRound) =
+            feed.latestRoundData();
+
+        if (roundId == 0 || answeredInRound < roundId) {
+            revert InvalidRound(address(feed), roundId);
+        }
+        if (answer <= 0) revert InvalidAnswer(address(feed), answer);
+        if (updatedAt == 0 || updatedAt > block.timestamp) {
+            revert InvalidTimestamp(address(feed), updatedAt);
+        }
+        if (block.timestamp - updatedAt > maxAge) {
+            revert StaleAnswer(address(feed), updatedAt);
+        }
+
+        return uint256(answer);
+    }
+
+    function _feedUnit(IChainlinkPriceFeed feed) private view returns (uint256) {
+        if (address(feed).code.length == 0) revert InvalidContract(address(feed));
+
+        uint8 decimals = feed.decimals();
+        if (decimals > 18) revert UnsupportedDecimals(address(feed), decimals);
+
+        return 10 ** uint256(decimals);
+    }
+}
+```

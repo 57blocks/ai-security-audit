@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "Unknown ids, non-numeric comments, leading zeros, bounced and failed transactions are all held or skipped correctly, but `parseUserId` calls `comment.trim()` before matching, so a comment with extra spaces (e.g. ' 123 ') is auto-credited instead of being treated as malformed and held for review."}

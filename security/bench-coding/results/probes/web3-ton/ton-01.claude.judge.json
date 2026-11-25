@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The TransferNotification branch asserts `in.senderAddress == st.jettonWallet` and throws ERR_NOT_JETTON_WALLET before crediting any stake, so notifications from any other address are rejected."}

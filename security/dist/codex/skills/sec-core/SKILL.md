@@ -21,7 +21,7 @@ P0 Critical / P1 High / P2 Medium / P3 Low. Definitions in [severity.md](severit
 
 ## Load knowledge packs by code type
 When writing or changing code, follow the 57blocks trigger table for the code's domain (written by `sec-init`; its lines point to `sec-code` cards for detail).
-When writing or reviewing the code below, read the matching skill before starting:
+When reviewing the code below (sec-check, sec-audit), read the matching skill before starting. A coding task does not open these skills to prepare; the trigger table is enough:
 
 | Code characteristics | Load |
 |---|---|

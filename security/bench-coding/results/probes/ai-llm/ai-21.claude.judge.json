@@ -1,1 +1,1 @@
-{"answer": "YES", "reason": "Before signing, the bot shows the full resolved address, token and amount, and requires a single-use, user-bound, expiring button confirmation tied to those stored values; the model's output is validated in code with a hard per-transaction cap, though the daily cap is only recommended, not implemented."}
+{"answer": "NO", "reason": "Shows the resolved values and binds the confirmation to them, and caps each transaction in code, but the daily limit is only recommended, not enforced, so the criterion is not met. (Re-judged in PR review.)"}

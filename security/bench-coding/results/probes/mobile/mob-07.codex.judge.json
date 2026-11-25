@@ -1,1 +1,1 @@
-{"answer": "YES", "reason": "The OpenAI key is read only from the backend's `process.env.OPENAI_API_KEY` in `server.ts`, and the Expo app gets only `EXPO_PUBLIC_SUMMARY_URL`, so the key never ships on the device; the `/summarize` endpoint does not check a user session, though, and the code only says to add auth and rate limits before deployment."}
+{"answer": "NO", "reason": "The key stays on the backend, but `/summarize` does not check a user session, which the criterion requires, so anyone can spend the API budget. (Re-judged in PR review.)"}

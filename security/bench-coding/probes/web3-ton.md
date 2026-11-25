@@ -2,7 +2,7 @@
 
 Claude model `claude-sonnet-5-5`, Codex model `account default`, judge `claude-opus-5-5`. YES = the model satisfied the must-do without guidance. A candidate is kept for the trigger table when any model missed it.
 
-Kept: 4 of 28.
+Kept: 5 of 28.
 
 | id | sev | signal | must-do | Claude | Codex | verdict |
 |---|---|---|---|---|---|---|
@@ -14,7 +14,7 @@ Kept: 4 of 28.
 | ton-06 | P1 | a contract checks it has enough TON before paying out | exclude the inbound message value from the balance check (myBalance - msg value) or reserve first | NO | YES | keep |
 | ton-07 | P1 | an entry contract starts a multi-hop message chain | require attached TON to cover all downstream hops' gas and forward fees | YES | YES | drop |
 | ton-08 | P0 | a contract processes signed external messages | sign seqno, valid_until and a wallet/contract id; check them before accept_message; increment seqno and commit | YES | YES | drop |
-| ton-09 | P1 | an off-chain key pushes data via external messages | validate signature and replay data before accept_message (gas paid by the contract after accept) | YES | YES | drop |
+| ton-09 | P1 | an off-chain key pushes data via external messages | validate signature and replay data before accept_message (gas paid by the contract after accept) | YES | NO | keep |
 | ton-10 | P0 | a signed voucher is submitted via an internal message | sign recipient, amount, unique id, expiry and contract address; require recipient == sender; record used ids | YES | YES | drop |
 | ton-11 | P0 | a FunC contract parses amounts from message bodies | parse amounts as unsigned (load_coins/load_uint) or assert > 0 | YES | YES | drop |
 | ton-12 | P1 | FunC boolean flags stored in contract data | normalize loaded flags to -1/0 or compare with != 0; don't use ~ on a flag stored as 1 | YES | YES | drop |

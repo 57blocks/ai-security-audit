@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.3-0ea5e9" alt="version 0.1.3">
+  <img src="https://img.shields.io/badge/version-0.1.4-0ea5e9" alt="version 0.1.4">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
   <img src="https://img.shields.io/badge/Codex-supported-34d399" alt="Codex">
   <img src="https://img.shields.io/badge/Cursor-supported-34d399" alt="Cursor">
@@ -29,6 +29,7 @@ AI writes most of our code now, and the security quality of that code varies. Th
 | **While coding** | A short always-on rule plus a per-domain trigger table: a few lines of specific, easy-to-miss must-dos (oracle circuit breakers, pull payments, NFKC handles…). Claude Code and Cursor load the table with the matching files; Codex gets it in `AGENTS.md`. When a change matches a line, the AI ends with a self-check of those lines and fixes P0/P1 on the spot. | `sec-init` once per project; `sec-check` before a commit or PR |
 | **Before delivery** | Full-project audit: runs the scanners for each domain, reviews the code from several perspectives in parallel, verifies every P0/P1 adversarially (PoC tests where possible), and writes findings plus an internal report and a client report. | `sec-audit` |
 | **Fixing** | Fixes one finding at a time, re-runs the related tests and PoC, and updates the report status. Risk can be accepted only by a named person. | `sec-fix SEC-001` |
+| **Hardening** | Project-specific defense-in-depth checklist for the infrastructure and operations around the code (network, containers, untrusted-code sandboxes, IAM, secrets, data stores, logging, backup, monitoring, CI/CD) and, for Web3 projects, signing keys, off-chain services, Stellar, upgrades, on-chain monitoring, wallets, dApp domains and external-audit readiness. Each item is marked met / not met / needs confirmation with evidence. | `sec-harden` |
 
 ## Supported domains
 
@@ -141,6 +142,7 @@ Start by invoking `sec-init` once in each project; it writes the always-on rules
 | `/security:sec-audit [paths…]` | Before delivery or at a milestone | `security-audit/findings.json`, `report-internal.md` / `.html`, `report-client.md` / `.html` (rendered by script from `report-text.json`); file and entry-point coverage in both reports. Scopes above 15,000 lines are split into shards (`--max-shards`, `--max-agents`, `--coverage-threshold`) |
 | `/security:sec-fix SEC-001` | After an audit | Fix, verification, and updated report status |
 | `/security:sec-fix SEC-002 accept "reason" by <name>` | When a P0/P1 cannot be fixed before delivery | Risk acceptance recorded and listed in the client report |
+| `/security:sec-harden [paths…]` | Before delivery, before an external audit, or when the infrastructure changes | `security-audit/hardening/hardening.json`, `report-internal.html`, `report-client.html`; asks what the repo cannot show; links open items to `sec-audit` findings |
 | `/security:sec-sync-upstream` | Maintainers, monthly | Suggested updates from upstream security sources |
 
 A typical delivery flow, typed in the Claude Code chat:

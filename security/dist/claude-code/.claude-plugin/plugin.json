@@ -1,6 +1,6 @@
 {
   "name": "security",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "57blocks security plugin: security baseline and self-check while coding, pre-delivery full-project audit with P0–P3 reports (web2 / web3 / AI / mobile)",
   "author": {
     "name": "57Blocks"

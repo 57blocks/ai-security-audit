@@ -30,6 +30,8 @@ Recall: HIT = 1, PARTIAL = 0.5. C+H = Critical + High; "All" = every graded seve
 ## Codex CLI (web domain)
 Six web targets run with the Codex CLI on plugin 0.1.4, graded like the Claude runs; details in `compare-codex/`. Holdout C+H: Codex 26.5/35 against Claude 30.5/35 (87%). Nearly every lost row is in a review sub-agent that Codex's provider stopped as possible cybersecurity risk (1–3 per run; web-7 lost half its perspectives and is not usable). Hits carry full root causes and severity is closer to the key than Claude's. Codex ends runs early unless told (no backfill, no P1 PoCs, variant and chain steps skipped), which a Codex-only checklist in sec-audit now addresses. sec-init, the coding self-check, sec-fix and sec-harden work on Codex.
 
+Other domains (holdouts, one Codex run each, Claude not rerun): AI 16.5/19 against Claude 16.5/19 and mobile 6/6 against 5/6, but smart-contract audits are mostly stopped by the provider: 8 of 15 contract holdouts produced nothing (EVM 5.5/15 against 12/15, Soroban 4/15 against 12.5/15, Solana 8/27 against 22/27, Move 1/7 against 5.25/7, TON 4/7 against 4/7). Contract runs that were not stopped score like Claude's.
+
 ## AI pack baseline (before the AI pack extension)
 ai-3 to ai-12 (see `bench/README.md` "Holdout targets"), run once with the AI pack as it was before the extension. Per-target comparisons are in `compare-baseline/`.
 

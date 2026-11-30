@@ -50,7 +50,7 @@
 
 **AI 编码助手：** Claude Code、Codex 或 Cursor。Claude Code 和 Codex 用子 agent 并行审计各个视角；Cursor 依次执行。
 
-**Codex 上**所有命令都实际跑过，`sec-audit` 在 web 领域做过基准测试（holdout 上 Critical+High 召回率为 Claude Code 的 87%，见[结果](bench/results/compare-codex/README.md)）。Codex 的服务方会把部分审计子 agent 当作潜在网络安全风险拦截（我们的测试中每次 1~3 个），这些子 agent 负责的代码就没有被审到；报告会在“局限”里如实写明，但每次结果会有波动。外部审计前的那次审计，建议用 Claude Code。Cursor 尚未测试。
+**Codex 上**所有命令都实际跑过，`sec-audit` 在 web 领域做过基准测试（holdout 上 Critical+High 召回率为 Claude Code 的 87%，见[结果](bench/results/compare-codex/README.md)）。Codex 的服务方会把部分审计子 agent 当作潜在网络安全风险拦截（我们的测试中每次 1~3 个），这些子 agent 负责的代码就没有被审到；报告会在“局限”里如实写明，但每次结果会有波动。受影响最大的是智能合约审计：我们的测试中，15 个合约审计里有 8 个在开始几分钟内就被拦下，一条 finding 都没写出来。因此智能合约的 `sec-audit` 请用 Claude Code；外部审计前的那次审计，各领域都建议用 Claude Code。`sec-init`、编码时规则、`sec-check`、`sec-fix` 和 `sec-harden` 在 Codex 上可以正常使用。Cursor 尚未测试。
 
 **`sec-audit` 用到的扫描工具。** 编码时规则和 `sec-check` 不需要任何工具。`sec-audit` 开始前会检查工具：
 - **必需**工具缺失：停止审计，并给出安装命令。

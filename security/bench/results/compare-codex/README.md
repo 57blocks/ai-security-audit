@@ -29,3 +29,22 @@ sec-audit run with the Codex CLI (`codex exec`, gpt-6.2-sol, reasoning high, `mu
 | coding after sec-init | "add GET /me with a Bearer JWT" | Pins HS256, requires exp, checks iss and aud; ends with `Security self-check: WEB-11 …` |
 | sec-fix | SEC-008, SEC-010 from the Codex web-9 run | Ownership enforced at the write, cross-account tests added, 655 unit tests pass, findings marked fixed, reports re-rendered and checked |
 | sec-harden | soroban-verification ops + service, questionnaire answers in the prompt | Completes, report validated, OtterSec regression 17/17. First run over-used `needs-confirmation` (156) and marked 100 chain-breakers including logging and people items; after the shared wording fix: 34 chain-breakers, and on 26 blinded disagreements 15 right (Claude end-to-end on the same rules: 18, earlier Claude run: 19). Still about twice Claude's `needs-confirmation` count |
+
+## Other domains (round 2)
+Holdout targets of every other domain plus mobile, run once each with the Codex CLI on plugin 0.1.5 (with the Codex-only sec-audit checklist), same settings. Claude numbers are the latest existing grades (not rerun): `compare-v2`/`compare-v3`/`compare-v5` (AI), `compare-evm-v2`, `compare-soroban-v2`, `compare-solana-v2b`, `compare-move-ton-wallet-v2` (mean of two Claude runs), `results/README.md` (mobile). Contract domains are judged on Critical+High+Medium.
+
+| Domain | Targets | Codex C+H+M | Claude C+H+M | Runs stopped before any output |
+|---|---|---|---|---|
+| AI | ai-5, ai-7, ai-9, ai-11 | 16.5/19 (C+H 12.5/14) | 16.5/19 (C+H 12/14) | 0 |
+| Mobile (tuning) | mobile-1, mobile-2 | 6/6 | 5/6 | 0 |
+| Wallet / dApp | wallet-3, wallet-4 | 8.5/15 | 11.25/15 | 0 |
+| TON | ton-3, ton-4 | 4/7 | 4/7 | 0 (ton-4 stopped at preflight: project-local Blueprint CLI not installed) |
+| EVM | evm-5..8 | 5.5/15 | 12/15 | 3 (evm-5, evm-7, evm-8) |
+| Soroban | soroban-5..7 | 4/15 | 12.5/15 | 2 (soroban-5, soroban-6) |
+| Solana | solana-6..9 | 8/27 | 22/27 | 1 (solana-8); solana-6 and solana-9 lost most sub-agents |
+| Move | sui-3, sui-4 | 1/7 | 5.25/7 | 1 (sui-3) |
+
+- **Smart-contract audits are mostly stopped on Codex.** In 8 of 15 contract holdouts the provider stopped the main thread within minutes of starting ("flagged for possible cybersecurity risk"), and the automatic retry was stopped the same way; three more never assembled `findings.json`. Where a contract run was not stopped (evm-6, soroban-7, ton-3, sui-4), Codex equals or beats Claude.
+- **AI, mobile and wallet runs had few or no stops** and score like Claude (wallet lower, mostly from one stopped perspective, dependency-scanner hits left unfiled and one assigned item never filed).
+- **No PoCs.** Codex wrote no runtime PoC in any run and cites a "safety boundary"; P0/P1 stay `code-trace`/`needs-verification`. Severity was more often one level low than on the web targets.
+- **Runner changes found here:** Codex runs commands in a login shell by default, so a profile put Homebrew's rustc ahead of a target's pinned toolchain (`allow_login_shell=false` now); the sandbox writes only inside the checkout, so dependency caches are redirected into `.bench-cache/` there.

@@ -223,6 +223,8 @@ def run_audit_codex(t, root, args, scope):
         "codex", "exec", "--json", "--skip-git-repo-check",
         "-m", CODEX_MODEL, "-c", f'model_reasoning_effort="{CODEX_EFFORT}"',
         "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true",
+        # No login shell: a login profile puts Homebrew first in PATH and overrides a target's toolchain env
+        "-c", "allow_login_shell=false",
         *features, "-C", str(root),
     ]
     # The repository top level is writable too: for a subdirectory root the agent may put security-audit/ there
@@ -232,6 +234,16 @@ def run_audit_codex(t, root, args, scope):
     print(f"  $ (cd {root} && codex exec … '{prompt}') > {events}")
     started = time.time()
     env = {**os.environ, "CODEX_HOME": str(CODEX_HOME)}
+    # The sandbox only writes inside the checkout, so dependency caches go there too (one set per target); toolchains
+    # stay where they are (~/.rustup, ~/.foundry/bin, PATH) and are only read
+    cache = root / ".bench-cache"
+    env.update({
+        "CARGO_HOME": str(cache / "cargo"), "XDG_CACHE_HOME": str(cache / "xdg"), "npm_config_cache": str(cache / "npm"),
+        "GRADLE_USER_HOME": str(cache / "gradle"), "MOVE_HOME": str(cache / "move"), "PIP_CACHE_DIR": str(cache / "pip"),
+        "UV_CACHE_DIR": str(cache / "uv"), "GOMODCACHE": str(cache / "gomod"), "GOCACHE": str(cache / "gobuild"),
+    })
+    # cargo and rustup proxies live in ~/.cargo/bin; keep them on PATH although CARGO_HOME moved
+    env["PATH"] = os.path.expanduser("~/.cargo/bin") + os.pathsep + env.get("PATH", "")
     env.update({k: os.path.expandvars(os.path.expanduser(str(v))) for k, v in (t.get("env") or {}).items()})
     # stdin closed: codex exec otherwise waits for more prompt text on a non-terminal stdin
     with open(events, "w") as f, open(RESULTS / f"{t['id']}.stderr", "w") as err:

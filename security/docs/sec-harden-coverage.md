@@ -21,33 +21,31 @@ An external audit (OtterSec, November 2026) of a Soroban source-verification ser
 | No pre-audit review of off-chain components and sandbox design | HAUD-01, HAUD-10, HAUD-11 |
 
 ## Source verification status
-Verified against primary or official mapping sources:
-- CIS AWS Foundations (v3.0.0 and v5.0.0 numbering, via the AWS Security Hub mapping tables). Items state which version they cite; v5.0.0 renumbered several controls.
-- CIS Docker Benchmark v1.7.0 (`docker.sock` is 5.32 in v1.7.0).
-- CIS Kubernetes v1.9.0, EKS v1.5.0, GKE v1.6.0 (from the kube-bench configuration files, not the CIS PDFs).
-- NIST SP 800-190 section numbers (from the PDF table of contents).
-- Docker recursive read-only bind mounts (`--mount …,bind-recursive=readonly`, kernel ≥ 5.12; not available with `-v`); Kubernetes `recursiveReadOnly` (beta and on by default from 1.31).
-- Cargo configuration merging and credential providers (Cargo Book).
-- Alibaba Cloud `ModifyInstanceMetadataOptions` hardened mode (`HttpTokens=required`).
-- AWS KMS `ECC_SECG_P256K1` signing; Redis security documentation (`rename-command` deprecated in favour of ACLs).
-- Stellar: signatures and multisig, Stellar Asset Contract, custom SAC admin, storage and TTL, SEP-10 and SEP-12 text, stellar-core admin port 11626, Stellar RPC admin endpoint, Audit Bank requirements (threat model, data-flow diagram, integration tests; 5% co-pay refunded when Critical/High/Medium are fixed within 20 business days).
-- GuardDuty finding types, GCP Backup vault enforced retention, Alibaba Cloud backup lock and OSS WORM.
-- AWS Well-Architected SEC02/03/04/05/06/07/08/09/10/11 and REL09/13 identifiers.
+Checked on 2026-11-30 with `scripts/verify_harden_sources.py` against public machine-readable datasets, then a topic review of every identified reference (does the cited control match the item).
 
-Cited by document name only (number not verified):
-- CIS Alibaba Cloud Foundation Benchmark v2.0.0 (body requires a CIS Workbench login; some data-protection items use numbers from the Turbot compliance mod and should be checked against the PDF).
-- CIS PostgreSQL, MySQL, MongoDB, Ubuntu/Linux benchmarks.
-- CIS GCP numbering is from Tenable and Turbot listings, not the CIS PDF.
-- SEAL Frameworks: only the Monitoring, Incident Management, Multisig for Protocols and Safe Harbor overview pages were read; other chapter names were confirmed to exist but not read.
-- CCSS v9.0 aspects (not sub-clauses).
+| Standard | Dataset | References | Result |
+|---|---|---:|---|
+| CIS AWS Foundations v1.4.0 / v3.0.0 / v5.0.0 | Prowler compliance mappings (`cis_*_aws.json`) | 89 | all exist; 1 moved from v1.2.0 3.2 (no dataset) to v1.4.0 4.2 |
+| CIS GCP Foundations v3.0.0 / v4.0.0 | Prowler (`cis_*_gcp.json`) | 99 | all exist and match |
+| CIS Alibaba Cloud Foundation v2.0.0 | Prowler (`cis_2.0_alibabacloud.json`) | 48 | all exist and match |
+| CIS Kubernetes v1.9.0, EKS v1.5.0, GKE v1.6.0 | kube-bench `cfg/` | 52 | all exist and match |
+| CIS Docker | docker-bench-security (CIS Docker **v1.6.0**) | 38 | all match at v1.6.0; citations changed from v1.7.0 to v1.6.0, the version actually checked |
+| NIST SP 800-53 Rev. 5 | NIST OSCAL catalog | 66 | all exist; HHOST-20 AU-4 → AU-4(1) |
+| AWS Well-Architected (security, reliability) | the pillars' official `toc-contents.json` | 104 | all exist; 7 pointed at the wrong practice and were corrected or dropped |
+| OWASP Top 10 CI/CD Security Risks | the ten published risk names | 33 | 1 dropped (HUNT-17 CICD-SEC-10) |
+| OWASP Cheat Sheets (file and rule number) | OWASP CheatSheetSeries repository | 92 | all exist; HUNT-04 Docker Rule #11 → Rule #2 |
+| SEAL Frameworks chapters | security-alliance/frameworks repository | 107 | all chapters exist |
+| Stellar SEPs | stellar/stellar-protocol `ecosystem/` | 15 | all exist |
+| OpenSSF Scorecard checks | ossf/scorecard `docs/checks.md` | 10 | all exist |
 
-Written from general knowledge, check before quoting to a client:
-- OWASP Docker Security Cheat Sheet rule numbers; OWASP Top 10 CI/CD mapping; OpenSSF Scorecard check names; WSTG-CONF-04.
-- Some NIST SP 800-53 control enhancements, AWS Well-Architected SEC01-BP01 and SEC09-BP01.
+Not machine-checked (cited by document name, section or event only): NIST SP 800-190 / 800-57 / 800-61r3 / 800-92 / 800-34 sections, SLSA levels, CCSS aspects, cloud provider product documentation, GitHub and tool documentation, and incident names. NIST SP 800-190 section numbers were checked by hand against the PDF table of contents during research. CIS PostgreSQL / MySQL / MongoDB / Linux benchmarks are cited by name only.
+
+Still written from general knowledge, check before quoting to a client:
 - Alibaba Cloud Tair `#no_loose_disabled-commands`, Alibaba Cloud KMS `EC_P256K` and GCP `EC_SIGN_SECP256K1_SHA256` names; RAM `acs:SourceVpc`.
 - Incident details given by name and year (Wormhole 2022 patch disclosure is "reportedly"; Trust Wallet 2025 cause is "suspected"; Ledger Connect Kit npm 2FA status is disputed and not stated).
-- CIS GCP v4.0.0 control number for secrets in Cloud Functions environment variables was dropped (1.17 vs 1.18 across versions); CIS AWS v5.0.0 2.2.4 for backups was dropped for the same reason.
 - SEP-0055 (build attestation) text was not retrieved; `stellar.toml` (SEP-1) has no built-in signature, so its items rely on hosting hardening and content monitoring.
+
+To re-run: fetch the datasets listed in the script's docstring into one folder, then `python3 -I scripts/verify_harden_sources.py <folder> --json out.json`. Every reference should report `found` or `name-only`.
 
 ## Known gaps
 - Middleware items for MongoDB, Kafka, RabbitMQ and Elasticsearch have 2–3 items each; extend when a project needs them.

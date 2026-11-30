@@ -144,7 +144,7 @@ Items `HBAK-01`…`HBAK-19`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: Terraform / Resource Orchestration Service (ROS); Image Builder; Auto Scaling
 - **Self-hosted**: Ansible/Terraform + Packer; all host configuration in git
 - **Verify**: Check the repo for an IaC directory (terraform/, cdk/, infra/); terraform plan in a clean workspace should show no unexpected diff; try applying from scratch in a test account
-- **Source**: AWS Well-Architected REL13-BP05; AWS Well-Architected SEC10-BP06
+- **Source**: AWS Well-Architected REL13-BP05; AWS Well-Architected REL08-BP04
 
 ### HBAK-13 Detect configuration drift and fold manual changes back into code · default Should
 - **Tags**: `cloud`, `selfhosted`
@@ -216,7 +216,7 @@ Items `HBAK-01`…`HBAK-19`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: RDS High-availability Edition (multi-zone); multi-zone SLB
 - **Self-hosted**: Primary-replica replication to another data center
 - **Verify**: aws rds describe-db-instances --query 'DBInstances[].[DBInstanceIdentifier,MultiAZ]'; gcloud sql instances describe <i> --format='value(settings.availabilityType)'
-- **Source**: CIS AWS Foundations Benchmark v5.0.0; AWS Well-Architected REL13-BP02
+- **Source**: CIS AWS Foundations Benchmark v5.0.0; AWS Well-Architected REL10-BP01
 
 ### HBAK-19 Align backup retention with data retention and deletion obligations · default Nice
 - **Tags**: `pii`

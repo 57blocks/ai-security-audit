@@ -232,7 +232,7 @@ Items `HHOST-01`…`HHOST-21`. Format: [index.md](index.md). Default levels foll
 - **Alibaba Cloud**: Logtail -> Log Service SLS (separate log account)
 - **Self-hosted**: rsyslog/Vector -> remote append-only storage
 - **Verify**: systemctl is-active amazon-cloudwatch-agent google-cloud-ops-agent ilogtaild; confirm the log destination is in a separate account
-- **Source**: CIS Google Cloud Platform Foundation Benchmark v3.0.0 2.3; NIST SP 800-53 Rev.5 AU-9; NIST SP 800-53 Rev.5 AU-4
+- **Source**: CIS Google Cloud Platform Foundation Benchmark v3.0.0 2.3; NIST SP 800-53 Rev.5 AU-9; NIST SP 800-53 Rev.5 AU-4(1)
 
 ### HHOST-21 Retire EOL operating systems and keep a host asset inventory · default Should
 - **Tags**: `cloud`, `selfhosted`

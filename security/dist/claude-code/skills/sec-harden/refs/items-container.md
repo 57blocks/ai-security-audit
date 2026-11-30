@@ -13,7 +13,7 @@ Items `HCTR-01`…`HCTR-21`. Format: [index.md](index.md). Default levels follow
 - **Self-hosted**: dockerd listens only on the unix socket (no -H tcp://0.0.0.0); if remote access is required, use TLS client certificates plus an authorization plugin
 - **Verify**: grep -rnE 'docker\.sock|containerd\.sock|DOCKER_HOST' docker-compose*.y*ml k8s/ charts/ .github/ ; docker ps -q | xargs docker inspect --format '{{.Name}} {{range .Mounts}}{{.Source}} {{end}}' | grep sock
 - **Related**: HHOST-06, HUNT-19 (same control seen from another layer; report it once and reference the others)
-- **Source**: CIS Docker Benchmark v1.7.0 5.32; OWASP Docker Security Cheat Sheet Rule #1; NIST SP 800-190 4.4.3
+- **Source**: CIS Docker Benchmark v1.6.0 5.32; OWASP Docker Security Cheat Sheet Rule #1; NIST SP 800-190 4.4.3
 
 ### HCTR-02 Ban privileged containers and block them at admission · default Must
 - **Tags**: `docker`, `k8s`, `managed-containers`
@@ -25,7 +25,7 @@ Items `HCTR-01`…`HCTR-21`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: Enable PSA on ACK or a policy-governance rule of the ACKPSPPrivilegedContainer type; ECI does not support privileged containers
 - **Self-hosted**: Configure a dockerd authorization plugin (for example OPA docker authz) that rejects create requests with Privileged=true
 - **Verify**: grep -rnE 'privileged:\s*true|--privileged' . ; kubectl get ns -L pod-security.kubernetes.io/enforce ; docker inspect --format '{{.Name}} {{.HostConfig.Privileged}}' $(docker ps -q)
-- **Source**: CIS Docker Benchmark v1.7.0 5.5; CIS Kubernetes Benchmark v1.9.0 5.2.2; CIS Amazon EKS Benchmark v1.5.0 4.2.1; Kubernetes Pod Security Standards
+- **Source**: CIS Docker Benchmark v1.6.0 5.5; CIS Kubernetes Benchmark v1.9.0 5.2.2; CIS Amazon EKS Benchmark v1.5.0 4.2.1; Kubernetes Pod Security Standards
 
 ### HCTR-03 Run containers as a fixed non-root UID · default Must
 - **Tags**: `docker`, `k8s`, `managed-containers`
@@ -37,7 +37,7 @@ Items `HCTR-01`…`HCTR-21`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: Set securityContext.runAsUser in the ACK/SAE deployment configuration
 - **Self-hosted**: docker run --user 10001:10001
 - **Verify**: grep -rnE '^USER ' --include=Dockerfile* . ; docker inspect --format '{{.Config.User}}' <image> ; kubectl get pods -A -o jsonpath='{..securityContext.runAsUser}'
-- **Source**: CIS Docker Benchmark v1.7.0 4.1; CIS Kubernetes Benchmark v1.9.0 5.2.7; OWASP Docker Security Cheat Sheet Rule #2; Kubernetes Pod Security Standards
+- **Source**: CIS Docker Benchmark v1.6.0 4.1; CIS Kubernetes Benchmark v1.9.0 5.2.7; OWASP Docker Security Cheat Sheet Rule #2; Kubernetes Pod Security Standards
 
 ### HCTR-04 Drop ALL capabilities and add back only what is needed · default Must
 - **Tags**: `docker`, `k8s`, `managed-containers`
@@ -49,7 +49,7 @@ Items `HCTR-01`…`HCTR-21`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: ACK securityContext.capabilities.drop
 - **Self-hosted**: cap_drop: [ALL] in compose
 - **Verify**: grep -rnE 'cap_add|capabilities:|SYS_ADMIN|SYS_PTRACE' . ; docker inspect --format '{{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}}' $(docker ps -q)
-- **Source**: CIS Docker Benchmark v1.7.0 5.4; CIS Kubernetes Benchmark v1.9.0 5.2.9; CIS Kubernetes Benchmark v1.9.0 5.2.8; OWASP Docker Security Cheat Sheet Rule #3
+- **Source**: CIS Docker Benchmark v1.6.0 5.4; CIS Kubernetes Benchmark v1.9.0 5.2.9; CIS Kubernetes Benchmark v1.9.0 5.2.8; OWASP Docker Security Cheat Sheet Rule #3
 
 ### HCTR-05 Enable no-new-privileges / allowPrivilegeEscalation: false · default Must
 - **Tags**: `docker`, `k8s`, `managed-containers`
@@ -61,7 +61,7 @@ Items `HCTR-01`…`HCTR-21`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: Enforce on ACK through PSA restricted or policy governance
 - **Self-hosted**: Add "no-new-privileges": true to /etc/docker/daemon.json
 - **Verify**: grep -n no-new-privileges /etc/docker/daemon.json ; grep -rn allowPrivilegeEscalation k8s/ charts/ ; docker inspect --format '{{.HostConfig.SecurityOpt}}' $(docker ps -q)
-- **Source**: CIS Docker Benchmark v1.7.0 2.14; CIS Docker Benchmark v1.7.0 5.26; CIS Kubernetes Benchmark v1.9.0 5.2.6; OWASP Docker Security Cheat Sheet Rule #4
+- **Source**: CIS Docker Benchmark v1.6.0 2.14; CIS Docker Benchmark v1.6.0 5.26; CIS Kubernetes Benchmark v1.9.0 5.2.6; OWASP Docker Security Cheat Sheet Rule #4
 
 ### HCTR-06 Make the root filesystem read-only and declare writable paths explicitly · default Should
 - **Tags**: `docker`, `k8s`, `managed-containers`
@@ -73,7 +73,7 @@ Items `HCTR-01`…`HCTR-21`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: ACK/SAE securityContext.readOnlyRootFilesystem
 - **Self-hosted**: compose read_only: true + tmpfs
 - **Verify**: grep -rnE 'read_only:|readOnlyRootFilesystem|--read-only' . ; docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' $(docker ps -q)
-- **Source**: CIS Docker Benchmark v1.7.0 5.13; OWASP Docker Security Cheat Sheet Rule #8
+- **Source**: CIS Docker Benchmark v1.6.0 5.13; OWASP Docker Security Cheat Sheet Rule #8
 
 ### HCTR-07 Keep the default seccomp profile and enable AppArmor/SELinux · default Should
 - **Tags**: `docker`, `k8s`, `managed-containers`
@@ -85,7 +85,7 @@ Items `HCTR-01`…`HCTR-21`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: Set RuntimeDefault on ACK Pods; choose Alibaba Cloud Linux as the node OS and enable SELinux/AppArmor
 - **Self-hosted**: Confirm with docker info that seccomp/apparmor appear under Security Options
 - **Verify**: grep -rnE 'unconfined|seccompProfile' . ; docker info --format '{{.SecurityOptions}}'
-- **Source**: CIS Docker Benchmark v1.7.0 5.22; CIS Docker Benchmark v1.7.0 5.2; CIS Docker Benchmark v1.7.0 5.3; CIS Kubernetes Benchmark v1.9.0 5.7.2; OWASP Docker Security Cheat Sheet Rule #6
+- **Source**: CIS Docker Benchmark v1.6.0 5.22; CIS Docker Benchmark v1.6.0 5.2; CIS Docker Benchmark v1.6.0 5.3; CIS Kubernetes Benchmark v1.9.0 5.7.2; OWASP Docker Security Cheat Sheet Rule #6
 
 ### HCTR-08 Do not mount sensitive host directories; disable hostPath · default Must
 - **Tags**: `docker`, `k8s`
@@ -97,7 +97,7 @@ Items `HCTR-01`…`HCTR-21`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: ACK policy-governance rules of the ACKPSPHostFilesystem type
 - **Self-hosted**: Audit every -v /host:/ctr usage and prefer named volumes
 - **Verify**: grep -rnE 'hostPath:|-v /:|source: /' . ; docker inspect --format '{{.Name}} {{json .Mounts}}' $(docker ps -q)
-- **Source**: CIS Docker Benchmark v1.7.0 5.6; CIS Kubernetes Benchmark v1.9.0 5.2.12; Kubernetes Pod Security Standards
+- **Source**: CIS Docker Benchmark v1.6.0 5.6; CIS Kubernetes Benchmark v1.9.0 5.2.12; Kubernetes Pod Security Standards
 
 ### HCTR-09 Do not share the host PID, IPC, network, UTS or user namespaces · default Must
 - **Tags**: `docker`, `k8s`, `managed-containers`
@@ -109,7 +109,7 @@ Items `HCTR-01`…`HCTR-21`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: PSA baseline on ACK
 - **Self-hosted**: compose files contain no network_mode: host or pid: host
 - **Verify**: grep -rnE 'network_mode:\s*host|pid:\s*host|hostPID|hostIPC|hostNetwork' . ; docker inspect --format '{{.Name}} {{.HostConfig.PidMode}} {{.HostConfig.NetworkMode}}' $(docker ps -q)
-- **Source**: CIS Docker Benchmark v1.7.0 5.10; CIS Docker Benchmark v1.7.0 5.16; CIS Docker Benchmark v1.7.0 5.17; CIS Docker Benchmark v1.7.0 5.31; CIS Kubernetes Benchmark v1.9.0 5.2.3
+- **Source**: CIS Docker Benchmark v1.6.0 5.10; CIS Docker Benchmark v1.6.0 5.16; CIS Docker Benchmark v1.6.0 5.17; CIS Docker Benchmark v1.6.0 5.31; CIS Kubernetes Benchmark v1.9.0 5.2.3
 
 ### HCTR-10 Restrict node and host IMDS access · default Must
 - **Tags**: `cloud`, `aws`, `gcp`, `aliyun`, `docker`, `k8s`, `managed-containers`
@@ -156,7 +156,7 @@ Items `HCTR-01`…`HCTR-21`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: Use Terway on ACK with NetworkPolicy support enabled
 - **Self-hosted**: Custom Docker networks + --icc=false
 - **Verify**: kubectl get networkpolicy -A ; check that every namespace has a default-deny policy with podSelector: {}
-- **Source**: CIS Kubernetes Benchmark v1.9.0 5.3.1; CIS Kubernetes Benchmark v1.9.0 5.3.2; CIS Amazon EKS Benchmark v1.5.0 5.4.4; NIST SP 800-190 4.3.3; CIS Docker Benchmark v1.7.0 2.2
+- **Source**: CIS Kubernetes Benchmark v1.9.0 5.3.1; CIS Kubernetes Benchmark v1.9.0 5.3.2; CIS Amazon EKS Benchmark v1.5.0 5.4.4; NIST SP 800-190 4.3.3; CIS Docker Benchmark v1.6.0 2.2
 
 ### HCTR-14 Encrypt Secrets at rest, prefer external secret management, avoid env vars · default Should
 - **Tags**: `docker`, `k8s`, `managed-containers`
@@ -180,7 +180,7 @@ Items `HCTR-01`…`HCTR-21`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: Use ACK policy governance to restrict registries to the ACR Enterprise Edition instance; enable image tag immutability in ACR
 - **Self-hosted**: Pull only after Docker Content Trust or cosign verify
 - **Verify**: grep -rnE 'image:\s' k8s/ charts/ docker-compose*.y*ml | grep -v '@sha256' ; grep -rn '^FROM' --include=Dockerfile* .
-- **Source**: CIS Docker Benchmark v1.7.0 4.2; CIS Amazon EKS Benchmark v1.5.0 5.1.4; CIS Google Kubernetes Engine (GKE) Benchmark v1.6.0 5.1.4; NIST SP 800-190 4.1.5
+- **Source**: CIS Docker Benchmark v1.6.0 4.2; CIS Amazon EKS Benchmark v1.5.0 5.1.4; CIS Google Kubernetes Engine (GKE) Benchmark v1.6.0 5.1.4; NIST SP 800-190 4.1.5
 
 ### HCTR-16 Set CPU, memory and PID limits for every container · default Should
 - **Tags**: `docker`, `k8s`, `managed-containers`
@@ -192,7 +192,7 @@ Items `HCTR-01`…`HCTR-21`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: SAE instance specifications; LimitRange/ResourceQuota on ACK
 - **Self-hosted**: compose deploy.resources.limits + pids_limit
 - **Verify**: docker inspect --format '{{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' $(docker ps -q) ; kubectl get limitrange,resourcequota -A
-- **Source**: CIS Docker Benchmark v1.7.0 5.11; CIS Docker Benchmark v1.7.0 5.29; OWASP Docker Security Cheat Sheet Rule #7
+- **Source**: CIS Docker Benchmark v1.6.0 5.11; CIS Docker Benchmark v1.6.0 5.29; OWASP Docker Security Cheat Sheet Rule #7
 
 ### HCTR-17 Enable cluster audit logging and retain it centrally · default Should
 - **Tags**: `k8s`, `docker`
@@ -204,7 +204,7 @@ Items `HCTR-01`…`HCTR-21`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: Enable ACK API Server auditing (SLS); Security Center container threat detection
 - **Self-hosted**: --audit-policy-file + --audit-log-path; auditd rules watching /usr/bin/dockerd and /var/lib/docker
 - **Verify**: aws eks describe-cluster --name <c> --query cluster.logging ; kubectl -n kube-system get pods | grep audit ; auditctl -l | grep docker
-- **Source**: CIS Kubernetes Benchmark v1.9.0 1.2.16; CIS Kubernetes Benchmark v1.9.0 3.2.1; CIS Kubernetes Benchmark v1.9.0 3.2.2; CIS Amazon EKS Benchmark v1.5.0 2.1.1; CIS Docker Benchmark v1.7.0 1.1.3
+- **Source**: CIS Kubernetes Benchmark v1.9.0 1.2.16; CIS Kubernetes Benchmark v1.9.0 3.2.1; CIS Kubernetes Benchmark v1.9.0 3.2.2; CIS Amazon EKS Benchmark v1.5.0 2.1.1; CIS Docker Benchmark v1.6.0 1.1.3
 
 ### HCTR-18 Keep the control plane endpoint private; no public IPs on nodes · default Should
 - **Tags**: `k8s`
@@ -251,4 +251,4 @@ Items `HCTR-01`…`HCTR-21`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: Enable automatic upgrades and CVE fixes for ACK node pools
 - **Self-hosted**: unattended-upgrades + regular upgrades of docker-ce/containerd.io
 - **Verify**: docker version ; runc --version ; kubectl get nodes -o wide (check kernel and runtime versions)
-- **Source**: CIS Docker Benchmark v1.7.0 1.2.2; CIS Google Kubernetes Engine (GKE) Benchmark v1.6.0 5.5.3; NIST SP 800-190 4.4.1; CVE-2024-21626
+- **Source**: CIS Docker Benchmark v1.6.0 1.2.2; CIS Google Kubernetes Engine (GKE) Benchmark v1.6.0 5.5.3; NIST SP 800-190 4.4.1; CVE-2024-21626

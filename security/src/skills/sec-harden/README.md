@@ -21,7 +21,7 @@ Each item gives concrete settings for AWS, GCP, Alibaba Cloud and self-hosted se
 Not covered: vulnerabilities in application or contract code (use `sec-audit`), live scanning of cloud accounts (the skill is read-only and never connects to live systems; run Prowler, ScoutSuite or the providers' own posture tools for that).
 
 ## Sources
-CIS Benchmarks (AWS Foundations v3.0.0/v5.0.0, GCP Foundations v3.0.0/v4.0.0, Alibaba Cloud Foundation v2.0.0, Docker v1.7.0, Kubernetes v1.9.0, EKS v1.5.0, GKE v1.6.0); NIST SP 800-190, 800-53 Rev. 5, 800-57, 800-61r3, 800-92, 800-34; OWASP Cheat Sheets, MASVS, Top 10 CI/CD Security Risks; Kubernetes Pod Security Standards; SLSA; OpenSSF Scorecard; AWS/GCP Well-Architected security pillars and the providers' security documentation; Docker, Cargo and GitHub documentation; Security Alliance (SEAL) Frameworks, SEAL 911 and Safe Harbor; CCSS; Stellar developer documentation and SEPs; public incident post-mortems (Ronin, Harmony, Multichain, Nomad, Wintermute, Bybit, Radiant, Ledger Connect Kit, Curve/Balancer DNS, BadgerDAO and others).
+CIS Benchmarks (AWS Foundations v3.0.0/v5.0.0, GCP Foundations v3.0.0/v4.0.0, Alibaba Cloud Foundation v2.0.0, Docker v1.6.0, Kubernetes v1.9.0, EKS v1.5.0, GKE v1.6.0); NIST SP 800-190, 800-53 Rev. 5, 800-57, 800-61r3, 800-92, 800-34; OWASP Cheat Sheets, MASVS, Top 10 CI/CD Security Risks; Kubernetes Pod Security Standards; SLSA; OpenSSF Scorecard; AWS/GCP Well-Architected security pillars and the providers' security documentation; Docker, Cargo and GitHub documentation; Security Alliance (SEAL) Frameworks, SEAL 911 and Safe Harbor; CCSS; Stellar developer documentation and SEPs; public incident post-mortems (Ronin, Harmony, Multichain, Nomad, Wintermute, Bybit, Radiant, Ledger Connect Kit, Curve/Balancer DNS, BadgerDAO and others).
 Items cite standards by name and number only; nothing is copied. Source accuracy notes are kept in [docs/sec-harden-coverage.md](../../../docs/sec-harden-coverage.md).
 
 ## Required tools
@@ -29,5 +29,5 @@ None. Python 3 (standard library) renders the reports.
 
 ## Known limitations
 - Facts outside the repository depend on answers; unanswered ones stay `needs-confirmation`.
-- Some CIS numbers (Alibaba Cloud, database benchmarks) could not be checked against the official PDFs, so those items cite the document without a number.
+- Source identifiers (CIS AWS/GCP/Alibaba Cloud/Kubernetes/EKS/GKE/Docker v1.6.0, NIST 800-53, AWS Well-Architected, OWASP, SEAL, SEPs) are checked against public datasets with `scripts/verify_harden_sources.py`; CIS database and Linux benchmarks are cited by name only.
 - Cloud-specific setting names change; items give the setting as documented in late 2026.

@@ -72,7 +72,7 @@ Items `HMON-01`…`HMON-23`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: Resource Directory control policies restricting regions; Security Center unusual-location sign-in alerts
 - **Self-hosted**: GeoIP alerts on SSH sign-in; fail2ban
 - **Verify**: aws organizations describe-policy and check for the RequestedRegion condition; aws ec2 describe-instances --region <r> in a non-approved region should be denied
-- **Source**: AWS Well-Architected SEC04-BP03; NIST SP 800-61r3
+- **Source**: AWS Well-Architected SEC03-BP05; NIST SP 800-61r3
 
 ### HMON-07 Auto-remediate or auto-isolate high-risk configuration changes · default Should
 - **Tags**: `cloud`
@@ -121,7 +121,7 @@ Items `HMON-01`…`HMON-23`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: Budget management and high-spend alerts in the Billing Center; Security Center mining program detection
 - **Self-hosted**: Alerts on sustained high host CPU; detection by process name / mining pool domain
 - **Verify**: aws ce get-anomaly-monitors; aws budgets describe-budgets --account-id <id>; gcloud billing budgets list --billing-account <id>
-- **Source**: AWS Well-Architected SEC04-BP01
+- **Source**: 
 
 ### HMON-11 Give every alert a clear recipient, on-call coverage and delivery checks · default Must
 - **Tags**: `all`
@@ -214,7 +214,7 @@ Items `HMON-01`…`HMON-23`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: Dedicated RAM user/role; query and export from ActionTrail by identity and time window
 - **Self-hosted**: Dedicated jump host account and session recording (for example Teleport/JumpServer)
 - **Verify**: Check that an exported action list and a resource cleanup record exist after testing ends
-- **Source**: NIST SP 800-61r3; AWS Well-Architected SEC10-BP05
+- **Source**: NIST SP 800-61r3; AWS Well-Architected SEC04-BP01
 
 ### HMON-19 Publish a vulnerability disclosure channel (security.txt) · default Should
 - **Tags**: `public-web`, `api`
@@ -258,7 +258,7 @@ Items `HMON-01`…`HMON-23`. Format: [index.md](index.md). Default levels follow
 - **GCP**: Policy Analyzer; SCC Security Health Analytics public access findings
 - **Alibaba Cloud**: RAM access analysis (if the account supports it); Cloud Config rules that check cross-account grants
 - **Verify**: aws accessanalyzer list-analyzers; aws accessanalyzer list-findings --analyzer-arn <arn> --filter '{"status":{"eq":["ACTIVE"]}}'
-- **Source**: CIS AWS Foundations v3.0.0 1.20; AWS Well-Architected SEC04-BP01
+- **Source**: CIS AWS Foundations v3.0.0 1.20; AWS Well-Architected SEC03-BP07
 
 ### HMON-23 Prepare a data breach notification process · default Should
 - **Tags**: `pii`

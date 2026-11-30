@@ -49,7 +49,7 @@ Items `HUNT-01`…`HUNT-27`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: Set hostUsers: false on ACK Pods (support depends on version); or use sandboxed containers
 - **Self-hosted**: Set "userns-remap": "default" in /etc/docker/daemon.json; or rootless Docker / rootless Podman
 - **Verify**: docker info --format '{{.SecurityOptions}}' | grep -E 'userns|rootless' ; ps -o user,pid,cmd -C runner ; compare the build processes' UIDs as seen from the host (ps -eo uid,cmd)
-- **Source**: CIS Docker Benchmark v1.7.0 2.9; CIS Docker Benchmark v1.7.0 2.1; OWASP Docker Security Cheat Sheet Rule #11; Docker Docs: Isolate containers with a user namespace; Docker Docs: Rootless mode
+- **Source**: CIS Docker Benchmark v1.6.0 2.9; CIS Docker Benchmark v1.6.0 2.1; OWASP Docker Security Cheat Sheet Rule #2; Docker Docs: Isolate containers with a user namespace; Docker Docs: Rootless mode
 
 ### HUNT-05 Restrict ptrace and /proc access on the host · default Should
 - **Tags**: `untrusted-code`, `build-service`
@@ -61,7 +61,7 @@ Items `HUNT-01`…`HUNT-27`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: sysctl configuration in the ECS image
 - **Self-hosted**: echo 'kernel.yama.ptrace_scope=2' > /etc/sysctl.d/10-ptrace.conf ; mount -o remount,hidepid=2 /proc
 - **Verify**: sysctl kernel.yama.ptrace_scope ; mount | grep ' /proc '
-- **Source**: Linux kernel docs: Yama LSM (ptrace_scope); CIS Docker Benchmark v1.7.0 5.4; CIS Docker Benchmark v1.7.0 5.22
+- **Source**: Linux kernel docs: Yama LSM (ptrace_scope); CIS Docker Benchmark v1.6.0 5.4; CIS Docker Benchmark v1.6.0 5.22
 
 ### HUNT-06 Make read-only mounts recursive (bind-recursive=readonly / recursiveReadOnly: Enabled) · default Must
 - **Tags**: `untrusted-code`, `build-service`
@@ -100,7 +100,7 @@ Items `HUNT-01`…`HUNT-27`. Format: [index.md](index.md). Default levels follow
 - **Applies when**: Build containers need to write cache or dependency directories
 - **Self-hosted**: -v /work/job123/vendor:/src/vendor instead of -v /work/job123:/src
 - **Verify**: grep -rnE '\-v [^ ]+:[^ ]+' <orchestrator source> and check the granularity of each mount
-- **Source**: NIST SP 800-190 4.4.3; CIS Docker Benchmark v1.7.0 5.6
+- **Source**: NIST SP 800-190 4.4.3; CIS Docker Benchmark v1.6.0 5.6
 
 ### HUNT-10 Treat dependency prefetch as untrusted execution: Cargo config and credential providers · default Must
 - **Tags**: `untrusted-code`, `build-service`
@@ -190,7 +190,7 @@ Items `HUNT-01`…`HUNT-27`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: SLS log redaction + alerts
 - **Self-hosted**: Add gitleaks/trufflehog rule scanning to the log pipeline
 - **Verify**: Check that the log display interface truncates and redacts; emit AKIA... as a test and confirm it is masked
-- **Source**: OWASP Top 10 CI/CD Security Risks CICD-SEC-10; OWASP Top 10 CI/CD Security Risks CICD-SEC-6
+- **Source**: OWASP Top 10 CI/CD Security Risks CICD-SEC-6
 
 ### HUNT-18 Set CPU, memory, disk, PID and time quotas for untrusted jobs · default Should
 - **Tags**: `untrusted-code`, `build-service`
@@ -202,7 +202,7 @@ Items `HUNT-01`…`HUNT-27`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: ECI specifications + ACK ResourceQuota
 - **Self-hosted**: docker run --pids-limit 256 --memory 2g --cpus 2 ; systemd-run limits
 - **Verify**: docker inspect --format '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}' <ctr>
-- **Source**: CIS Docker Benchmark v1.7.0 5.11; CIS Docker Benchmark v1.7.0 5.29; OWASP Docker Security Cheat Sheet Rule #7
+- **Source**: CIS Docker Benchmark v1.6.0 5.11; CIS Docker Benchmark v1.6.0 5.29; OWASP Docker Security Cheat Sheet Rule #7
 
 ### HUNT-19 Build orchestrators avoid docker.sock; use daemonless or restricted build backends · default Must
 - **Tags**: `ci`, `untrusted-code`, `build-service`, `docker`
@@ -215,7 +215,7 @@ Items `HUNT-01`…`HUNT-27`. Format: [index.md](index.md). Default levels follow
 - **Self-hosted**: buildkitd rootless / buildah --isolation chroot
 - **Verify**: grep -rnE 'docker:dind|docker\.sock|privileged' .gitlab-ci.yml .github/ Jenkinsfile
 - **Related**: HCTR-01, HHOST-06 (same control seen from another layer; report it once and reference the others)
-- **Source**: CIS Docker Benchmark v1.7.0 5.32; OWASP Docker Security Cheat Sheet Rule #1; OWASP Docker Security Cheat Sheet Rule #11
+- **Source**: CIS Docker Benchmark v1.6.0 5.32; OWASP Docker Security Cheat Sheet Rule #1; OWASP Docker Security Cheat Sheet Rule #11
 
 ### HUNT-20 Do not run public repositories or external PRs on self-hosted runners · default Must
 - **Tags**: `ci`
@@ -236,7 +236,7 @@ Items `HUNT-01`…`HUNT-27`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: Apply restricted PSS to ACK sandboxed-container Pods as well
 - **Self-hosted**: docker run --user 20000 --cap-drop ALL --security-opt no-new-privileges --read-only
 - **Verify**: grep -rn 'systempaths=unconfined' . ; docker inspect <build-ctr> and check User/CapDrop/SecurityOpt/ReadonlyRootfs
-- **Source**: Kubernetes Pod Security Standards; CIS Docker Benchmark v1.7.0 5.4; CIS Docker Benchmark v1.7.0 5.26
+- **Source**: Kubernetes Pod Security Standards; CIS Docker Benchmark v1.6.0 5.4; CIS Docker Benchmark v1.6.0 5.26
 
 ### HUNT-22 Separate build and release identities; sign outside the sandbox · default Should
 - **Tags**: `build-service`, `ci`, `untrusted-code`
@@ -291,7 +291,7 @@ Items `HUNT-01`…`HUNT-27`. Format: [index.md](index.md). Default levels follow
 - **Applies when**: Build hosts still run dockerd
 - **Self-hosted**: authorization-plugins in daemon.json + OPA policy; auditctl -w /var/run/docker.sock -k docker
 - **Verify**: grep -n authorization-plugins /etc/docker/daemon.json ; auditctl -l | grep docker.sock
-- **Source**: CIS Docker Benchmark v1.7.0 2.12; CIS Docker Benchmark v1.7.0 1.1.3
+- **Source**: CIS Docker Benchmark v1.6.0 2.12; CIS Docker Benchmark v1.6.0 1.1.3
 
 ### HUNT-27 Put build hosts in a separate account/project and network to limit blast radius · default Should
 - **Tags**: `untrusted-code`, `build-service`, `cloud`

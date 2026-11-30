@@ -20,7 +20,7 @@ Items `HGIT-01`…`HGIT-17`. Format: [index.md](index.md). Default levels follow
 - **Breaks**: Prevents source history and secrets from being extracted after the image is distributed.
 - **Applies when**: You build container images
 - **Verify**: ls **/.dockerignore ; grep -nE '^\.git|\.env' .dockerignore ; docker run --rm <image> ls -la /app/.git
-- **Source**: CIS Docker Benchmark v1.7.0 4.10; NIST SP 800-190 4.1.4; Docker Docs: .dockerignore file
+- **Source**: CIS Docker Benchmark v1.6.0 4.10; NIST SP 800-190 4.1.4; Docker Docs: .dockerignore file
 
 ### HGIT-03 Cover env files, credentials and local config in .gitignore · default Must
 - **Tags**: `all`

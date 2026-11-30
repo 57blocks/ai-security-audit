@@ -32,7 +32,7 @@ Items `HSUP-01`…`HSUP-20`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: ACR Enterprise Edition image security scanning / Security Center
 - **Self-hosted**: Scheduled Trivy/Grype scans of the private registry
 - **Verify**: grep -rnE 'trivy|grype|cargo audit|npm audit|osv-scanner' .github/ .gitlab-ci.yml ; aws ecr get-registry-scanning-configuration
-- **Source**: CIS Docker Benchmark v1.7.0 4.4; CIS Amazon EKS Benchmark v1.5.0 5.1.1; CIS Google Kubernetes Engine (GKE) Benchmark v1.6.0 5.1.1; NIST SP 800-190 4.1.1; OpenSSF Scorecard: Vulnerabilities
+- **Source**: CIS Docker Benchmark v1.6.0 4.4; CIS Amazon EKS Benchmark v1.5.0 5.1.1; CIS Google Kubernetes Engine (GKE) Benchmark v1.6.0 5.1.1; NIST SP 800-190 4.1.1; OpenSSF Scorecard: Vulnerabilities
 
 ### HSUP-04 Sign images (cosign/Sigstore) and enforce signature checks at deploy · default Should
 - **Tags**: `docker`, `k8s`, `managed-containers`
@@ -44,7 +44,7 @@ Items `HSUP-01`…`HSUP-20`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: ACR Enterprise Edition image signing + the ACK image signature verification component (kritis-validation-hook)
 - **Self-hosted**: cosign sign/verify + Kyverno or Connaisseur
 - **Verify**: cosign verify <image>@<digest> ; kubectl get clusterpolicy -o yaml | grep verifyImages
-- **Source**: SLSA v1.0; OWASP Top 10 CI/CD Security Risks CICD-SEC-9; CIS Docker Benchmark v1.7.0 4.5; CIS Kubernetes Benchmark v1.9.0 5.5.1; OpenSSF Scorecard: Signed-Releases
+- **Source**: SLSA v1.0; OWASP Top 10 CI/CD Security Risks CICD-SEC-9; CIS Docker Benchmark v1.6.0 4.5; CIS Kubernetes Benchmark v1.9.0 5.5.1; OpenSSF Scorecard: Signed-Releases
 
 ### HSUP-05 Generate an SBOM and archive it with the artifact · default Nice
 - **Tags**: `all`
@@ -211,4 +211,4 @@ Items `HSUP-01`…`HSUP-20`. Format: [index.md](index.md). Default levels follow
 - **Breaks**: Prevents secrets from being extracted through docker history or image layers.
 - **Applies when**: You build container images
 - **Verify**: grep -rnE '^(ARG|ENV) .*(KEY|TOKEN|SECRET|PASSWORD)|^ADD https?://' --include=Dockerfile* . ; docker history --no-trunc <image>
-- **Source**: CIS Docker Benchmark v1.7.0 4.10; CIS Docker Benchmark v1.7.0 4.9; NIST SP 800-190 4.1.4
+- **Source**: CIS Docker Benchmark v1.6.0 4.10; CIS Docker Benchmark v1.6.0 4.9; NIST SP 800-190 4.1.4

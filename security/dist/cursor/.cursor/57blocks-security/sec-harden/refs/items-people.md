@@ -154,7 +154,7 @@ Items `HPPL-01`…`HPPL-20`. Format: [index.md](index.md). Default levels follow
 - **Alibaba Cloud**: ActionTrail tracking all events + CloudMonitor/EventBridge alerts
 - **Self-hosted**: auth.log login alerts (root login, sudo use)
 - **Verify**: Check that aws cloudwatch describe-alarms and aws logs describe-metric-filters cover root and IAM changes; gcloud logging metrics list; review Alibaba Cloud EventBridge rules
-- **Source**: CIS AWS Foundations Benchmark v1.4.0 4.3; CIS AWS Foundations Benchmark v1.4.0 4.4; CIS AWS Foundations Benchmark v1.2.0 3.2; CIS Google Cloud Platform Foundation Benchmark v3.0.0 2.4; CIS Google Cloud Platform Foundation Benchmark v3.0.0 2.5; CIS Google Cloud Platform Foundation Benchmark v3.0.0 2.6; Alibaba Cloud Cloud Config CIS compliance package (ActionTrail tracks all events)
+- **Source**: CIS AWS Foundations Benchmark v1.4.0 4.3; CIS AWS Foundations Benchmark v1.4.0 4.4; CIS AWS Foundations Benchmark v1.4.0 4.2; CIS Google Cloud Platform Foundation Benchmark v3.0.0 2.4; CIS Google Cloud Platform Foundation Benchmark v3.0.0 2.5; CIS Google Cloud Platform Foundation Benchmark v3.0.0 2.6; Alibaba Cloud Cloud Config CIS compliance package (ActionTrail tracks all events)
 
 ### HPPL-14 Set sensible console and CLI session lengths and restrict high-privilege access by device or network context · default Should
 - **Tags**: `team`, `cloud`

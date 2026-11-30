@@ -108,7 +108,7 @@ Items `HDATA-01`…`HDATA-20`. Format: [index.md](index.md). Default levels foll
 - **Alibaba Cloud**: Multiple accounts with Resource Directory; the RAM role on build ECS instances has no production OSS/RDS permissions
 - **Self-hosted**: Isolate production and build machines physically or by network; do not store production database credentials on build machines
 - **Verify**: aws iam simulate-principal-policy --policy-source-arn <build-role> --action-names s3:GetObject --resource-arns <prod-bucket-arn>; check the resource scope of build role policies in IaC
-- **Source**: AWS Well-Architected SEC07-BP02; AWS Well-Architected SEC08-BP04
+- **Source**: AWS Well-Architected SEC07-BP02; AWS Well-Architected SEC01-BP01
 
 ### HDATA-10 Keep databases and data warehouses off the public internet · default Must
 - **Tags**: `postgres`, `mysql`, `redis`, `mongodb`, `elasticsearch`

@@ -16,10 +16,10 @@ Items `HGIT-01`…`HGIT-17`. Format: [index.md](index.md). Default levels follow
 
 ### HGIT-02 Exclude .git, .env and key files in .dockerignore · default Must
 - **Tags**: `docker`
-- **Do**: Put a .dockerignore in every directory with a Dockerfile, listing at least .git, .env*, *.pem, *.key, node_modules and target. This keeps COPY . . from baking history and secrets into the image.
+- **Do**: For every image build, put the exclusions where Docker actually reads them: `.dockerignore` at the root of the **build context** (the path given to `docker build`, not the Dockerfile's folder), or a Dockerfile-specific `<Dockerfile name>.dockerignore` next to that Dockerfile (BuildKit), which takes precedence. List at least .git, .env*, *.pem, *.key, node_modules and target. This keeps COPY . . from baking history and secrets into the image.
 - **Breaks**: Prevents source history and secrets from being extracted after the image is distributed.
 - **Applies when**: You build container images
-- **Verify**: ls **/.dockerignore ; grep -nE '^\.git|\.env' .dockerignore ; docker run --rm <image> ls -la /app/.git
+- **Verify**: for each `docker build` / compose `build:` / CI build step, note the context path and Dockerfile, then check `<context>/.dockerignore` or `<Dockerfile>.dockerignore` for .git and .env entries (an ignore file in the Dockerfile's folder does nothing when the context is elsewhere); docker run --rm <image> ls -la /app/.git
 - **Source**: CIS Docker Benchmark v1.6.0 4.10; NIST SP 800-190 4.1.4; Docker Docs: .dockerignore file
 
 ### HGIT-03 Cover env files, credentials and local config in .gitignore · default Must

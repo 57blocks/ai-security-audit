@@ -2,47 +2,137 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "sec-harden hardening.json",
   "type": "object",
-  "required": ["project", "generatedAt", "language", "scope", "profile", "items"],
+  "required": [
+    "project",
+    "generatedAt",
+    "language",
+    "scope",
+    "profile",
+    "items"
+  ],
   "properties": {
-    "project": { "type": "string" },
-    "generatedAt": { "type": "string", "description": "ISO 8601 date-time" },
-    "language": { "enum": ["en", "zh"] },
+    "project": {
+      "type": "string"
+    },
+    "generatedAt": {
+      "type": "string",
+      "description": "ISO 8601 date-time"
+    },
+    "language": {
+      "enum": [
+        "en",
+        "zh"
+      ]
+    },
     "scope": {
       "type": "object",
-      "required": ["paths"],
+      "required": [
+        "paths"
+      ],
       "properties": {
-        "paths": { "type": "array", "items": { "type": "string" } },
-        "commit": { "type": "string" },
-        "level": { "enum": ["must", "should", "all"] }
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "commit": {
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "must",
+            "should",
+            "all"
+          ]
+        }
       }
     },
     "profile": {
       "type": "object",
-      "required": ["tags", "clouds", "riskTriggers", "answers"],
+      "required": [
+        "tags",
+        "clouds",
+        "riskTriggers",
+        "answers"
+      ],
       "properties": {
         "tags": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["tag", "evidence"],
-            "properties": { "tag": { "type": "string" }, "evidence": { "type": "string", "description": "file:line or 'answer Qn'" } }
+            "required": [
+              "tag",
+              "evidence"
+            ],
+            "properties": {
+              "tag": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "string",
+                "description": "file:line or 'answer Qn'"
+              }
+            }
           }
         },
-        "clouds": { "type": "array", "items": { "enum": ["aws", "gcp", "aliyun", "selfhosted", "other"] } },
-        "components": { "type": "array", "items": { "type": "string" } },
+        "clouds": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "aws",
+              "gcp",
+              "aliyun",
+              "selfhosted",
+              "other"
+            ]
+          }
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "riskTriggers": {
           "type": "array",
-          "items": { "enum": ["untrusted-code", "build-service", "custody", "signer", "onchain-admin", "bridge", "external-audit"] }
+          "items": {
+            "enum": [
+              "untrusted-code",
+              "build-service",
+              "custody",
+              "signer",
+              "onchain-admin",
+              "bridge",
+              "external-audit"
+            ]
+          }
         },
         "answers": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["question", "answer", "source"],
+            "required": [
+              "question",
+              "answer",
+              "source"
+            ],
             "properties": {
-              "question": { "type": "string", "description": "Q1…Q14 from refs/questionnaire.md" },
-              "answer": { "type": "string" },
-              "source": { "enum": ["user", "repo", "flag", "unknown"] }
+              "question": {
+                "type": "string",
+                "description": "Q1\u2026Q14 from refs/questionnaire.md"
+              },
+              "answer": {
+                "type": "string"
+              },
+              "source": {
+                "enum": [
+                  "user",
+                  "repo",
+                  "flag",
+                  "unknown"
+                ]
+              }
             }
           }
         }
@@ -50,36 +140,123 @@
     },
     "excludedDomains": {
       "type": "array",
-      "items": { "type": "object", "required": ["domain", "reason"], "properties": { "domain": { "type": "string" }, "reason": { "type": "string" } } }
+      "items": {
+        "type": "object",
+        "required": [
+          "domain",
+          "reason"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
     },
     "items": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "domain", "title", "defaultPriority", "priority", "status", "gap", "action", "verify"],
+        "required": [
+          "id",
+          "domain",
+          "title",
+          "defaultPriority",
+          "priority",
+          "status",
+          "gap",
+          "action",
+          "verify"
+        ],
         "properties": {
-          "id": { "type": "string", "pattern": "^H[A-Z0-9]+-\\d{2,}$" },
-          "domain": { "type": "string" },
-          "title": { "type": "string" },
-          "defaultPriority": { "enum": ["Must", "Should", "Nice"] },
-          "priority": { "enum": ["Must", "Should", "Nice"] },
-          "priorityReason": { "type": "string" },
-          "chainBreaker": { "type": "boolean" },
-          "status": { "enum": ["met", "not-met", "needs-confirmation", "not-applicable"] },
+          "id": {
+            "type": "string",
+            "pattern": "^H[A-Z0-9]+-\\d{2,}$"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "defaultPriority": {
+            "enum": [
+              "Must",
+              "Should",
+              "Nice"
+            ]
+          },
+          "priority": {
+            "enum": [
+              "Must",
+              "Should",
+              "Nice"
+            ]
+          },
+          "priorityReason": {
+            "type": "string"
+          },
+          "chainBreaker": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "met",
+              "not-met",
+              "needs-confirmation",
+              "not-applicable"
+            ]
+          },
           "evidence": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["ref"],
-              "properties": { "ref": { "type": "string", "description": "file:line, or 'answer Qn'" }, "note": { "type": "string" } }
+              "required": [
+                "ref"
+              ],
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "description": "file:line, or 'answer Qn'"
+                },
+                "note": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "gap": { "type": "string", "description": "What is missing in this project; empty when met" },
-          "action": { "type": "string", "description": "What to change, naming the file, resource and provider setting" },
-          "verify": { "type": "string", "description": "Command, query or console path that proves the control" },
-          "reason": { "type": "string", "description": "Required for not-applicable" },
-          "blocks": { "type": "array", "items": { "type": "string", "pattern": "^SEC-\\d{3,}$" } },
-          "sources": { "type": "array", "items": { "type": "string" } }
+          "gap": {
+            "type": "string",
+            "description": "What is missing in this project; empty when met"
+          },
+          "action": {
+            "type": "string",
+            "description": "What to change, naming the file, resource and provider setting"
+          },
+          "verify": {
+            "type": "string",
+            "description": "Command, query or console path that proves the control"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Required for not-applicable"
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^SEC-\\d{3,}$"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
         }
       }
     },
@@ -88,21 +265,59 @@
       "description": "Step 6: one entry per P0/P1 sec-audit finding",
       "items": {
         "type": "object",
-        "required": ["finding", "title", "stages"],
+        "required": [
+          "finding",
+          "title",
+          "findingStatus",
+          "stages"
+        ],
         "properties": {
-          "finding": { "type": "string" },
-          "title": { "type": "string" },
+          "finding": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
           "stages": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["stage", "items"],
-              "properties": { "stage": { "type": "string" }, "items": { "type": "array", "items": { "type": "string" } } }
+              "required": [
+                "stage",
+                "items"
+              ],
+              "properties": {
+                "stage": {
+                  "type": "string"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
             }
+          },
+          "findingStatus": {
+            "enum": [
+              "open",
+              "accepted-risk"
+            ],
+            "description": "Status copied from findings.json; fixed and false-positive findings are not chained"
+          },
+          "notRevalidated": {
+            "type": "boolean",
+            "description": "Copied from findings.json: carried from an earlier audit and not re-checked"
           }
         }
       }
     },
-    "limitations": { "type": "array", "items": { "type": "string" } }
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
   }
 }

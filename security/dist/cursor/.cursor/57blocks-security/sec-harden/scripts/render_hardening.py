@@ -54,6 +54,7 @@ TEXT = {
         "answers": "Answers", "chain_open": "Open chain-breakers",
         "chain_open_note": "Each of these alone stops an attacker who already has a foothold from reaching keys, funds, cloud credentials or other tenants. Fix these first.",
         "chains": "Audit findings and the layers that would have contained them",
+        "accepted": "Accepted risk", "not_revalidated": "Not re-checked in the latest audit",
         "by_priority": "Open items", "met": "Met",
         "limitations": "Limitations", "confirm_client": "What we need you to confirm",
         "confirm_note": "These controls live outside the code (cloud console, registrar, team process). Please confirm each one or tell us it is not in place.",
@@ -76,6 +77,7 @@ TEXT = {
         "answers": "问答记录", "chain_open": "尚未落实的断链项",
         "chain_open_note": "这些条目中任意一条落实，就能阻止已经拿到立足点的攻击者继续拿到密钥、资金、云凭证或其他租户的数据。请最先处理。",
         "chains": "审计发现与本可拦住它的防线",
+        "accepted": "已接受风险", "not_revalidated": "最近一次审计未复核",
         "by_priority": "未落实的条目", "met": "已满足",
         "limitations": "局限", "confirm_client": "需要贵方确认的事项",
         "confirm_note": "这些控制项在代码之外（云控制台、域名注册商、团队流程），请逐条确认是否已落实。",
@@ -305,6 +307,8 @@ def validate(doc):
         if not isinstance(c, dict) or not all(isinstance(c.get(k), str) for k in ("finding", "title")) or not isinstance(c.get("stages"), list):
             errors.append(f"chains[{n}] must have string finding and title and a stages array")
             continue
+        if c.get("findingStatus") not in ("open", "accepted-risk"):
+            errors.append(f"chains {c['finding']}: findingStatus must be open or accepted-risk (fixed and false-positive findings are not chained)")
         for s in c["stages"]:
             if not isinstance(s, dict) or not isinstance(s.get("stage"), str) or not isinstance(s.get("items"), list):
                 errors.append(f"chains {c['finding']}: every stage needs a string stage and an items array")
@@ -433,7 +437,10 @@ def render_internal(doc, t, items, dn):
                 f'<li><div><b>{x(s["stage"])}</b><br>' + " ".join(
                     f'<code>{x(r)}</code> <span class="pill s-{by_id[r]["status"]}">{x(t["status"][by_id[r]["status"]])}</span>' for r in s["items"]) + "</div></li>"
                 for s in c["stages"])
-            b.append(f'<div class="chain"><h3>{x(c["finding"])} {x(c["title"])}</h3><ol>{steps}</ol></div>')
+            tags = f' <span class="pill s-needs-confirmation">{x(t["accepted"])}</span>' if c.get("findingStatus") == "accepted-risk" else ""
+            if c.get("notRevalidated"):
+                tags += f' <span class="pill s-not-applicable">{x(t["not_revalidated"])}</span>'
+            b.append(f'<div class="chain"><h3>{x(c["finding"])} {x(c["title"])}{tags}</h3><ol>{steps}</ol></div>')
 
     b.append(f'<h2>{x(t["by_domain"])}</h2>' + domain_table(items, t, dn))
 

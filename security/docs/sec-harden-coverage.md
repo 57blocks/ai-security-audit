@@ -52,3 +52,21 @@ Written from general knowledge, check before quoting to a client:
 ## Known gaps
 - Middleware items for MongoDB, Kafka, RabbitMQ and Elasticsearch have 2–3 items each; extend when a project needs them.
 - OpenZeppelin announced the end of hosted Defender on 2026-07-01 (not re-checked); monitoring items name self-hosted Monitor/Relayer as the replacement.
+
+## Regression run (2026-11-30)
+Run on `soroban-verification-service@6ddb1a7` and `soroban-verification-ops@27de434` (the audited commits), with assessment subagents not told the audit results. Several items were written from this audit, so this is a regression check, not an independent test.
+
+| Audit finding | Result |
+|---|---|
+| ADV-00 Critical, build container escape | Every stage not-met with file:line (HUNT-04/06/07/10, HCTR-01, HXLM-28, HW3S-26) |
+| ADV-01 High, rebuild dedup exposes private source | HW3S-25 not-met |
+| ADV-02 High, `--env=NAME` inheritance | HUNT-16, HW3S-28 not-met |
+| ADV-03 Medium, option-order cache key | HW3S-24 not-met |
+| ADV-04 Medium, deployment drift | Missed in the first run (HW3S-29 judged met on Wasm-hash keying). HW3S-29 now requires one ledger snapshot for every check; re-run: not-met, four separate chain reads found |
+| ADV-05 Low, prefetch egress | HUNT-13 not-met |
+| ADV-06 Low, compressed requests crash APIs | Partial. HEDGE-17 now covers decompressed size; re-run found the framework default limit and marked the item not-met for missing edge limits, not for the crash path |
+| ADV-07 Low, threat model overstates guarantees | HAUD-02 now checks doc claims against code; re-run found four unsupported claims |
+| SUG-00 private submissions expose source URLs | Added HW3S-37; re-run: not-met |
+| SUG-01 leaked upload IDs | Added HW3S-36; re-run: not-met, chain-breaker |
+
+Found beyond the audit (still present on `main` on 2026-11-28 for the first three): staging RDS publicly accessible with 5432 open to 0.0.0.0/0 and no backups; a pull-request-assumable plan role that can read every secret; `docker.sock` still mounted in the builder runner; IAM users without enforced MFA; no WAF; GuardDuty runtime monitoring off.

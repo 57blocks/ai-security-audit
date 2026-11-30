@@ -193,16 +193,16 @@ Items `HEDGE-01`…`HEDGE-20`. Format: [index.md](index.md). Default levels foll
 - **Verify**: grep -rn 'count {}\|preview\s*=\s*true\|DetectionOnly' in IaC and confirm no key rule is stuck in observation mode
 - **Source**: AWS Well-Architected Security Pillar SEC05-BP04 Automate network protection
 
-### HEDGE-17 Limit request body size, header size and connection timeouts · default Nice
+### HEDGE-17 Limit request body size (after decompression), header size and connection timeouts · default Nice
 - **Tags**: `public-web`, `api`
-- **Do**: Set sensible limits at the edge for maximum body size (for example 1MB for non-upload endpoints), header size and idle/read timeouts. Relax limits only for file upload endpoints, and rate-limit those.
+- **Do**: Set sensible limits at the edge for maximum body size (for example 1MB for non-upload endpoints), header size and idle/read timeouts. Relax limits only for file upload endpoints, and rate-limit those. When the app accepts `Content-Encoding: gzip/deflate/br` request bodies, enforce the limit on the **decompressed** size while streaming (a few KB of gzip can expand to gigabytes), or reject compressed request bodies on endpoints that do not need them. An edge limit on the compressed size does not stop this.
 - **Breaks**: Mitigates slow attacks (Slowloris), resource exhaustion from oversized requests, and some parser exploits.
 - **Applies when**: Public web apps and APIs
 - **AWS**: AWS WAF SizeConstraintStatement / body inspection limit; ALB idle timeout
 - **GCP**: Cloud Armor rules based on request size; backend service timeoutSec
 - **Alibaba Cloud**: WAF 3.0 custom rule length limits; ALB connection timeout
 - **Self-hosted**: Nginx client_max_body_size、client_header_timeout、client_body_timeout
-- **Verify**: curl -X POST --data-binary @10MB.bin https://<host>/api/x must return 413/403; grep -rn 'client_max_body_size' in config
+- **Verify**: curl -X POST --data-binary @10MB.bin https://<host>/api/x must return 413/403; send a small gzip body that expands past the limit with `Content-Encoding: gzip` and expect 413, not a crash or a long stall; grep -rn 'client_max_body_size\|inflate\|decompress\|bodyLimit' in config and server code
 - **Source**: OWASP Denial of Service Cheat Sheet; OWASP API Security Top 10 2023 API4:2023 Unrestricted Resource Consumption
 
 ### HEDGE-18 Enable IP reputation and anonymous proxy managed rules; geo-block where the business allows · default Nice

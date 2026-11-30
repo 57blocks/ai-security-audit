@@ -20,7 +20,7 @@ Read a domain file when any of its item tags matches the project profile (Step 3
 | Backup and recovery | [items-backup.md](items-backup.md) | `HBAK` | 19 | 8/10/1 | `all`, `cloud`, `postgres`, `mysql`, `mongodb`, `object-storage`, `selfhosted`, `pii` |
 | Monitoring and incident response | [items-monitoring.md](items-monitoring.md) | `HMON` | 23 | 9/14/0 | `cloud`, `all`, `k8s`, `docker`, `ci`, `managed-containers`, `untrusted-code`, `build-service` |
 | Web3 signing keys | [items-web3keys.md](items-web3keys.md) | `HW3K` | 20 | 13/7/0 | `onchain-admin`, `custody`, `hot-wallet`, `relayer`, `signer`, `web3`, `oracle`, `bridge` |
-| Web3 off-chain services | [items-w3offchain.md](items-w3offchain.md) | `HW3S` | 35 | 21/14/0 | `custody`, `build-service`, `signer`, `rpc-node`, `oracle`, `bridge`, `web3`, `relayer` |
+| Web3 off-chain services | [items-w3offchain.md](items-w3offchain.md) | `HW3S` | 37 | 22/15/0 | `custody`, `build-service`, `signer`, `rpc-node`, `oracle`, `bridge`, `web3`, `relayer` |
 | Stellar and Soroban operations | [items-stellar.md](items-stellar.md) | `HXLM` | 30 | 15/13/2 | `stellar`, `signer`, `rpc-node`, `onchain-admin`, `ci`, `build-service`, `indexer`, `pii` |
 | Deployment, upgrades and on-chain roles | [items-w3ops.md](items-w3ops.md) | `HW3O` | 27 | 16/10/1 | `onchain-admin`, `web3`, `custody`, `team`, `oracle`, `stellar`, `ci`, `evm` |
 | On-chain monitoring and incident response | [items-w3monitor.md](items-w3monitor.md) | `HW3M` | 26 | 11/14/1 | `web3`, `custody`, `all`, `onchain-admin`, `oracle`, `team`, `evm`, `rpc-node` |
@@ -28,7 +28,7 @@ Read a domain file when any of its item tags matches the project profile (Step 3
 | dApp frontends and domains | [items-dapp.md](items-dapp.md) | `HDAPP` | 26 | 13/11/2 | `dapp-frontend`, `public-web`, `ci`, `team`, `evm`, `object-storage`, `external-audit`, `onchain-admin` |
 | External-audit readiness | [items-audit.md](items-audit.md) | `HAUD` | 26 | 14/10/2 | `external-audit`, `web3`, `onchain-admin`, `untrusted-code`, `build-service`, `api`, `relayer`, `stellar` |
 
-Total: 534 items.
+Total: 536 items.
 
 ## Tag vocabulary
 

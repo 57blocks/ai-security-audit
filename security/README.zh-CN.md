@@ -142,7 +142,7 @@ sh ~/57blocks-skills/security/scripts/install-cursor.sh /path/to/your/project
 | `/security:sec-audit [路径…]` | 交付前、里程碑结束时 | `security-audit/findings.json`、`report-internal.md` / `.html`、`report-client.md` / `.html`（由脚本根据 `report-text.json` 渲染）；两份报告都写文件和入口覆盖率。范围超过 15,000 行时自动分片（`--max-shards`、`--max-agents`、`--coverage-threshold`） |
 | `/security:sec-fix SEC-001` | 审计之后 | 修复、验证，并更新报告状态 |
 | `/security:sec-fix SEC-002 accept "理由" by <姓名>` | 交付前无法修复的 P0/P1 | 记录风险接受，并列入客户版报告 |
-| `/security:sec-harden [路径…]` | 交付前、外部审计前、基础设施变更后 | `security-audit/hardening/hardening.json`、`report-internal.md`、`report-client.md`；仓库看不出的事项会逐条提问；未落实的条目会关联到 `sec-audit` 的发现 |
+| `/security:sec-harden [路径…]` | 交付前、外部审计前、基础设施变更后 | `security-audit/hardening/hardening.json`、`report-internal.html`、`report-client.html`；仓库看不出的事项会逐条提问；未落实的条目会关联到 `sec-audit` 的发现 |
 | `/security:sec-sync-upstream` | 维护者每月一次 | 上游安全来源的更新建议 |
 
 典型的交付流程（在 Claude Code 对话框中输入）：

@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Render sec-harden reports from hardening.json.
+"""Render sec-harden reports from hardening.json as self-contained HTML.
 
 Usage: python3 -I render_hardening.py <dir containing hardening.json> [--lang en|zh] [--check-only]
 
 Validates hardening.json first and exits 1 without writing anything when it is invalid.
-Writes report-internal.md and report-client.md next to it. Standard library only.
+Writes report-internal.html and report-client.html next to it. Standard library only; the pages
+load nothing from the network, so they can be emailed or opened offline.
 """
+import html
 import json
 import re
 import sys
-from collections import Counter
+from collections import Counter, OrderedDict
 from pathlib import Path
 
 PRIORITIES = ["Must", "Should", "Nice"]
@@ -17,52 +19,171 @@ STATUSES = ["not-met", "needs-confirmation", "met", "not-applicable"]
 TRIGGERS = {"untrusted-code", "build-service", "custody", "signer", "onchain-admin", "bridge", "external-audit"}
 LEVEL_MIN = {"must": 0, "should": 1, "all": 2}
 
-TEXT = {
+DOMAIN_NAMES = {
     "en": {
-        "internal": "Hardening checklist — internal report",
-        "client": "Security hardening recommendations",
-        "project": "Project", "date": "Date", "scope": "Scope", "commit": "Commit",
-        "summary": "Summary", "profile": "Project profile", "triggers": "Risk triggers",
-        "clouds": "Clouds", "tags": "Detected tags", "answers": "Answers",
-        "chain_open": "Open chain-breakers",
-        "chain_open_note": "Each of these alone stops an attacker who already has a foothold from reaching keys, funds, cloud credentials or other tenants.",
-        "chains": "Audit findings and the layers that would have contained them",
-        "must_open": "Must — not met", "must_confirm": "Must — needs confirmation",
-        "should_open": "Should", "nice_open": "Nice", "met": "Met", "na": "Not applicable",
-        "excluded": "Domains not applicable", "limitations": "Limitations",
-        "confirm_client": "What we need you to confirm",
-        "first": "Do first", "next": "Next",
-        "col_id": "ID", "col_item": "Item", "col_prio": "Priority", "col_status": "Status",
-        "gap": "Gap", "action": "Action", "verify": "Verify", "evidence": "Evidence",
-        "why": "Priority reason", "blocks": "Contains findings", "reason": "Reason", "sources": "Sources",
-        "status": {"met": "met", "not-met": "not met", "needs-confirmation": "needs confirmation", "not-applicable": "not applicable"},
-        "none": "None.",
-        "client_intro": "These recommendations cover the infrastructure and operations around the code: how far an attacker gets once any single bug is found. Items marked Must should be completed before go-live.",
-        "total": "Total",
+        "network": "Network", "edge": "WAF and edge", "host": "Hosts", "people": "People and access",
+        "container": "Containers", "untrusted": "Untrusted code", "supply": "Supply chain and CI/CD",
+        "git": "Git and repositories", "iam": "Cloud IAM", "secrets": "Secrets", "middleware": "Data stores",
+        "data": "Data protection", "logging": "Logging", "backup": "Backup", "monitoring": "Monitoring",
+        "web3keys": "Signing keys", "w3offchain": "Off-chain services", "stellar": "Stellar / Soroban",
+        "w3ops": "On-chain operations", "w3monitor": "On-chain monitoring", "wallet": "Wallets",
+        "dapp": "dApp and domains", "audit": "Audit readiness",
     },
     "zh": {
-        "internal": "安全加固清单 — 内部报告",
-        "client": "安全加固建议",
-        "project": "项目", "date": "日期", "scope": "范围", "commit": "提交",
-        "summary": "概览", "profile": "项目画像", "triggers": "风险触发项",
-        "clouds": "云平台", "tags": "识别到的标签", "answers": "问答记录",
-        "chain_open": "尚未落实的断链项",
-        "chain_open_note": "这些条目中任意一条落实，就能阻止已经拿到立足点的攻击者继续拿到密钥、资金、云凭证或其他租户的数据。",
-        "chains": "审计发现与本可拦住它的防线",
-        "must_open": "Must — 未满足", "must_confirm": "Must — 待确认",
-        "should_open": "Should", "nice_open": "Nice", "met": "已满足", "na": "不适用",
-        "excluded": "不适用的领域", "limitations": "局限",
-        "confirm_client": "需要贵方确认的事项",
-        "first": "优先完成", "next": "随后完成",
-        "col_id": "编号", "col_item": "条目", "col_prio": "优先级", "col_status": "状态",
-        "gap": "差距", "action": "做法", "verify": "验证", "evidence": "证据",
-        "why": "优先级理由", "blocks": "可拦截的发现", "reason": "理由", "sources": "来源",
-        "status": {"met": "已满足", "not-met": "未满足", "needs-confirmation": "待确认", "not-applicable": "不适用"},
-        "none": "无。",
-        "client_intro": "本建议覆盖代码之外的基础设施与运维：一旦某个漏洞被利用，攻击者还能走多远。标记为 Must 的条目建议在上线前完成。",
-        "total": "合计",
+        "network": "网络", "edge": "WAF 与边界", "host": "主机", "people": "人员与访问",
+        "container": "容器", "untrusted": "不可信代码", "supply": "供应链与 CI/CD",
+        "git": "代码仓库", "iam": "云 IAM", "secrets": "密钥与凭证", "middleware": "数据存储",
+        "data": "数据保护", "logging": "日志", "backup": "备份", "monitoring": "监控与应急",
+        "web3keys": "签名密钥", "w3offchain": "链下服务", "stellar": "Stellar / Soroban",
+        "w3ops": "链上运维", "w3monitor": "链上监控", "wallet": "钱包",
+        "dapp": "dApp 与域名", "audit": "审计准备",
     },
 }
+
+TEXT = {
+    "en": {
+        "internal": "Hardening checklist", "internal_tag": "Internal report",
+        "client": "Security hardening recommendations", "client_tag": "Client report",
+        "project": "Project", "date": "Date", "scope": "Scope", "commit": "Commit",
+        "profile": "Project profile", "triggers": "Risk triggers", "clouds": "Clouds", "tags": "Detected",
+        "answers": "Answers", "chain_open": "Open chain-breakers",
+        "chain_open_note": "Each of these alone stops an attacker who already has a foothold from reaching keys, funds, cloud credentials or other tenants. Fix these first.",
+        "chains": "Audit findings and the layers that would have contained them",
+        "by_priority": "Open items", "met": "Met", "na": "Not applicable", "excluded": "Domains not applicable",
+        "limitations": "Limitations", "confirm_client": "What we need you to confirm",
+        "confirm_note": "These controls live outside the code (cloud console, registrar, team process). Please confirm each one or tell us it is not in place.",
+        "first": "Do first", "first_note": "Must items that are not in place, and every open chain-breaker.",
+        "next": "Next", "by_domain": "By domain",
+        "col_id": "ID", "col_item": "Item", "col_prio": "Priority", "col_status": "Status", "col_domain": "Domain",
+        "gap": "Gap", "action": "Action", "verify": "Verify", "evidence": "Evidence", "why": "Raised because",
+        "blocks": "Contains findings", "reason": "Reason", "sources": "Sources", "chain_breaker": "Chain-breaker",
+        "status": {"met": "Met", "not-met": "Not met", "needs-confirmation": "Needs confirmation", "not-applicable": "Not applicable"},
+        "none": "None.", "all": "All", "filter": "Filter", "search": "Search items…",
+        "client_intro": "These recommendations cover the infrastructure and operations around the code: how far an attacker gets once any single bug is found. Items marked Must should be completed before go-live.",
+        "total": "Total", "open": "open", "items": "items",
+        "footer": "Generated by 57blocks sec-harden from a read-only review of the repositories listed above. Settings outside the repositories were not inspected unless the client answered for them.",
+    },
+    "zh": {
+        "internal": "安全加固清单", "internal_tag": "内部报告",
+        "client": "安全加固建议", "client_tag": "客户报告",
+        "project": "项目", "date": "日期", "scope": "范围", "commit": "提交",
+        "profile": "项目画像", "triggers": "风险触发项", "clouds": "云平台", "tags": "识别到",
+        "answers": "问答记录", "chain_open": "尚未落实的断链项",
+        "chain_open_note": "这些条目中任意一条落实，就能阻止已经拿到立足点的攻击者继续拿到密钥、资金、云凭证或其他租户的数据。请最先处理。",
+        "chains": "审计发现与本可拦住它的防线",
+        "by_priority": "未落实的条目", "met": "已满足", "na": "不适用", "excluded": "不适用的领域",
+        "limitations": "局限", "confirm_client": "需要贵方确认的事项",
+        "confirm_note": "这些控制项在代码之外（云控制台、域名注册商、团队流程），请逐条确认是否已落实。",
+        "first": "优先完成", "first_note": "尚未落实的 Must 条目，以及所有未落实的断链项。",
+        "next": "随后完成", "by_domain": "按领域",
+        "col_id": "编号", "col_item": "条目", "col_prio": "优先级", "col_status": "状态", "col_domain": "领域",
+        "gap": "差距", "action": "做法", "verify": "验证", "evidence": "证据", "why": "升级理由",
+        "blocks": "可拦截的发现", "reason": "理由", "sources": "来源", "chain_breaker": "断链项",
+        "status": {"met": "已满足", "not-met": "未满足", "needs-confirmation": "待确认", "not-applicable": "不适用"},
+        "none": "无。", "all": "全部", "filter": "筛选", "search": "搜索条目…",
+        "client_intro": "本建议覆盖代码之外的基础设施与运维：一旦某个漏洞被利用，攻击者还能走多远。标记为 Must 的条目建议在上线前完成。",
+        "total": "合计", "open": "未落实", "items": "条",
+        "footer": "由 57blocks sec-harden 对上述仓库做只读审查生成。仓库之外的设置除非客户已答复，否则未做检查。",
+    },
+}
+
+CSS = """
+:root{--paper:#f7f6f2;--card:#ffffff;--ink:#16202c;--muted:#5d6876;--line:#e2e0d8;--soft:#efede6;
+--accent:#1d4e89;--bad:#b3261e;--bad-bg:#fbe9e7;--warn:#8a5a00;--warn-bg:#fdf0d5;--ok:#1e6b45;--ok-bg:#e2f2e8;
+--na:#6b7280;--na-bg:#eceef1;--chain:#7a1fa2;--chain-bg:#f3e8f8;
+--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+--sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",Roboto,"Helvetica Neue",Arial,sans-serif}
+@media (prefers-color-scheme:dark){:root{--paper:#11161c;--card:#18202a;--ink:#e6e9ee;--muted:#9aa5b3;--line:#2a3441;--soft:#202a36;
+--accent:#86b4f0;--bad:#f28b82;--bad-bg:#3a1f1d;--warn:#f0c060;--warn-bg:#352a14;--ok:#7dd3a5;--ok-bg:#16302a;--na:#9aa5b3;--na-bg:#252d38;--chain:#d3a6f0;--chain-bg:#2e2140}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 var(--sans)}
+.wrap{max-width:1040px;margin:0 auto;padding:40px 20px 80px}
+header.top{display:grid;grid-template-columns:1fr auto;gap:8px 24px;align-items:end;border-bottom:3px solid var(--ink);padding-bottom:16px;margin-bottom:28px}
+.kicker{font:600 12px/1 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+h1{font-size:30px;line-height:1.2;margin:6px 0 0;text-wrap:balance}
+.meta{font-size:13px;color:var(--muted);text-align:right}
+.meta div{white-space:nowrap}
+h2{font-size:19px;margin:44px 0 6px;display:flex;align-items:baseline;gap:10px}
+h2 .count{font:500 13px var(--sans);color:var(--muted)}
+.lead{color:var(--muted);margin:0 0 14px;max-width:72ch}
+.scoreboard{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:8px 0 6px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.tile b{display:block;font-size:28px;line-height:1.1;font-variant-numeric:tabular-nums}
+.tile span{font-size:12px;color:var(--muted);letter-spacing:.04em}
+.tile.bad b{color:var(--bad)}.tile.warn b{color:var(--warn)}.tile.ok b{color:var(--ok)}.tile.cbt b{color:var(--chain)}
+table{width:100%;border-collapse:collapse;font-size:14px;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600;letter-spacing:.04em;background:var(--soft)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:0}
+.tablewrap{overflow-x:auto}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:1px 9px;border-radius:999px;white-space:nowrap}
+.s-not-met{color:var(--bad);background:var(--bad-bg)}.s-needs-confirmation{color:var(--warn);background:var(--warn-bg)}
+.s-met{color:var(--ok);background:var(--ok-bg)}.s-not-applicable{color:var(--na);background:var(--na-bg)}
+.p-Must{color:#fff;background:var(--ink)}.p-Should{color:var(--ink);background:var(--soft);border:1px solid var(--line)}.p-Nice{color:var(--muted);background:transparent;border:1px dashed var(--line)}
+.cb{color:var(--chain);background:var(--chain-bg)}
+.item{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--line);border-radius:10px;margin:10px 0}
+.item.st-not-met{border-left-color:var(--bad)}.item.st-needs-confirmation{border-left-color:var(--warn)}.item.st-met{border-left-color:var(--ok)}
+.item summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:10px 14px}
+.item summary::-webkit-details-marker{display:none}
+.item .id{font:600 12px var(--mono);color:var(--muted);min-width:74px}
+.item .t{font-weight:600;min-width:0}
+.item .tags{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.item .body{padding:2px 16px 14px 102px;display:grid;gap:8px}
+.item.static .body{padding-left:16px}
+.row{display:grid;grid-template-columns:110px 1fr;gap:12px;font-size:14px}
+.row>span:first-child{color:var(--muted);font-size:13px}
+.row>div{min-width:0;overflow-wrap:anywhere}
+code{font:12.5px/1.45 var(--mono);background:var(--soft);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{font:12.5px/1.5 var(--mono);background:var(--soft);border-radius:6px;padding:8px 10px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+ul.ev{margin:0;padding-left:18px}
+.chain{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin:10px 0}
+.chain h3{margin:0 0 8px;font-size:15px}
+.chain ol{margin:0;padding:0;list-style:none;display:grid;gap:6px;counter-reset:s}
+.chain li{display:grid;grid-template-columns:28px 1fr;gap:8px;align-items:start;counter-increment:s}
+.chain li::before{content:counter(s);display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--ink);color:var(--paper);font:600 12px var(--sans)}
+.filters{position:sticky;top:0;z-index:2;background:var(--paper);padding:10px 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center;border-bottom:1px solid var(--line)}
+.filters button{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:3px 10px;cursor:pointer}
+.filters button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.filters input{font:inherit;font-size:13px;flex:1 1 200px;min-width:0;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:4px 10px}
+.filters .lbl{font-size:11px;color:var(--muted);letter-spacing:.06em;margin:0 2px 0 8px}
+.kv{display:grid;grid-template-columns:120px 1fr;gap:4px 14px;font-size:14px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px}
+.kv dt{color:var(--muted)}.kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+ul.plain{margin:0;padding-left:18px}
+footer{margin-top:56px;padding-top:14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (max-width:680px){header.top{grid-template-columns:1fr}.meta{text-align:left}.scoreboard{grid-template-columns:repeat(2,1fr)}
+.item summary{grid-template-columns:1fr}.item .tags{justify-content:flex-start}.item .body{padding-left:16px}.row{grid-template-columns:1fr}.kv{grid-template-columns:1fr}}
+@media print{body{background:#fff}.filters{display:none}.item{break-inside:avoid}details.item[open] summary~*{display:grid}}
+"""
+
+JS = """
+(function(){
+  var st='all',dom='all',q='';
+  var items=[].slice.call(document.querySelectorAll('[data-filter-item]'));
+  function apply(){
+    items.forEach(function(el){
+      var ok=(st==='all'||el.dataset.status===st)&&(dom==='all'||el.dataset.domain===dom)&&(!q||el.textContent.toLowerCase().indexOf(q)>=0);
+      el.hidden=!ok;
+    });
+    document.querySelectorAll('[data-group]').forEach(function(g){
+      g.hidden=!g.querySelector('[data-filter-item]:not([hidden])');
+    });
+  }
+  function bind(sel,set){
+    document.querySelectorAll(sel).forEach(function(b){
+      b.addEventListener('click',function(){
+        document.querySelectorAll(sel).forEach(function(x){x.setAttribute('aria-pressed','false')});
+        b.setAttribute('aria-pressed','true'); set(b.dataset.v); apply();
+      });
+    });
+  }
+  bind('[data-st]',function(v){st=v});
+  bind('[data-dom]',function(v){dom=v});
+  var s=document.getElementById('q');
+  if(s){var t;s.addEventListener('input',function(){clearTimeout(t);t=setTimeout(function(){q=s.value.trim().toLowerCase();apply()},120)})}
+})();
+"""
 
 
 def validate(doc):
@@ -72,8 +193,7 @@ def validate(doc):
             errors.append(f"missing top-level field: {key}")
     if errors:
         return errors
-    prof = doc["profile"]
-    for t in prof.get("riskTriggers", []):
+    for t in doc["profile"].get("riskTriggers", []):
         if t not in TRIGGERS:
             errors.append(f"profile.riskTriggers: unknown trigger {t}")
     seen = set()
@@ -107,10 +227,11 @@ def validate(doc):
             errors.append(f"{where}: not-met without a gap")
         if st == "not-applicable" and not (it.get("reason") or "").strip():
             errors.append(f"{where}: not-applicable without a reason")
-        if st in ("not-met", "needs-confirmation") and not (it.get("verify") or "").strip():
-            errors.append(f"{where}: {st} without a verify step")
-        if st in ("not-met", "needs-confirmation") and not (it.get("action") or "").strip():
-            errors.append(f"{where}: {st} without an action")
+        if st in ("not-met", "needs-confirmation"):
+            if not (it.get("verify") or "").strip():
+                errors.append(f"{where}: {st} without a verify step")
+            if not (it.get("action") or "").strip():
+                errors.append(f"{where}: {st} without an action")
         for b in it.get("blocks", []) or []:
             if not re.fullmatch(r"SEC-\d{3,}", b):
                 errors.append(f"{where}: blocks entry {b} is not a finding id")
@@ -122,119 +243,175 @@ def validate(doc):
     return errors
 
 
-def esc(s):
-    return str(s or "").replace("|", "\\|").replace("\n", " ")
+def x(s):
+    """Escape text and turn `code` spans into <code>."""
+    out = html.escape(str(s or ""), quote=True)
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", out)
 
 
 def order_key(it):
-    return (PRIORITIES.index(it["priority"]), STATUSES.index(it["status"]), it["domain"], it["id"])
+    return (0 if it.get("chainBreaker") and it["status"] in ("not-met", "needs-confirmation") else 1,
+            PRIORITIES.index(it["priority"]), STATUSES.index(it["status"]), it["domain"], it["id"])
 
 
-def header(doc, t, title):
-    scope = doc["scope"]
-    out = [f"# {title}", "", f"- **{t['project']}**: {doc['project']}", f"- **{t['date']}**: {doc['generatedAt']}",
-           f"- **{t['scope']}**: {', '.join(scope.get('paths', [])) or '.'}"]
-    if scope.get("commit"):
-        out.append(f"- **{t['commit']}**: `{scope['commit']}`")
-    return out + [""]
+def pills(it, t):
+    out = [f'<span class="pill p-{it["priority"]}">{it["priority"]}</span>',
+           f'<span class="pill s-{it["status"]}">{x(t["status"][it["status"]])}</span>']
+    if it.get("chainBreaker"):
+        out.insert(0, f'<span class="pill cb">{x(t["chain_breaker"])}</span>')
+    return "".join(out)
 
 
-def summary(items, t):
-    c = Counter((it["priority"], it["status"]) for it in items)
-    out = [f"## {t['summary']}", "", f"| | " + " | ".join(t["status"][s] for s in STATUSES) + f" | {t['total']} |",
-           "|---|" + "---:|" * (len(STATUSES) + 1)]
-    for p in PRIORITIES:
-        row = [c[(p, s)] for s in STATUSES]
-        out.append(f"| {p} | " + " | ".join(str(n) for n in row) + f" | {sum(row)} |")
-    return out + [""]
+def row(label, value_html):
+    return f'<div class="row"><span>{x(label)}</span><div>{value_html}</div></div>'
 
 
-def item_block(it, t, internal):
-    flag = " ⛓" if it.get("chainBreaker") else ""
-    out = [f"### {it['id']} {it['title']}{flag}", "",
-           f"- **{t['col_prio']}**: {it['priority']}" + (f" ({t['why']}: {it['priorityReason']})" if it.get("priorityReason") and internal else ""),
-           f"- **{t['col_status']}**: {t['status'][it['status']]}"]
+def item_card(it, t, internal, dn, open_=False, filterable=False):
+    parts = []
     if it.get("gap"):
-        out.append(f"- **{t['gap']}**: {it['gap']}")
+        parts.append(row(t["gap"], x(it["gap"])))
     if it.get("action") and it["status"] != "met":
-        out.append(f"- **{t['action']}**: {it['action']}")
+        parts.append(row(t["action"], x(it["action"])))
+    if it["status"] == "not-applicable" and it.get("reason"):
+        parts.append(row(t["reason"], x(it["reason"])))
     if internal:
+        if it.get("priorityReason"):
+            parts.append(row(t["why"], x(it["priorityReason"])))
         if it.get("evidence"):
-            out.append(f"- **{t['evidence']}**: " + "; ".join(f"`{e['ref']}`" + (f" {e['note']}" if e.get("note") else "") for e in it["evidence"]))
+            ev = "".join(f'<li><code>{x(e["ref"])}</code>' + (f' {x(e["note"])}' if e.get("note") else "") + "</li>" for e in it["evidence"])
+            parts.append(row(t["evidence"], f'<ul class="ev">{ev}</ul>'))
         if it.get("verify"):
-            out.append(f"- **{t['verify']}**: `{esc(it['verify'])}`")
+            parts.append(row(t["verify"], f"<pre>{html.escape(it['verify'])}</pre>"))
         if it.get("blocks"):
-            out.append(f"- **{t['blocks']}**: {', '.join(it['blocks'])}")
+            parts.append(row(t["blocks"], x(", ".join(it["blocks"]))))
         if it.get("sources"):
-            out.append(f"- **{t['sources']}**: {'; '.join(it['sources'])}")
-    return out + [""]
+            parts.append(row(t["sources"], x("; ".join(it["sources"]))))
+    attrs = f' data-filter-item data-status="{it["status"]}" data-domain="{x(it["domain"])}"' if filterable else ""
+    head = (f'<summary><span class="id">{x(it["id"])}</span><span class="t">{x(it["title"])}</span>'
+            f'<span class="tags">{pills(it, t)}</span></summary>')
+    return (f'<details class="item st-{it["status"]}"{" open" if open_ else ""}{attrs}>{head}'
+            f'<div class="body">{row(t["col_domain"], x(dn.get(it["domain"], it["domain"])))}{"".join(parts)}</div></details>')
 
 
-def table(items, t):
-    out = [f"| {t['col_id']} | {t['col_item']} | {t['col_prio']} | {t['col_status']} |", "|---|---|---|---|"]
-    out += [f"| {it['id']} | {esc(it['title'])} | {it['priority']} | {t['status'][it['status']]} |" for it in items]
-    return out + [""]
+def scoreboard(items, t):
+    c = Counter(it["status"] for it in items)
+    cb = sum(1 for it in items if it.get("chainBreaker") and it["status"] in ("not-met", "needs-confirmation"))
+    must_open = sum(1 for it in items if it["priority"] == "Must" and it["status"] == "not-met")
+    tiles = [("cbt", cb, t["chain_open"]), ("bad", must_open, f'Must · {t["status"]["not-met"]}'),
+             ("warn", c["needs-confirmation"], t["status"]["needs-confirmation"]), ("ok", c["met"], t["status"]["met"])]
+    return '<div class="scoreboard">' + "".join(f'<div class="tile {k}"><b>{v}</b><span>{x(l)}</span></div>' for k, v, l in tiles) + "</div>"
 
 
-def render_internal(doc, t, items):
-    out = header(doc, t, t["internal"]) + summary(items, t)
-    prof = doc["profile"]
-    out += [f"## {t['profile']}", "", f"- **{t['clouds']}**: {', '.join(prof.get('clouds', [])) or '-'}",
-            f"- **{t['triggers']}**: {', '.join(prof.get('riskTriggers', [])) or '-'}",
-            f"- **{t['tags']}**: " + ", ".join(f"`{x['tag']}` ({x['evidence']})" for x in prof.get("tags", []))]
-    if prof.get("answers"):
-        out += ["", f"**{t['answers']}**", ""] + [f"- {a['question']}: {a['answer']} ({a['source']})" for a in prof["answers"]]
-    out.append("")
-    open_cb = [it for it in items if it.get("chainBreaker") and it["status"] in ("not-met", "needs-confirmation")]
-    out += [f"## {t['chain_open']}", "", t["chain_open_note"], ""] + (table(open_cb, t) if open_cb else [t["none"], ""])
-    if doc.get("chains"):
-        out += [f"## {t['chains']}", ""]
-        by_id = {it["id"]: it for it in doc["items"]}
-        for c in doc["chains"]:
-            out += [f"### {c['finding']} {c['title']}", ""]
-            for s in c["stages"]:
-                refs = ", ".join(f"{r} ({t['status'][by_id[r]['status']]})" for r in s["items"])
-                out.append(f"1. {s['stage']} — {refs}")
-            out.append("")
+def matrix(items, t):
+    c = Counter((it["priority"], it["status"]) for it in items)
+    sts = [s for s in STATUSES if s != "not-applicable"]
+    head = "".join(f'<th class="num">{x(t["status"][s])}</th>' for s in sts) + f'<th class="num">{x(t["total"])}</th>'
+    body = ""
     for p in PRIORITIES:
-        group = sorted([it for it in items if it["priority"] == p and it["status"] in ("not-met", "needs-confirmation")], key=order_key)
+        nums = [c[(p, s)] for s in sts]
+        body += f'<tr><td><span class="pill p-{p}">{p}</span></td>' + "".join(f'<td class="num">{n}</td>' for n in nums) + f'<td class="num">{sum(nums)}</td></tr>'
+    return f'<div class="tablewrap"><table><thead><tr><th></th>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+
+
+def domain_table(items, t, dn):
+    groups = OrderedDict()
+    for it in items:
+        groups.setdefault(it["domain"], Counter())[it["status"]] += 1
+    sts = [s for s in STATUSES if s != "not-applicable"]
+    head = f'<th>{x(t["col_domain"])}</th>' + "".join(f'<th class="num">{x(t["status"][s])}</th>' for s in sts)
+    body = "".join(f'<tr><td>{x(dn.get(d, d))}</td>' + "".join(f'<td class="num">{c[s] or ""}</td>' for s in sts) + "</tr>"
+                   for d, c in sorted(groups.items(), key=lambda kv: (-kv[1]["not-met"], kv[0])))
+    return f'<div class="tablewrap"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+
+
+def page(doc, t, title, tag, body, with_js):
+    scope = doc["scope"]
+    meta = [f'<div>{x(t["project"])}: {x(doc["project"])}</div>', f'<div>{x(t["date"])}: {x(doc["generatedAt"])}</div>',
+            f'<div>{x(t["scope"])}: {x(", ".join(scope.get("paths", [])) or ".")}</div>']
+    if scope.get("commit"):
+        meta.append(f'<div>{x(t["commit"])}: <code>{x(scope["commit"])}</code></div>')
+    lang = "zh-CN" if doc.get("language") == "zh" else "en"
+    js = f"<script>{JS}</script>" if with_js else ""
+    return (f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{x(title)} · {x(doc["project"])}</title>'
+            f'<style>{CSS}</style></head><body><div class="wrap">'
+            f'<header class="top"><div><div class="kicker">{x(tag)}</div><h1>{x(title)}</h1></div><div class="meta">{"".join(meta)}</div></header>'
+            f'{body}<footer>{x(t["footer"])}</footer></div>{js}</body></html>')
+
+
+def render_internal(doc, t, items, dn):
+    b = [scoreboard(items, t), matrix(items, t)]
+    prof = doc["profile"]
+    kv = [(t["clouds"], x(", ".join(prof.get("clouds", [])) or "-")),
+          (t["triggers"], x(", ".join(prof.get("riskTriggers", [])) or "-")),
+          (t["tags"], ", ".join(f'<code>{x(g["tag"])}</code>' for g in prof.get("tags", [])))]
+    if prof.get("answers"):
+        kv.append((t["answers"], '<ul class="plain">' + "".join(f'<li>{x(a["question"])}: {x(a["answer"])} <span class="pill s-not-applicable">{x(a["source"])}</span></li>' for a in prof["answers"]) + "</ul>"))
+    b.append(f'<h2>{x(t["profile"])}</h2><dl class="kv">' + "".join(f"<dt>{x(k)}</dt><dd>{v}</dd>" for k, v in kv) + "</dl>")
+
+    open_cb = sorted([it for it in items if it.get("chainBreaker") and it["status"] in ("not-met", "needs-confirmation")], key=order_key)
+    b.append(f'<h2>{x(t["chain_open"])}<span class="count">{len(open_cb)}</span></h2><p class="lead">{x(t["chain_open_note"])}</p>')
+    b.append("".join(item_card(it, t, True, dn) for it in open_cb) or f"<p>{x(t['none'])}</p>")
+
+    if doc.get("chains"):
+        by_id = {it["id"]: it for it in doc["items"]}
+        b.append(f'<h2>{x(t["chains"])}</h2>')
+        for c in doc["chains"]:
+            steps = "".join(
+                f'<li><div><b>{x(s["stage"])}</b><br>' + " ".join(
+                    f'<code>{x(r)}</code> <span class="pill s-{by_id[r]["status"]}">{x(t["status"][by_id[r]["status"]])}</span>' for r in s["items"]) + "</div></li>"
+                for s in c["stages"])
+            b.append(f'<div class="chain"><h3>{x(c["finding"])} {x(c["title"])}</h3><ol>{steps}</ol></div>')
+
+    b.append(f'<h2>{x(t["by_domain"])}</h2>' + domain_table(items, t, dn))
+
+    doms = sorted({it["domain"] for it in items}, key=lambda d: dn.get(d, d))
+    filt = (f'<div class="filters"><span class="lbl">{x(t["col_status"])}</span>'
+            f'<button data-st data-v="all" aria-pressed="true">{x(t["all"])}</button>'
+            + "".join(f'<button data-st data-v="{s}" aria-pressed="false">{x(t["status"][s])}</button>' for s in STATUSES if s != "not-applicable")
+            + f'<span class="lbl">{x(t["col_domain"])}</span><button data-dom data-v="all" aria-pressed="true">{x(t["all"])}</button>'
+            + "".join(f'<button data-dom data-v="{x(d)}" aria-pressed="false">{x(dn.get(d, d))}</button>' for d in doms)
+            + f'<input id="q" type="search" placeholder="{x(t["search"])}" aria-label="{x(t["search"])}"></div>')
+    b.append(f'<h2>{x(t["by_priority"])} / {x(t["met"])}</h2>' + filt)
+    for p in PRIORITIES:
+        group = sorted([it for it in items if it["priority"] == p], key=order_key)
         if group:
-            out += [f"## {p}", ""]
-            for it in group:
-                out += item_block(it, t, True)
-    met = sorted([it for it in items if it["status"] == "met"], key=lambda x: (x["domain"], x["id"]))
-    if met:
-        out += [f"## {t['met']}", ""]
-        for it in met:
-            out += item_block(it, t, True)
+            b.append(f'<section data-group><h2>{p}<span class="count">{len(group)} {x(t["items"])}</span></h2>'
+                     + "".join(item_card(it, t, True, dn, filterable=True) for it in group) + "</section>")
+
     na = [it for it in doc["items"] if it["status"] == "not-applicable"]
     if na:
-        out += [f"## {t['na']}", ""] + [f"- {it['id']} {it['title']}: {it.get('reason', '')}" for it in na] + [""]
+        b.append(f'<h2>{x(t["na"])}<span class="count">{len(na)}</span></h2><ul class="plain">'
+                 + "".join(f'<li><code>{x(it["id"])}</code> {x(it["title"])}: <span class="lead">{x(it.get("reason", ""))}</span></li>' for it in na) + "</ul>")
     if doc.get("excludedDomains"):
-        out += [f"## {t['excluded']}", ""] + [f"- {d['domain']}: {d['reason']}" for d in doc["excludedDomains"]] + [""]
+        b.append(f'<h2>{x(t["excluded"])}</h2><ul class="plain">' + "".join(f'<li>{x(d["domain"])}: {x(d["reason"])}</li>' for d in doc["excludedDomains"]) + "</ul>")
     if doc.get("limitations"):
-        out += [f"## {t['limitations']}", ""] + [f"- {x}" for x in doc["limitations"]] + [""]
-    return "\n".join(out)
+        b.append(f'<h2>{x(t["limitations"])}</h2><ul class="plain">' + "".join(f"<li>{x(v)}</li>" for v in doc["limitations"]) + "</ul>")
+    return page(doc, t, t["internal"], t["internal_tag"], "".join(b), True)
 
 
-def render_client(doc, t, items):
-    out = header(doc, t, t["client"]) + [t["client_intro"], ""] + summary(items, t)
+def render_client(doc, t, items, dn):
+    b = [f'<p class="lead">{x(t["client_intro"])}</p>', scoreboard(items, t), matrix(items, t)]
     first = sorted([it for it in items if it["status"] == "not-met" and (it["priority"] == "Must" or it.get("chainBreaker"))], key=order_key)
-    out += [f"## {t['first']}", ""]
-    if first:
-        for it in first:
-            out += item_block(it, t, False)
-    else:
-        out += [t["none"], ""]
+    b.append(f'<h2>{x(t["first"])}<span class="count">{len(first)}</span></h2><p class="lead">{x(t["first_note"])}</p>')
+    b.append("".join(item_card(it, t, False, dn, open_=True) for it in first) or f"<p>{x(t['none'])}</p>")
     confirm = sorted([it for it in items if it["status"] == "needs-confirmation"], key=order_key)
-    out += [f"## {t['confirm_client']}", ""]
-    out += ([f"- **{it['id']}** {it['title']} ({it['priority']}): {it.get('gap') or it.get('action')}" for it in confirm] or [t["none"]]) + [""]
+    b.append(f'<h2>{x(t["confirm_client"])}<span class="count">{len(confirm)}</span></h2><p class="lead">{x(t["confirm_note"])}</p>')
+    if confirm:
+        rows = "".join(f'<tr><td><code>{x(it["id"])}</code></td><td><b>{x(it["title"])}</b><br><span class="lead">{x(it.get("gap") or it.get("action"))}</span></td>'
+                       f'<td><span class="pill p-{it["priority"]}">{it["priority"]}</span></td></tr>' for it in confirm)
+        b.append(f'<div class="tablewrap"><table><thead><tr><th>{x(t["col_id"])}</th><th>{x(t["col_item"])}</th><th>{x(t["col_prio"])}</th></tr></thead><tbody>{rows}</tbody></table></div>')
+    else:
+        b.append(f"<p>{x(t['none'])}</p>")
     nxt = sorted([it for it in items if it["status"] == "not-met" and it not in first], key=order_key)
     if nxt:
-        out += [f"## {t['next']}", ""] + table(nxt, t)
+        rows = "".join(f'<tr><td><code>{x(it["id"])}</code></td><td>{x(it["title"])}</td><td>{x(dn.get(it["domain"], it["domain"]))}</td>'
+                       f'<td><span class="pill p-{it["priority"]}">{it["priority"]}</span></td></tr>' for it in nxt)
+        b.append(f'<h2>{x(t["next"])}<span class="count">{len(nxt)}</span></h2><div class="tablewrap"><table><thead><tr><th>{x(t["col_id"])}</th><th>{x(t["col_item"])}</th><th>{x(t["col_domain"])}</th><th>{x(t["col_prio"])}</th></tr></thead><tbody>{rows}</tbody></table></div>')
+    b.append(f'<h2>{x(t["by_domain"])}</h2>' + domain_table(items, t, dn))
     if doc.get("limitations"):
-        out += [f"## {t['limitations']}", ""] + [f"- {x}" for x in doc["limitations"]] + [""]
-    return "\n".join(out)
+        b.append(f'<h2>{x(t["limitations"])}</h2><ul class="plain">' + "".join(f"<li>{x(v)}</li>" for v in doc["limitations"]) + "</ul>")
+    return page(doc, t, t["client"], t["client_tag"], "".join(b), False)
 
 
 def main(argv):
@@ -242,9 +419,7 @@ def main(argv):
         print(__doc__)
         return 2
     folder = Path(argv[0])
-    lang = "en"
-    if "--lang" in argv:
-        lang = argv[argv.index("--lang") + 1]
+    lang = argv[argv.index("--lang") + 1] if "--lang" in argv else "en"
     if lang not in TEXT:
         print("--lang must be en or zh")
         return 2
@@ -256,14 +431,14 @@ def main(argv):
     if "--check-only" in argv:
         print(f"hardening.json is valid: {len(doc['items'])} items")
         return 0
-    t = TEXT[lang]
+    t, dn = TEXT[lang], DOMAIN_NAMES[lang]
     level = LEVEL_MIN.get(doc["scope"].get("level", "all"), 2)
     items = [it for it in doc["items"] if it["status"] != "not-applicable"
              and (PRIORITIES.index(it["priority"]) <= level or it.get("chainBreaker"))]
-    (folder / "report-internal.md").write_text(render_internal(doc, t, items), encoding="utf-8")
-    (folder / "report-client.md").write_text(render_client(doc, t, items), encoding="utf-8")
+    (folder / "report-internal.html").write_text(render_internal(doc, t, items, dn), encoding="utf-8")
+    (folder / "report-client.html").write_text(render_client(doc, t, items, dn), encoding="utf-8")
     c = Counter(it["status"] for it in items)
-    print(f"rendered {len(items)} items ({', '.join(f'{k} {v}' for k, v in sorted(c.items()))}) → {folder}/report-internal.md, report-client.md")
+    print(f"rendered {len(items)} items ({', '.join(f'{k} {v}' for k, v in sorted(c.items()))}) → {folder}/report-internal.html, report-client.html")
     return 0
 
 

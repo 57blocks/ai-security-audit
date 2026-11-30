@@ -1,6 +1,6 @@
 # Web3 off-chain services
 
-Items `HW3S-01`…`HW3S-35`. Format: [index.md](index.md). Default levels follow [prioritization.md](prioritization.md).
+Items `HW3S-01`…`HW3S-37`. Format: [index.md](index.md). Default levels follow [prioritization.md](prioritization.md).
 
 ### HW3S-01 Keep self-hosted node JSON-RPC/WS/GraphQL ports off the public internet · default Must
 - **Tags**: `rpc-node`
@@ -268,6 +268,7 @@ Items `HW3S-01`…`HW3S-35`. Format: [index.md](index.md). Default levels follow
 - **Self-hosted**: Row-level security in the database layer (PostgreSQL RLS)
 - **Verify**: Submit the same private source from two test tenants and confirm the second cannot read the first's source or results
 - **Incident**: This project's OtterSec audit, High: build deduplication let an attacker attach to another user's private-source build and make it public.
+- **Related**: HW3S-36, HW3S-37 (uploads and public records across the same tenant boundary)
 - **Source**: OWASP: Multi-Tenant Security Cheat Sheet
 
 ### HW3S-26 Build nodes running user code hold no result signing/publishing rights; an independent verifier signs · default Must
@@ -309,11 +310,11 @@ Items `HW3S-01`…`HW3S-35`. Format: [index.md](index.md). Default levels follow
 
 ### HW3S-29 Bind verification results to on-chain code/Wasm hash and observed height; re-verify after upgrades · default Must
 - **Tags**: `build-service`
-- **Do**: Key verified records by (network, contract address, Wasm hash, observed ledger/block), and compare with the current on-chain hash at display time. Listen for upgrade events (Soroban instance executable change, EVM Upgraded event) and withdraw old results when the hash changes.
+- **Do**: Key verified records by (network, contract address, Wasm hash, observed ledger/block), and compare with the current on-chain hash at display time. Within one verification, read the deployed code once at a single ledger and derive **every** check from that snapshot: the build-environment and source-binding metadata, the Wasm hash the rebuild is compared with, and the hash the result is published under. If the contract's executable changes between submission and publication, discard the run and start again. Listen for upgrade events (Soroban instance executable change, EVM Upgraded event) and withdraw old results when the hash changes.
 - **Breaks**: Stops a verified result for old source from being wrongly attached to new code during or after a contract upgrade.
 - **Applies when**: Source verification, block explorers, audit result displays
 - **Self-hosted**: Do the comparison as the last step before publishing, and read the on-chain hash once at submission and once at publication
-- **Verify**: Grep the results table schema for wasm_hash/ledger. Upgrade a contract on testnet and confirm the verified badge disappears
+- **Verify**: Grep the results table schema for wasm_hash/ledger. Trace each on-chain read in the pipeline (metadata, source binding, verdict, publish) and confirm they use the same snapshot or ledger sequence, not separate fresh reads. Upgrade a contract on testnet between submission and verdict and confirm the job is restarted or rejected, and that an upgrade after publication makes the verified badge disappear. Partial credit is not-met: keying results by Wasm hash alone does not cover checks that read the deployment at different times
 - **Incident**: This project's OtterSec audit: a contract upgrade in progress caused verification results to be bound to the wrong source.
 - **Source**: Stellar Docs: Upgrading Wasm bytecode for a deployed contract; EIP-1967: Proxy Storage Slots
 
@@ -339,7 +340,7 @@ Items `HW3S-01`…`HW3S-35`. Format: [index.md](index.md). Default levels follow
 - **Source**: OWASP API Security Top 10 2023: API4 Unrestricted Resource Consumption
 
 ### HW3S-32 Base critical decisions on on-chain state; pause dependent services on upgrade/permission events · default Should
-- **Tags**: `onchain-admin`
+- **Tags**: `onchain-admin`, `build-service`, `indexer`
 - **Do**: Before releasing funds, unlocking or granting permissions, read live on-chain state instead of trusting only off-chain caches. Subscribe to Upgraded/AdminChanged/OwnershipTransferred events (for Soroban, the equivalent upgrade and admin-change events). When one fires, pause related automation and manually confirm ABI/logic compatibility.
 - **Breaks**: Prevents off-chain services from continuing on old assumptions after a contract upgrade or permission change and releasing funds wrongly.
 - **Applies when**: Off-chain services depend on upgradeable contracts
@@ -379,3 +380,26 @@ Items `HW3S-01`…`HW3S-35`. Format: [index.md](index.md). Default levels follow
 - **Verify**: Check the upgrade runbook and the simulation record of the most recent upgrade
 - **Incident**: Nomad 2022: a routine upgrade set the trusted root to 0x00, so every message was treated as proven, and about $190M was drained by a crowd.
 - **Source**: Nomad Bridge incident 2022; SEAL Frameworks: Multisig
+
+### HW3S-36 Bind uploads and staged objects to the submitter; check ownership on every reuse · default Must
+- **Tags**: `build-service`, `multi-tenant`, `api`
+- **Do**: Record the submitter (account or API key) and the visibility on every upload, staged archive and upload ID when it is created. Any later request that references an upload ID, staged object or rebuild must come from the same submitter, and must not widen its visibility (private to public). Treat upload IDs as handles, not as secrets: knowing one must not grant access.
+- **Breaks**: Stops a leaked or guessed upload ID from being reused in a new job that marks another user's private source as public and publishes it.
+- **Applies when**: Services that accept uploads and refer to them later by ID (build and verification services, file processing, multi-step submissions)
+- **AWS**: Store owner and visibility as S3 object tags or in the database row keyed by the upload ID; deny cross-owner reuse in the service, not only through presigned URL secrecy
+- **Self-hosted**: Same rule in the application database: uploads(id, owner, visibility, created_at); check owner on every lookup
+- **Verify**: Grep the job-creation path for upload or staged-object lookups and confirm each one compares the owner with the caller. As a second user, submit a job that references the first user's private upload ID and expect a rejection
+- **Incident**: This project's OtterSec audit (suggestion): uploads were not bound to the submitter, so a leaked upload ID could be reused in a new job that published the private source.
+- **Related**: HW3S-25 (same tenant boundary on rebuild deduplication)
+- **Source**: OWASP API Security Top 10 2023 API1:2023 Broken Object Level Authorization; OWASP Authorization Cheat Sheet
+
+### HW3S-37 Keep private submissions' source location and credentials out of public records · default Should
+- **Tags**: `build-service`, `multi-tenant`, `pii`
+- **Do**: When a submission is private, do not write its source URL, repository path, branch, presigned links or any credential-bearing URL into public reports, status records, logs that users can read, or archives. Store them only where the submitter and operators can read them, and strip userinfo and query strings from any URL that must be shown.
+- **Breaks**: Stops the public result from leaking where the private source lives, including access tokens embedded in URLs.
+- **Applies when**: Services that publish results for submissions that may be private
+- **Self-hosted**: A single serializer for public records with an allowlist of fields; a test that a private submission's public record contains no source location
+- **Verify**: Submit a private job with a source URL that contains a token and a query string; check the public report, the status API and the build log for any part of that URL
+- **Incident**: This project's OtterSec audit (suggestion): the public report and status record disclosed the submitted source location regardless of the privacy setting.
+- **Related**: HW3S-25, HW3S-36
+- **Source**: OWASP API Security Top 10 2023 API3:2023 Broken Object Property Level Authorization; OWASP Logging Cheat Sheet

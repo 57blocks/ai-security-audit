@@ -28,8 +28,8 @@ Output goes to `security-audit/hardening/`:
 ```
 security-audit/hardening/
 ├── hardening.json        # the checklist with status and evidence (schema: templates/hardening.schema.json)
-├── report-internal.md    # for engineers and ops: every item, evidence file:line, verify commands
-└── report-client.md      # for the client: risk summary, what to do first, what we need them to confirm
+├── report-internal.html  # for engineers and ops: every item, evidence file:line, verify commands, filters
+└── report-client.html    # for the client: risk summary, what to do first, what we need them to confirm
 ```
 
 ## Rules
@@ -74,13 +74,14 @@ For each item also write `gap` (what is missing in this project, concretely), `a
 - Partial coverage is `not-met` with the gap named (IMDSv2 required but hop limit 2 on the build hosts).
 - IaC that manages a resource is authoritative for it; a console-only setting is `needs-confirmation`.
 - When subagents are available, assess domains in parallel: one subagent per group of related domains (at most 6), each given the profile, its item files and the scope, returning one JSON row per item. Without subagents, go domain by domain.
+- **Reconcile across groups** before writing the file. Groups see different code, so one group's evidence can undo another group's `met`. For every `met` item, search the other groups' rows for evidence that defeats it (a control set on the host but bypassed by the workload's network mode, a narrow role that a shared role or a mounted socket makes irrelevant, a protected secret that another path can read). When it does, change the item to `not-met`, cite both pieces of evidence and name the bypass in `gap`. Also align `chainBreaker` for items listed as **Related** to each other. Record each change in `limitations`.
 
 ## Step 6 Connect to audit findings
 If `security-audit/findings.json` exists (from `sec-audit`), for each P0/P1 finding list the hardening items that would have stopped or contained it, and write the finding IDs into those items' `blocks`. In the internal report, show each such finding as a chain: entry bug → the layers the attacker crossed → the items that cut each layer and their status. This is the view that shows a client why a "small" setting matters.
 
 ## Step 7 Write and check the outputs
 1. Write `security-audit/hardening/hardening.json` following [hardening.schema.json](templates/hardening.schema.json). Text fields are in the project language.
-2. Render the reports: `python3 -I <this skill>/scripts/render_hardening.py security-audit/hardening --lang <en|zh>`. It writes both reports and refuses to render an invalid file (missing evidence on `met`, unknown status, an item without `verify`). Never edit the rendered reports by hand; fix the JSON and render again.
+2. Render the reports: `python3 -I <this skill>/scripts/render_hardening.py security-audit/hardening --lang <en|zh>`. It writes both reports as self-contained HTML (no network loads, light and dark, printable) and refuses to render an invalid file (missing evidence on `met`, unknown status, an item without `verify`). Never edit the rendered reports by hand; fix the JSON and render again.
 3. Reply to the user with: counts by status and priority; the **Must items that are not met** (one line each); the chain-breakers still open; the `needs-confirmation` questions the client must answer; and, for a project going to external audit, which open items an auditor is most likely to rate High or Critical (open chain-breakers on any path that runs untrusted input, holds keys or moves funds).
 
 ## Domains

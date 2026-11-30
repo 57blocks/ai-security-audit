@@ -11,7 +11,7 @@ Builds a project-specific defense-in-depth checklist for the infrastructure and 
 4. **Prioritize**: Must / Should / Nice, raised for risk triggers (untrusted code, custody, backend signing, on-chain admin roles, bridges, build services, planned external audit); marks chain-breakers ([refs/prioritization.md](refs/prioritization.md)).
 5. **Assess**: status per item with `file:line` evidence; outside-the-repo items get the exact command or console path to check.
 6. **Connect**: if `sec-audit` findings exist, shows for each P0/P1 which hardening items would have contained it.
-7. **Report**: `security-audit/hardening/hardening.json`, rendered by `scripts/render_hardening.py` into `report-internal.md` and `report-client.md` (English or Simplified Chinese).
+7. **Report**: `security-audit/hardening/hardening.json`, rendered by `scripts/render_hardening.py` into self-contained `report-internal.html` (filterable, with evidence and verify commands) and `report-client.html` (English or Simplified Chinese).
 
 ## Coverage
 23 domains. Generic: network and internal traffic, WAF and edge, hosts, people and access, containers and orchestration (Docker, Kubernetes incl. EKS/GKE/ACK, ECS/Fargate, Cloud Run, SAE/ECI), running untrusted code, supply chain and CI/CD, git leaks, cloud IAM, secrets, middleware (PostgreSQL/MySQL, Redis, MongoDB, Kafka, RabbitMQ, Elasticsearch/OpenSearch, object storage), data, logging, backup and recovery, monitoring and incident response.

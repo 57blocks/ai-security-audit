@@ -13,11 +13,11 @@ Items `HAUD-01`…`HAUD-26`. Format: [index.md](index.md). Default levels follow
 
 ### HAUD-02 Deliver a threat model, data flow diagram, and trust boundaries · default Must
 - **Tags**: `external-audit`
-- **Do**: Analyze threats against the data flow diagram with a method such as STRIDE. Mark trust boundaries (user-frontend-backend-signing service-chain, CI-build environment-artifact registry) and data entities on the diagram. List the threats and mitigations at each boundary.
+- **Do**: Analyze threats against the data flow diagram with a method such as STRIDE. Mark trust boundaries (user-frontend-backend-signing service-chain, CI-build environment-artifact registry) and data entities on the diagram. List the threats and mitigations at each boundary. Check every security claim in the threat model and design docs ("isolated", "cannot reach", "verified", "least privilege") against the code and IaC that enforce it, and remove or qualify the claims that do not hold. Auditors report overstated guarantees as findings.
 - **Breaks**: Helps auditors focus quickly on high-risk boundaries and forces the team to find design-level gaps early.
 - **Applies when**: All projects; required for the Stellar Audit Bank
 - **Self-hosted**: OWASP Threat Dragon, Microsoft Threat Modeling Tool, Mermaid/draw.io data flow diagrams
-- **Verify**: Check that docs/threat-model.md and the data flow diagram exist and cover off-chain components
+- **Verify**: Check that docs/threat-model.md and the data flow diagram exist and cover off-chain components. Pick the strongest security claims in the docs and find the file:line that enforces each; a claim with no enforcing code is a gap
 - **Source**: Stellar Audit Bank: Audit Readiness Checklist; Stellar SCF Handbook: Audit Bank FAQ (STRIDE)
 
 ### HAUD-03 Document roles, permissions, and trust assumptions · default Must

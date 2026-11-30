@@ -142,7 +142,7 @@ Start by invoking `sec-init` once in each project; it writes the always-on rules
 | `/security:sec-audit [paths…]` | Before delivery or at a milestone | `security-audit/findings.json`, `report-internal.md` / `.html`, `report-client.md` / `.html` (rendered by script from `report-text.json`); file and entry-point coverage in both reports. Scopes above 15,000 lines are split into shards (`--max-shards`, `--max-agents`, `--coverage-threshold`) |
 | `/security:sec-fix SEC-001` | After an audit | Fix, verification, and updated report status |
 | `/security:sec-fix SEC-002 accept "reason" by <name>` | When a P0/P1 cannot be fixed before delivery | Risk acceptance recorded and listed in the client report |
-| `/security:sec-harden [paths…]` | Before delivery, before an external audit, or when the infrastructure changes | `security-audit/hardening/hardening.json`, `report-internal.md`, `report-client.md`; asks what the repo cannot show; links open items to `sec-audit` findings |
+| `/security:sec-harden [paths…]` | Before delivery, before an external audit, or when the infrastructure changes | `security-audit/hardening/hardening.json`, `report-internal.html`, `report-client.html`; asks what the repo cannot show; links open items to `sec-audit` findings |
 | `/security:sec-sync-upstream` | Maintainers, monthly | Suggested updates from upstream security sources |
 
 A typical delivery flow, typed in the Claude Code chat:

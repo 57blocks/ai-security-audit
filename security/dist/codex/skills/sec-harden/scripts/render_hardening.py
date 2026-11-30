@@ -3,6 +3,11 @@
 
 Usage: python3 -I render_hardening.py <dir containing hardening.json> [--lang en|zh] [--check-only]
 
+Language: the project language recorded by sec-init (the `<!-- 57blocks-security:language=xx -->` marker in
+CLAUDE.md, AGENTS.md or .cursor/rules/57blocks-security.mdc, searched upwards from <dir>); `en` when there is
+no marker. `--lang` overrides it only when the user asked for another language in the current conversation.
+hardening.json must declare the same language and its text fields must be written in it.
+
 Validates hardening.json first and exits 1 without writing anything when it is invalid.
 Writes report-internal.html and report-client.html next to it. Standard library only; the pages
 load nothing from the network, so they can be emailed or opened offline.
@@ -186,6 +191,41 @@ JS = """
 """
 
 
+MARKER = re.compile(r"57blocks-security:language=([A-Za-z-]+)")
+CJK = re.compile(r"[\u4e00-\u9fff]")
+
+
+def project_language(folder):
+    """Language from the sec-init marker, searching upwards from the output folder; en when absent."""
+    for d in [folder.resolve(), *folder.resolve().parents]:
+        for name in ("CLAUDE.md", "AGENTS.md", ".cursor/rules/57blocks-security.mdc"):
+            f = d / name
+            if f.is_file():
+                m = MARKER.search(f.read_text(encoding="utf-8", errors="replace"))
+                if m:
+                    code = m.group(1).lower()
+                    return "zh" if code in ("zh", "zh-cn") else "en"
+        if (d / ".git").exists():
+            break
+    return "en"
+
+
+def language_errors(doc, lang):
+    if doc.get("language") != lang:
+        return [f"hardening.json declares language {doc.get('language')!r} but the project language is {lang!r}; "
+                f"rewrite the text fields (title, gap, action, reason, evidence notes, limitations) in {lang} and set language"]
+    texts = [it.get("gap") or it.get("action") or "" for it in doc["items"] if it.get("status") != "not-applicable"]
+    texts = [s for s in texts if s.strip()]
+    if not texts:
+        return []
+    with_cjk = sum(1 for s in texts if CJK.search(s))
+    if lang == "zh" and with_cjk < len(texts) * 0.8:
+        return [f"language is zh but {len(texts) - with_cjk} of {len(texts)} gap/action texts contain no Chinese; translate them"]
+    if lang == "en" and with_cjk:
+        return [f"language is en but {with_cjk} gap/action texts contain Chinese; translate them"]
+    return []
+
+
 def validate(doc):
     errors = []
     for key in ("project", "generatedAt", "language", "scope", "profile", "items"):
@@ -232,6 +272,9 @@ def validate(doc):
                 errors.append(f"{where}: {st} without a verify step")
             if not (it.get("action") or "").strip():
                 errors.append(f"{where}: {st} without an action")
+        for key in ("sources", "blocks", "evidence"):
+            if key in it and not isinstance(it[key], list):
+                errors.append(f"{where}: {key} must be a JSON array, not {type(it[key]).__name__}")
         for b in it.get("blocks", []) or []:
             if not re.fullmatch(r"SEC-\d{3,}", b):
                 errors.append(f"{where}: blocks entry {b} is not a finding id")
@@ -379,12 +422,6 @@ def render_internal(doc, t, items, dn):
             b.append(f'<section data-group><h2>{p}<span class="count">{len(group)} {x(t["items"])}</span></h2>'
                      + "".join(item_card(it, t, True, dn, filterable=True) for it in group) + "</section>")
 
-    na = [it for it in doc["items"] if it["status"] == "not-applicable"]
-    if na:
-        b.append(f'<h2>{x(t["na"])}<span class="count">{len(na)}</span></h2><ul class="plain">'
-                 + "".join(f'<li><code>{x(it["id"])}</code> {x(it["title"])}: <span class="lead">{x(it.get("reason", ""))}</span></li>' for it in na) + "</ul>")
-    if doc.get("excludedDomains"):
-        b.append(f'<h2>{x(t["excluded"])}</h2><ul class="plain">' + "".join(f'<li>{x(d["domain"])}: {x(d["reason"])}</li>' for d in doc["excludedDomains"]) + "</ul>")
     if doc.get("limitations"):
         b.append(f'<h2>{x(t["limitations"])}</h2><ul class="plain">' + "".join(f"<li>{x(v)}</li>" for v in doc["limitations"]) + "</ul>")
     return page(doc, t, t["internal"], t["internal_tag"], "".join(b), True)
@@ -419,12 +456,14 @@ def main(argv):
         print(__doc__)
         return 2
     folder = Path(argv[0])
-    lang = argv[argv.index("--lang") + 1] if "--lang" in argv else "en"
+    lang = argv[argv.index("--lang") + 1] if "--lang" in argv else project_language(folder)
     if lang not in TEXT:
         print("--lang must be en or zh")
         return 2
     doc = json.loads((folder / "hardening.json").read_text(encoding="utf-8"))
     errors = validate(doc)
+    if not errors:
+        errors = language_errors(doc, lang)
     if errors:
         print("hardening.json is invalid:\n  " + "\n  ".join(errors))
         return 1

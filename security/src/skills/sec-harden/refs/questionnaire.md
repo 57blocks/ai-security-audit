@@ -1,6 +1,8 @@
 # Questionnaire
 
-Ask only what Step 1 did not settle, one question at a time, in this order. Each question lists its options with the recommended option first; the recommended option is the secure posture we advise, not a guess about the project. Record the answer and the item tags it affects. Skip a question when its tag is not in the profile (no Web3 questions for a non-Web3 project).
+Ask only what Step 1 did not settle, one question at a time, in this order. Each question lists its options with the recommended option first; the recommended option is the secure posture we advise, not a guess about the project. Record the answer and the item tags it affects. Two kinds of questions:
+- **Discovery questions** establish tags: Q1–Q4 (where infrastructure lives, clouds, environment separation, user-code execution) and Q10–Q12 (backend signing, custody, external audit). Ask each one whose answer Step 1 did not settle, even though the tag it would set is missing; a missing tag is exactly what it is there to find. Q10 and Q11 may be skipped only once the project is confirmed not to be Web3; Q12 applies to every project.
+- **Topic questions** (Q5–Q9, Q13, Q14) refine a domain. Skip one only when its prerequisite is confirmed absent (Web3 questions when the repo has no chain code and the user confirms the project is not Web3; Q14 when there is no public domain), not merely because a tag was not detected.
 
 ## Q1 Where does the infrastructure code live?
 - **In a separate repository; I will give the path (Recommended to include)**: add it to the scope and repeat Step 1 on it.

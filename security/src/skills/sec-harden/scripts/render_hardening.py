@@ -54,7 +54,7 @@ TEXT = {
         "answers": "Answers", "chain_open": "Open chain-breakers",
         "chain_open_note": "Each of these alone stops an attacker who already has a foothold from reaching keys, funds, cloud credentials or other tenants. Fix these first.",
         "chains": "Audit findings and the layers that would have contained them",
-        "by_priority": "Open items", "met": "Met", "na": "Not applicable", "excluded": "Domains not applicable",
+        "by_priority": "Open items", "met": "Met",
         "limitations": "Limitations", "confirm_client": "What we need you to confirm",
         "confirm_note": "These controls live outside the code (cloud console, registrar, team process). Please confirm each one or tell us it is not in place.",
         "first": "Do first", "first_note": "Must items that are not in place, and every open chain-breaker.",
@@ -76,7 +76,7 @@ TEXT = {
         "answers": "问答记录", "chain_open": "尚未落实的断链项",
         "chain_open_note": "这些条目中任意一条落实，就能阻止已经拿到立足点的攻击者继续拿到密钥、资金、云凭证或其他租户的数据。请最先处理。",
         "chains": "审计发现与本可拦住它的防线",
-        "by_priority": "未落实的条目", "met": "已满足", "na": "不适用", "excluded": "不适用的领域",
+        "by_priority": "未落实的条目", "met": "已满足",
         "limitations": "局限", "confirm_client": "需要贵方确认的事项",
         "confirm_note": "这些控制项在代码之外（云控制台、域名注册商、团队流程），请逐条确认是否已落实。",
         "first": "优先完成", "first_note": "尚未落实的 Must 条目，以及所有未落实的断链项。",
@@ -203,8 +203,7 @@ def project_language(folder):
             if f.is_file():
                 m = MARKER.search(f.read_text(encoding="utf-8", errors="replace"))
                 if m:
-                    code = m.group(1).lower()
-                    return "zh" if code in ("zh", "zh-cn") else "en"
+                    return "zh" if m.group(1).lower().startswith("zh") else "en"
         if (d / ".git").exists():
             break
     return "en"
@@ -214,16 +213,23 @@ def language_errors(doc, lang):
     if doc.get("language") != lang:
         return [f"hardening.json declares language {doc.get('language')!r} but the project language is {lang!r}; "
                 f"rewrite the text fields (title, gap, action, reason, evidence notes, limitations) in {lang} and set language"]
-    texts = [it.get("gap") or it.get("action") or "" for it in doc["items"] if it.get("status") != "not-applicable"]
-    texts = [s for s in texts if s.strip()]
-    if not texts:
-        return []
-    with_cjk = sum(1 for s in texts if CJK.search(s))
-    if lang == "zh" and with_cjk < len(texts) * 0.8:
-        return [f"language is zh but {len(texts) - with_cjk} of {len(texts)} gap/action texts contain no Chinese; translate them"]
-    if lang == "en" and with_cjk:
-        return [f"language is en but {with_cjk} gap/action texts contain Chinese; translate them"]
-    return []
+    shown = [it for it in doc["items"] if it.get("status") != "not-applicable"]
+    fields = {
+        "title": [it.get("title", "") for it in shown],
+        "gap/action": [it.get("gap") or it.get("action") or "" for it in shown],
+        "limitations": list(doc.get("limitations") or []),
+    }
+    errors = []
+    for name, texts in fields.items():
+        texts = [s for s in texts if str(s).strip()]
+        if not texts:
+            continue
+        with_cjk = sum(1 for s in texts if CJK.search(str(s)))
+        if lang == "zh" and with_cjk < len(texts) * 0.8:
+            errors.append(f"language is zh but {len(texts) - with_cjk} of {len(texts)} {name} texts contain no Chinese; translate them")
+        if lang == "en" and with_cjk:
+            errors.append(f"language is en but {with_cjk} {name} texts contain Chinese; translate them")
+    return errors
 
 
 def validate(doc):
@@ -233,9 +239,20 @@ def validate(doc):
             errors.append(f"missing top-level field: {key}")
     if errors:
         return errors
-    for t in doc["profile"].get("riskTriggers", []):
+    if doc["scope"].get("level", "all") not in LEVEL_MIN:
+        errors.append(f"scope.level must be one of {sorted(LEVEL_MIN)}")
+    prof = doc["profile"]
+    for t in prof.get("riskTriggers", []):
         if t not in TRIGGERS:
             errors.append(f"profile.riskTriggers: unknown trigger {t}")
+    for key, need in (("tags", ("tag", "evidence")), ("answers", ("question", "answer", "source"))):
+        entries = prof.get(key, [])
+        if not isinstance(entries, list):
+            errors.append(f"profile.{key} must be a JSON array")
+            continue
+        for n, e in enumerate(entries):
+            if not isinstance(e, dict) or any(not isinstance(e.get(k), str) for k in need):
+                errors.append(f"profile.{key}[{n}] must be an object with string fields {', '.join(need)}")
     seen = set()
     for i, it in enumerate(doc["items"]):
         where = it.get("id", f"items[{i}]")
@@ -275,12 +292,24 @@ def validate(doc):
         for key in ("sources", "blocks", "evidence"):
             if key in it and not isinstance(it[key], list):
                 errors.append(f"{where}: {key} must be a JSON array, not {type(it[key]).__name__}")
+                it[key] = []
+        if any(not isinstance(s, str) for s in it.get("sources", []) + it.get("blocks", [])):
+            errors.append(f"{where}: sources and blocks entries must be strings")
+            continue
+        if any(not isinstance(e, dict) or not isinstance(e.get("ref"), str) for e in it.get("evidence", [])):
+            errors.append(f"{where}: evidence entries must be objects with a string \"ref\" (and optional \"note\")")
         for b in it.get("blocks", []) or []:
             if not re.fullmatch(r"SEC-\d{3,}", b):
                 errors.append(f"{where}: blocks entry {b} is not a finding id")
-    for c in doc.get("chains", []) or []:
-        for s in c.get("stages", []):
-            for ref in s.get("items", []):
+    for n, c in enumerate(doc.get("chains", []) or []):
+        if not isinstance(c, dict) or not all(isinstance(c.get(k), str) for k in ("finding", "title")) or not isinstance(c.get("stages"), list):
+            errors.append(f"chains[{n}] must have string finding and title and a stages array")
+            continue
+        for s in c["stages"]:
+            if not isinstance(s, dict) or not isinstance(s.get("stage"), str) or not isinstance(s.get("items"), list):
+                errors.append(f"chains {c['finding']}: every stage needs a string stage and an items array")
+                continue
+            for ref in s["items"]:
                 if ref not in seen:
                     errors.append(f"chains {c.get('finding')}: stage cites {ref}, which is not in items")
     return errors
@@ -429,10 +458,11 @@ def render_internal(doc, t, items, dn):
 
 def render_client(doc, t, items, dn):
     b = [f'<p class="lead">{x(t["client_intro"])}</p>', scoreboard(items, t), matrix(items, t)]
-    first = sorted([it for it in items if it["status"] == "not-met" and (it["priority"] == "Must" or it.get("chainBreaker"))], key=order_key)
+    first = sorted([it for it in items if (it["status"] == "not-met" and it["priority"] == "Must")
+                    or (it.get("chainBreaker") and it["status"] in ("not-met", "needs-confirmation"))], key=order_key)
     b.append(f'<h2>{x(t["first"])}<span class="count">{len(first)}</span></h2><p class="lead">{x(t["first_note"])}</p>')
     b.append("".join(item_card(it, t, False, dn, open_=True) for it in first) or f"<p>{x(t['none'])}</p>")
-    confirm = sorted([it for it in items if it["status"] == "needs-confirmation"], key=order_key)
+    confirm = sorted([it for it in items if it["status"] == "needs-confirmation" and it not in first], key=order_key)
     b.append(f'<h2>{x(t["confirm_client"])}<span class="count">{len(confirm)}</span></h2><p class="lead">{x(t["confirm_note"])}</p>')
     if confirm:
         rows = "".join(f'<tr><td><code>{x(it["id"])}</code></td><td><b>{x(it["title"])}</b><br><span class="lead">{x(it.get("gap") or it.get("action"))}</span></td>'
@@ -456,11 +486,25 @@ def main(argv):
         print(__doc__)
         return 2
     folder = Path(argv[0])
-    lang = argv[argv.index("--lang") + 1] if "--lang" in argv else project_language(folder)
+    if "--lang" in argv:
+        i = argv.index("--lang")
+        lang = argv[i + 1] if i + 1 < len(argv) else ""
+    else:
+        lang = project_language(folder)
     if lang not in TEXT:
         print("--lang must be en or zh")
         return 2
-    doc = json.loads((folder / "hardening.json").read_text(encoding="utf-8"))
+    try:
+        doc = json.loads((folder / "hardening.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        print(f"hardening.json not found in {folder}")
+        return 1
+    except json.JSONDecodeError as e:
+        print(f"hardening.json is invalid:\n  not valid JSON: {e}")
+        return 1
+    if not isinstance(doc, dict):
+        print("hardening.json is invalid:\n  the top level must be a JSON object")
+        return 1
     errors = validate(doc)
     if not errors:
         errors = language_errors(doc, lang)

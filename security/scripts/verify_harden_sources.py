@@ -75,6 +75,9 @@ class Data:
     def docker(self):
         if "docker" not in self.cache:
             out = {}
+            if not (self.d / "docker-bench" / "tests").is_dir():
+                self.cache["docker"] = None
+                return None
             for f in (self.d / "docker-bench" / "tests").glob("*.sh"):
                 for m in re.finditer(r'local id="([\d.]+)"\s*\n\s*local desc="(.*?)"', f.read_text()):
                     out[m.group(1)] = m.group(2)
@@ -88,13 +91,19 @@ class Data:
                 for c in ctrls:
                     out[c["id"]] = c.get("title", "")
                     walk(c.get("controls", []))
-            cat = json.loads((self.d / "nist-800-53r5.json").read_text())["catalog"]
+            p = self.d / "nist-800-53r5.json"
+            if not p.exists():
+                self.cache["nist"] = None
+                return None
+            cat = json.loads(p.read_text())["catalog"]
             for g in cat["groups"]:
                 walk(g.get("controls", []))
             self.cache["nist"] = out
         return self.cache["nist"]
 
     def cheatsheet(self, name):
+        if not (self.d / "cheatsheets" / "cheatsheets").is_dir():
+            return "missing"
         files = {re.sub(r"\s+", " ", p.stem.lower().replace("_", " ")): p for p in (self.d / "cheatsheets" / "cheatsheets").glob("*.md")}
         key = re.sub(r"\s+", " ", name.lower().replace("/", " ").replace("cheat sheet", "").replace("owasp", "").strip())
         for stem, p in files.items():
@@ -113,7 +122,11 @@ class Data:
         if "seal" not in self.cache:
             base = self.d / "seal" / "docs" / "pages"
             names = {}
+            if not base.is_dir():
+                self.cache["seal"] = None
+                return None
             for p in base.rglob("*.mdx"):
+                names.setdefault(p.stem.replace("-", " ").lower(), str(p.relative_to(base)))
                 text = p.read_text(errors="replace")
                 m = re.search(r"^#\s+(.+)$", text, re.M) or re.search(r'^title:\s*"?(.+?)"?$', text, re.M)
                 if m:
@@ -154,12 +167,16 @@ def check(ref, data):
     m = re.search(r"CIS Docker(?: Benchmark)? v([\d.]+)\s+([\d.]+)$", s)
     if m:
         table = data.docker()
+        if table is None:
+            return ("cis-docker", "no-dataset", "docker-bench not fetched")
         note = "" if m.group(1).startswith("1.6") else f" (title from CIS Docker v1.6.0; cited v{m.group(1)})"
         return ("cis-docker", "found", table[m.group(2)] + note) if m.group(2) in table else ("cis-docker", "not-found", "v1.6.0 dataset" + note)
     m = re.search(r"800-53(?: Rev\.? ?5)?\s+([A-Z]{2})-(\d+)(?:\((\d+)\))?", s)
     if m:
         cid = f"{m.group(1).lower()}-{int(m.group(2))}" + (f".{int(m.group(3))}" if m.group(3) else "")
         table = data.nist()
+        if table is None:
+            return ("nist-53", "no-dataset", "OSCAL catalog not fetched")
         return ("nist-53", "found", table[cid]) if cid in table else ("nist-53", "not-found", cid)
     m = re.search(r"CICD-SEC-(\d+)", s)
     if m:
@@ -168,26 +185,35 @@ def check(ref, data):
     m = re.search(r"\b((?:SEC|REL|OPS)\d{2}(?:-BP\d{2})?)\b", s)
     if m and ("Well-Architected" in s or "-BP" in m.group(1)):
         table = data.wa()
+        if not table:
+            return ("aws-wa", "no-dataset", "wa-ids.json not built")
         return ("aws-wa", "found", table[m.group(1)]) if m.group(1) in table else ("aws-wa", "not-found", "")
     m = re.search(r"OWASP (.+? Cheat ?Sheet)(?:[:,]?\s*(?:Rule\s*#?(\d+)|(.+)))?$", s)
     if m:
         p = data.cheatsheet(m.group(1).replace("Cheatsheet", "Cheat Sheet"))
+        if p == "missing":
+            return ("owasp-cs", "no-dataset", "CheatSheetSeries not fetched")
         if not p:
             return ("owasp-cs", "not-found", "no such cheat sheet file")
         if m.group(2):
             ok = re.search(rf"^#+\s*RULE\s*\\?#?{m.group(2)}\b.*$", p.read_text(), re.M | re.I)
             return ("owasp-cs", "found" if ok else "not-found", ok.group(0).strip("# ") if ok else f"no RULE #{m.group(2)} in {p.name}")
         return ("owasp-cs", "found", p.name)
-    m = re.search(r"SEAL(?: Frameworks)?[:,]?\s*(.+)$", s)
+    m = re.search(r"SEAL Frameworks[:,]?\s*(.+)$", s)  # "SEAL 911" etc. are services, not chapters
     if m:
         names = data.seal()
+        if names is None:
+            return ("seal", "no-dataset", "frameworks repo not fetched")
         key = m.group(1).strip().lower().rstrip(".")
         key = re.split(r"\s+[(–-]\s*", key)[0]
-        hit = names.get(key) or next((v for k, v in names.items() if key in k or k in key), None)
+        slug = re.sub(r"[^a-z0-9]+", "-", key).strip("-")
+        hit = names.get(key) or names.get(slug.replace("-", " "))  # exact page heading or chapter directory only
         return ("seal", "found" if hit else "not-found", hit or "")
     m = re.search(r"\bSEP-?0*(\d+)\b", s)
     if m:
         p = data.d / "stellar-protocol" / "ecosystem" / f"sep-{int(m.group(1)):04d}.md"
+        if not p.parent.is_dir():
+            return ("sep", "no-dataset", "stellar-protocol not fetched")
         if p.exists():
             t = re.search(r"^Title:\s*(.+)$", p.read_text(), re.M)
             return ("sep", "found", t.group(1) if t else p.name)
@@ -195,7 +221,9 @@ def check(ref, data):
     m = re.search(r"Scorecard[:,]?\s*(?:check\s*)?([A-Z][A-Za-z-]+)", s)
     if m and "Scorecard" in s:
         doc = (data.d / "scorecard" / "docs" / "checks.md")
-        ok = doc.exists() and re.search(rf"^##\s+{re.escape(m.group(1))}\s*$", doc.read_text(), re.M)
+        if not doc.exists():
+            return ("scorecard", "no-dataset", "scorecard docs not fetched")
+        ok = re.search(rf"^##\s+{re.escape(m.group(1))}\s*$", doc.read_text(), re.M)
         return ("scorecard", "found" if ok else "not-found", m.group(1))
     if re.search(r"^CIS ", s):
         return ("cis-other", "no-dataset" if re.search(r"\d+\.\d+(\.\d+)?$", s) else "name-only", "")

@@ -172,7 +172,7 @@ Items `HW3S-01`…`HW3S-37`. Format: [index.md](index.md). Default levels follow
 - **Self-hosted**: Document the signer list (organization, person, device, location). Compare the on-chain threshold with the list regularly
 - **Verify**: Read the on-chain validator/multisig config and count the signers each organization controls. Check for unrevoked temporary grants
 - **Incident**: Ronin 2022: Sky Mavis controlled 4 of 9 validators, and a temporary signing grant from Axie DAO was never revoked; the attacker reached 5/9 and stole about $620M. Harmony 2022: the Horizon bridge 2-of-5 multisig was compromised for about $100M.
-- **Source**: Ronin Network: Back to Building: Ronin Security Breach Postmortem (2022); Harmony Horizon Bridge incident 2022; SEAL Frameworks: Multisig
+- **Source**: Ronin Network: Back to Building: Ronin Security Breach Postmortem (2022); Harmony Horizon Bridge incident 2022; SEAL Frameworks: Multisig for Protocols
 
 ### HW3S-17 Diversify validator/signer infrastructure; no single cloud, account or person in control · default Should
 - **Tags**: `bridge`, `custody`
@@ -379,7 +379,7 @@ Items `HW3S-01`…`HW3S-37`. Format: [index.md](index.md). Default levels follow
 - **Self-hosted**: Foundry/anvil fork, Tenderly simulation. Safe transaction review
 - **Verify**: Check the upgrade runbook and the simulation record of the most recent upgrade
 - **Incident**: Nomad 2022: a routine upgrade set the trusted root to 0x00, so every message was treated as proven, and about $190M was drained by a crowd.
-- **Source**: Nomad Bridge incident 2022; SEAL Frameworks: Multisig
+- **Source**: Nomad Bridge incident 2022; SEAL Frameworks: Multisig for Protocols
 
 ### HW3S-36 Bind uploads and staged objects to the submitter; check ownership on every reuse · default Must
 - **Tags**: `build-service`, `multi-tenant`, `api`

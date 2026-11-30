@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/version-0.1.4-0ea5e9" alt="version 0.1.4">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
   <img src="https://img.shields.io/badge/Codex-supported-34d399" alt="Codex">
-  <img src="https://img.shields.io/badge/Cursor-supported-34d399" alt="Cursor">
+  <img src="https://img.shields.io/badge/Cursor-untested-lightgrey" alt="Cursor">
   <img src="https://img.shields.io/badge/severity-P0%E2%80%93P3-f59e0b" alt="P0–P3">
 </p>
 
@@ -48,7 +48,7 @@
 
 ## 环境要求
 
-**AI 编码助手：** Claude Code、Codex 或 Cursor。Claude Code 用子 agent 并行审计各个视角；Codex 和 Cursor 依次执行。
+**AI 编码助手：** Claude Code、Codex 或 Cursor。Claude Code 和 Codex 用子 agent 并行审计各个视角；Cursor 依次执行。
 
 **`sec-audit` 用到的扫描工具。** 编码时规则和 `sec-check` 不需要任何工具。`sec-audit` 开始前会检查工具：
 - **必需**工具缺失：停止审计，并给出安装命令。
@@ -101,16 +101,11 @@ claude plugin install security@57blocks
 ```bash
 git clone git@github.com:57blocks/skills.git ~/57blocks-skills
 ```
-在 `~/.codex/config.toml` 中加入：
-```toml
-[marketplaces.57blocks]
-source_type = "local"
-source = "/Users/<you>/57blocks-skills"
-```
 ```bash
+codex plugin marketplace add ~/57blocks-skills
 codex plugin add security@57blocks
 ```
-升级：`git -C ~/57blocks-skills pull`。
+升级：先 `git -C ~/57blocks-skills pull`，再重新运行一次 `codex plugin add security@57blocks`。Codex 安装的是插件的副本，只 pull 不会改变它实际运行的内容。
 
 ### Cursor
 ```bash
@@ -129,7 +124,7 @@ sh ~/57blocks-skills/security/scripts/install-cursor.sh /path/to/your/project
 |---|---|---|
 | Claude Code | 带插件前缀的斜杠命令 | `/security:sec-audit` |
 | Cursor | 斜杠命令 | `/sec-audit` |
-| Codex | `$` 提及，或直接用自然语言说 | `$sec-audit`，或“运行 sec-audit” |
+| Codex | `$` 提及，或直接用自然语言说 | `$security:sec-audit`，或“运行 sec-audit” |
 
 每个项目先在对话里调用一次 `sec-init`，它会把常驻规则写进 `CLAUDE.md`、`AGENTS.md` 或 `.cursor/rules/`。下表以 Claude Code 的写法为例。
 

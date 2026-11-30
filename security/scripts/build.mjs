@@ -147,6 +147,41 @@ for (const s of skills) {
   }
 }
 
+// Platform blocks: text that holds on one platform only sits between `<!-- platform:codex -->` (or a comma list such as
+// `platform:claude-code,cursor`) and `<!-- /platform -->`, each marker on its own line. The build keeps the block's lines
+// for the listed platforms and drops them for the others; the marker lines never reach dist. Blocks do not nest.
+const PLATFORMS = ["claude-code", "codex", "cursor"];
+const OPEN_RE = /^<!-- platform:([a-z,-]+) -->$/;
+const CLOSE_RE = /^<!-- \/platform -->$/;
+function forPlatform(text, platform, file = "") {
+  const out = [];
+  let keep = true, open = null;
+  text.split("\n").forEach((line, i) => {
+    const o = line.trim().match(OPEN_RE);
+    if (o) {
+      if (open) throw new Error(`${file}:${i + 1}: platform block opened inside another (line ${open})`);
+      const names = o[1].split(",");
+      const bad = names.filter((n) => !PLATFORMS.includes(n));
+      if (bad.length) throw new Error(`${file}:${i + 1}: unknown platform ${bad.join(", ")}`);
+      open = i + 1; keep = names.includes(platform);
+      return;
+    }
+    if (CLOSE_RE.test(line.trim())) {
+      if (!open) throw new Error(`${file}:${i + 1}: platform block closed without an opening marker`);
+      open = null; keep = true;
+      return;
+    }
+    if (keep) out.push(line);
+  });
+  if (open) throw new Error(`${file}:${open}: platform block is not closed`);
+  return out.join("\n");
+}
+for (const s of skills) {
+  for (const file of walk(s.dir).filter((f) => f.endsWith(".md"))) {
+    try { forPlatform(readFileSync(file, "utf8"), "codex", relative(ROOT, file)); } catch (e) { errors.push(e.message); }
+  }
+}
+
 if (errors.length) {
   console.error("Build failed:\n  " + errors.join("\n  "));
   process.exit(1);
@@ -161,9 +196,19 @@ function writeFile(path, content) {
   writeFileSync(path, content);
 }
 
-function copySkillTree(s, destDir, skillMd) {
+// Copies a skill and resolves platform blocks in every Markdown file of the copy
+function applyPlatformTree(destDir, platform) {
+  for (const f of walk(destDir).filter((x) => x.endsWith(".md"))) {
+    const text = readFileSync(f, "utf8");
+    const out = forPlatform(text, platform, f);
+    if (out !== text) writeFileSync(f, out);
+  }
+}
+
+function copySkillTree(s, destDir, skillMd, platform) {
   cpSync(s.dir, destDir, { recursive: true });
-  writeFile(join(destDir, "SKILL.md"), skillMd);
+  writeFile(join(destDir, "SKILL.md"), forPlatform(skillMd, platform));
+  applyPlatformTree(destDir, platform);
 }
 
 // Claude Code: plugin = .claude-plugin/plugin.json + skills/<name>/SKILL.md
@@ -175,7 +220,7 @@ function copySkillTree(s, destDir, skillMd) {
   for (const s of skills) {
     const fm = { name: s.data.name, description: s.data.description };
     if (s.data["user-invocable"] === false) fm["user-invocable"] = false;
-    copySkillTree(s, join(out, "skills", s.dirName), frontmatter(fm) + s.body);
+    copySkillTree(s, join(out, "skills", s.dirName), frontmatter(fm) + s.body, "claude-code");
   }
 }
 
@@ -198,7 +243,7 @@ function copySkillTree(s, destDir, skillMd) {
   }, null, 2) + "\n");
   for (const s of skills) {
     copySkillTree(s, join(out, "skills", s.dirName),
-      frontmatter({ name: s.data.name, description: s.data.description }) + s.body);
+      frontmatter({ name: s.data.name, description: s.data.description }) + s.body, "codex");
   }
 }
 
@@ -222,7 +267,8 @@ function expandBraces(glob) {
       .replace(/\.\.\/(sec-[^/\s)`]+)\//g, `${CURSOR_DIR}/$1/`);
   for (const s of skills) {
     cpSync(s.dir, join(out, "57blocks-security", s.dirName), { recursive: true });
-    const body = toCursorPaths(s, s.body);
+    applyPlatformTree(join(out, "57blocks-security", s.dirName), "cursor");
+    const body = toCursorPaths(s, forPlatform(s.body, "cursor"));
     if (s.data["user-invocable"]) {
       writeFile(join(out, "commands", `${s.dirName}.md`), body);
     } else {

@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/version-0.1.4-0ea5e9" alt="version 0.1.4">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
   <img src="https://img.shields.io/badge/Codex-supported-34d399" alt="Codex">
-  <img src="https://img.shields.io/badge/Cursor-supported-34d399" alt="Cursor">
+  <img src="https://img.shields.io/badge/Cursor-untested-lightgrey" alt="Cursor">
   <img src="https://img.shields.io/badge/severity-P0%E2%80%93P3-f59e0b" alt="P0–P3">
 </p>
 
@@ -48,7 +48,7 @@ AI writes most of our code now, and the security quality of that code varies. Th
 
 ## Requirements
 
-**Agent:** Claude Code, Codex or Cursor. Claude Code runs audit perspectives in parallel with subagents; Codex and Cursor run them one after another.
+**Agent:** Claude Code, Codex or Cursor. Claude Code and Codex run audit perspectives in parallel with sub-agents; Cursor runs them one after another.
 
 **Scanners for `sec-audit`.** The coding-time rules and `sec-check` need no tools. `sec-audit` checks for tools before it starts:
 - A missing **required** tool stops the audit and prints the install command.
@@ -101,16 +101,11 @@ Update with `claude plugin marketplace update 57blocks`.
 ```bash
 git clone git@github.com:57blocks/skills.git ~/57blocks-skills
 ```
-Add to `~/.codex/config.toml`:
-```toml
-[marketplaces.57blocks]
-source_type = "local"
-source = "/Users/<you>/57blocks-skills"
-```
 ```bash
+codex plugin marketplace add ~/57blocks-skills
 codex plugin add security@57blocks
 ```
-Update with `git -C ~/57blocks-skills pull`.
+Update with `git -C ~/57blocks-skills pull`, then run `codex plugin add security@57blocks` again: Codex installs a copy of the plugin, so a pull alone does not change what it runs.
 
 ### Cursor
 ```bash
@@ -129,7 +124,7 @@ These are **skills you invoke inside the AI agent's chat**, not terminal command
 |---|---|---|
 | Claude Code | slash command with the plugin prefix | `/security:sec-audit` |
 | Cursor | slash command | `/sec-audit` |
-| Codex | `$` mention, or ask in plain words | `$sec-audit`, or "run sec-audit" |
+| Codex | `$` mention, or ask in plain words | `$security:sec-audit`, or "run sec-audit" |
 
 Start by invoking `sec-init` once in each project; it writes the always-on rules to `CLAUDE.md`, `AGENTS.md` or `.cursor/rules/`. The table uses the Claude Code form.
 

@@ -27,6 +27,9 @@ Recall: HIT = 1, PARTIAL = 0.5. C+H = Critical + High; "All" = every graded seve
 
 **Across 18 targets:** every Critical/High in the keys was found except one partial match on ton-2 (web-2 was graded on all severities together); no strict P0/P1 false positives. A typical run costs $3–25 and takes 10–40 minutes.
 
+## Codex CLI (web domain)
+Six web targets run with the Codex CLI on plugin 0.1.4, graded like the Claude runs; details in `compare-codex/`. Holdout C+H: Codex 26.5/35 against Claude 30.5/35 (87%). Nearly every lost row is in a review sub-agent that Codex's provider stopped as possible cybersecurity risk (1–3 per run; web-7 lost half its perspectives and is not usable). Hits carry full root causes and severity is closer to the key than Claude's. Codex ends runs early unless told (no backfill, no P1 PoCs, variant and chain steps skipped), which a Codex-only checklist in sec-audit now addresses. sec-init, the coding self-check, sec-fix and sec-harden work on Codex.
+
 ## AI pack baseline (before the AI pack extension)
 ai-3 to ai-12 (see `bench/README.md` "Holdout targets"), run once with the AI pack as it was before the extension. Per-target comparisons are in `compare-baseline/`.
 

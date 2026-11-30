@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.3-0ea5e9" alt="version 0.1.3">
+  <img src="https://img.shields.io/badge/version-0.1.4-0ea5e9" alt="version 0.1.4">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
   <img src="https://img.shields.io/badge/Codex-supported-34d399" alt="Codex">
   <img src="https://img.shields.io/badge/Cursor-supported-34d399" alt="Cursor">
@@ -29,6 +29,7 @@
 | **编码时** | 简短的常驻规则，加上各领域的触发表：几行具体、容易漏掉的必做项（预言机熔断值、拉取式付款、handle 做 NFKC……）。Claude Code 和 Cursor 在打开对应文件时加载触发表，Codex 从 `AGENTS.md` 读取。改动命中某一行时，AI 最后对照这些行自检，P0/P1 当场修复 | 每个项目调用一次 `sec-init`；提交或发 PR 前调用 `sec-check` |
 | **交付前** | 全项目审计：按领域运行扫描器，多个视角并行审查代码，对每个 P0/P1 做对抗复核（尽量写 PoC 测试），输出发现清单、内部版报告和客户版报告 | `sec-audit` |
 | **修复** | 逐条修复，重跑相关测试和 PoC，更新报告状态；接受风险只能由具名的人签署 | `sec-fix SEC-001` |
+| **加固** | 按项目生成代码之外的纵深防御清单（网络、容器、不可信代码沙箱、IAM、密钥、数据存储、日志、备份、监控、CI/CD）；Web3 项目还包括签名密钥、链下服务、Stellar、升级运维、链上监控、钱包、dApp 域名和外部审计准备。每条标注已满足 / 未满足 / 待确认，并附证据 | `sec-harden` |
 
 ## 支持的领域
 
@@ -141,6 +142,7 @@ sh ~/57blocks-skills/security/scripts/install-cursor.sh /path/to/your/project
 | `/security:sec-audit [路径…]` | 交付前、里程碑结束时 | `security-audit/findings.json`、`report-internal.md` / `.html`、`report-client.md` / `.html`（由脚本根据 `report-text.json` 渲染）；两份报告都写文件和入口覆盖率。范围超过 15,000 行时自动分片（`--max-shards`、`--max-agents`、`--coverage-threshold`） |
 | `/security:sec-fix SEC-001` | 审计之后 | 修复、验证，并更新报告状态 |
 | `/security:sec-fix SEC-002 accept "理由" by <姓名>` | 交付前无法修复的 P0/P1 | 记录风险接受，并列入客户版报告 |
+| `/security:sec-harden [路径…]` | 交付前、外部审计前、基础设施变更后 | `security-audit/hardening/hardening.json`、`report-internal.html`、`report-client.html`；仓库看不出的事项会逐条提问；未落实的条目会关联到 `sec-audit` 的发现 |
 | `/security:sec-sync-upstream` | 维护者每月一次 | 上游安全来源的更新建议 |
 
 典型的交付流程（在 Claude Code 对话框中输入）：

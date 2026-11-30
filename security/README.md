@@ -7,9 +7,9 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.4-0ea5e9" alt="version 0.1.4">
+  <img src="https://img.shields.io/badge/version-0.1.5-0ea5e9" alt="version 0.1.5">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
-  <img src="https://img.shields.io/badge/Codex-supported-34d399" alt="Codex">
+  <img src="https://img.shields.io/badge/Codex-verified%20(web)-34d399" alt="Codex verified (web)">
   <img src="https://img.shields.io/badge/Cursor-untested-lightgrey" alt="Cursor">
   <img src="https://img.shields.io/badge/severity-P0%E2%80%93P3-f59e0b" alt="P0–P3">
 </p>
@@ -49,6 +49,8 @@ AI writes most of our code now, and the security quality of that code varies. Th
 ## Requirements
 
 **Agent:** Claude Code, Codex or Cursor. Claude Code and Codex run audit perspectives in parallel with sub-agents; Cursor runs them one after another.
+
+**On Codex** every command has been run, and `sec-audit` has been benchmarked on the web domain (holdout Critical+High recall 87% of Claude Code's, [results](bench/results/compare-codex/README.md)). Codex's provider stops some audit sub-agents as possible cybersecurity risk (one to three per run in our tests), and the code those sub-agents owned goes unreviewed; the reports say so under Limitations, but results vary from run to run. For the audit before an external audit, we suggest Claude Code. Cursor has not been tested yet.
 
 **Scanners for `sec-audit`.** The coding-time rules and `sec-check` need no tools. `sec-audit` checks for tools before it starts:
 - A missing **required** tool stops the audit and prints the install command.

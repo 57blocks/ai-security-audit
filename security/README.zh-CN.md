@@ -7,9 +7,9 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.4-0ea5e9" alt="version 0.1.4">
+  <img src="https://img.shields.io/badge/version-0.1.5-0ea5e9" alt="version 0.1.5">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
-  <img src="https://img.shields.io/badge/Codex-supported-34d399" alt="Codex">
+  <img src="https://img.shields.io/badge/Codex-verified%20(web)-34d399" alt="Codex verified (web)">
   <img src="https://img.shields.io/badge/Cursor-untested-lightgrey" alt="Cursor">
   <img src="https://img.shields.io/badge/severity-P0%E2%80%93P3-f59e0b" alt="P0–P3">
 </p>
@@ -49,6 +49,8 @@
 ## 环境要求
 
 **AI 编码助手：** Claude Code、Codex 或 Cursor。Claude Code 和 Codex 用子 agent 并行审计各个视角；Cursor 依次执行。
+
+**Codex 上**所有命令都实际跑过，`sec-audit` 在 web 领域做过基准测试（holdout 上 Critical+High 召回率为 Claude Code 的 87%，见[结果](bench/results/compare-codex/README.md)）。Codex 的服务方会把部分审计子 agent 当作潜在网络安全风险拦截（我们的测试中每次 1~3 个），这些子 agent 负责的代码就没有被审到；报告会在“局限”里如实写明，但每次结果会有波动。外部审计前的那次审计，建议用 Claude Code。Cursor 尚未测试。
 
 **`sec-audit` 用到的扫描工具。** 编码时规则和 `sec-check` 不需要任何工具。`sec-audit` 开始前会检查工具：
 - **必需**工具缺失：停止审计，并给出安装命令。

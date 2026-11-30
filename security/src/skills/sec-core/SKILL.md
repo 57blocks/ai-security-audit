@@ -40,6 +40,7 @@ When reviewing the code below (sec-check, sec-audit), read the matching skill be
 | LLM calls, agents, tool calling, RAG, vector stores | `sec-ai-llm` |
 | Flutter / React Native / iOS / Android | `sec-mobile` |
 | Wallets, signing, seed phrases, DApp frontends connecting wallets | `sec-wallet-dapp` |
+| Deployment, cloud, containers, CI/CD, keys and on-chain operations (hardening checklist, not code review) | `sec-harden` |
 
 Packs not yet available: apply the "Never" list above and general security principles, and state in your reply that the domain lacks dedicated rules.
 

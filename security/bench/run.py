@@ -331,6 +331,9 @@ def summarize_codex(events, wall, started=0, rc=0):
                 continue
             if pl.get("type") == "token_count" and pl.get("info"):
                 total = pl["info"].get("total_token_usage") or total
+            elif pl.get("type") == "task_started":
+                # A reused thread starting a new task: its final state is that task's, not the previous one's
+                done, end_error = False, None
             elif pl.get("type") == "task_complete":
                 # A thread can run several tasks: count every stopped task, and keep the last task's state separately
                 done = True

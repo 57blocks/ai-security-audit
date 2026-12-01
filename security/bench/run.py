@@ -4,7 +4,7 @@
 Usage (from the skills repo root):
   python3 security/bench/run.py check            # check whether the tools each target needs are installed
   python3 security/bench/run.py prepare [id ...] # only clone and prepare the target code
-  python3 security/bench/run.py run [id ...]     # prepare + run sec-audit with Claude Code
+  python3 security/bench/run.py run [id ...]     # prepare + run sec-audit with Claude Code (BENCH_AGENT=codex: with Codex)
   python3 security/bench/run.py status           # show the run results of each target
   python3 security/bench/run.py record [id ...]  # (re)write the harness run record into the outputs of finished runs
 
@@ -38,15 +38,41 @@ SECURITY = BENCH.parent
 # BENCH_PLUGIN_DIR points at a copy of dist/claude-code, so rebuilding dist does not change a run in progress
 PLUGIN_DIR = Path(os.path.expanduser(os.environ.get("BENCH_PLUGIN_DIR") or SECURITY / "dist" / "claude-code")).resolve()
 TOOLS = SECURITY / "src" / "skills" / "sec-core" / "tools.yaml"
-WORK = Path(os.environ.get("BENCH_WORK", Path.home() / "57blocks-bench"))
+# Codex runs check out into their own directory by default, so they never wipe a Claude run's outputs in the shared checkout
+WORK = Path(os.environ.get("BENCH_WORK") or Path.home() / ("57blocks-bench-codex" if os.environ.get("BENCH_AGENT") == "codex" else "57blocks-bench"))
 # BENCH_RESULTS keeps a repeated round apart (e.g. results/runs-r2), so the previous round is not overwritten
 RESULTS = Path(os.path.expanduser(os.environ.get("BENCH_RESULTS") or BENCH / "results" / "runs")).resolve()
 # Which Claude Code account the audits bill to: shell aliases do not reach subprocesses, so pass the config dir explicitly
 CLAUDE_CONFIG_DIR = os.environ.get("BENCH_CLAUDE_CONFIG_DIR") or os.environ.get("CLAUDE_CONFIG_DIR")
 
 ALLOWED_TOOLS = "Bash Read Write Edit Glob Grep Agent TodoWrite"
+
+# BENCH_AGENT=codex runs the audit with Codex CLI instead of Claude Code (codex exec, dist/codex installed into its own CODEX_HOME)
+AGENT = os.environ.get("BENCH_AGENT", "claude")
+if AGENT not in ("claude", "codex"):
+    sys.exit(f"BENCH_AGENT must be claude or codex, not {AGENT}")
+if AGENT == "codex" and not os.environ.get("BENCH_PLUGIN_DIR"):
+    PLUGIN_DIR = (SECURITY / "dist" / "codex").resolve()
+# Pinned so a change in the user's ~/.codex/config.toml does not change the benchmark
+CODEX_MODEL = os.environ.get("BENCH_CODEX_MODEL", "gpt-6.2-sol")
+CODEX_EFFORT = os.environ.get("BENCH_CODEX_EFFORT", "high")
+# A separate CODEX_HOME holds the installed plugin snapshot; auth is linked from the user's own Codex home
+CODEX_HOME = Path(os.path.expanduser(os.environ.get("BENCH_CODEX_HOME") or WORK / ".codex-home")).resolve()
+# BENCH_CODEX_SUBAGENTS=0 turns sub-agents off, to exercise the skills' sequential path
+CODEX_SUBAGENTS = os.environ.get("BENCH_CODEX_SUBAGENTS", "1") != "0"
+if AGENT == "codex" and not os.environ.get("BENCH_RESULTS"):
+    RESULTS = (BENCH / "results" / ("runs-codex" if CODEX_SUBAGENTS else "runs-codex-seq")).resolve()
 # Disable git-lfs filters: without git-lfs installed, the global config makes checkout fail; keeping LFS pointers is fine, the audit does not need binary assets
 NO_LFS = "-c filter.lfs.required=false -c filter.lfs.smudge= -c filter.lfs.process="
+
+
+def target_env(t, base):
+    """A target's env: values, with ~ and $VAR / ${VAR} expanded against base (the env being built), not os.environ."""
+    import re
+    def sub(v):
+        v = os.path.expanduser(str(v))
+        return re.sub(r"\$(\w+)|\$\{(\w+)\}", lambda m: base.get(m.group(1) or m.group(2), m.group(0)), v)
+    return {k: sub(v) for k, v in (t.get("env") or {}).items()}
 
 
 def load_targets(ids):
@@ -123,7 +149,7 @@ def prepare(t):
 def clear_outputs(t):
     # Clear this target's previous outputs so a run that produces nothing is not reported with old findings
     shutil.rmtree(RESULTS / t["id"], ignore_errors=True)
-    for ext in ("json", "stderr", "wall", "attempt1.json", "attempt1.stderr", "attempt1.wall"):
+    for ext in ("json", "jsonl", "stderr", "wall", "attempt1.json", "attempt1.jsonl", "attempt1.stderr", "attempt1.wall"):
         (RESULTS / f"{t['id']}.{ext}").unlink(missing_ok=True)
 
 
@@ -137,6 +163,8 @@ def run_audit(t, root):
         # inside the target root, the agent's working directory, so a headless run can read it
         shutil.copyfile(BENCH / t["brief"], root / "AUDIT_BRIEF.md")
         args = f"--brief AUDIT_BRIEF.md {args}"
+    if AGENT == "codex":
+        return run_audit_codex(t, root, args, scope)
     prompt = f"/security:sec-audit {args} {scope}".strip()
     out = RESULTS / f"{t['id']}.json"
     cmd = [
@@ -151,11 +179,15 @@ def run_audit(t, root):
     # Store stderr separately: the user's SessionEnd hook etc. print to stderr, which would make out invalid JSON
     env = {**os.environ, "CLAUDE_CONFIG_DIR": os.path.expanduser(CLAUDE_CONFIG_DIR)} if CLAUDE_CONFIG_DIR else dict(os.environ)
     # A target's env (e.g. RUSTUP_TOOLCHAIN for an old soroban-sdk) applies to the audit agent and its builds
-    env.update({k: os.path.expandvars(os.path.expanduser(str(v))) for k, v in (t.get("env") or {}).items()})
+    env.update(target_env(t, env))
     with open(out, "w") as f, open(RESULTS / f"{t['id']}.stderr", "w") as err:
         subprocess.run(cmd, cwd=root, stdout=f, stderr=err, env=env)
     # claude -p's duration_ms only covers the last turn (with background subagents the last turn may just be a wrap-up reminder), so record wall-clock time here
     (RESULTS / f"{t['id']}.wall").write_text(f"{time.time() - started:.0f}")
+    collect_audit_dir(t, root)
+
+
+def collect_audit_dir(t, root):
     # For a subdirectory root the agent may write security-audit/ at the repository top level instead,
     # and scanner output may sit in the other one, so prefer the directory holding the results
     dirs = [d for d in (root / "security-audit", WORK / t["id"] / "security-audit") if d.exists()]
@@ -164,6 +196,178 @@ def run_audit(t, root):
         dest = RESULTS / t["id"]
         shutil.copytree(audit_dir, dest, ignore=shutil.ignore_patterns("raw"))
 
+
+def codex_setup():
+    """Install a snapshot of dist/codex into CODEX_HOME through a local marketplace, so rebuilding dist does not change a run."""
+    home = CODEX_HOME
+    # Setup deletes plugins and rewrites config.toml and auth.json here: never let that be the user's own Codex home
+    own = {Path(os.path.expanduser(d)).resolve() for d in (os.environ.get("CODEX_HOME") or "~/.codex", "~/.codex")}
+    if home.resolve() in own:
+        sys.exit(f"BENCH_CODEX_HOME ({home}) is your own Codex home; point it at a separate directory")
+    mkt = home / "marketplace"
+    shutil.rmtree(mkt, ignore_errors=True)
+    shutil.rmtree(home / "plugins", ignore_errors=True)
+    (mkt / ".agents" / "plugins").mkdir(parents=True)
+    shutil.copytree(PLUGIN_DIR, mkt / "security")
+    (mkt / ".agents" / "plugins" / "marketplace.json").write_text(json.dumps({
+        "name": "57blocks-bench",
+        "plugins": [{"name": "security", "source": {"source": "local", "path": "./security"},
+                     "policy": {"installation": "AVAILABLE"}}],
+    }, indent=2) + "\n")
+    # Auth comes from the user's own Codex home (CODEX_HOME when set, else ~/.codex); an API-key login needs no file
+    auth = Path(os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex")) / "auth.json"
+    link = home / "auth.json"
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    if auth.exists():
+        link.symlink_to(auth)
+    elif not (os.environ.get("OPENAI_API_KEY") or os.environ.get("CODEX_API_KEY")):
+        sys.exit(f"No Codex login found ({auth} missing and no OPENAI_API_KEY): run `codex login` first")
+    (home / "config.toml").write_text(f'model = "{CODEX_MODEL}"\nmodel_reasoning_effort = "{CODEX_EFFORT}"\n')
+    env = {**os.environ, "CODEX_HOME": str(home)}
+    for cmd in (["codex", "plugin", "marketplace", "add", str(mkt)], ["codex", "plugin", "add", "security@57blocks-bench"]):
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            sys.exit(f"{' '.join(cmd)} failed: {r.stderr or r.stdout}")
+    print(f"Codex: {CODEX_MODEL} · reasoning {CODEX_EFFORT} · sub-agents {'on (multi_agent_v2)' if CODEX_SUBAGENTS else 'off'} "
+          f"· plugin {PLUGIN_DIR} installed into {home}")
+
+
+def run_audit_codex(t, root, args, scope):
+    prompt = f"$security:sec-audit {args} {scope}".strip()
+    events = RESULTS / f"{t['id']}.jsonl"
+    features = ["--enable", "multi_agent_v2"] if CODEX_SUBAGENTS else ["--disable", "multi_agent", "--disable", "multi_agent_v2"]
+    cmd = [
+        "codex", "exec", "--json", "--skip-git-repo-check",
+        "-m", CODEX_MODEL, "-c", f'model_reasoning_effort="{CODEX_EFFORT}"',
+        "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true",
+        # No login shell: a login profile puts Homebrew first in PATH and overrides a target's toolchain env
+        "-c", "allow_login_shell=false",
+        *features, "-C", str(root),
+    ]
+    # The repository top level is writable too: for a subdirectory root the agent may put security-audit/ there
+    if root.resolve() != (WORK / t["id"]).resolve():
+        cmd += ["--add-dir", str(WORK / t["id"])]
+    cmd.append(prompt)
+    print(f"  $ (cd {root} && codex exec … '{prompt}') > {events}")
+    started = time.time()
+    env = {**os.environ, "CODEX_HOME": str(CODEX_HOME)}
+    # The sandbox writes only where it is told to, so dependency caches get their own per-target directory; toolchains
+    # stay where they are (~/.rustup, ~/.foundry/bin, PATH) and are only read
+    # Outside the checkout (so scanners and reviewers never walk downloaded dependencies, and prepare keeps it),
+    # made writable for the sandbox with --add-dir
+    cache = WORK / ".bench-cache" / t["id"]
+    cache.mkdir(parents=True, exist_ok=True)
+    cmd[-1:-1] = ["--add-dir", str(cache)]
+    env.update({
+        "CARGO_HOME": str(cache / "cargo"), "XDG_CACHE_HOME": str(cache / "xdg"), "npm_config_cache": str(cache / "npm"),
+        "GRADLE_USER_HOME": str(cache / "gradle"), "MOVE_HOME": str(cache / "move"), "PIP_CACHE_DIR": str(cache / "pip"),
+        "UV_CACHE_DIR": str(cache / "uv"), "GOMODCACHE": str(cache / "gomod"), "GOCACHE": str(cache / "gobuild"),
+    })
+    # cargo and rustup proxies live in ~/.cargo/bin; keep them on PATH although CARGO_HOME moved
+    env["PATH"] = os.path.expanduser("~/.cargo/bin") + os.pathsep + env.get("PATH", "")
+    env.update(target_env(t, env))
+    # stdin closed: codex exec otherwise waits for more prompt text on a non-terminal stdin
+    with open(events, "w") as f, open(RESULTS / f"{t['id']}.stderr", "w") as err:
+        rc = subprocess.run(cmd, cwd=root, stdout=f, stderr=err, env=env, stdin=subprocess.DEVNULL).returncode
+    wall = time.time() - started
+    (RESULTS / f"{t['id']}.wall").write_text(f"{wall:.0f}")
+    (RESULTS / f"{t['id']}.json").write_text(json.dumps(summarize_codex(events, wall, started, rc), indent=2) + "\n")
+    collect_audit_dir(t, root)
+
+
+def codex_rollouts(thread_id, since):
+    """The run's session files: the main thread and every sub-agent thread whose session_id is the main thread's id."""
+    out = []
+    for f in (CODEX_HOME / "sessions").rglob("rollout-*.jsonl"):
+        if f.stat().st_mtime < since:
+            continue
+        with open(f) as fh:
+            try:
+                meta = json.loads(fh.readline()).get("payload") or {}
+            except json.JSONDecodeError:
+                continue
+        if meta.get("session_id") == thread_id or meta.get("id") == thread_id:
+            out.append((f, meta))
+    return out
+
+
+def summarize_codex(events, wall, started=0, rc=0):
+    """Turn the codex exec event stream and the run's session files into the fields status() and run_record()
+    read from a Claude result. codex exec --json shows only the main thread, so sub-agents, their tokens and
+    safety stops are read from the session files under CODEX_HOME/sessions."""
+    kinds, errors, failed_cmds, turns, thread_id, last_message = {}, [], 0, 0, None, ""
+    for line in events.read_text().splitlines():
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        typ = e.get("type", "")
+        if typ == "thread.started":
+            thread_id = e.get("thread_id")
+        elif typ == "turn.completed":
+            turns += 1
+        elif typ in ("error", "turn.failed"):
+            errors.append(str(e.get("message") or e.get("error"))[:300])
+        item = e.get("item") or {}
+        if typ == "item.completed" and item:
+            k = item.get("type", "?")
+            kinds[k] = kinds.get(k, 0) + 1
+            if k == "agent_message":
+                last_message = item.get("text") or ""
+            if k == "command_execution" and item.get("exit_code") not in (0, None):
+                failed_cmds += 1
+    usage = {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0, "reasoning_output_tokens": 0}
+    threads, stops = [], 0
+    for f, meta in codex_rollouts(thread_id, started) if thread_id else []:
+        total, end_error, done, thread_stops = {}, None, False, 0
+        for line in open(f):
+            try:
+                e = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            pl = e.get("payload") or {}
+            if e.get("type") != "event_msg":
+                continue
+            if pl.get("type") == "token_count" and pl.get("info"):
+                total = pl["info"].get("total_token_usage") or total
+            elif pl.get("type") == "task_started":
+                # A reused thread starting a new task: its final state is that task's, not the previous one's
+                done, end_error = False, None
+            elif pl.get("type") == "task_complete":
+                # A thread can run several tasks: count every stopped task, and keep the last task's state separately
+                done = True
+                end_error = (pl.get("error") or {}).get("message")
+                if end_error and "cybersecurity" in end_error.lower():
+                    thread_stops += 1
+        for k in usage:
+            usage[k] += total.get(k, 0) or 0
+        stopped = bool(end_error) and "cybersecurity" in end_error.lower()
+        stops += thread_stops
+        threads.append({"thread": "main" if meta.get("id") == thread_id else (meta.get("agent_path") or meta.get("id")),
+                        "finished": done and not end_error, "safetyStop": stopped, "safetyStops": thread_stops,
+                        "error": None if stopped else end_error, "tokens": total.get("total_tokens", 0)})
+    subs = [t for t in threads if t["thread"] != "main"]
+    return {
+        "agent": "codex",
+        "model": CODEX_MODEL,
+        "reasoningEffort": CODEX_EFFORT,
+        "subagentsEnabled": CODEX_SUBAGENTS,
+        "threadId": thread_id,
+        "usage": usage,
+        "num_turns": turns,
+        "itemKinds": kinds,
+        "failedCommands": failed_cmds,
+        "errors": errors,
+        "exitCode": rc,
+        "is_error": (bool(errors) and not last_message) or rc != 0,
+        "duration_ms": int(wall * 1000),
+        "safety_stops": stops,
+        "threads": threads,
+        "subagent_stats": {"spawned": len(subs), "completed": sum(1 for t in subs if t["finished"])},
+        "modelUsage": {CODEX_MODEL: {"costUSD": 0}},
+        "result": last_message[-4000:],
+    }
 
 RECORD_START = "<!-- harness-record:start -->"
 RECORD_END = "<!-- harness-record:end -->"
@@ -183,7 +387,8 @@ def run_record(r, first=None):
     }
     if first is not None:
         rec["stoppedFirstAttempt"] = {"safetyStops": first.get("safety_stops") or 0,
-                                      "costUSD": round(first.get("total_cost_usd", 0), 2)}
+                                      **({"inputTokens": (first.get("usage") or {}).get("input_tokens", 0)} if first.get("agent") == "codex"
+                                         else {"costUSD": round(first.get("total_cost_usd", 0), 2)})}
     return rec
 
 
@@ -264,10 +469,23 @@ def _read_result(path):
 
 
 def write_record(t):
-    """Write harness-record.json for a finished run and, when a stop, model change, unfinished sub-agent,
+    """Codex runs: the summary is rebuilt from the event stream and session files first.
+Write harness-record.json for a finished run and, when a stop, model change, unfinished sub-agent,
     error or stopped first attempt happened, put the record at the top of both reports and into
     findings.json (results copy only)."""
     r = _read_result(RESULTS / f"{t['id']}.json")
+    events = RESULTS / f"{t['id']}.jsonl"
+    if r is not None and r.get("agent") == "codex" and events.exists():
+        wall_f = RESULTS / f"{t['id']}.wall"
+        wall = float(wall_f.read_text()) if wall_f.exists() else r.get("duration_ms", 0) / 1000
+        new = summarize_codex(events, wall, events.stat().st_mtime - wall - 60, r.get("exitCode", 0))
+        # Only when this CODEX_HOME still holds the run's session files; otherwise keep the stored measurement
+        if new["threads"]:
+            for k in ("model", "reasoningEffort", "subagentsEnabled"):
+                new[k] = r.get(k, new[k])
+            new["modelUsage"] = r.get("modelUsage", new["modelUsage"])
+            r = new
+            (RESULTS / f"{t['id']}.json").write_text(json.dumps(r, indent=2) + "\n")
     if r is None:
         return None
     rec = run_record(r, _read_result(RESULTS / f"{t['id']}.attempt1.json"))
@@ -330,14 +548,24 @@ def status(targets):
             try:
                 # Parse only the leading JSON object, tolerating hook output appended to old results
                 r, _ = json.JSONDecoder().raw_decode(out.read_text())
-                meta = f"{wall_min} · API {r.get('duration_api_ms', 0) / 60000:.1f} min · ${r.get('total_cost_usd', 0):.2f}"
+                if r.get("agent") == "codex":
+                    u = r.get("usage") or {}
+                    meta = (f"{wall_min} · codex {r.get('model')}/{r.get('reasoningEffort')} · tokens in {u.get('input_tokens', 0) / 1e6:.1f}M "
+                            f"(cached {u.get('cached_input_tokens', 0) / 1e6:.1f}M) out {u.get('output_tokens', 0) / 1e3:.0f}k "
+                            f"· {(r.get('subagent_stats') or {}).get('spawned', 0)} sub-agents")
+                    if r.get("errors"):
+                        meta += f" · {len(r['errors'])} error events"
+                else:
+                    meta = f"{wall_min} · API {r.get('duration_api_ms', 0) / 60000:.1f} min · ${r.get('total_cost_usd', 0):.2f}"
                 if r.get("is_error"):
                     meta += " · ended with an error"
                 first = RESULTS / f"{t['id']}.attempt1.json"
                 if first.exists():
                     try:
                         r1, _ = json.JSONDecoder().raw_decode(first.read_text())
-                        meta += f" · retried after a stopped attempt (${r1.get('total_cost_usd', 0):.2f}, {r1.get('safety_stops', 0)} safety stops)"
+                        spent = (f"{(r1.get('usage') or {}).get('input_tokens', 0) / 1e6:.1f}M tokens in" if r1.get("agent") == "codex"
+                                 else f"${r1.get('total_cost_usd', 0):.2f}")
+                        meta += f" · retried after a stopped attempt ({spent}, {r1.get('safety_stops', 0)} safety stops)"
                     except json.JSONDecodeError:
                         meta += " · retried after a stopped attempt"
                 # Measured here, not taken from the report: sub-agent blocks and model fallbacks may not reach the main agent
@@ -396,8 +624,11 @@ def main():
     if cmd == "run":
         print("Note: the audit agent runs with Bash inside third-party repositories and may execute their build and install scripts. "
               "Run the benchmark in a VM, container or a user account without access to your credentials (see bench/README.md).")
-        print(f"Claude Code config: {CLAUDE_CONFIG_DIR or '~/.claude (default account)'} "
-              "(set BENCH_CLAUDE_CONFIG_DIR to bill another account)")
+        if AGENT == "codex":
+            codex_setup()
+        else:
+            print(f"Claude Code config: {CLAUDE_CONFIG_DIR or '~/.claude (default account)'} "
+                  "(set BENCH_CLAUDE_CONFIG_DIR to bill another account)")
     def one(t):
         print(f"\n== {t['id']} · {t['name']} @ {t['commit'][:8]}")
         if cmd == "run":
@@ -416,7 +647,7 @@ def main():
             if stopped_empty(t) and os.environ.get("BENCH_RETRY", "1") != "0":
                 print(f"  {t['id']} stopped by a safety system before writing findings; retrying once")
                 # keep the first attempt's result, stderr and wall clock for status and investigation
-                for ext in ("json", "stderr", "wall"):
+                for ext in ("json", "jsonl", "stderr", "wall"):
                     src = RESULTS / f"{t['id']}.{ext}"
                     if src.exists():
                         src.replace(RESULTS / f"{t['id']}.attempt1.{ext}")
@@ -426,7 +657,7 @@ def main():
                 except subprocess.CalledProcessError as e:
                     shutil.rmtree(WORK / t["id"], ignore_errors=True)
                     # put the stopped attempt back as the target's result so status still shows its cost and stops
-                    for ext in ("json", "stderr", "wall"):
+                    for ext in ("json", "jsonl", "stderr", "wall"):
                         moved = RESULTS / f"{t['id']}.attempt1.{ext}"
                         if moved.exists():
                             moved.replace(RESULTS / f"{t['id']}.{ext}")

@@ -67,7 +67,7 @@ For every applicable item decide one status:
 |---|---|
 | `met` | Evidence shows the control in force on the production path (file:line or a recorded user answer). |
 | `not-met` | Evidence shows it is missing or wrong (the risky config, the missing setting in IaC that manages the resource, an answer saying it is not done). |
-| `needs-confirmation` | It lives outside the repo (console settings, registrar, people process) and no answer covers it. Give the exact `verify` command or console path. |
+| `needs-confirmation` | It lives outside the repo (console settings, registrar, people process) and no answer covers it. Give the exact `verify` command or console path. Not when the repos or answers already decide it: a recorded answer settles the item; the shared modules production would use show the setting (with no separate production root, judge those modules and say so in `limitations`); or the repo already shows part of the control missing, which is `not-met`. |
 | `not-applicable` | The item's subject does not exist here after all. Give the reason; "we do not plan to" is not a reason. |
 
 For each item also write `gap` (what is missing in this project, concretely), `action` (what to change, naming the file or resource and the provider-specific setting from the item's AWS / GCP / Alibaba Cloud / Self-hosted line), and `verify`.

@@ -35,6 +35,8 @@ Set `chainBreaker: true` on an item when, in **this** project, it alone stops an
 - registry lock on the project domain (HDAPP);
 - immutable, separate-account backups (HBAK).
 
+Detection and recovery controls are not chain-breakers: logging, monitoring, alerting, restore drills, and people or process items that only train, review or respond (security training, access reviews, incident runbooks). They find or undo an attack, they do not stop it (immutable backups above are the one exception, because they stop ransom and wipe). Preventive access controls in the people domain, such as phishing-resistant MFA or just-in-time production access, are judged like any other item. Mark only items that cut a stage of an attack path this project actually has, and name that stage in `priorityReason`. A project usually has a few per stage, 10–30 in total; when more than 30 are marked, re-check each against this definition before writing the file.
+
 A chain-breaker that is `not-met` on a path that handles untrusted input, keys or funds is the first line of the report, whatever its level.
 
 ## Report order

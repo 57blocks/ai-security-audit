@@ -7,16 +7,19 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.4-0ea5e9" alt="version 0.1.4">
+  <img src="https://img.shields.io/badge/version-0.1.5-0ea5e9" alt="version 0.1.5">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
-  <img src="https://img.shields.io/badge/Codex-supported-34d399" alt="Codex">
-  <img src="https://img.shields.io/badge/Cursor-supported-34d399" alt="Cursor">
+  <img src="https://img.shields.io/badge/Codex-verified%20(web)-34d399" alt="Codex verified (web)">
+  <img src="https://img.shields.io/badge/Cursor-untested-lightgrey" alt="Cursor">
   <img src="https://img.shields.io/badge/severity-P0%E2%80%93P3-f59e0b" alt="P0–P3">
 </p>
 
 # 57blocks Security
 
-A standalone security plugin for AI coding agents, built for projects that were not generated with agb. It keeps a security baseline in force while the AI writes code, and before delivery it audits the whole project and produces P0–P3 findings, fixes and client-ready reports. It works with Claude Code, Codex and Cursor.
+A standalone security plugin for AI coding agents, built for projects that were not generated with agb. It keeps a security baseline in force while the AI writes code, and before delivery it audits the whole project and produces P0–P3 findings, fixes and client-ready reports. It works with Claude Code and Codex (not for smart-contract audits, see below); Cursor support is built but not yet tested.
+
+> [!WARNING]
+> **Do not run `sec-audit` on smart contracts with Codex.** OpenAI stops almost every contract audit as "possible cybersecurity risk": in our tests 8 of 15 were stopped within minutes, before any finding was written, and most of the rest lost part of the review. Use Claude Code for contract audits (EVM, Solana, Soroban, Move, TON) and for the audit before an external audit. Everything else (`sec-init`, coding-time rules, `sec-check`, `sec-fix`, `sec-harden`, and `sec-audit` on web, AI and mobile code) works on Codex.
 
 ## Why
 
@@ -48,7 +51,9 @@ AI writes most of our code now, and the security quality of that code varies. Th
 
 ## Requirements
 
-**Agent:** Claude Code, Codex or Cursor. Claude Code runs audit perspectives in parallel with subagents; Codex and Cursor run them one after another.
+**Agent:** Claude Code, Codex or Cursor. Claude Code and Codex run audit perspectives in parallel with sub-agents; Cursor runs them one after another.
+
+**On Codex** every command has been run and `sec-audit` has been benchmarked in every domain ([results](bench/results/compare-codex/README.md)). Web, AI and mobile audits score close to Claude Code, but OpenAI stops one to three review sub-agents in many runs, and the code they owned goes unreviewed (the report says so under Limitations). Smart-contract audits are mostly stopped outright; see the warning above. Cursor has not been tested yet.
 
 **Scanners for `sec-audit`.** The coding-time rules and `sec-check` need no tools. `sec-audit` checks for tools before it starts:
 - A missing **required** tool stops the audit and prints the install command.
@@ -101,16 +106,13 @@ Update with `claude plugin marketplace update 57blocks`.
 ```bash
 git clone git@github.com:57blocks/skills.git ~/57blocks-skills
 ```
-Add to `~/.codex/config.toml`:
-```toml
-[marketplaces.57blocks]
-source_type = "local"
-source = "/Users/<you>/57blocks-skills"
-```
 ```bash
+codex plugin marketplace add ~/57blocks-skills
 codex plugin add security@57blocks
 ```
-Update with `git -C ~/57blocks-skills pull`.
+Update with `git -C ~/57blocks-skills pull`, then run `codex plugin add security@57blocks` again: Codex installs a copy of the plugin, so a pull alone does not change what it runs.
+
+On Codex, run `sec-audit` on smart contracts with Claude Code instead: OpenAI stops almost every contract audit (see the warning at the top).
 
 ### Cursor
 ```bash
@@ -129,7 +131,7 @@ These are **skills you invoke inside the AI agent's chat**, not terminal command
 |---|---|---|
 | Claude Code | slash command with the plugin prefix | `/security:sec-audit` |
 | Cursor | slash command | `/sec-audit` |
-| Codex | `$` mention, or ask in plain words | `$sec-audit`, or "run sec-audit" |
+| Codex | `$` mention, or ask in plain words | `$security:sec-audit`, or "run sec-audit" |
 
 Start by invoking `sec-init` once in each project; it writes the always-on rules to `CLAUDE.md`, `AGENTS.md` or `.cursor/rules/`. The table uses the Claude Code form.
 

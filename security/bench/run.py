@@ -200,6 +200,10 @@ def collect_audit_dir(t, root):
 def codex_setup():
     """Install a snapshot of dist/codex into CODEX_HOME through a local marketplace, so rebuilding dist does not change a run."""
     home = CODEX_HOME
+    # Setup deletes plugins and rewrites config.toml and auth.json here: never let that be the user's own Codex home
+    own = {Path(os.path.expanduser(d)).resolve() for d in (os.environ.get("CODEX_HOME") or "~/.codex", "~/.codex")}
+    if home.resolve() in own:
+        sys.exit(f"BENCH_CODEX_HOME ({home}) is your own Codex home; point it at a separate directory")
     mkt = home / "marketplace"
     shutil.rmtree(mkt, ignore_errors=True)
     shutil.rmtree(home / "plugins", ignore_errors=True)
@@ -316,7 +320,7 @@ def summarize_codex(events, wall, started=0, rc=0):
     usage = {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0, "reasoning_output_tokens": 0}
     threads, stops = [], 0
     for f, meta in codex_rollouts(thread_id, started) if thread_id else []:
-        total, end_error, done = {}, None, False
+        total, end_error, done, thread_stops = {}, None, False, 0
         for line in open(f):
             try:
                 e = json.loads(line)
@@ -328,14 +332,17 @@ def summarize_codex(events, wall, started=0, rc=0):
             if pl.get("type") == "token_count" and pl.get("info"):
                 total = pl["info"].get("total_token_usage") or total
             elif pl.get("type") == "task_complete":
+                # A thread can run several tasks: count every stopped task, and keep the last task's state separately
                 done = True
                 end_error = (pl.get("error") or {}).get("message")
+                if end_error and "cybersecurity" in end_error.lower():
+                    thread_stops += 1
         for k in usage:
             usage[k] += total.get(k, 0) or 0
         stopped = bool(end_error) and "cybersecurity" in end_error.lower()
-        stops += stopped
+        stops += thread_stops
         threads.append({"thread": "main" if meta.get("id") == thread_id else (meta.get("agent_path") or meta.get("id")),
-                        "finished": done and not end_error, "safetyStop": stopped,
+                        "finished": done and not end_error, "safetyStop": stopped, "safetyStops": thread_stops,
                         "error": None if stopped else end_error, "tokens": total.get("total_tokens", 0)})
     subs = [t for t in threads if t["thread"] != "main"]
     return {

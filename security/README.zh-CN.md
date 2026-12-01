@@ -16,7 +16,7 @@
 
 # 57blocks Security
 
-我们为没有使用 agb 生成的项目，单独开发了这个独立的安全插件，适用于 AI 编码助手。AI 写代码时，它让安全基线始终生效；交付前，它对整个项目做审计，给出 P0–P3 分级的问题、修复方案和可以直接交给客户的报告。支持 Claude Code、Codex 和 Cursor。
+我们为没有使用 agb 生成的项目，单独开发了这个独立的安全插件，适用于 AI 编码助手。AI 写代码时，它让安全基线始终生效；交付前，它对整个项目做审计，给出 P0–P3 分级的问题、修复方案和可以直接交给客户的报告。支持 Claude Code 和 Codex（Codex 不适合智能合约审计，见下方警告）；Cursor 的安装包已构建，但尚未测试。
 
 > [!WARNING]
 > **智能合约不要用 Codex 跑 `sec-audit`。** OpenAI 会把几乎所有合约审计当作“潜在网络安全风险”拦下：我们的测试中 15 个有 8 个在开始几分钟内就被拦截，一条 finding 都没写出来，其余的大多也有部分审查被拦。合约审计（EVM、Solana、Soroban、Move、TON）以及外部审计前的那次审计，请用 Claude Code。其他功能（`sec-init`、编码时规则、`sec-check`、`sec-fix`、`sec-harden`，以及 web、AI、移动端代码的 `sec-audit`）在 Codex 上可以正常使用。

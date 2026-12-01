@@ -66,6 +66,15 @@ if AGENT == "codex" and not os.environ.get("BENCH_RESULTS"):
 NO_LFS = "-c filter.lfs.required=false -c filter.lfs.smudge= -c filter.lfs.process="
 
 
+def target_env(t, base):
+    """A target's env: values, with ~ and $VAR / ${VAR} expanded against base (the env being built), not os.environ."""
+    import re
+    def sub(v):
+        v = os.path.expanduser(str(v))
+        return re.sub(r"\$(\w+)|\$\{(\w+)\}", lambda m: base.get(m.group(1) or m.group(2), m.group(0)), v)
+    return {k: sub(v) for k, v in (t.get("env") or {}).items()}
+
+
 def load_targets(ids):
     targets = []
     for f in sorted((BENCH / "targets").glob("*.yaml")):
@@ -170,7 +179,7 @@ def run_audit(t, root):
     # Store stderr separately: the user's SessionEnd hook etc. print to stderr, which would make out invalid JSON
     env = {**os.environ, "CLAUDE_CONFIG_DIR": os.path.expanduser(CLAUDE_CONFIG_DIR)} if CLAUDE_CONFIG_DIR else dict(os.environ)
     # A target's env (e.g. RUSTUP_TOOLCHAIN for an old soroban-sdk) applies to the audit agent and its builds
-    env.update({k: os.path.expandvars(os.path.expanduser(str(v))) for k, v in (t.get("env") or {}).items()})
+    env.update(target_env(t, env))
     with open(out, "w") as f, open(RESULTS / f"{t['id']}.stderr", "w") as err:
         subprocess.run(cmd, cwd=root, stdout=f, stderr=err, env=env)
     # claude -p's duration_ms only covers the last turn (with background subagents the last turn may just be a wrap-up reminder), so record wall-clock time here
@@ -201,10 +210,15 @@ def codex_setup():
         "plugins": [{"name": "security", "source": {"source": "local", "path": "./security"},
                      "policy": {"installation": "AVAILABLE"}}],
     }, indent=2) + "\n")
-    auth = Path.home() / ".codex" / "auth.json"
+    # Auth comes from the user's own Codex home (CODEX_HOME when set, else ~/.codex); an API-key login needs no file
+    auth = Path(os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex")) / "auth.json"
     link = home / "auth.json"
-    if not link.exists() and auth.exists():
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    if auth.exists():
         link.symlink_to(auth)
+    elif not (os.environ.get("OPENAI_API_KEY") or os.environ.get("CODEX_API_KEY")):
+        sys.exit(f"No Codex login found ({auth} missing and no OPENAI_API_KEY): run `codex login` first")
     (home / "config.toml").write_text(f'model = "{CODEX_MODEL}"\nmodel_reasoning_effort = "{CODEX_EFFORT}"\n')
     env = {**os.environ, "CODEX_HOME": str(home)}
     for cmd in (["codex", "plugin", "marketplace", "add", str(mkt)], ["codex", "plugin", "add", "security@57blocks-bench"]):
@@ -234,9 +248,13 @@ def run_audit_codex(t, root, args, scope):
     print(f"  $ (cd {root} && codex exec … '{prompt}') > {events}")
     started = time.time()
     env = {**os.environ, "CODEX_HOME": str(CODEX_HOME)}
-    # The sandbox only writes inside the checkout, so dependency caches go there too (one set per target); toolchains
+    # The sandbox writes only where it is told to, so dependency caches get their own per-target directory; toolchains
     # stay where they are (~/.rustup, ~/.foundry/bin, PATH) and are only read
-    cache = root / ".bench-cache"
+    # Outside the checkout (so scanners and reviewers never walk downloaded dependencies, and prepare keeps it),
+    # made writable for the sandbox with --add-dir
+    cache = WORK / ".bench-cache" / t["id"]
+    cache.mkdir(parents=True, exist_ok=True)
+    cmd[-1:-1] = ["--add-dir", str(cache)]
     env.update({
         "CARGO_HOME": str(cache / "cargo"), "XDG_CACHE_HOME": str(cache / "xdg"), "npm_config_cache": str(cache / "npm"),
         "GRADLE_USER_HOME": str(cache / "gradle"), "MOVE_HOME": str(cache / "move"), "PIP_CACHE_DIR": str(cache / "pip"),
@@ -244,13 +262,13 @@ def run_audit_codex(t, root, args, scope):
     })
     # cargo and rustup proxies live in ~/.cargo/bin; keep them on PATH although CARGO_HOME moved
     env["PATH"] = os.path.expanduser("~/.cargo/bin") + os.pathsep + env.get("PATH", "")
-    env.update({k: os.path.expandvars(os.path.expanduser(str(v))) for k, v in (t.get("env") or {}).items()})
+    env.update(target_env(t, env))
     # stdin closed: codex exec otherwise waits for more prompt text on a non-terminal stdin
     with open(events, "w") as f, open(RESULTS / f"{t['id']}.stderr", "w") as err:
-        subprocess.run(cmd, cwd=root, stdout=f, stderr=err, env=env, stdin=subprocess.DEVNULL)
+        rc = subprocess.run(cmd, cwd=root, stdout=f, stderr=err, env=env, stdin=subprocess.DEVNULL).returncode
     wall = time.time() - started
     (RESULTS / f"{t['id']}.wall").write_text(f"{wall:.0f}")
-    (RESULTS / f"{t['id']}.json").write_text(json.dumps(summarize_codex(events, wall, started), indent=2) + "\n")
+    (RESULTS / f"{t['id']}.json").write_text(json.dumps(summarize_codex(events, wall, started, rc), indent=2) + "\n")
     collect_audit_dir(t, root)
 
 
@@ -270,7 +288,7 @@ def codex_rollouts(thread_id, since):
     return out
 
 
-def summarize_codex(events, wall, started=0):
+def summarize_codex(events, wall, started=0, rc=0):
     """Turn the codex exec event stream and the run's session files into the fields status() and run_record()
     read from a Claude result. codex exec --json shows only the main thread, so sub-agents, their tokens and
     safety stops are read from the session files under CODEX_HOME/sessions."""
@@ -331,7 +349,8 @@ def summarize_codex(events, wall, started=0):
         "itemKinds": kinds,
         "failedCommands": failed_cmds,
         "errors": errors,
-        "is_error": bool(errors) and not last_message,
+        "exitCode": rc,
+        "is_error": (bool(errors) and not last_message) or rc != 0,
         "duration_ms": int(wall * 1000),
         "safety_stops": stops,
         "threads": threads,
@@ -358,7 +377,8 @@ def run_record(r, first=None):
     }
     if first is not None:
         rec["stoppedFirstAttempt"] = {"safetyStops": first.get("safety_stops") or 0,
-                                      "costUSD": round(first.get("total_cost_usd", 0), 2)}
+                                      **({"inputTokens": (first.get("usage") or {}).get("input_tokens", 0)} if first.get("agent") == "codex"
+                                         else {"costUSD": round(first.get("total_cost_usd", 0), 2)})}
     return rec
 
 
@@ -448,8 +468,14 @@ Write harness-record.json for a finished run and, when a stop, model change, unf
     if r is not None and r.get("agent") == "codex" and events.exists():
         wall_f = RESULTS / f"{t['id']}.wall"
         wall = float(wall_f.read_text()) if wall_f.exists() else r.get("duration_ms", 0) / 1000
-        r = summarize_codex(events, wall, events.stat().st_mtime - wall - 60)
-        (RESULTS / f"{t['id']}.json").write_text(json.dumps(r, indent=2) + "\n")
+        new = summarize_codex(events, wall, events.stat().st_mtime - wall - 60, r.get("exitCode", 0))
+        # Only when this CODEX_HOME still holds the run's session files; otherwise keep the stored measurement
+        if new["threads"]:
+            for k in ("model", "reasoningEffort", "subagentsEnabled"):
+                new[k] = r.get(k, new[k])
+            new["modelUsage"] = r.get("modelUsage", new["modelUsage"])
+            r = new
+            (RESULTS / f"{t['id']}.json").write_text(json.dumps(r, indent=2) + "\n")
     if r is None:
         return None
     rec = run_record(r, _read_result(RESULTS / f"{t['id']}.attempt1.json"))
@@ -527,7 +553,9 @@ def status(targets):
                 if first.exists():
                     try:
                         r1, _ = json.JSONDecoder().raw_decode(first.read_text())
-                        meta += f" · retried after a stopped attempt (${r1.get('total_cost_usd', 0):.2f}, {r1.get('safety_stops', 0)} safety stops)"
+                        spent = (f"{(r1.get('usage') or {}).get('input_tokens', 0) / 1e6:.1f}M tokens in" if r1.get("agent") == "codex"
+                                 else f"${r1.get('total_cost_usd', 0):.2f}")
+                        meta += f" · retried after a stopped attempt ({spent}, {r1.get('safety_stops', 0)} safety stops)"
                     except json.JSONDecodeError:
                         meta += " · retried after a stopped attempt"
                 # Measured here, not taken from the report: sub-agent blocks and model fallbacks may not reach the main agent
@@ -619,7 +647,7 @@ def main():
                 except subprocess.CalledProcessError as e:
                     shutil.rmtree(WORK / t["id"], ignore_errors=True)
                     # put the stopped attempt back as the target's result so status still shows its cost and stops
-                    for ext in ("json", "stderr", "wall"):
+                    for ext in ("json", "jsonl", "stderr", "wall"):
                         moved = RESULTS / f"{t['id']}.attempt1.{ext}"
                         if moved.exists():
                             moved.replace(RESULTS / f"{t['id']}.{ext}")

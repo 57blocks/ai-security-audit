@@ -16,7 +16,7 @@
 
 # 57blocks Security
 
-A standalone security plugin for AI coding agents, built for projects that were not generated with agb. It keeps a security baseline in force while the AI writes code, and before delivery it audits the whole project and produces P0–P3 findings, fixes and client-ready reports. It works with Claude Code, Codex and Cursor.
+A standalone security plugin for AI coding agents, built for projects that were not generated with agb. It keeps a security baseline in force while the AI writes code, and before delivery it audits the whole project and produces P0–P3 findings, fixes and client-ready reports. It works with Claude Code and Codex (not for smart-contract audits, see below); Cursor support is built but not yet tested.
 
 > [!WARNING]
 > **Do not run `sec-audit` on smart contracts with Codex.** OpenAI stops almost every contract audit as "possible cybersecurity risk": in our tests 8 of 15 were stopped within minutes, before any finding was written, and most of the rest lost part of the review. Use Claude Code for contract audits (EVM, Solana, Soroban, Move, TON) and for the audit before an external audit. Everything else (`sec-init`, coding-time rules, `sec-check`, `sec-fix`, `sec-harden`, and `sec-audit` on web, AI and mobile code) works on Codex.

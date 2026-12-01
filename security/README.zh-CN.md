@@ -18,6 +18,9 @@
 
 我们为没有使用 agb 生成的项目，单独开发了这个独立的安全插件，适用于 AI 编码助手。AI 写代码时，它让安全基线始终生效；交付前，它对整个项目做审计，给出 P0–P3 分级的问题、修复方案和可以直接交给客户的报告。支持 Claude Code、Codex 和 Cursor。
 
+> [!WARNING]
+> **智能合约不要用 Codex 跑 `sec-audit`。** OpenAI 会把几乎所有合约审计当作“潜在网络安全风险”拦下：我们的测试中 15 个有 8 个在开始几分钟内就被拦截，一条 finding 都没写出来，其余的大多也有部分审查被拦。合约审计（EVM、Solana、Soroban、Move、TON）以及外部审计前的那次审计，请用 Claude Code。其他功能（`sec-init`、编码时规则、`sec-check`、`sec-fix`、`sec-harden`，以及 web、AI、移动端代码的 `sec-audit`）在 Codex 上可以正常使用。
+
 ## 为什么需要它
 
 现在大部分代码由 AI 编写，安全质量参差不齐。代价最大的问题（资金被盗、数据泄露、账号被接管）往往来自少数几类常见错误，只是交付前没人检查。这个插件在项目构建完成后加一道安全扫描，把“安全吗？”变成一份排好序的清单：哪些**必须**修（P0/P1），哪些可以排期（P2/P3）。
@@ -50,7 +53,7 @@
 
 **AI 编码助手：** Claude Code、Codex 或 Cursor。Claude Code 和 Codex 用子 agent 并行审计各个视角；Cursor 依次执行。
 
-**Codex 上**所有命令都实际跑过，`sec-audit` 在 web 领域做过基准测试（holdout 上 Critical+High 召回率为 Claude Code 的 87%，见[结果](bench/results/compare-codex/README.md)）。Codex 的服务方会把部分审计子 agent 当作潜在网络安全风险拦截（我们的测试中每次 1~3 个），这些子 agent 负责的代码就没有被审到；报告会在“局限”里如实写明，但每次结果会有波动。受影响最大的是智能合约审计：我们的测试中，15 个合约审计里有 8 个在开始几分钟内就被拦下，一条 finding 都没写出来。因此智能合约的 `sec-audit` 请用 Claude Code；外部审计前的那次审计，各领域都建议用 Claude Code。`sec-init`、编码时规则、`sec-check`、`sec-fix` 和 `sec-harden` 在 Codex 上可以正常使用。Cursor 尚未测试。
+**Codex 上**所有命令都实际跑过，`sec-audit` 在各领域都做过基准测试（见[结果](bench/results/compare-codex/README.md)）。web、AI、移动端的审计成绩接近 Claude Code，但很多次运行会有 1~3 个审查子 agent 被 OpenAI 拦截，它们负责的代码就没有被审到（报告会在“局限”里写明）。智能合约审计大多直接被拦，见开头的警告。Cursor 尚未测试。
 
 **`sec-audit` 用到的扫描工具。** 编码时规则和 `sec-check` 不需要任何工具。`sec-audit` 开始前会检查工具：
 - **必需**工具缺失：停止审计，并给出安装命令。
@@ -108,6 +111,8 @@ codex plugin marketplace add ~/57blocks-skills
 codex plugin add security@57blocks
 ```
 升级：先 `git -C ~/57blocks-skills pull`，再重新运行一次 `codex plugin add security@57blocks`。Codex 安装的是插件的副本，只 pull 不会改变它实际运行的内容。
+
+在 Codex 上，智能合约的 `sec-audit` 请改用 Claude Code 运行：OpenAI 几乎会拦下所有合约审计（见开头的警告）。
 
 ### Cursor
 ```bash

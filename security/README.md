@@ -18,6 +18,9 @@
 
 A standalone security plugin for AI coding agents, built for projects that were not generated with agb. It keeps a security baseline in force while the AI writes code, and before delivery it audits the whole project and produces P0–P3 findings, fixes and client-ready reports. It works with Claude Code, Codex and Cursor.
 
+> [!WARNING]
+> **Do not run `sec-audit` on smart contracts with Codex.** OpenAI stops almost every contract audit as "possible cybersecurity risk": in our tests 8 of 15 were stopped within minutes, before any finding was written, and most of the rest lost part of the review. Use Claude Code for contract audits (EVM, Solana, Soroban, Move, TON) and for the audit before an external audit. Everything else (`sec-init`, coding-time rules, `sec-check`, `sec-fix`, `sec-harden`, and `sec-audit` on web, AI and mobile code) works on Codex.
+
 ## Why
 
 AI writes most of our code now, and the security quality of that code varies. The most expensive problems — stolen funds, data leaks, account takeover — usually come from a handful of well-known mistakes that nobody checked before delivery. This plugin puts a security layer after the project is built and turns "is it safe?" into a ranked list of what **must** be fixed (P0/P1) and what can wait (P2/P3).
@@ -50,7 +53,7 @@ AI writes most of our code now, and the security quality of that code varies. Th
 
 **Agent:** Claude Code, Codex or Cursor. Claude Code and Codex run audit perspectives in parallel with sub-agents; Cursor runs them one after another.
 
-**On Codex** every command has been run, and `sec-audit` has been benchmarked on the web domain (holdout Critical+High recall 87% of Claude Code's, [results](bench/results/compare-codex/README.md)). Codex's provider stops some audit sub-agents as possible cybersecurity risk (one to three per run in our tests), and the code those sub-agents owned goes unreviewed; the reports say so under Limitations, but results vary from run to run. Smart-contract audits are hit hardest: in our tests Codex's provider stopped 8 of 15 contract audits within minutes, before any finding was written. So run `sec-audit` on smart contracts with Claude Code, and for the audit before an external audit we suggest Claude Code in every domain. `sec-init`, the coding-time rules, `sec-check`, `sec-fix` and `sec-harden` work on Codex. Cursor has not been tested yet.
+**On Codex** every command has been run and `sec-audit` has been benchmarked in every domain ([results](bench/results/compare-codex/README.md)). Web, AI and mobile audits score close to Claude Code, but OpenAI stops one to three review sub-agents in many runs, and the code they owned goes unreviewed (the report says so under Limitations). Smart-contract audits are mostly stopped outright; see the warning above. Cursor has not been tested yet.
 
 **Scanners for `sec-audit`.** The coding-time rules and `sec-check` need no tools. `sec-audit` checks for tools before it starts:
 - A missing **required** tool stops the audit and prints the install command.
@@ -108,6 +111,8 @@ codex plugin marketplace add ~/57blocks-skills
 codex plugin add security@57blocks
 ```
 Update with `git -C ~/57blocks-skills pull`, then run `codex plugin add security@57blocks` again: Codex installs a copy of the plugin, so a pull alone does not change what it runs.
+
+On Codex, run `sec-audit` on smart contracts with Claude Code instead: OpenAI stops almost every contract audit (see the warning at the top).
 
 ### Cursor
 ```bash

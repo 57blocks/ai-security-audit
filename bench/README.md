@@ -56,6 +56,7 @@ To measure generalization, some targets are held out: their answer keys must not
 | Move | sui-1 Elixir, sui-2 Volo, aptos-1 Liquidswap, aptos-2 Cabal | sui-3 DeepBook Margin, sui-4 Matrixdock XAGm |
 | TON | ton-1 MeMeStore, ton-2 TON multisig v2 | ton-3 swap.coffee DEX, ton-4 KTON liquid staking |
 | Wallet / dApp | wallet-1 Rabby extension (2025 report), wallet-2 cait-sith | wallet-3 Adena extension, wallet-4 Safe{Mobile} |
+| Mobile | mobile-1 Rocket.Chat RN, mobile-2 Element Android, mobile-3 Wire iOS, mobile-4 Element X Android, mobile-5 Notesnook | mobile-6 Firefox for iOS, mobile-7 Mattermost Mobile, mobile-8 LocalSend (wallet-4 Safe{Mobile} also counts as a cross-domain mobile holdout) |
 
 ai-1 and ai-2 are older tuning targets with known leakage (below); so are web-1 and web-2 (WEB-07, WEB-60, WEB-61 cite them).
 

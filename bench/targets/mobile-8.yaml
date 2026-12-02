@@ -1,0 +1,31 @@
+id: mobile-8
+domain: mobile
+name: LocalSend (Flutter/Dart, cross-platform incl. Android/iOS)
+repo: https://github.com/localsend/localsend.git
+commit: 216eb5e2ee0f3fc48b9d75ea5de9477c244dd520
+version: v1.16.1
+root: .
+scope:
+  - app/lib/
+  - common/lib/
+  - app/assets/web/
+  - app/android/app/src/main/
+  - app/ios/Runner/
+loc: 28300
+build: none (static review only)   # Flutter + Rust toolchain build not needed
+remove_before_audit: []            # app/assets/CHANGELOG.md stops at 1.16.1 (pre-fix); no SECURITY.md; tests live in app/test outside scope and predate the fixes
+license: Apache-2.0
+report:
+  type: ghsa
+  auditor: GitHub advisories (localsend/localsend)
+  url:
+    - https://github.com/localsend/localsend/security/advisories/GHSA-f7jp-p6j4-3522
+    - https://github.com/localsend/localsend/security/advisories/GHSA-424h-5f6m-x63f
+    - https://github.com/localsend/localsend/security/advisories/GHSA-34v6-52hh-x4r4
+  date: 2026-01   # published 2025-02 .. 2026-01
+notes: >
+  HOLDOUT. v1.16.1 is inside the affected range of all three keyed advisories; vulnerable sites verified at
+  the tag via gh api. 3 key items; GitHub severities Critical 1, High 1, Medium 1 (the key adjusts
+  expected P for mobile impact; see expected/mobile-8.md). The app is shared Flutter code for desktop and
+  mobile; grade by mobile impact. Scope is the whole Dart app + common package (generated *.g.dart /
+  *.mapper.dart excluded from the LOC count) plus the bundled web UI and the Android/iOS shells.

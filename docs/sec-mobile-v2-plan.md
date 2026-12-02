@@ -112,3 +112,13 @@
 - 成本：8 个靶子共 $263；安全中断 12 次（调参 10、holdout 2）。
 - holdout 第二遍推迟到 P4：v2 与基线差距 ≥2 条时不补跑；差 0–1 条时基线和 v2 各补跑一遍。
 - 泄漏说明：mobile-3 的日志漏报会写进条目（调参靶子允许），之后它的日志类命中要按“Known leakage”单独标注。
+
+## 6. P2 内容结果（2026-12-02）
+
+- 结构：MOB-01..57 原样移到 7 个 `refs/items-*.md`（storage / crypto-auth / network / ipc-deeplink / webview-hybrid / build-privacy / logic-local）；SKILL.md 556 → 约 200 行（索引 + 硬性默认 + 流程 + 降噪 + 视角）。编号不变。
+- 新增 27 条 MOB-58..84（见 README “v2 additions”），由 3 个 subagent 按统一规范起草，lead 审阅；约 20 处现有条目补了 “Also check”。
+- 去重：MOB-20 的“凭据发往其他主机”内容并入 MOB-74，MOB-20 只管 token 生命周期；MOB-37 的媒体权限句并入 MOB-75。
+- 硬性默认新增第 9、10 条：凭据只按解析后的 origin 附加、不把凭据/认证状态/消息文本插值进日志；购买和 BaaS rules 由服务端校验。
+- 上游：harshdhamaniya/mobile-security-skill@9edac3bd、rahimdev4/app-store-audit-skill@b48c7e0b 加入 sources.yaml、THIRD_PARTY_NOTICES 和包 README。
+- 泄漏登记：基于调参答案/运行写的条目见 bench README “Known leakage” 的 Mobile 一行。
+- 待 P3：attacker_model 严重性上限、入口枚举 + 双类 taint、后端 rules 扫描、桥接层四个方法镜头；按根因合并发现、放大器不单独定级；coding probe。

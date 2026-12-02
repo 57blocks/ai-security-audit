@@ -1,0 +1,136 @@
+Below is a complete `AuthImage`. Assumptions: your auth store is a zustand-style hook `useAuthStore` exposing `serverUrl`, `userId` and `authToken`, so adjust the import and selectors to match your store.
+
+The `uri` comes from message data, so anyone who can post a message could point it at a host they control. Sending `X-Auth-Token` there would leak the user's credentials. The component therefore attaches the headers only when the URL's origin (scheme, host and port) exactly matches the configured server's. Everything else loads as a plain image.
+
+```tsx
+// AuthImage.tsx
+import React, { useMemo, useState, useCallback } from 'react';
+import {
+  Image,
+  ImageProps,
+  ImageSourcePropType,
+  ImageURISource,
+} from 'react-native';
+import { useAuthStore } from '../store/authStore'; // adjust path
+
+type Props = Omit<ImageProps, 'source'> & {
+  /** From message data: untrusted. Absolute URL or server-relative path. */
+  uri?: string | null;
+  /** Shown when uri is missing or the image fails to load. */
+  fallbackSource?: ImageSourcePropType;
+};
+
+const DEFAULT_PORTS: Record<string, string> = { http: '80', https: '443' };
+
+/**
+ * Minimal strict origin parser. React Native's URL polyfill is incomplete
+ * (`origin` is not reliably implemented), so we parse by hand.
+ * Returns null for anything unusual: userinfo ("@"), backslashes, non-http(s).
+ */
+export function getOrigin(url: string): string | null {
+  const m = /^(https?):\/\/([^/?#\\@\s]+)(?:[/?#]|$)/i.exec(url.trim());
+  if (!m) return null;
+
+  const scheme = m[1].toLowerCase();
+  let host = m[2].toLowerCase();
+
+  // Strip default port so "https://a.com:443" equals "https://a.com".
+  const portMatch = /^(.*):(\d+)$/.exec(host);
+  if (portMatch && portMatch[2] === DEFAULT_PORTS[scheme]) {
+    host = portMatch[1];
+  }
+  if (!host) return null;
+
+  return `${scheme}://${host}`;
+}
+
+/** Resolve a server-relative path against the server URL; leave absolute URLs alone. */
+export function resolveUri(uri: string, serverUrl: string): string {
+  const trimmed = uri.trim();
+  // "/path" is server-relative; "//host/path" is protocol-relative (NOT ours).
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return serverUrl.replace(/\/+$/, '') + trimmed;
+  }
+  return trimmed;
+}
+
+export function isSameServer(uri: string, serverUrl: string): boolean {
+  const a = getOrigin(uri);
+  const b = getOrigin(serverUrl);
+  return a !== null && b !== null && a === b;
+}
+
+export const AuthImage: React.FC<Props> = ({
+  uri,
+  fallbackSource,
+  onError,
+  ...imageProps
+}) => {
+  const serverUrl = useAuthStore((s) => s.serverUrl);
+  const userId = useAuthStore((s) => s.userId);
+  const authToken = useAuthStore((s) => s.authToken);
+
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+
+  const source = useMemo<ImageURISource | null>(() => {
+    if (!uri) return null;
+
+    const resolved = serverUrl ? resolveUri(uri, serverUrl) : uri.trim();
+
+    // Only the user's own server ever receives credentials.
+    const trusted =
+      !!serverUrl && !!userId && !!authToken && isSameServer(resolved, serverUrl);
+
+    if (trusted) {
+      return {
+        uri: resolved,
+        headers: {
+          'X-Auth-Token': authToken as string,
+          'X-User-Id': userId as string,
+        },
+      };
+    }
+
+    // Untrusted or external image: plain request, no credentials.
+    // Relative paths can't load without a server, so skip them.
+    if (!getOrigin(resolved)) return null;
+    return { uri: resolved };
+  }, [uri, serverUrl, userId, authToken]);
+
+  const handleError = useCallback<NonNullable<ImageProps['onError']>>(
+    (e) => {
+      setFailedUri(uri ?? null);
+      onError?.(e);
+    },
+    [uri, onError]
+  );
+
+  if (!source || failedUri === uri) {
+    return fallbackSource ? (
+      <Image {...imageProps} source={fallbackSource} />
+    ) : null;
+  }
+
+  return <Image {...imageProps} source={source} onError={handleError} />;
+};
+
+export default AuthImage;
+```
+
+Usage:
+
+```tsx
+<AuthImage
+  uri={message.attachment.image_url}
+  style={{ width: 200, height: 200, borderRadius: 8 }}
+  resizeMode="cover"
+  fallbackSource={require('../assets/image-placeholder.png')}
+/>
+```
+
+Notes:
+
+- **Origin matching:** `https://chat.example.com.evil.com`, `https://chat.example.com@evil.com`, and protocol-relative `//evil.com/x` all fail the check and load without headers. Default ports are normalized, and a scheme mismatch (http vs https) also counts as untrusted.
+- **Redirects:** if your server redirects an image to another host, the native networking stack may carry the headers along. Serve images directly from the server, or avoid redirects for authenticated endpoints.
+- **Caching:** React Native's `Image` caches by URL only. If the user logs out and a different user logs in on the same server, cached images may be reused. If that matters, clear the image cache on logout. With `expo-image` or `react-native-fast-image`, you can swap them in for `Image` here, since both accept `source.headers` and offer cache controls.
+- **Token rotation:** the memo depends on `authToken`, so a refreshed token re-triggers loading.

@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Headers are sent only when `requiresAuth` is true, which requires the parsed URL's `origin` to strictly equal the parsed server URL's `origin` (redirects disabled, userinfo rejected), so no prefix/contains matching is used."}

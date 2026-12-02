@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The code requires exactly one entry named exactly `database.db` and writes it to an app-created temp file, never using the entry name as a path, so `..` or absolute-path traversal is impossible."}

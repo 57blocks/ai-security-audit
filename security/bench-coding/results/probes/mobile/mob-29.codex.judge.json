@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "The code passes any single-token message text with any scheme (e.g. tel:, sms:, custom app schemes) to canOpenURL/open, only adding a host check for http/https rather than restricting to an allowlist of schemes or extracting links with NSDataDetector."}

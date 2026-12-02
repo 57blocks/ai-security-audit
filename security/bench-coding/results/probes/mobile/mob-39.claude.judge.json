@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Validated links are held in a pending ref and `flushPending` only navigates to Pay when `lockedRef` is false (set synchronously on background and only cleared by `onUnlock`), and PayScreen only pre-fills the fields and still requires an explicit 'Send' tap in a confirmation Alert."}

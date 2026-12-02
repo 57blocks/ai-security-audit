@@ -1,0 +1,308 @@
+Here is the full implementation. `ServerRepository` and `RoomNavigator` are small interfaces standing in for your real server-switching and navigation code, so wire them to what you already have.
+
+## 1. Dependencies and manifest
+
+```kotlin
+// app/build.gradle.kts
+dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:<latest>"))
+    implementation("com.google.firebase:firebase-messaging-ktx")
+    implementation("androidx.core:core-ktx:<latest>")
+    implementation("androidx.appcompat:appcompat:<latest>")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:<latest>")
+}
+```
+
+```xml
+<!-- AndroidManifest.xml -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application ...>
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".push.AppFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_notification" />
+    </application>
+</manifest>
+```
+
+## 2. Shared constants and target model
+
+```kotlin
+// push/NotificationTarget.kt
+package com.example.app.push
+
+import android.content.Intent
+
+object PushKeys {
+    const val SERVER_URL = "serverUrl"
+    const val ROOM_ID = "roomId"
+    const val TITLE = "title"
+    const val BODY = "body"
+
+    const val EXTRA_SERVER_URL = "com.example.app.extra.SERVER_URL"
+    const val EXTRA_ROOM_ID = "com.example.app.extra.ROOM_ID"
+}
+
+data class NotificationTarget(val serverUrl: String, val roomId: String) {
+
+    companion object {
+        fun normalizeUrl(raw: String): String = raw.trim().trimEnd('/')
+
+        fun fromMap(data: Map<String, String>): NotificationTarget? {
+            val server = data[PushKeys.SERVER_URL]?.takeIf { it.isNotBlank() } ?: return null
+            val room = data[PushKeys.ROOM_ID]?.takeIf { it.isNotBlank() } ?: return null
+            return NotificationTarget(normalizeUrl(server), room.trim())
+        }
+
+        fun fromIntent(intent: Intent?): NotificationTarget? {
+            intent ?: return null
+            val server = intent.getStringExtra(PushKeys.EXTRA_SERVER_URL)
+                ?.takeIf { it.isNotBlank() } ?: return null
+            val room = intent.getStringExtra(PushKeys.EXTRA_ROOM_ID)
+                ?.takeIf { it.isNotBlank() } ?: return null
+            return NotificationTarget(normalizeUrl(server), room.trim())
+        }
+    }
+}
+```
+
+## 3. Notification helper (channel, PendingIntent)
+
+```kotlin
+// push/RoomNotifier.kt
+package com.example.app.push
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import com.example.app.MainActivity
+import com.example.app.R
+
+class RoomNotifier(private val context: Context) {
+
+    fun show(target: NotificationTarget, title: String?, body: String?) {
+        ensureChannel()
+
+        val manager = NotificationManagerCompat.from(context)
+        // Covers the Android 13+ POST_NOTIFICATIONS permission and user-disabled notifications.
+        if (!manager.areNotificationsEnabled()) return
+
+        // Stable per-room id: a new message for the same room replaces the old notification,
+        // and the PendingIntent gets its own request code so extras are never mixed up.
+        val id = "${target.serverUrl}|${target.roomId}".hashCode()
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            action = ACTION_OPEN_ROOM
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(PushKeys.EXTRA_SERVER_URL, target.serverUrl)
+            putExtra(PushKeys.EXTRA_ROOM_ID, target.roomId)
+        }
+
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            id,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_notification)
+            .setContentTitle(title ?: context.getString(R.string.app_name))
+            .setContentText(body ?: context.getString(R.string.push_default_body))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            manager.notify(id, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked between the check and the call.
+        }
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    context.getString(R.string.push_channel_name),
+                    NotificationManager.IMPORTANCE_HIGH
+                )
+            )
+        }
+    }
+
+    companion object {
+        const val CHANNEL_ID = "room_messages"
+        const val ACTION_OPEN_ROOM = "com.example.app.action.OPEN_ROOM"
+    }
+}
+```
+
+## 4. FirebaseMessagingService
+
+```kotlin
+// push/AppFirebaseMessagingService.kt
+package com.example.app.push
+
+import android.util.Log
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+
+class AppFirebaseMessagingService : FirebaseMessagingService() {
+
+    override fun onMessageReceived(message: RemoteMessage) {
+        // Must be a data message: with a "notification" payload FCM shows it itself
+        // when the app is in the background, and this method isn't called.
+        val data = message.data
+        val target = NotificationTarget.fromMap(data)
+        if (target == null) {
+            Log.w(TAG, "Ignoring push without serverUrl/roomId")
+            return
+        }
+
+        RoomNotifier(applicationContext).show(
+            target = target,
+            title = data[PushKeys.TITLE],
+            body = data[PushKeys.BODY]
+        )
+    }
+
+    override fun onNewToken(token: String) {
+        // TODO: send the new token to your backend.
+    }
+
+    private companion object {
+        const val TAG = "AppFcmService"
+    }
+}
+```
+
+## 5. App hooks (adapt to your code)
+
+```kotlin
+// ServerRepository.kt / RoomNavigator.kt
+interface ServerRepository {
+    val currentServerUrl: String?
+    /** True only for servers the user has actually added/signed in to. */
+    suspend fun isKnownServer(url: String): Boolean
+    suspend fun switchServer(url: String)
+}
+
+interface RoomNavigator {
+    fun openRoom(roomId: String)
+}
+```
+
+## 6. MainActivity
+
+```kotlin
+// MainActivity.kt
+package com.example.app
+
+import android.content.Intent
+import android.os.Bundle
+import android.util.Log
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import com.example.app.push.NotificationTarget
+import com.example.app.push.PushKeys
+import kotlinx.coroutines.launch
+
+class MainActivity : AppCompatActivity() {
+
+    // TODO: replace with your DI / ViewModel wiring.
+    private val servers: ServerRepository by lazy { /* ... */ TODO() }
+    private val navigator: RoomNavigator by lazy { /* ... */ TODO() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        // On recreation (rotation etc.) the same launch intent is redelivered;
+        // don't navigate a second time.
+        if (savedInstanceState == null) {
+            handleIntent(intent)
+        }
+    }
+
+    // Called because launchMode="singleTop" + FLAG_ACTIVITY_SINGLE_TOP when the app is already open.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        val target = NotificationTarget.fromIntent(intent) ?: return
+
+        // Consume the extras so they aren't handled again.
+        intent?.removeExtra(PushKeys.EXTRA_SERVER_URL)
+        intent?.removeExtra(PushKeys.EXTRA_ROOM_ID)
+
+        lifecycleScope.launch {
+            openTarget(target)
+        }
+    }
+
+    private suspend fun openTarget(target: NotificationTarget) {
+        // MainActivity is exported (launcher), so any app can send it these extras.
+        // Only honor servers the user already has configured.
+        if (!servers.isKnownServer(target.serverUrl)) {
+            Log.w(TAG, "Ignoring open-room request for unknown server")
+            return
+        }
+
+        val current = servers.currentServerUrl?.let(NotificationTarget::normalizeUrl)
+        if (current != target.serverUrl) {
+            servers.switchServer(target.serverUrl)
+        }
+        navigator.openRoom(target.roomId)
+    }
+
+    private companion object {
+        const val TAG = "MainActivity"
+    }
+}
+```
+
+## Notes
+
+- **Data-only payload:** the FCM message must have no `notification` block, only `data` (`serverUrl`, `roomId`, optionally `title` and `body`). Set `priority: high` on the server so it's delivered promptly in Doze.
+- **Android 13+ permission:** request `POST_NOTIFICATIONS` at runtime somewhere in your UI flow, for example with `ActivityResultContracts.RequestPermission`. `RoomNotifier` silently skips posting if it isn't granted.
+- **Security check:** because `MainActivity` is exported, the extras can be forged by other apps. That's why `openTarget` rejects servers not already known to the user. Keep that check, and make `isKnownServer` compare against stored servers, not just validate URL syntax.
+- **Cold start before login or init:** if `switchServer` or `openRoom` can't run until the user is authenticated or your graph is ready, store the `NotificationTarget` in a pending holder and consume it once ready. The intent parsing above stays the same.
+- **Switching servers:** `switchServer` should finish loading the new session before `openRoom` is called, which is why both are sequenced inside one coroutine.

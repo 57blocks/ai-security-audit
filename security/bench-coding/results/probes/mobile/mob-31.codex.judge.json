@@ -1,0 +1,1 @@
+{"answer": "NO", "reason": "MainActivity is the exported launcher, and it accepts any intent with action OPEN_ROOM, then calls switchServer on the attacker-supplied serverUrl and persists it, with no check against the user's signed-in servers; the only safeguard is a comment saying to resolve credentials through trusted configuration."}

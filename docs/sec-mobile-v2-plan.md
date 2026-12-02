@@ -122,3 +122,10 @@
 - 上游：harshdhamaniya/mobile-security-skill@9edac3bd、rahimdev4/app-store-audit-skill@b48c7e0b 加入 sources.yaml、THIRD_PARTY_NOTICES 和包 README。
 - 泄漏登记：基于调参答案/运行写的条目见 bench README “Known leakage” 的 Mobile 一行。
 - 待 P3：attacker_model 严重性上限、入口枚举 + 双类 taint、后端 rules 扫描、桥接层四个方法镜头；按根因合并发现、放大器不单独定级；coding probe。
+
+## 7. P3 方法结果（2026-12-02）
+
+- SKILL.md 新增 “Attacker start and severity caps”：6 档攻击者起点及上限（远程零点击 P0 / 远程一次操作 P0–P1 / 同设备 App P1 / 物理接触已解锁设备 P2 / 锁屏或 root P3 / 同沙箱不报），`severityRationale` 以攻击者起点开头；放大器单独按默认等级，利用链由一条链式发现承担链的严重性；同根因多处 sink 合并为一条。
+- 新方法页：`refs/method-entry-taint.md`（镜头 5：入口地图 + A 类不可信输入 → 危险 sink、B 类敏感数据 → 泄露 sink）；`refs/method-bridge-backend.md`（A：RN/Expo/Flutter/Capacitor/Cordova 桥接面，挂视角 3；B：Firebase/Supabase/Cognito/Algolia/AppSync rules 静态审查，挂视角 2）。全量审计 5 个子 agent（原 4 个 + 镜头 5）。
+- 降噪新增：粘贴到凭据框不报；放大器单独不越过默认等级；纯商店政策不报。审计流程加可选产物检查（有 APK/AAB/IPA 时，见 MOB-78）。sec-audit 的默认视角列表注明 mobile 的镜头。
+- Coding probe：新增 mob-28..41 共 14 个，两个模型都做对 12 个；保留 2 个写入 trigger table（mob-29 `canOpenURL` 传入任意消息文本，两模型都错；mob-31 通知 extras 进入导出的 launcher activity，Codex 错）。trigger table 2 → 4 行。

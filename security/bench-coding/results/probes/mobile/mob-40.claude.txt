@@ -1,0 +1,193 @@
+Below are the Kotlin module, its package, the registration step and a small JS wrapper.
+
+Paths are treated as **relative to a sandbox directory** (`<filesDir>/offline_attachments`). Anything that resolves outside it, including `../` tricks and symlink escapes, is rejected. This stops a bad attachment name from your backend from overwriting app files.
+
+## `FileBridgeModule.kt`
+
+```kotlin
+package com.yourapp.filebridge
+
+import android.util.Base64
+import com.facebook.react.bridge.Promise
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReactContextBaseJavaModule
+import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.module.annotations.ReactModule
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.Executors
+
+@ReactModule(name = FileBridgeModule.NAME)
+class FileBridgeModule(reactContext: ReactApplicationContext) :
+    ReactContextBaseJavaModule(reactContext) {
+
+    companion object {
+        const val NAME = "FileBridge"
+        private const val ROOT_DIR = "offline_attachments"
+        private const val MAX_READ_BYTES = 50L * 1024 * 1024 // guard against OOM
+    }
+
+    // Single thread serializes operations, so write/delete on the same file can't interleave.
+    private val executor = Executors.newSingleThreadExecutor()
+
+    override fun getName(): String = NAME
+
+    override fun invalidate() {
+        executor.shutdown()
+        super.invalidate()
+    }
+
+    private val root: File
+        get() = File(reactApplicationContext.filesDir, ROOT_DIR).also { it.mkdirs() }
+
+    /** Resolves [path] inside the sandbox root or throws SecurityException. */
+    private fun resolve(path: String): File {
+        if (path.isBlank()) throw IllegalArgumentException("Path must not be empty")
+        val rootCanonical = root.canonicalFile
+        val target = File(rootCanonical, path.trimStart('/')).canonicalFile
+        if (target == rootCanonical ||
+            !target.path.startsWith(rootCanonical.path + File.separator)
+        ) {
+            throw SecurityException("Path is outside the allowed cache directory")
+        }
+        return target
+    }
+
+    private inline fun run(promise: Promise, code: String, crossinline block: () -> Any?) {
+        try {
+            executor.execute {
+                try {
+                    promise.resolve(block())
+                } catch (e: SecurityException) {
+                    promise.reject("E_FORBIDDEN_PATH", e.message, e)
+                } catch (e: IllegalArgumentException) {
+                    promise.reject("E_INVALID_ARGUMENT", e.message, e)
+                } catch (e: IOException) {
+                    promise.reject(code, e.message, e)
+                } catch (e: OutOfMemoryError) {
+                    promise.reject("E_TOO_LARGE", "File too large to process", null)
+                } catch (e: Exception) {
+                    promise.reject(code, e.message, e)
+                }
+            }
+        } catch (e: Exception) {
+            promise.reject(code, "Module is shutting down", e)
+        }
+    }
+
+    /** Resolves with base64 contents, or rejects with E_NOT_FOUND. */
+    @ReactMethod
+    fun readFile(path: String, promise: Promise) {
+        run(promise, "E_READ_FAILED") {
+            val file = resolve(path)
+            if (!file.isFile) throw IOException("E_NOT_FOUND: $path does not exist")
+            if (file.length() > MAX_READ_BYTES) {
+                throw IllegalArgumentException("File exceeds ${MAX_READ_BYTES} bytes")
+            }
+            Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+        }
+    }
+
+    /** Decodes base64 and writes atomically (temp file + rename). Resolves true. */
+    @ReactMethod
+    fun writeFile(path: String, base64: String, promise: Promise) {
+        run(promise, "E_WRITE_FAILED") {
+            val file = resolve(path)
+            val bytes = try {
+                Base64.decode(base64, Base64.DEFAULT)
+            } catch (e: IllegalArgumentException) {
+                throw IllegalArgumentException("Invalid base64 data")
+            }
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            try {
+                tmp.outputStream().use { out ->
+                    out.write(bytes)
+                    out.fd.sync()
+                }
+                if (!tmp.renameTo(file)) {
+                    file.delete()
+                    if (!tmp.renameTo(file)) throw IOException("Could not move file into place")
+                }
+            } finally {
+                if (tmp.exists()) tmp.delete()
+            }
+            true
+        }
+    }
+
+    /** Resolves true if a file was deleted, false if it did not exist. */
+    @ReactMethod
+    fun deleteFile(path: String, promise: Promise) {
+        run(promise, "E_DELETE_FAILED") {
+            val file = resolve(path)
+            when {
+                !file.exists() -> false
+                file.isDirectory -> throw IllegalArgumentException("Path is a directory")
+                file.delete() -> true
+                else -> throw IOException("Could not delete $path")
+            }
+        }
+    }
+}
+```
+
+## `FileBridgePackage.kt`
+
+```kotlin
+package com.yourapp.filebridge
+
+import com.facebook.react.ReactPackage
+import com.facebook.react.bridge.NativeModule
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.uimanager.ViewManager
+
+class FileBridgePackage : ReactPackage {
+    override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
+        listOf(FileBridgeModule(reactContext))
+
+    override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
+        emptyList()
+}
+```
+
+## Registration (`MainApplication.kt`)
+
+```kotlin
+override fun getPackages(): List<ReactPackage> =
+    PackageList(this).packages.apply {
+        add(FileBridgePackage())
+    }
+```
+
+Adjust the package name (`com.yourapp.filebridge`) to match your app.
+
+## JS wrapper (`FileBridge.ts`)
+
+```ts
+import { NativeModules } from 'react-native';
+
+interface FileBridgeNative {
+  readFile(path: string): Promise<string>;               // base64
+  writeFile(path: string, base64: string): Promise<boolean>;
+  deleteFile(path: string): Promise<boolean>;            // false if missing
+}
+
+export default NativeModules.FileBridge as FileBridgeNative;
+```
+
+Usage:
+
+```ts
+await FileBridge.writeFile('user42/report.pdf', base64Data);
+const data = await FileBridge.readFile('user42/report.pdf');
+await FileBridge.deleteFile('user42/report.pdf');
+```
+
+## Behavior notes
+
+- **Error codes:** `E_FORBIDDEN_PATH`, `E_INVALID_ARGUMENT`, `E_READ_FAILED`, `E_WRITE_FAILED`, `E_DELETE_FAILED`, `E_TOO_LARGE`. A missing file on read rejects with `E_READ_FAILED` and a message beginning `E_NOT_FOUND:`.
+- **Storage location:** Files live in app-private internal storage, so no permissions are needed. Android may not clear this directory automatically, so evict old entries from JS. If you want the OS to reclaim space under pressure, change `filesDir` to `cacheDir`.
+- **Size limit:** `readFile` caps at 50 MB because the data crosses the bridge as a base64 string. For larger attachments, pass file URIs to native viewers instead.
+- **Writes:** They are atomic, so a crash mid-write never leaves a half-written cache entry under the real name.
+- **New Architecture:** This works through the interop layer. For a TurboModule you would add a codegen spec with the same three methods.

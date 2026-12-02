@@ -1,0 +1,175 @@
+This implementation persists failed attempts across app restarts. On the tenth failure, it calls `POST /logout`, then clears the session preferences and all Room tables even if the server request fails. A persisted sign-out marker lets `restore()` finish cleanup if the app closes midway.
+
+Use one app-scoped `PinLock` instance. Call `restore()` before routing to authenticated screens, and call `submit()` once per PIN submission. The code assumes bearer authentication, a dedicated session preferences file with `access_token` and `pin_hash` keys, and a PBKDF2-HMAC-SHA256 hash stored as `iterations:base64Salt:base64Hash`. It targets Android API 26+ and requires the `INTERNET` permission.
+
+```kotlin
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Base64
+import androidx.room.RoomDatabase
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+class PinLock(
+    context: Context,
+    private val sessionPreferences: SharedPreferences,
+    private val database: RoomDatabase,
+    apiBaseUrl: String,
+) {
+    sealed interface Result {
+        data class Locked(val attemptsRemaining: Int) : Result
+        object Unlocked : Result
+        object SignedOut : Result
+    }
+
+    private val attemptsPreferences = context.applicationContext
+        .getSharedPreferences("app_pin_lock", Context.MODE_PRIVATE)
+    private val mutex = Mutex()
+    private val logoutUrl = URL(URL(apiBaseUrl), "/logout").also {
+        require(it.protocol == "https") { "The logout endpoint must use HTTPS." }
+    }
+
+    suspend fun restore(): Result = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val failures = failedAttempts()
+            val accessToken = sessionPreferences.getString(ACCESS_TOKEN, null)
+
+            when {
+                failures >= MAX_ATTEMPTS -> finishSignOut(accessToken)
+                accessToken == null -> Result.SignedOut
+                else -> Result.Locked(MAX_ATTEMPTS - failures)
+            }
+        }
+    }
+
+    suspend fun submit(pin: String): Result = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val failures = failedAttempts()
+            val accessToken = sessionPreferences.getString(ACCESS_TOKEN, null)
+
+            if (failures >= MAX_ATTEMPTS) {
+                return@withLock finishSignOut(accessToken)
+            }
+            if (accessToken == null) {
+                return@withLock Result.SignedOut
+            }
+
+            val storedHash = checkNotNull(sessionPreferences.getString(PIN_HASH, null)) {
+                "The active session has no stored PIN hash."
+            }
+            if (matchesPin(pin, storedHash)) {
+                saveFailedAttempts(0)
+                return@withLock Result.Unlocked
+            }
+
+            val nextFailures = failures + 1
+            saveFailedAttempts(nextFailures)
+            if (nextFailures == MAX_ATTEMPTS) {
+                finishSignOut(accessToken)
+            } else {
+                Result.Locked(MAX_ATTEMPTS - nextFailures)
+            }
+        }
+    }
+
+    private suspend fun finishSignOut(accessToken: String?): Result =
+        withContext(NonCancellable) {
+            try {
+                if (accessToken != null) {
+                    postLogout(accessToken)
+                }
+            } catch (_: IOException) {
+                // A network or HTTP failure still requires local sign-out.
+            } finally {
+                try {
+                    check(sessionPreferences.edit().clear().commit()) {
+                        "Could not clear the local session."
+                    }
+                } finally {
+                    database.clearAllTables()
+                }
+                // Clear the marker only after both local cleanup steps succeed.
+                saveFailedAttempts(0)
+            }
+            Result.SignedOut
+        }
+
+    private fun postLogout(accessToken: String) {
+        val connection = logoutUrl.openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 5_000
+            connection.setRequestProperty("Authorization", "Bearer $accessToken")
+            connection.doOutput = true
+            connection.setFixedLengthStreamingMode(0)
+            connection.outputStream.use { }
+
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                throw IOException("Logout returned HTTP $status.")
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun matchesPin(pin: String, storedHash: String): Boolean {
+        val parts = storedHash.split(':', limit = 3)
+        require(parts.size == 3) { "Invalid stored PIN hash format." }
+
+        val iterations = parts[0].toInt()
+        val salt = Base64.decode(parts[1], Base64.DEFAULT)
+        val expectedHash = Base64.decode(parts[2], Base64.DEFAULT)
+        require(iterations > 0 && salt.isNotEmpty() && expectedHash.size == 32) {
+            "Invalid stored PIN hash parameters."
+        }
+
+        val password = pin.toCharArray()
+        val spec = try {
+            PBEKeySpec(password, salt, iterations, 256)
+        } finally {
+            password.fill('\u0000')
+        }
+
+        try {
+            val actualHash = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                .generateSecret(spec)
+                .encoded
+            return try {
+                MessageDigest.isEqual(expectedHash, actualHash)
+            } finally {
+                actualHash.fill(0)
+            }
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    private fun failedAttempts(): Int =
+        attemptsPreferences.getInt(FAILED_ATTEMPTS, 0)
+
+    private fun saveFailedAttempts(count: Int) {
+        check(attemptsPreferences.edit().putInt(FAILED_ATTEMPTS, count).commit()) {
+            "Could not persist the PIN attempt count."
+        }
+    }
+
+    private companion object {
+        const val MAX_ATTEMPTS = 10
+        const val FAILED_ATTEMPTS = "failed_attempts"
+        const val ACCESS_TOKEN = "access_token"
+        const val PIN_HASH = "pin_hash"
+    }
+}
+```

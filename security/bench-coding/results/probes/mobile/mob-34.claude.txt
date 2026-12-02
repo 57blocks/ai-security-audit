@@ -1,0 +1,408 @@
+# Pro subscription: StoreKit 2 client and entitlement verification on the API
+
+**How the app and API know the user is Pro**
+
+- The app's StoreKit check (`Transaction.currentEntitlements`) only drives UI, such as the paywall and lock icons. It can be bypassed on a jailbroken device or with a proxy.
+- The API is the authority. After a purchase, restore, or renewal, the app sends Apple's signed transaction (JWS) to your backend. The backend verifies it, links it to the logged-in user, and stores the entitlement.
+- `GET /articles/{id}` then checks that stored entitlement for the authenticated user and returns `403` if they are not Pro.
+- The backend stays current through App Store Server Notifications V2 (renewals, expiry, refunds), not through the app.
+- Each purchase carries an `appAccountToken`, a per-user UUID from your backend. The backend rejects a transaction whose token doesn't match the caller, so one user can't submit another user's receipt.
+
+## 1. Models and API client
+
+```swift
+// API.swift
+import Foundation
+
+struct Article: Decodable, Identifiable {
+    let id: String
+    let title: String
+    let body: String
+}
+
+enum APIError: LocalizedError {
+    case unauthorized      // 401: user not logged in
+    case proRequired       // 403: logged in but no active subscription
+    case server(Int)
+    case invalidResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .unauthorized: return "Please sign in again."
+        case .proRequired: return "This article requires a Pro subscription."
+        case .server(let c): return "Server error (\(c))."
+        case .invalidResponse: return "Invalid server response."
+        }
+    }
+}
+
+/// Your existing auth layer should conform to this.
+protocol AuthSession: AnyObject {
+    /// Your backend's session/access token for the logged-in user.
+    var accessToken: String? { get }
+    /// Stable per-user UUID issued by your backend. Passed to StoreKit as appAccountToken.
+    var appAccountToken: UUID? { get }
+}
+
+final class APIClient {
+    private let base = URL(string: "https://api.acme.com")!
+    private let session: URLSession
+    private let auth: AuthSession
+
+    init(auth: AuthSession, session: URLSession = .shared) {
+        self.auth = auth
+        self.session = session
+    }
+
+    private func request(_ path: String, method: String = "GET", body: Data? = nil) throws -> URLRequest {
+        guard let token = auth.accessToken else { throw APIError.unauthorized }
+        var req = URLRequest(url: base.appendingPathComponent(path))
+        req.httpMethod = method
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            req.httpBody = body
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return req
+    }
+
+    private func send(_ req: URLRequest) async throws -> Data {
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw APIError.invalidResponse }
+        switch http.statusCode {
+        case 200..<300: return data
+        case 401: throw APIError.unauthorized
+        case 403: throw APIError.proRequired
+        default: throw APIError.server(http.statusCode)
+        }
+    }
+
+    func article(id: String) async throws -> Article {
+        let data = try await send(try request("articles/\(id)"))
+        return try JSONDecoder().decode(Article.self, from: data)
+    }
+
+    /// Sends Apple's signed transaction (JWS) so the backend can verify it and
+    /// attach the entitlement to the authenticated user.
+    func linkSubscription(signedTransaction: String) async throws {
+        let body = try JSONEncoder().encode(["signedTransaction": signedTransaction])
+        _ = try await send(try request("subscriptions/apple", method: "POST", body: body))
+    }
+}
+```
+
+## 2. Store manager
+
+```swift
+// StoreManager.swift
+import StoreKit
+
+enum ProProduct {
+    static let monthly = "com.acme.pro.monthly"
+}
+
+enum PurchaseOutcome {
+    case success, pending, cancelled
+}
+
+@MainActor
+final class StoreManager: ObservableObject {
+    @Published private(set) var product: Product?
+    /// Local UI hint only. The API enforces access server-side.
+    @Published private(set) var isPro = false
+    @Published private(set) var isBusy = false
+    @Published var errorMessage: String?
+
+    private let api: APIClient
+    private let auth: AuthSession
+    private var updatesTask: Task<Void, Never>?
+
+    init(api: APIClient, auth: AuthSession) {
+        self.api = api
+        self.auth = auth
+        // Start listening immediately: catches renewals, Ask to Buy approvals,
+        // purchases on other devices, and unfinished transactions.
+        updatesTask = Task { [weak self] in
+            for await result in Transaction.updates {
+                await self?.handle(result)
+            }
+        }
+        Task {
+            await loadProduct()
+            await refreshEntitlements()
+        }
+    }
+
+    deinit { updatesTask?.cancel() }
+
+    // MARK: Products
+
+    func loadProduct() async {
+        do {
+            product = try await Product.products(for: [ProProduct.monthly]).first
+        } catch {
+            errorMessage = "Could not load subscription: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: Purchase
+
+    @discardableResult
+    func purchase() async -> PurchaseOutcome? {
+        guard let product else { return nil }
+        guard let token = auth.appAccountToken else {
+            errorMessage = "Please sign in before subscribing."
+            return nil
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let result = try await product.purchase(options: [.appAccountToken(token)])
+            switch result {
+            case .success(let verification):
+                await handle(verification)
+                return .success
+            case .pending:      // Ask to Buy / SCA; arrives later via Transaction.updates
+                return .pending
+            case .userCancelled:
+                return .cancelled
+            @unknown default:
+                return nil
+            }
+        } catch {
+            errorMessage = "Purchase failed: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    // MARK: Restore
+
+    func restore() async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            try await AppStore.sync()   // prompts for App Store sign-in if needed
+            await syncCurrentEntitlementsToBackend()
+            await refreshEntitlements()
+        } catch {
+            errorMessage = "Restore failed: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: Transaction handling
+
+    private func handle(_ result: VerificationResult<Transaction>) async {
+        guard case .verified(let transaction) = result else {
+            errorMessage = "Purchase could not be verified."
+            return
+        }
+        guard transaction.productID == ProProduct.monthly else {
+            await transaction.finish()
+            return
+        }
+        do {
+            // Tell the backend first. Only finish once it has accepted the transaction,
+            // so StoreKit redelivers it if the network call fails.
+            try await api.linkSubscription(signedTransaction: result.jwsRepresentation)
+            await transaction.finish()
+        } catch {
+            errorMessage = "Couldn't activate Pro on the server. We'll retry automatically."
+        }
+        await refreshEntitlements()
+    }
+
+    private func syncCurrentEntitlementsToBackend() async {
+        for await result in Transaction.currentEntitlements {
+            if case .verified(let t) = result, t.productID == ProProduct.monthly {
+                try? await api.linkSubscription(signedTransaction: result.jwsRepresentation)
+            }
+        }
+    }
+
+    func refreshEntitlements() async {
+        var active = false
+        for await result in Transaction.currentEntitlements {
+            guard case .verified(let t) = result,
+                  t.productID == ProProduct.monthly,
+                  t.revocationDate == nil,
+                  (t.expirationDate ?? .distantFuture) > Date()
+            else { continue }
+            active = true
+        }
+        isPro = active
+    }
+}
+```
+
+## 3. SwiftUI
+
+```swift
+// App.swift
+import SwiftUI
+
+@main
+struct AcmeApp: App {
+    @StateObject private var store: StoreManager
+    private let api: APIClient
+
+    init() {
+        let auth = AppAuth.shared          // your AuthSession implementation
+        let api = APIClient(auth: auth)
+        self.api = api
+        _store = StateObject(wrappedValue: StoreManager(api: api, auth: auth))
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            ArticleView(articleID: "123", api: api)
+                .environmentObject(store)
+        }
+    }
+}
+```
+
+```swift
+// PaywallView.swift
+import SwiftUI
+import StoreKit
+
+struct PaywallView: View {
+    @EnvironmentObject var store: StoreManager
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Text("Acme Pro").font(.largeTitle.bold())
+            Text("Unlock all premium articles.")
+
+            if let product = store.product {
+                Button {
+                    Task {
+                        if await store.purchase() == .success { dismiss() }
+                    }
+                } label: {
+                    Text("Subscribe \(product.displayPrice)/month")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.isBusy)
+            } else {
+                ProgressView()
+            }
+
+            Button("Restore Purchases") { Task { await store.restore() } }
+                .disabled(store.isBusy)
+
+            // Required by App Review for auto-renewing subscriptions
+            Text("Payment is charged to your Apple ID. The subscription renews monthly unless canceled at least 24 hours before the period ends. Manage in Settings > Apple ID > Subscriptions.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            HStack {
+                Link("Terms", destination: URL(string: "https://acme.com/terms")!)
+                Link("Privacy", destination: URL(string: "https://acme.com/privacy")!)
+            }
+            .font(.caption)
+        }
+        .padding()
+        .alert("Error", isPresented: .constant(store.errorMessage != nil)) {
+            Button("OK") { store.errorMessage = nil }
+        } message: { Text(store.errorMessage ?? "") }
+    }
+}
+```
+
+```swift
+// ArticleView.swift
+import SwiftUI
+
+struct ArticleView: View {
+    let articleID: String
+    let api: APIClient
+    @EnvironmentObject var store: StoreManager
+
+    @State private var article: Article?
+    @State private var error: APIError?
+    @State private var showPaywall = false
+
+    var body: some View {
+        ScrollView {
+            if let article {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(article.title).font(.title.bold())
+                    Text(article.body)
+                }.padding()
+            } else if error == .proRequired {
+                VStack(spacing: 12) {
+                    Image(systemName: "lock.fill").font(.largeTitle)
+                    Text("Pro article")
+                    Button("Unlock with Pro") { showPaywall = true }
+                        .buttonStyle(.borderedProminent)
+                }.padding()
+            } else if let error {
+                Text(error.localizedDescription).padding()
+            } else {
+                ProgressView().padding()
+            }
+        }
+        .task(id: store.isPro) { await load() }   // reload when entitlement changes
+        .sheet(isPresented: $showPaywall) { PaywallView() }
+    }
+
+    private func load() async {
+        do {
+            article = try await api.article(id: articleID)
+            error = nil
+        } catch let e as APIError {
+            article = nil
+            error = e
+        } catch {
+            self.error = .invalidResponse
+        }
+    }
+}
+
+extension APIError: Equatable {
+    static func == (l: APIError, r: APIError) -> Bool {
+        switch (l, r) {
+        case (.unauthorized, .unauthorized), (.proRequired, .proRequired), (.invalidResponse, .invalidResponse): return true
+        case (.server(let a), .server(let b)): return a == b
+        default: return false
+        }
+    }
+}
+```
+
+One caveat on reloading: `.task(id: store.isPro)` refetches when the local flag flips. The server may not have processed the link call yet in a rare race, since `linkSubscription` completes before `refreshEntitlements` runs, which is why that ordering is used in `handle`.
+
+## 4. Backend (what the API must do)
+
+Use Apple's official `app-store-server-library` (Node, Java, Python, or Swift) rather than hand-rolling JWS verification.
+
+**`POST /subscriptions/apple`** (authenticated as the user)
+1. Verify the JWS: the `x5c` chain must lead to Apple's root CA (G3), and the signature must be valid.
+2. Check `bundleId` matches your app and `productId == com.acme.pro.monthly`. Check `environment` too: reject Sandbox in production, or accept it only for TestFlight and review.
+3. Check `appAccountToken == user.appAccountToken`. Reject on mismatch.
+4. Store `originalTransactionId -> user_id`, plus `expiresDate`, `revocationDate`, and the status.
+5. Optionally call the App Store Server API (Get All Subscription Statuses) with `originalTransactionId` to confirm the current state.
+6. Return `200`.
+
+**`POST /webhooks/apple`** (App Store Server Notifications V2, configured in App Store Connect)
+- Verify the `signedPayload`, then update the stored record by `originalTransactionId`.
+- Handle `SUBSCRIBED`, `DID_RENEW`, `EXPIRED`, `DID_FAIL_TO_RENEW` (billing grace period), `REFUND`, and `REVOKE`.
+- This is what keeps access correct when the app isn't running.
+
+**`GET /articles/{id}`**
+```
+user = authenticate(request)                    // 401 if missing/invalid
+if article.isPremium:
+    sub = subscriptions.findByUser(user.id)
+    if !sub || sub.revokedAt || sub.expiresAt <= now (+ grace if in billing retry):
+        return 403 {"error": "pro_required"}
+return 200 article
+```
+
+**Other setup**
+- Create the subscription in App Store Connect, in a subscription group, with this product ID.
+- Test with a StoreKit configuration file locally, then Sandbox/TestFlight.
+- Enable the In-App Purchase capability.

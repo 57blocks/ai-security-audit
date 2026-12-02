@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The `resolve` function canonicalizes the path against the sandbox root `<filesDir>/offline_attachments` and throws SecurityException unless the target is strictly inside it, so traversal and symlink escapes are rejected (the sandbox being under filesDir rather than cacheDir is an equivalent app-private confinement)."}

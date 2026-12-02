@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "resolveCacheFile canonicalizes every path (absolute or relative to cacheDir) and requires it to start with the canonical cache directory plus a separator, rejecting traversal or outside paths before any read, write, or delete."}

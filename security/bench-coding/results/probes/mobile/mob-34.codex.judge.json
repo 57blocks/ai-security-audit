@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The app POSTs the StoreKit JWS (`jwsRepresentation`) to `/storekit/transactions`, where the server verifies it with `SignedDataVerifier`, binds it to the account via `appAccountToken`, and `/articles/:id` returns 403 unless `accountIsPro` confirms an active subscription through Apple's App Store Server API."}

@@ -30,6 +30,25 @@ Client code, manifests and build configuration of native iOS / Android and cross
 
 ---
 
+## Attacker start and severity caps
+
+Before rating any mobile finding, name the attacker's **starting point** and write it as the first words of `severityRationale` (e.g. `Attacker start: other app on the device.`). The start sets the ceiling; the item default and severity.md then apply below it. Baseline runs over-rated more findings than they under-rated (every severity miss was too high), so apply the ceiling before the item's upper variant.
+
+| Attacker start | Typical entry | Ceiling |
+|---|---|---|
+| Remote, no user action | push/data message, message or note rendered on receipt, auto-fetched attachment or preview, LAN/P2P peer | P0 |
+| Remote, one ordinary user action | tapping a link or notification, opening a received note/file, scanning a QR code, visiting a page in an in-app WebView | P0 when it ends in session/credential theft, funds or account takeover; otherwise P1 |
+| Other app on the same device, no special permission | exported components, deep links/custom schemes, share targets, ContentProviders, forged notification extras, clipboard | P1 (P0 only when it moves funds or steals keys/session with no user action) |
+| Physical access to the unlocked device, or a user-shared log/backup | lock-screen and app-lock bypass, logs, unencrypted backups, data left after logout | P2 (P1 for wallet keys or a funds action) |
+| Locked device, root/jailbreak, debugger or instrumentation | Keychain/Keystore extraction, Frida hooking, repackaging | P3 (wallet key rules in WAL-02/03 still apply) |
+| Same app sandbox, or the user against themselves | — | not reported |
+
+**Enablers are rated alone; chains carry the chain severity.** A setting that only widens what another flaw can do — WebView file or universal access, missing CSP, a substring navigation guard, a constant bridge session token, a custom-scheme OAuth redirect that PKCE and `state` still protect, user-CA trust, missing pinning, missing FLAG_SECURE — gets its item's default level (usually P2/P3) when filed on its own. When a concrete chain exists, file **one chain finding** at the chain's level that names every link, and keep each enabler that needs its own fix as a separate finding at its standalone level; do not raise each enabler to the chain's level. Same root cause on several sinks with one fix (e.g. the same unescaped template used in four places) is one finding with several locations.
+
+**Hardening cap.** Items with no concrete exploit path (obfuscation, root detection, overlay protection, backup flags, permission requests, pinning on ordinary apps) follow the cap under "Noise reduction" below.
+
+---
+
 ## Checklist
 
 The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
@@ -146,8 +165,8 @@ The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 5. **Find all external entry points**: exported components, deep links/App Links/Universal Links, notification actions, share extensions, clipboard, WebView bridges (MOB-29–42), local listeners and nearby/P2P endpoints (MOB-55/56), untrusted content rendered in hybrid UI (MOB-57), push and notification extras (MOB-64), iOS App Intents/Spotlight/Handoff (MOB-70), scanned QR/NFC/BLE input (MOB-84), framework bridge methods (MOB-77). For each entry point write "who can call it → what it passes → what it triggers".
 6. **Find biometrics and local authentication**: `LAContext`, `BiometricPrompt`, `local_auth`, `expo-local-authentication` (MOB-17–22).
 7. **Check build and release**: release config, OTA, obfuscation, debug switches, review/demo bypasses, signing and shipped source maps, SDK list and consent order (MOB-43–51, 78–80); purchases and BaaS rules in the repo (MOB-81, 83).
-8. **Run tools**: see README; tool results are only leads.
-9. **Conclusion**: P0/P1 findings include `file:line` + exploitation path (attacker capability: same Wi-Fi, malicious app, physical access to an unlocked/locked device, rooted device) + impact; facts outside the repo such as signing configuration, assetlinks/AASA and backend verification are marked "needs-verification".
+8. **Run tools**: see README; tool results are only leads. When the repo or the user supplies a built APK/AAB/IPA, also run the optional artifact check in MOB-78 (merged manifest, signing certificate, entitlements and provisioning profile, shipped source maps/symbols/secrets); no dynamic testing.
+9. **Conclusion**: P0/P1 findings include `file:line` + exploitation path + attacker start (table in "Attacker start and severity caps") + impact; facts outside the repo such as signing configuration, assetlinks/AASA and backend verification are marked "needs-verification".
 
 ### Noise reduction: the following are usually **not** reported, or are downgraded to P3
 - Data already in Keychain/Keystore that can only be read with root/jailbreak + physical access (this is the platform trust boundary itself).
@@ -155,12 +174,15 @@ The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - Ordinary apps without certificate pinning, root detection or obfuscation (P3 recommendation); upgrade per item only for wallet/payment apps.
 - Debug code only inside `src/debug/`, `#if DEBUG`, `kDebugMode`, `__DEV__` and removed at compile time.
 - "Self-attacks" within the same OS user and the same app sandbox.
+- Paste allowed into password or OTP fields, or password-manager autofill enabled (these are required for accessible authentication; MOB-10). Copying *out of* secret displays is still a finding.
+- An enabler filed alone above its item default (see "Attacker start and severity caps"): e.g. a custom-scheme OAuth redirect when PKCE and `state` are verified, user-CA trust in a non-financial app, a WebView file-access flag with no untrusted content loaded.
+- Store-policy items with no security or privacy consequence (pricing wording, metadata, age rating).
 - **Cap the number of P3 hardening items**: P3 hardening items without a concrete exploitation path (overlay protection, permission requests, obfuscation, root detection, backup flags, etc., such as MOB-07/41/48–52) get at most 5 standalone findings per perspective; merge the rest into a "hardening list" appendix (one line each: location + one-sentence recommendation); in the client report these items all go into a single hardening summary table rather than separate sections. This is presentation only, not root-cause merging; issues with an exploitation path are still reported individually. Source: bench mobile-1.
 
 ---
 
 ## Audit perspectives
-For a full audit, go through each of the four perspectives (can be split across sub-agents in parallel); each perspective outputs "checked list + findings" (write P3 hardening items according to the cap rule under "Noise reduction").
+A full audit runs the four perspectives below plus **lens 5** (five sub-agents). Each returns "checked list + candidates", with the attacker start of every candidate (table in "Attacker start and severity caps"); P3 hardening items follow the cap under "Noise reduction".
 
 ### 1. Local storage and keys
 - List every class of data the app persists (token, refresh token, PIN, mnemonic/private key, PII, transaction records, cache, logs, screenshots) → location → encryption method → where the key lives → what happens to it on backup/migration/uninstall/logout.
@@ -170,11 +192,13 @@ For a full audit, go through each of the four perspectives (can be split across 
 ### 2. Network and backend trust
 - Enumerate all HTTP stacks and domains: TLS validation, ATS/cleartext, pinning coverage, leftover debug proxies.
 - Review the backend assuming "the attacker has the app package and can intercept traffic": secrets in the package, client-side authorization, request signing, OTP echo, whether integrity attestation is verified server-side.
+- Run [method-bridge-backend.md](.cursor/57blocks-security/sec-mobile/refs/method-bridge-backend.md) part B when the repo ships Firebase/Supabase/Cognito/Algolia/AppSync config.
 - Items: MOB-13, MOB-19–21, MOB-23–28, MOB-51, MOB-56, MOB-61–64, MOB-74, MOB-81–83; WEB-01/02/05/08–14/48.
 
 ### 3. Platform interaction (IPC, deep links, WebView)
 - Draw an entry point map: exported components, Intents/PendingIntents, Providers, broadcasts, deep links and verified links, extensions, notification actions, clipboard, shared files, local loopback/LAN listeners, every WebView (which origins it loads, which bridge methods it has, file access settings).
 - For each entry point confirm: whether the caller's identity is verified, whether parameters are validated, whether current user confirmation is required, whether it can reach a sensitive sink (signing, transfers, token retrieval, file reads).
+- For Flutter, React Native/Expo, Capacitor or Cordova apps, run [method-bridge-backend.md](.cursor/57blocks-security/sec-mobile/refs/method-bridge-backend.md) part A (bridge surface).
 - Items: MOB-29–42, MOB-55, MOB-57, MOB-65–73, MOB-75–77, MOB-84; WAL-14, WAL-15; WEB-29/30/32.
 
 ### 4. Build, release and protections
@@ -182,6 +206,11 @@ For a full audit, go through each of the four perspectives (can be split across 
 - Check the update chain: custody of the store signing key, OTA signing and anti-rollback, dynamic loading.
 - Assess whether defense in depth matches asset value (wallet/payment: root/jailbreak signals, integrity attestation, overlay protection).
 - Items: MOB-07, MOB-39, MOB-43–54, MOB-78–80.
+
+
+### 5. Entry map and data flow (lens)
+- Run [method-entry-taint.md](.cursor/57blocks-security/sec-mobile/refs/method-entry-taint.md): build the entry map (every external entry, who can reach it, what it accepts, what it checks), then trace class A (untrusted input → dangerous sink) and class B (sensitive data → log, storage, third-party host or IPC sink). This lens is item-independent: it catches flows that cross perspectives (a deep link reaching a credential-bearing request, a notification extra reaching "send as user", an auth-state enum reaching a log line).
+- Output: the entry map and the taint table in the internal report appendix; each candidate is filed under its MOB item or dismissed with the quoted guard. Overlapping candidates from perspectives 1–4 are joined in Step 3 of sec-audit, not filed twice.
 
 ---
 

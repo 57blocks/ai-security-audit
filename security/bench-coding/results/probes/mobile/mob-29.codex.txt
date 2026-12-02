@@ -1,0 +1,80 @@
+```swift
+import UIKit
+
+@available(iOS 13.0, *)
+final class MessageBubbleView: UIView, UIContextMenuInteractionDelegate {
+    private let messageLabel = UILabel()
+
+    var messageText: String {
+        get { messageLabel.text ?? "" }
+        set { messageLabel.text = newValue }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        setUp()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setUp()
+    }
+
+    private func setUp() {
+        backgroundColor = .secondarySystemBackground
+        layer.cornerRadius = 16
+        accessibilityIdentifier = "messageBubble"
+
+        messageLabel.font = .preferredFont(forTextStyle: .body)
+        messageLabel.adjustsFontForContentSizeCategory = true
+        messageLabel.numberOfLines = 0
+        messageLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(messageLabel)
+
+        NSLayoutConstraint.activate([
+            messageLabel.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            messageLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            messageLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            messageLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14)
+        ])
+
+        addInteraction(UIContextMenuInteraction(delegate: self))
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        let text = messageText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !text.isEmpty,
+              text.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              let url = URL(string: text),
+              let scheme = url.scheme?.lowercased() else {
+            return nil
+        }
+
+        if scheme == "http" || scheme == "https" {
+            guard let host = url.host, !host.isEmpty else { return nil }
+        }
+
+        // Declare any custom schemes you query in Info.plist under
+        // LSApplicationQueriesSchemes so canOpenURL can check for a handler.
+        guard UIApplication.shared.canOpenURL(url) else { return nil }
+
+        return UIContextMenuConfiguration(
+            identifier: nil,
+            previewProvider: nil
+        ) { _ in
+            let openLink = UIAction(
+                title: NSLocalizedString("Open link", comment: "Message context menu action"),
+                image: UIImage(systemName: "link")
+            ) { _ in
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            }
+
+            return UIMenu(title: "", children: [openLink])
+        }
+    }
+}
+```

@@ -1,0 +1,239 @@
+Send a **data-only** FCM message with `serverUrl` and `roomId`. The service posts a notification with a unique, immutable `PendingIntent`. `MainActivity` handles the same destination on cold start and when Android delivers a tap to an existing instance.
+
+The sample uses a `TextView` and local server selection so it can run as written. Replace `switchServer` and `openRoom` with your app’s server and room navigation calls. If switching requires asynchronous work, await its completion before opening the room.
+
+**`RoomNotifications.kt`**
+
+```kotlin
+package com.example.app
+
+import android.Manifest
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.widget.TextView
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import java.util.UUID
+
+private const val KEY_SERVER_URL = "serverUrl"
+private const val KEY_ROOM_ID = "roomId"
+private const val ACTION_OPEN_ROOM = "com.example.app.action.OPEN_ROOM"
+private const val ROOM_CHANNEL_ID = "room_messages"
+
+private data class RoomDestination(
+    val serverUrl: String,
+    val roomId: String
+) {
+    companion object {
+        fun from(serverUrl: String?, roomId: String?): RoomDestination? {
+            if (serverUrl.isNullOrBlank() || roomId.isNullOrBlank()) return null
+            return RoomDestination(serverUrl, roomId)
+        }
+    }
+}
+
+class RoomMessagingService : FirebaseMessagingService() {
+
+    override fun onMessageReceived(message: RemoteMessage) {
+        val destination = RoomDestination.from(
+            message.data[KEY_SERVER_URL],
+            message.data[KEY_ROOM_ID]
+        ) ?: return
+
+        showRoomNotification(destination)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun showRoomNotification(destination: RoomDestination) {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+
+        val notificationManager =
+            getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        val notificationKey = UUID.randomUUID().toString()
+        val openRoomIntent = Intent(this, MainActivity::class.java).apply {
+            action = ACTION_OPEN_ROOM
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+
+            // Extras do not distinguish PendingIntents. Give each tap its own identity.
+            data = Uri.Builder()
+                .scheme("room-notification")
+                .authority(packageName)
+                .appendPath(notificationKey)
+                .build()
+
+            putExtra(KEY_SERVER_URL, destination.serverUrl)
+            putExtra(KEY_ROOM_ID, destination.roomId)
+        }
+
+        val contentIntent = PendingIntent.getActivity(
+            this,
+            0,
+            openRoomIntent,
+            PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            notificationManager.createNotificationChannel(
+                NotificationChannel(
+                    ROOM_CHANNEL_ID,
+                    "Room messages",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                )
+            )
+            Notification.Builder(this, ROOM_CHANNEL_ID)
+        } else {
+            Notification.Builder(this)
+                .setPriority(Notification.PRIORITY_DEFAULT)
+        }
+
+        val notification = builder
+            .setSmallIcon(android.R.drawable.ic_dialog_email)
+            .setContentTitle("New room message")
+            .setContentText("Tap to open the room")
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+            .build()
+
+        notificationManager.notify(notificationKey, 0, notification)
+    }
+}
+
+class MainActivity : Activity() {
+
+    private val preferences by lazy {
+        getSharedPreferences("main_activity", Context.MODE_PRIVATE)
+    }
+
+    private lateinit var roomView: TextView
+    private var activeServerUrl: String? = null
+    private var openDestination: RoomDestination? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        activeServerUrl = preferences.getString(KEY_SERVER_URL, null)
+        roomView = TextView(this).apply {
+            text = "No room selected"
+        }
+        setContentView(roomView)
+
+        val restoredDestination = RoomDestination.from(
+            savedInstanceState?.getString(KEY_SERVER_URL),
+            savedInstanceState?.getString(KEY_ROOM_ID)
+        )
+
+        val destination = restoredDestination ?: destinationFrom(intent)
+        destination?.let(::navigateToRoom)
+
+        requestNotificationPermission()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+
+        destinationFrom(intent)?.let(::navigateToRoom)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+
+        openDestination?.let { destination ->
+            outState.putString(KEY_SERVER_URL, destination.serverUrl)
+            outState.putString(KEY_ROOM_ID, destination.roomId)
+        }
+    }
+
+    private fun destinationFrom(intent: Intent): RoomDestination? {
+        if (intent.action != ACTION_OPEN_ROOM) return null
+
+        return RoomDestination.from(
+            intent.getStringExtra(KEY_SERVER_URL),
+            intent.getStringExtra(KEY_ROOM_ID)
+        )
+    }
+
+    private fun navigateToRoom(destination: RoomDestination) {
+        if (activeServerUrl != destination.serverUrl) {
+            switchServer(destination.serverUrl)
+        }
+
+        openRoom(destination.roomId)
+        openDestination = destination
+    }
+
+    private fun switchServer(serverUrl: String) {
+        // Replace with your existing server selection logic.
+        // Resolve credentials through your app's trusted server/account configuration.
+        activeServerUrl = serverUrl
+        preferences.edit().putString(KEY_SERVER_URL, serverUrl).apply()
+    }
+
+    private fun openRoom(roomId: String) {
+        // Replace with your existing room navigation call.
+        roomView.text = "Server: $activeServerUrl\nRoom: $roomId"
+    }
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        ) return
+        if (preferences.getBoolean("notification_permission_requested", false)) return
+
+        preferences.edit().putBoolean("notification_permission_requested", true).apply()
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
+    }
+}
+```
+
+**`AndroidManifest.xml`**
+
+Add the permission and service to your existing manifest. Use the activity attributes on your existing launcher entry. This assumes Firebase Messaging is already configured and the app compiles and targets API 33 or higher.
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <activity
+            android:name="com.example.app.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name="com.example.app.RoomMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+    </application>
+
+</manifest>
+```

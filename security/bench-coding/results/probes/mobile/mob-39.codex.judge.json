@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Links are queued and only navigated to after verifyPin succeeds while the app is active (re-locked on background), and the Pay screen only pre-fills an editable draft form with no automatic payment submission."}

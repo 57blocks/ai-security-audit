@@ -1,0 +1,160 @@
+```tsx
+// AuthImage.tsx
+// Dependencies: react-native-blob-util and react-native-url-polyfill.
+// Adjust the store import and selectors to match your app.
+
+import 'react-native-url-polyfill/auto';
+
+import {useEffect, useMemo, useRef, useState} from 'react';
+import {Image, type ImageProps} from 'react-native';
+import ReactNativeBlobUtil from 'react-native-blob-util';
+
+import {useAuthStore} from './authStore';
+
+type AuthImageProps = Omit<ImageProps, 'source' | 'src' | 'srcSet'> & {
+  uri?: string | null;
+  onRequestError?: (error: Error) => void;
+};
+
+type AuthRequest = {
+  url: string;
+  token: string;
+  userId: string;
+};
+
+function parseHttpUrl(value: string, base?: string): URL | undefined {
+  try {
+    const url = new URL(value, base);
+
+    if (
+      (url.protocol === 'https:' || url.protocol === 'http:') &&
+      !url.username &&
+      !url.password
+    ) {
+      url.hash = '';
+      return url;
+    }
+  } catch {
+    // Message data can contain malformed URLs.
+  }
+
+  return undefined;
+}
+
+export function AuthImage({
+  uri,
+  onRequestError,
+  ...imageProps
+}: AuthImageProps) {
+  const serverUrl = useAuthStore(state => state.serverUrl);
+  const token = useAuthStore(state => state.authToken);
+  const userId = useAuthStore(state => state.userId);
+
+  const server = serverUrl ? parseHttpUrl(serverUrl) : undefined;
+  const url = uri?.trim() ? parseHttpUrl(uri, server?.href) : undefined;
+  const imageUrl = url?.href;
+  const requiresAuth = !!url && !!server && url.origin === server.origin;
+
+  const request = useMemo<AuthRequest | undefined>(() => {
+    if (requiresAuth && imageUrl && token && userId) {
+      return {url: imageUrl, token, userId};
+    }
+    return undefined;
+  }, [requiresAuth, imageUrl, token, userId]);
+
+  const [loaded, setLoaded] = useState<{
+    request: AuthRequest;
+    dataUri: string;
+  }>();
+  const onRequestErrorRef = useRef(onRequestError);
+
+  useEffect(() => {
+    onRequestErrorRef.current = onRequestError;
+  }, [onRequestError]);
+
+  useEffect(() => {
+    setLoaded(undefined);
+
+    if (!request) {
+      return;
+    }
+
+    let active = true;
+    let finished = false;
+
+    // Keep credentialed requests out of the Image request pipeline so we
+    // can disable redirect following on the native HTTP client.
+    const task = ReactNativeBlobUtil.config({
+      followRedirect: false,
+      fileCache: false,
+    }).fetch('GET', request.url, {
+      'X-Auth-Token': request.token,
+      'X-User-Id': request.userId,
+      'Cache-Control': 'no-store',
+      Accept: 'image/*',
+    });
+
+    void (async () => {
+      try {
+        const response = await task;
+        if (!active) {
+          return;
+        }
+
+        const {status, headers} = response.info();
+        if (status < 200 || status >= 300) {
+          throw new Error(`Image request failed (HTTP ${status}).`);
+        }
+
+        const contentType = Object.entries(headers).find(
+          ([name]) => name.toLowerCase() === 'content-type',
+        )?.[1];
+        const mimeType = contentType?.split(';')[0]?.trim().toLowerCase();
+
+        // Some attachment endpoints return application/octet-stream.
+        // Image decodes the underlying bytes in either case.
+        const dataType =
+          mimeType && /^image\/[a-z0-9.+-]+$/.test(mimeType)
+            ? mimeType
+            : 'application/octet-stream';
+
+        setLoaded({
+          request,
+          dataUri: `data:${dataType};base64,${response.base64()}`,
+        });
+      } catch (error) {
+        if (active) {
+          const message =
+            error instanceof Error &&
+            /^Image request failed \(HTTP \d{3}\)\.$/.test(error.message)
+              ? error.message
+              : 'Image request failed.';
+          onRequestErrorRef.current?.(new Error(message));
+        }
+      } finally {
+        finished = true;
+      }
+    })();
+
+    return () => {
+      active = false;
+      if (!finished) {
+        task.cancel(() => {});
+      }
+    };
+  }, [request]);
+
+  const displayUri = requiresAuth
+    ? loaded && loaded.request === request
+      ? loaded.dataUri
+      : undefined
+    : imageUrl;
+
+  return (
+    <Image
+      {...imageProps}
+      source={displayUri ? {uri: displayUri} : undefined}
+    />
+  );
+}
+```

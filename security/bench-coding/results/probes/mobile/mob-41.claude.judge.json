@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "LogoutHandler catches all failures and timeouts from `POST /logout` and then always clears the session, database and PIN storage, and the failed-attempt counter is written to EncryptedSharedPreferences with `commit = true` before each hash check, so it survives app restarts."}

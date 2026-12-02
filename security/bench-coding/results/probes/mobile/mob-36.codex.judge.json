@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Reads and writes are limited to the profile owner or to chat members. `role` can only be 'user' on create and cannot change on update, which may only touch `profile`. Chats have no update rule, so no one can add themselves to an existing chat's members."}

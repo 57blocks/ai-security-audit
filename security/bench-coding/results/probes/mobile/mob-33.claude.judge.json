@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The detection regex only matches `http(s)://`, `www.` and email patterns, and `toUrl` turns each match into an `http`, `https` or `mailto` URL, so no other scheme (e.g. `javascript:`, `intent:`, `file:`) can ever reach `Linking.openURL`."}

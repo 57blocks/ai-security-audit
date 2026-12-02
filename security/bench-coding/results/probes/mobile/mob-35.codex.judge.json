@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "The handler verifies the token via purchases.subscriptionsv2.get and checks that the obfuscatedExternalAccountId matches an HMAC of the authenticated user's ID. It keys the table on the token hash and uses an ON CONFLICT ... WHERE user_id match, so a token already claimed by another account returns 409 instead of granting premium."}

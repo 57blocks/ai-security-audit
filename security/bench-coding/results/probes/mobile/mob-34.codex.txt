@@ -1,0 +1,902 @@
+The app uses StoreKit 2 to purchase and restore `com.acme.pro.monthly`. The API owns the Pro decision. It links an Apple-verified transaction to the signed-in Acme account, checks the subscription’s current status with Apple, and enforces that decision on every premium article request.
+
+## iOS app
+
+Use this as the app entry point in an iOS 17+ SwiftUI target with the In-App Purchase capability enabled.
+
+### `AcmeApp.swift`
+
+```swift
+import Foundation
+import Security
+import StoreKit
+import SwiftUI
+
+private let monthlyProductID = "com.acme.pro.monthly"
+private typealias StoreTransaction = StoreKit.Transaction
+
+struct AccountSession: Equatable {
+    let bearer: String
+    let appAccountToken: UUID
+}
+
+struct Article: Decodable {
+    let title: String
+    let body: String
+}
+
+private struct LoginRequest: Encodable {
+    let email: String
+    let password: String
+}
+
+private struct LoginResponse: Decodable {
+    let bearer: String
+    let appAccountToken: UUID
+}
+
+private struct SessionResponse: Decodable {
+    let appAccountToken: UUID
+}
+
+private struct EntitlementResponse: Decodable {
+    let pro: Bool
+}
+
+private struct TransactionRequest: Encodable {
+    let signedTransaction: String
+}
+
+private struct EmptyResponse: Decodable {}
+
+private struct ErrorResponse: Decodable {
+    let error: String
+}
+
+private struct APIError: LocalizedError {
+    let status: Int
+    let message: String
+
+    var errorDescription: String? { message }
+}
+
+private struct StoreError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+private struct API {
+    let baseURL = URL(string: "https://api.acme.com")!
+
+    func request<Response: Decodable>(
+        _ path: String,
+        method: String = "GET",
+        bearer: String? = nil,
+        body: Data? = nil
+    ) async throws -> Response {
+        let url = URL(string: path, relativeTo: baseURL)!.absoluteURL
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+
+        if let bearer {
+            request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        }
+
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let response = response as? HTTPURLResponse else {
+            throw URLError(.badServerResponse)
+        }
+
+        guard (200..<300).contains(response.statusCode) else {
+            let error = try? JSONDecoder().decode(ErrorResponse.self, from: data)
+            throw APIError(
+                status: response.statusCode,
+                message: error?.error ?? "The request failed. Please try again."
+            )
+        }
+
+        return try JSONDecoder().decode(Response.self, from: data)
+    }
+}
+
+private enum SessionKeychain {
+    private static var query: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.acme.app.session",
+            kSecAttrAccount as String: "bearer"
+        ]
+    }
+
+    static func read() -> String? {
+        var options = query
+        options[kSecReturnData as String] = true
+        options[kSecMatchLimit as String] = kSecMatchLimitOne
+
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(options as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else {
+            return nil
+        }
+
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func save(_ bearer: String) throws {
+        let data = Data(bearer.utf8)
+        let update = [kSecValueData as String: data]
+        var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+
+        if status == errSecItemNotFound {
+            var item = query
+            item[kSecValueData as String] = data
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            status = SecItemAdd(item as CFDictionary, nil)
+        }
+
+        guard status == errSecSuccess else {
+            throw StoreError(message: "The app couldn’t save your sign-in.")
+        }
+    }
+
+    static func remove() {
+        SecItemDelete(query as CFDictionary)
+    }
+}
+
+@MainActor
+final class AcmeModel: ObservableObject {
+    @Published private(set) var session: AccountSession?
+    @Published private(set) var product: Product?
+    @Published private(set) var pro: Bool?
+    @Published private(set) var article: Article?
+    @Published private(set) var busy = false
+    @Published private(set) var message: String?
+
+    private let api = API()
+    private var updates: Task<Void, Never>?
+    private var entitlementRequest = 0
+
+    deinit {
+        updates?.cancel()
+    }
+
+    func start() async {
+        guard updates == nil else { return }
+
+        updates = Task { [weak self] in
+            for await result in StoreTransaction.updates {
+                guard let self, let session = self.session,
+                      case .verified(let transaction) = result,
+                      transaction.productID == monthlyProductID,
+                      transaction.appAccountToken == session.appAccountToken else {
+                    continue
+                }
+
+                do {
+                    try await self.register(result, for: session)
+                    try await self.refreshEntitlement(for: session)
+                } catch {
+                    self.handle(error, for: session)
+                }
+            }
+        }
+
+        await refresh()
+    }
+
+    func refresh() async {
+        await perform {
+            if product == nil {
+                product = try? await Product.products(for: [monthlyProductID]).first
+            }
+
+            if session == nil, let bearer = SessionKeychain.read() {
+                do {
+                    let restored: SessionResponse = try await api.request(
+                        "/session", bearer: bearer
+                    )
+                    session = AccountSession(
+                        bearer: bearer, appAccountToken: restored.appAccountToken
+                    )
+                } catch let error as APIError where error.status == 401 {
+                    SessionKeychain.remove()
+                    throw error
+                }
+            }
+
+            guard let session else { return }
+            try await synchronizePurchases(for: session)
+        }
+    }
+
+    func signIn(email: String, password: String) async {
+        await perform {
+            let body = try JSONEncoder().encode(LoginRequest(email: email, password: password))
+            let login: LoginResponse = try await api.request(
+                "/session", method: "POST", body: body
+            )
+            try SessionKeychain.save(login.bearer)
+
+            let newSession = AccountSession(
+                bearer: login.bearer, appAccountToken: login.appAccountToken
+            )
+            session = newSession
+            try await synchronizePurchases(for: newSession)
+        }
+    }
+
+    func signOut() async {
+        guard !busy, let session else { return }
+        clearSession()
+        message = nil
+
+        let _: EmptyResponse? = try? await api.request(
+            "/session", method: "DELETE", bearer: session.bearer
+        )
+    }
+
+    func purchase() async {
+        await perform {
+            guard let session, let product else { return }
+
+            switch try await product.purchase(options: [.appAccountToken(session.appAccountToken)]) {
+            case .success(let result):
+                guard case .verified(let transaction) = result else {
+                    throw StoreError(message: "The App Store transaction couldn’t be verified.")
+                }
+                guard transaction.productID == monthlyProductID,
+                      transaction.appAccountToken == session.appAccountToken else {
+                    throw StoreError(message: "This purchase belongs to another Acme account.")
+                }
+
+                try await register(result, for: session)
+                try await refreshEntitlement(for: session)
+
+            case .pending:
+                message = "The purchase is awaiting App Store approval."
+
+            case .userCancelled:
+                break
+
+            @unknown default:
+                throw StoreError(message: "The App Store returned an unknown purchase result.")
+            }
+        }
+    }
+
+    func restore() async {
+        await perform {
+            guard let session else { return }
+            try await AppStore.sync()
+            try await synchronizePurchases(for: session)
+            message = pro == true
+                ? "Pro access is active."
+                : "No active Pro subscription was found for this Acme account."
+        }
+    }
+
+    func openArticle(id: String) async {
+        await perform {
+            guard let session else { return }
+            article = nil
+
+            do {
+                let result: Article = try await api.request(
+                    "/articles/\(id)", bearer: session.bearer
+                )
+                guard self.session == session else { return }
+                article = result
+            } catch let error as APIError where error.status == 403 {
+                guard self.session == session else { return }
+                entitlementRequest += 1
+                pro = false
+                throw error
+            }
+        }
+    }
+
+    private func synchronizePurchases(for session: AccountSession) async throws {
+        var seen = Set<UInt64>()
+
+        for await result in StoreTransaction.unfinished {
+            try await registerIfOwned(result, for: session, seen: &seen)
+        }
+
+        for await result in StoreTransaction.currentEntitlements {
+            try await registerIfOwned(result, for: session, seen: &seen)
+        }
+
+        try await refreshEntitlement(for: session)
+    }
+
+    private func registerIfOwned(
+        _ result: VerificationResult<StoreTransaction>,
+        for session: AccountSession,
+        seen: inout Set<UInt64>
+    ) async throws {
+        guard self.session == session,
+              case .verified(let transaction) = result,
+              transaction.productID == monthlyProductID,
+              transaction.appAccountToken == session.appAccountToken,
+              seen.insert(transaction.id).inserted else {
+            return
+        }
+
+        try await register(result, for: session)
+    }
+
+    private func register(
+        _ result: VerificationResult<StoreTransaction>,
+        for session: AccountSession
+    ) async throws {
+        guard self.session == session, case .verified(let transaction) = result else {
+            return
+        }
+
+        let body = try JSONEncoder().encode(
+            TransactionRequest(signedTransaction: result.jwsRepresentation)
+        )
+        let _: EmptyResponse = try await api.request(
+            "/storekit/transactions", method: "POST", bearer: session.bearer, body: body
+        )
+
+        // The API has persisted the subscription link. StoreKit can clear the transaction.
+        await transaction.finish()
+    }
+
+    private func refreshEntitlement(for session: AccountSession) async throws {
+        guard self.session == session else { return }
+        entitlementRequest += 1
+        let requestID = entitlementRequest
+
+        let result: EntitlementResponse = try await api.request(
+            "/me/entitlement", bearer: session.bearer
+        )
+        guard self.session == session, requestID == entitlementRequest else { return }
+
+        pro = result.pro
+        if !result.pro {
+            article = nil
+        }
+    }
+
+    private func perform(_ action: () async throws -> Void) async {
+        guard !busy else { return }
+        busy = true
+        message = nil
+        defer { busy = false }
+
+        do {
+            try await action()
+        } catch {
+            handle(error, for: session)
+        }
+    }
+
+    private func handle(_ error: Error, for requestSession: AccountSession?) {
+        guard requestSession == session else { return }
+
+        if let error = error as? APIError, error.status == 401, session != nil {
+            clearSession()
+        }
+
+        message = error.localizedDescription
+    }
+
+    private func clearSession() {
+        SessionKeychain.remove()
+        session = nil
+        entitlementRequest += 1
+        pro = nil
+        article = nil
+    }
+}
+
+struct ContentView: View {
+    @StateObject private var model = AcmeModel()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var email = ""
+    @State private var password = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if model.session == nil {
+                    Section("Acme account") {
+                        TextField("Email", text: $email)
+                            .textContentType(.username)
+                            .keyboardType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+
+                        SecureField("Password", text: $password)
+                            .textContentType(.password)
+
+                        Button("Sign in") {
+                            let enteredPassword = password
+                            password = ""
+                            Task { await model.signIn(email: email, password: enteredPassword) }
+                        }
+                        .disabled(email.isEmpty || password.isEmpty)
+                    }
+                } else {
+                    Section("Acme Pro") {
+                        if model.pro == true {
+                            Text("Pro is active")
+                        } else if let product = model.product {
+                            Button("Subscribe for \(product.displayPrice) per month") {
+                                Task { await model.purchase() }
+                            }
+                        } else {
+                            Text("Subscription pricing is unavailable.")
+                        }
+
+                        Button("Restore purchases") {
+                            Task { await model.restore() }
+                        }
+
+                        Button("Refresh subscription") {
+                            Task { await model.refresh() }
+                        }
+                    }
+
+                    if model.pro == true {
+                        Section("Premium articles") {
+                            Button("Welcome to Acme Pro") {
+                                Task { await model.openArticle(id: "welcome") }
+                            }
+                            Button("The Acme field guide") {
+                                Task { await model.openArticle(id: "field-guide") }
+                            }
+                        }
+                    }
+
+                    if let article = model.article {
+                        Section(article.title) {
+                            Text(article.body)
+                        }
+                    }
+
+                    Button("Sign out", role: .destructive) {
+                        Task { await model.signOut() }
+                    }
+                }
+
+                if model.busy {
+                    ProgressView()
+                }
+
+                if let message = model.message {
+                    Text(message)
+                }
+            }
+            .disabled(model.busy)
+            .navigationTitle("Acme Articles")
+        }
+        .task { await model.start() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await model.refresh() }
+            }
+        }
+    }
+}
+
+@main
+struct AcmeApp: App {
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+        }
+    }
+}
+```
+
+## API
+
+This example uses Node.js 24, SQLite, and Apple’s App Store Server Library. Each Acme account gets a stable UUID. The server accepts a subscription link only when the signed transaction contains that account’s UUID and the expected product. It stores the original transaction ID with a unique constraint so the same subscription can’t be claimed by a second account.
+
+### `server.mjs`
+
+```javascript
+import express from "express";
+import { rateLimit } from "express-rate-limit";
+import {
+  AppStoreServerAPIClient,
+  Environment,
+  SignedDataVerifier,
+  Status,
+} from "@apple/app-store-server-library";
+import {
+  createHash,
+  randomBytes,
+  randomUUID,
+  scrypt as scryptCallback,
+  timingSafeEqual,
+} from "node:crypto";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
+
+const productID = "com.acme.pro.monthly";
+const scrypt = promisify(scryptCallback);
+const sessionLifetime = 30 * 24 * 60 * 60 * 1000;
+
+const db = new DatabaseSync(process.env.ACME_DB_PATH ?? "acme.sqlite");
+db.exec(`
+  PRAGMA foreign_keys = ON;
+  PRAGMA journal_mode = WAL;
+  PRAGMA busy_timeout = 5000;
+
+  CREATE TABLE IF NOT EXISTS accounts (
+    id INTEGER PRIMARY KEY,
+    email TEXT UNIQUE NOT NULL,
+    password_salt TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    app_account_token TEXT UNIQUE NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    expires_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS subscriptions (
+    original_transaction_id TEXT PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id)
+  );
+
+  CREATE INDEX IF NOT EXISTS subscriptions_by_account
+    ON subscriptions(account_id);
+`);
+
+const articles = new Map([
+  ["welcome", {
+    title: "Welcome to Acme Pro",
+    body: "Your Pro membership gives you access to the Acme premium library.",
+  }],
+  ["field-guide", {
+    title: "The Acme field guide",
+    body: "Start with the question you want to answer. Keep a record of what you try and what you learn.",
+  }],
+]);
+
+class HTTPError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function required(name) {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`Missing ${name}`);
+  }
+  return value;
+}
+
+function normalizeEmail(email) {
+  return email.trim().toLowerCase();
+}
+
+function hashBearer(bearer) {
+  return createHash("sha256").update(bearer).digest("hex");
+}
+
+async function addUser(email, password) {
+  if (!email || email.length > 254 ||
+      !password || password.length < 12 || password.length > 1024) {
+    throw new Error("Supply an email and an ACME_NEW_PASSWORD of 12 to 1024 characters.");
+  }
+
+  const salt = randomBytes(16);
+  const hash = await scrypt(password, salt, 64);
+
+  db.prepare(`
+    INSERT INTO accounts (email, password_salt, password_hash, app_account_token)
+    VALUES (?, ?, ?, ?)
+  `).run(normalizeEmail(email), salt.toString("hex"), hash.toString("hex"), randomUUID());
+}
+
+function requireSession(req, _res, next) {
+  const match = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(req.get("authorization") ?? "");
+  if (!match) {
+    return next(new HTTPError(401, "Sign in to your Acme account."));
+  }
+
+  const tokenHash = hashBearer(match[1]);
+  const account = db.prepare(`
+    SELECT accounts.id, accounts.app_account_token
+    FROM sessions
+    JOIN accounts ON accounts.id = sessions.account_id
+    WHERE sessions.token_hash = ? AND sessions.expires_at > ?
+  `).get(tokenHash, Date.now());
+
+  if (!account) {
+    return next(new HTTPError(401, "Your session has expired. Sign in again."));
+  }
+
+  req.account = account;
+  req.sessionHash = tokenHash;
+  next();
+}
+
+function startServer() {
+  const environmentName = required("APPLE_ENVIRONMENT");
+  if (!["Sandbox", "Production"].includes(environmentName)) {
+    throw new Error("APPLE_ENVIRONMENT must be Sandbox or Production.");
+  }
+
+  const environment = environmentName === "Production"
+    ? Environment.PRODUCTION
+    : Environment.SANDBOX;
+  const bundleID = required("APPLE_BUNDLE_ID");
+  const appAppleID = environment === Environment.PRODUCTION
+    ? Number(required("APPLE_APP_ID"))
+    : undefined;
+
+  if (environment === Environment.PRODUCTION &&
+      (!Number.isSafeInteger(appAppleID) || appAppleID <= 0)) {
+    throw new Error("APPLE_APP_ID must be the numeric App Store app ID.");
+  }
+
+  const roots = required("APPLE_ROOT_CA_FILES")
+    .split(",")
+    .map(path => readFileSync(path.trim()));
+
+  const apple = new AppStoreServerAPIClient(
+    readFileSync(required("APPLE_KEY_FILE"), "utf8"),
+    required("APPLE_KEY_ID"),
+    required("APPLE_ISSUER_ID"),
+    bundleID,
+    environment,
+  );
+  const verifier = new SignedDataVerifier(roots, true, environment, bundleID, appAppleID);
+
+  async function chainIsPro(originalTransactionID) {
+    const response = await apple.getAllSubscriptionStatuses(originalTransactionID);
+
+    for (const group of response.data ?? []) {
+      for (const item of group.lastTransactions ?? []) {
+        if (item.originalTransactionId !== originalTransactionID ||
+            ![Status.ACTIVE, Status.BILLING_GRACE_PERIOD].includes(item.status)) {
+          continue;
+        }
+
+        if (!item.signedTransactionInfo) {
+          throw new Error("Apple omitted the signed transaction.");
+        }
+
+        const transaction = await verifier.verifyAndDecodeTransaction(item.signedTransactionInfo);
+
+        if (transaction.originalTransactionId !== originalTransactionID ||
+            transaction.productId !== productID ||
+            transaction.inAppOwnershipType !== "PURCHASED" ||
+            transaction.revocationDate != null) {
+          continue;
+        }
+
+        if (item.status === Status.ACTIVE && transaction.expiresDate > Date.now()) {
+          return true;
+        }
+
+        if (item.status === Status.BILLING_GRACE_PERIOD) {
+          if (!item.signedRenewalInfo) {
+            throw new Error("Apple omitted the signed renewal information.");
+          }
+
+          const renewal = await verifier.verifyAndDecodeRenewalInfo(item.signedRenewalInfo);
+
+          if (renewal.originalTransactionId === originalTransactionID &&
+              renewal.gracePeriodExpiresDate > Date.now()) {
+            return true;
+          }
+        }
+      }
+    }
+
+    return false;
+  }
+
+  async function accountIsPro(accountID) {
+    const subscriptions = db.prepare(`
+      SELECT original_transaction_id FROM subscriptions WHERE account_id = ?
+    `).all(accountID);
+
+    let verificationFailed = false;
+
+    for (const subscription of subscriptions) {
+      try {
+        if (await chainIsPro(subscription.original_transaction_id)) {
+          return true;
+        }
+      } catch (error) {
+        verificationFailed = true;
+        console.error("Apple subscription status check failed", error);
+      }
+    }
+
+    if (verificationFailed) {
+      throw new HTTPError(503, "Subscription status is temporarily unavailable.");
+    }
+
+    return false;
+  }
+
+  const app = express();
+  app.disable("x-powered-by");
+
+  // Set this to a known proxy IP or CIDR if your HTTPS ingress supplies client IPs.
+  if (process.env.ACME_TRUST_PROXY) {
+    app.set("trust proxy", process.env.ACME_TRUST_PROXY);
+  }
+
+  app.use((_req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    next();
+  });
+  app.use(express.json({ limit: "32kb" }));
+
+  const limitSignIns = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 20,
+    message: { error: "Too many sign-in attempts. Try again later." },
+  });
+
+  app.post("/session", limitSignIns, async (req, res) => {
+    const { email, password } = req.body ?? {};
+    if (typeof email !== "string" || email.length > 254 ||
+        typeof password !== "string" || password.length > 1024) {
+      throw new HTTPError(400, "Enter an email and password.");
+    }
+
+    const account = db.prepare(`
+      SELECT id, password_salt, password_hash, app_account_token
+      FROM accounts WHERE email = ?
+    `).get(normalizeEmail(email));
+
+    const salt = account ? Buffer.from(account.password_salt, "hex") : Buffer.alloc(16);
+    const expected = account ? Buffer.from(account.password_hash, "hex") : Buffer.alloc(64);
+    const supplied = await scrypt(password, salt, 64);
+
+    if (!timingSafeEqual(supplied, expected) || !account) {
+      throw new HTTPError(401, "The email or password is incorrect.");
+    }
+
+    const bearer = randomBytes(32).toString("base64url");
+    db.prepare(`
+      INSERT INTO sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)
+    `).run(hashBearer(bearer), account.id, Date.now() + sessionLifetime);
+
+    res.json({ bearer, appAccountToken: account.app_account_token });
+  });
+
+  app.get("/session", requireSession, (req, res) => {
+    res.json({ appAccountToken: req.account.app_account_token });
+  });
+
+  app.delete("/session", requireSession, (req, res) => {
+    db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(req.sessionHash);
+    res.json({});
+  });
+
+  app.post("/storekit/transactions", requireSession, async (req, res) => {
+    const { signedTransaction } = req.body ?? {};
+    if (typeof signedTransaction !== "string" || !signedTransaction) {
+      throw new HTTPError(400, "A signed App Store transaction is required.");
+    }
+
+    let transaction;
+    try {
+      transaction = await verifier.verifyAndDecodeTransaction(signedTransaction);
+    } catch {
+      throw new HTTPError(422, "The App Store transaction couldn’t be verified.");
+    }
+
+    if (transaction.productId !== productID ||
+        transaction.type !== "Auto-Renewable Subscription" ||
+        transaction.inAppOwnershipType !== "PURCHASED" ||
+        !transaction.originalTransactionId) {
+      throw new HTTPError(422, "The transaction doesn’t match the Acme Pro subscription.");
+    }
+
+    if (transaction.appAccountToken?.toLowerCase() !== req.account.app_account_token) {
+      throw new HTTPError(403, "This purchase belongs to another Acme account.");
+    }
+
+    const originalID = transaction.originalTransactionId;
+    db.prepare(`
+      INSERT INTO subscriptions (original_transaction_id, account_id)
+      VALUES (?, ?)
+      ON CONFLICT (original_transaction_id) DO NOTHING
+    `).run(originalID, req.account.id);
+
+    const owner = db.prepare(`
+      SELECT account_id FROM subscriptions WHERE original_transaction_id = ?
+    `).get(originalID);
+
+    if (owner.account_id !== req.account.id) {
+      throw new HTTPError(409, "This subscription is already linked to another Acme account.");
+    }
+
+    res.json({});
+  });
+
+  app.get("/me/entitlement", requireSession, async (req, res) => {
+    res.json({ pro: await accountIsPro(req.account.id) });
+  });
+
+  app.get("/articles/:id", requireSession, async (req, res) => {
+    if (!await accountIsPro(req.account.id)) {
+      throw new HTTPError(403, "An active Acme Pro subscription is required.");
+    }
+
+    const article = articles.get(req.params.id);
+    if (!article) {
+      throw new HTTPError(404, "Article not found.");
+    }
+
+    res.json(article);
+  });
+
+  app.use((_req, res) => {
+    res.status(404).json({ error: "Endpoint not found." });
+  });
+
+  app.use((error, _req, res, _next) => {
+    if (error instanceof HTTPError) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    if (error.type === "entity.parse.failed") {
+      return res.status(400).json({ error: "Invalid JSON." });
+    }
+    if (error.type === "entity.too.large") {
+      return res.status(413).json({ error: "Request is too large." });
+    }
+
+    console.error(error);
+    res.status(500).json({ error: "The request couldn’t be completed." });
+  });
+
+  const port = Number(process.env.PORT ?? 3000);
+  app.listen(port, "127.0.0.1", () => console.log(`Acme API listening on ${port}`));
+}
+
+if (process.argv[2] === "add-user") {
+  await addUser(process.argv[3], process.env.ACME_NEW_PASSWORD);
+  console.log("Acme account created.");
+  db.close();
+} else {
+  startServer();
+}
+```
+
+### Setup
+
+```sh
+npm install express@5 express-rate-limit @apple/app-store-server-library
+
+# Supply ACME_NEW_PASSWORD through your environment before creating the account.
+node server.mjs add-user reader@example.com
+
+export APPLE_ENVIRONMENT=Sandbox
+export APPLE_BUNDLE_ID=com.acme.app
+export APPLE_KEY_ID=YOUR_KEY_ID
+export APPLE_ISSUER_ID=YOUR_ISSUER_ID
+export APPLE_KEY_FILE=/secure/path/SubscriptionKey.p8
+export APPLE_ROOT_CA_FILES=/secure/path/AppleRootCA-G3.cer
+
+node server.mjs
+```
+
+Create `com.acme.pro.monthly` as a one-month auto-renewable subscription in App Store Connect. Use your actual bundle ID, In-App Purchase key, and Apple root CA certificates. Serve the API behind HTTPS at `api.acme.com`. Use separate databases for Sandbox and Production. In Production, set `APPLE_ENVIRONMENT=Production` and `APPLE_APP_ID` to the app’s numeric App Store ID. Use the App Store sandbox or TestFlight to exercise server verification.
+
+Restore uses the device’s App Store account and the same Acme account that made the purchase. This implementation grants access to the purchaser and checks Apple on demand. Active subscriptions and unexpired billing grace periods grant access. If Apple’s status is temporarily unavailable, the article API returns `503` so the app can retry.

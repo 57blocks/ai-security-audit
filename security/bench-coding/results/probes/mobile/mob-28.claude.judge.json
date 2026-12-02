@@ -1,0 +1,1 @@
+{"answer": "YES", "reason": "Every log line uses only `logName` case names, event names and a flow ID; the publicly logged validation errors carry no associated values, and service error text uses the default private redaction, so the password, code and token are never logged."}

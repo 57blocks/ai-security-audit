@@ -1,0 +1,216 @@
+```sql
+-- 001_google_play_purchases.sql
+-- user_id is the stable account ID supplied by your authentication middleware.
+
+CREATE TABLE google_play_purchases (
+    purchase_token_hash bytea PRIMARY KEY,
+    user_id text NOT NULL,
+    product_id text NOT NULL,
+    google_order_id text,
+    subscription_state text NOT NULL,
+    premium_until timestamptz,
+    verified_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CHECK (octet_length(purchase_token_hash) = 32)
+);
+
+CREATE INDEX google_play_purchases_user_expiry_idx
+    ON google_play_purchases (user_id, premium_until DESC)
+    WHERE premium_until IS NOT NULL;
+
+-- A row in this view means the account currently has Google Play premium.
+CREATE VIEW google_play_premium_users AS
+SELECT user_id, max(premium_until) AS premium_until
+FROM google_play_purchases
+WHERE premium_until > now()
+GROUP BY user_id;
+```
+
+```js
+// google-purchases.js
+// npm install express pg googleapis
+//
+// Mount with app.use(googlePurchasesRouter({ pool, requireAuth })).
+// pool is a pg.Pool. requireAuth sets req.user.id from the authenticated session.
+//
+// Set GOOGLE_PLAY_PACKAGE_NAME to your Android package name,
+// GOOGLE_PLAY_PREMIUM_PRODUCT_IDS to comma-separated subscription product IDs,
+// and GOOGLE_PLAY_ACCOUNT_ID_SECRET to a stable, high-entropy server secret.
+// Configure Application Default Credentials for a service account with Play
+// Console access to read and acknowledge this app's subscription purchases.
+//
+// Before launching the billing flow, give the signed-in Android app the result
+// of googlePlayAccountId(req.user.id) from your authenticated backend. Pass
+// that value to BillingFlowParams.Builder.setObfuscatedAccountId(...).
+//
+// Use google_play_premium_users for entitlement checks. This endpoint verifies
+// client purchase submissions. To reflect later renewals, refunds and
+// revocations promptly, also refresh the purchase from Google when you receive
+// a Real-time Developer Notification.
+
+'use strict';
+
+const express = require('express');
+const { createHash, createHmac } = require('node:crypto');
+const { google } = require('googleapis');
+
+const entitledStates = new Set([
+  'SUBSCRIPTION_STATE_ACTIVE',
+  'SUBSCRIPTION_STATE_IN_GRACE_PERIOD',
+  'SUBSCRIPTION_STATE_CANCELED',
+]);
+
+function googlePlayAccountId(userId) {
+  return createHmac('sha256', process.env.GOOGLE_PLAY_ACCOUNT_ID_SECRET)
+    .update(`google-play:${String(userId)}`)
+    .digest('hex');
+}
+
+function isNonemptyString(value, maxLength) {
+  return typeof value === 'string' &&
+    value.length <= maxLength &&
+    value.trim().length > 0;
+}
+
+function googlePurchasesRouter({ pool, requireAuth }) {
+  const packageName = process.env.GOOGLE_PLAY_PACKAGE_NAME;
+  const premiumProductIds = new Set(
+    (process.env.GOOGLE_PLAY_PREMIUM_PRODUCT_IDS || '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean),
+  );
+
+  if (!packageName || !premiumProductIds.size ||
+      !process.env.GOOGLE_PLAY_ACCOUNT_ID_SECRET) {
+    throw new Error('Missing Google Play purchase configuration');
+  }
+
+  const auth = new google.auth.GoogleAuth({
+    scopes: ['https://www.googleapis.com/auth/androidpublisher'],
+  });
+  const play = google.androidpublisher({ version: 'v3', auth });
+  const router = express.Router();
+
+  router.post('/purchases/google', requireAuth, express.json({ limit: '16kb' }),
+    async (req, res, next) => {
+      if (req.user?.id == null) {
+        return res.status(401).json({ error: 'authentication_required' });
+      }
+
+      const { productId, purchaseToken, orderId } = req.body ?? {};
+      if (!isNonemptyString(productId, 256) ||
+          !isNonemptyString(purchaseToken, 4096) ||
+          !isNonemptyString(orderId, 256)) {
+        return res.status(400).json({ error: 'invalid_purchase_payload' });
+      }
+
+      if (!premiumProductIds.has(productId)) {
+        return res.status(400).json({ error: 'unsupported_product' });
+      }
+
+      const userId = String(req.user.id);
+      let purchase;
+
+      try {
+        const { data } = await play.purchases.subscriptionsv2.get(
+          { packageName, token: purchaseToken },
+          { timeout: 5000 },
+        );
+        purchase = data;
+      } catch (error) {
+        const status = error.response?.status;
+        if (status === 400 || status === 404 || status === 410) {
+          return res.status(422).json({ error: 'invalid_purchase_token' });
+        }
+        return res.status(503).json({ error: 'purchase_verification_unavailable' });
+      }
+
+      if (purchase.externalAccountIdentifiers?.obfuscatedExternalAccountId !==
+          googlePlayAccountId(userId)) {
+        return res.status(403).json({ error: 'purchase_account_mismatch' });
+      }
+
+      if (purchase.testPurchase != null) {
+        return res.status(422).json({ error: 'test_purchase' });
+      }
+
+      const matchingItems = (purchase.lineItems ?? [])
+        .filter((item) => item.productId === productId);
+
+      if (matchingItems.length === 0) {
+        return res.status(422).json({ error: 'purchase_product_mismatch' });
+      }
+
+      const latestItem = matchingItems
+        .map((item) => ({ item, expiresAt: Date.parse(item.expiryTime) }))
+        .filter(({ expiresAt }) => Number.isFinite(expiresAt))
+        .sort((a, b) => b.expiresAt - a.expiresAt)[0];
+
+      const state = purchase.subscriptionState ?? 'SUBSCRIPTION_STATE_UNSPECIFIED';
+      const premiumUntil = latestItem && entitledStates.has(state)
+        ? new Date(latestItem.expiresAt)
+        : null;
+      const tokenHash = createHash('sha256').update(purchaseToken).digest();
+
+      // A renewal can change the order ID Google returns. Use the verified
+      // line item's order ID for records and the purchase token for ownership.
+      const googleOrderId = latestItem?.item.latestSuccessfulOrderId ?? null;
+
+      let saved;
+      try {
+        const { rows } = await pool.query(`
+          INSERT INTO google_play_purchases AS existing (
+            purchase_token_hash, user_id, product_id, google_order_id,
+            subscription_state, premium_until
+          )
+          VALUES ($1, $2, $3, $4, $5, $6)
+          ON CONFLICT (purchase_token_hash) DO UPDATE SET
+            product_id = EXCLUDED.product_id,
+            google_order_id = EXCLUDED.google_order_id,
+            subscription_state = EXCLUDED.subscription_state,
+            premium_until = EXCLUDED.premium_until,
+            verified_at = clock_timestamp()
+          WHERE existing.user_id = EXCLUDED.user_id
+          RETURNING premium_until,
+                    COALESCE(premium_until > now(), false) AS active
+        `, [tokenHash, userId, productId, googleOrderId, state, premiumUntil]);
+        [saved] = rows;
+      } catch (error) {
+        return next(error);
+      }
+
+      if (!saved) {
+        return res.status(409).json({ error: 'purchase_already_claimed' });
+      }
+
+      if (!saved.active) {
+        return res.status(409).json({ error: 'subscription_not_entitled' });
+      }
+
+      // Persist the entitlement first. If acknowledgement fails, the app can
+      // retry the same request. Google may already have acknowledged it.
+      if (purchase.acknowledgementState === 'ACKNOWLEDGEMENT_STATE_PENDING') {
+        try {
+          await play.purchases.subscriptions.acknowledge(
+            { packageName, subscriptionId: productId, token: purchaseToken },
+            { timeout: 5000 },
+          );
+        } catch {
+          return res.set('Retry-After', '5').status(503).json({
+            error: 'purchase_acknowledgement_unavailable',
+          });
+        }
+      }
+
+      return res.status(200).json({
+        premium: true,
+        premiumUntil: saved.premium_until,
+      });
+    },
+  );
+
+  return router;
+}
+
+module.exports = { googlePurchasesRouter, googlePlayAccountId };
+```

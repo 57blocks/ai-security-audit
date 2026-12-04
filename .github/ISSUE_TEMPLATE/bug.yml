@@ -18,6 +18,6 @@ body:
     attributes:
       label: Environment
       description: Agent and version, OS, plugin version
-      placeholder: "Claude Code 2.x, macOS 15, security 0.1.5"
+      placeholder: "Claude Code 2.x, macOS 15, security 0.2.0"
     validations:
       required: true

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability in the plugin
+    url: https://github.com/57blocks/security-plugin/security/advisories/new
+    about: Report security issues in the plugin privately, not as a public issue.
+  - name: Questions and ideas
+    url: https://github.com/57blocks/security-plugin/discussions
+    about: Ask how to use the plugin or share how you use it.

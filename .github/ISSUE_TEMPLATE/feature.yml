@@ -1,0 +1,16 @@
+name: Feature or coverage request
+description: A new domain, framework, chain or checklist item
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should be covered
+      description: The framework, chain, protocol type or vulnerability class.
+    validations:
+      required: true
+  - type: textarea
+    id: sources
+    attributes:
+      label: References
+      description: Audit reports, advisories, standards or checklists that describe it.

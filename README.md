@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/57blocks/security-plugin/actions/workflows/ci.yml"><img src="https://github.com/57blocks/security-plugin/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/version-0.1.5-0ea5e9" alt="version 0.1.5">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
@@ -21,6 +22,26 @@ An open-source security plugin for AI coding agents. It keeps a security baselin
 
 > [!WARNING]
 > **Do not run `sec-audit` on smart contracts with Codex.** OpenAI stops almost every contract audit as "possible cybersecurity risk": in our tests 8 of 15 were stopped within minutes, before any finding was written, and most of the rest lost part of the review. Use Claude Code for contract audits (EVM, Solana, Soroban, Move, TON) and for the audit before an external audit. Everything else (`sec-init`, coding-time rules, `sec-check`, `sec-fix`, `sec-harden`, and `sec-audit` on web, AI and mobile code) works on Codex.
+
+## See it in action
+
+[**Example report →**](https://57blocks.github.io/security-plugin/solana-pump-science/report-client.html) A full `sec-audit` run on the public Code4rena 2025-01 Pump Science contest code (Solana). It found all 5 High and Medium issues in the [official audit](https://code4rena.com/reports/2025-01-pump-science), plus a private key committed to the repository that the official report does not list. See the [side-by-side comparison](examples/solana-pump-science/README.md).
+
+## Quick start
+
+In a terminal (Claude Code shown; [Codex and Cursor below](#installation)):
+
+```bash
+claude plugin marketplace add 57blocks/security-plugin
+claude plugin install security@57blocks
+```
+
+Then, in the agent chat inside your project:
+
+```text
+/security:sec-init     # once: enable the always-on security rules
+/security:sec-audit    # full audit with a P0–P3 report
+```
 
 ## Why
 
@@ -178,7 +199,7 @@ Web findings follow the OWASP Risk Rating Methodology and contract findings foll
 
 ## Benchmark
 
-The plugin is measured against public projects with published professional audits or security advisories, pinned to the audited commit. Results are in [bench/results](bench/results/README.md); how to run and score is in [bench/README.md](bench/README.md).
+The plugin is measured against public projects with published professional audits or security advisories, pinned to the audited commit. Results are in [bench/results](bench/results/README.md); how to run and score is in [bench/README.md](bench/README.md). Selected runs are published as readable [example reports](examples/README.md).
 
 ## Repository layout
 
@@ -193,13 +214,14 @@ The plugin is measured against public projects with published professional audit
 ├── sources.yaml           # upstream sources, pinned commits, licenses
 ├── docs/                  # knowledge pack format and coverage matrices
 ├── bench/                 # audit benchmark: targets, answer keys, runner, results
+├── examples/              # example reports compared with official audits (published on GitHub Pages)
 ├── bench-coding/          # coding benchmark: does the plugin reduce vulnerabilities while building features
 └── THIRD_PARTY_NOTICES.md
 ```
 
 ## Contributing
 
-- See [CONTRIBUTING.md](CONTRIBUTING.md) for the full guide.
+- See [CONTRIBUTING.md](CONTRIBUTING.md) for the full guide, and [CHANGELOG.md](CHANGELOG.md) for release notes.
 - Edit files under `src/`, run `npm run build` at the repository root, and commit `src/` and `dist/` together.
 - Write new knowledge packs following [docs/pack-format.md](docs/pack-format.md), and register them in the `sec-core` routing table and in `sources.yaml`.
 - After changing a pack or the severity rules, rerun the affected [benchmark](bench/README.md) targets.

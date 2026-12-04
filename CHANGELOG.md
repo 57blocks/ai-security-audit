@@ -1,0 +1,66 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- Open-source release under the Apache License 2.0, with `CONTRIBUTING.md`, `SECURITY.md`, issue and pull request templates, and CI that builds the plugin and checks that `dist/` is up to date.
+- Example report: a full `sec-audit` run on the public Code4rena 2025-01 Pump Science contest code, mapped against the official audit (`examples/`).
+
+### Changed
+- The repository is now `57blocks/security-plugin`, and the plugin lives at the repository root instead of `security/`. Install commands use `57blocks/security-plugin`; the marketplace name `57blocks` and the plugin id `security@57blocks` are unchanged.
+
+### Removed
+- Internal planning documents and raw coding-benchmark probe outputs.
+
+## [0.1.5] - 2026-12-01
+
+### Added
+- Codex support verified: every command was run on Codex, and `sec-audit` was benchmarked in every domain. Platform-specific blocks in the skills cover the differences between Claude Code, Codex and Cursor.
+
+### Changed
+- Documentation warns against running `sec-audit` on smart contracts with Codex, because OpenAI stops most contract audits as possible cybersecurity risk.
+
+## [0.1.4] - 2026-11-30
+
+### Added
+- `sec-harden`: project-specific defense-in-depth checklist for infrastructure and operations (network, containers, untrusted-code sandboxes, IAM, secrets, data stores, logging, backup, monitoring, CI/CD) and, for Web3 projects, signing keys, off-chain services, upgrades, on-chain monitoring, wallets, dApp domains and external-audit readiness.
+
+## [0.1.3] - 2026-11-25
+
+### Added
+- Coding-time per-domain trigger tables: short, specific must-dos that the agent self-checks when a change matches.
+- Coding benchmark (`bench-coding/`) that measures whether the plugin reduces vulnerabilities while an agent builds features.
+
+### Changed
+- `sec-fix` re-renders and checks the reports after each fix.
+
+## [0.1.2] - 2026-11-23
+
+### Added
+- `sec-audit` reports are rendered by script from structured data (`report-text.json`) into Markdown and HTML, with automatic report checks.
+- Two scan levels and read groups for large scopes.
+
+## [0.1.1] - 2026-11-20
+
+### Added
+- `sec-audit --max-agents` to cap the number of review sub-agents.
+
+## [0.1.0] - 2026-11-19
+
+First tagged version.
+
+### Added
+- Skills: `sec-init`, `sec-check`, `sec-audit`, `sec-fix`, `sec-sync-upstream`.
+- Knowledge packs for web, EVM, Solana, Stellar Soroban, Move (Sui, Aptos, Initia), TON, wallets and dApps, AI / LLM / MCP, and mobile, plus Web3 protocol pages.
+- `sec-audit` file and entry-point coverage in both reports, and sharding for scopes above 15,000 lines.
+- Audit benchmark (`bench/`) against public projects with published professional audits.
+
+[Unreleased]: https://github.com/57blocks/security-plugin/compare/c039973...HEAD
+[0.1.5]: https://github.com/57blocks/security-plugin/compare/v0.1.4...c039973
+[0.1.4]: https://github.com/57blocks/security-plugin/compare/v0.1.3...v0.1.4
+[0.1.3]: https://github.com/57blocks/security-plugin/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/57blocks/security-plugin/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/57blocks/security-plugin/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/57blocks/security-plugin/releases/tag/v0.1.0

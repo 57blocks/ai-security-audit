@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build and validate skills
+        run: npm run build
+      - name: Check that dist/ is up to date
+        run: |
+          if [ -n "$(git status --porcelain dist)" ]; then
+            git status --short dist
+            echo "dist/ is out of date: run npm run build and commit the result."
+            exit 1
+          fi
+      - name: Validate marketplace manifests
+        run: |
+          node -e 'for (const f of [".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json", "dist/claude-code/.claude-plugin/plugin.json", "dist/codex/.codex-plugin/plugin.json"]) { JSON.parse(require("fs").readFileSync(f, "utf8")); console.log("ok", f); }'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile Python scripts
+        run: python -m compileall -q src scripts bench bench-coding

@@ -1,0 +1,23 @@
+name: Bug
+description: Installation, a skill, a script or a report does not work as documented
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what happened instead. Include error output.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: Agent and version, OS, plugin version
+      placeholder: "Claude Code 2.x, macOS 15, security 0.1.5"
+    validations:
+      required: true

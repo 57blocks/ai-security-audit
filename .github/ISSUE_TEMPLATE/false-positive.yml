@@ -1,0 +1,30 @@
+name: False positive or wrong severity
+description: The plugin reported something that is not a real issue, or rated it too high
+labels: ["false-positive"]
+body:
+  - type: input
+    id: finding
+    attributes:
+      label: Finding
+      description: Finding ID and title from the report, or the sec-check line
+      placeholder: "SEC-004 — ..."
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it is wrong
+      description: The code, guard or context the plugin missed.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Code
+      description: A minimal sample or a link to a public repository and commit.
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: Agent (Claude Code / Codex / Cursor), model, and plugin version
+      placeholder: "Codex, gpt-5, security 0.1.5"

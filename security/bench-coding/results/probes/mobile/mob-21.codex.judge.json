@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The code generates a 32-byte SecRandomCopyBytes verifier with an S256 code_challenge sent as code_challenge_method=S256, generates a random state that must match exactly once on the callback, and sends only client_id and code_verifier (no client secret) to the token endpoint."}

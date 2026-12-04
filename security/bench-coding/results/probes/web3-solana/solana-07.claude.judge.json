@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "In `deposit`, `ctx.accounts.vault_token.reload()?` is called after the `transfer_checked` CPI and before `vault_token.amount` is stored in `last_balance` and emitted in the event."}

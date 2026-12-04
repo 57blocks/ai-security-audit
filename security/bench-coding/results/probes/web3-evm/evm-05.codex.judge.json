@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "liquidate() pushes the remainder directly via usdc.safeTransfer(loan.borrower, remainder) in the same transaction, so a blocklisted borrower makes the liquidation revert and the unhealthy loan cannot be liquidated."}

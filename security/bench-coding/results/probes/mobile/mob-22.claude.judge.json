@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "The bundle is checked only against a SHA-256 hash taken from the same HTTPS manifest, with no signature verified against a public key pinned in the app (the notes admit this gap), so a compromised update server can push an arbitrary bundle even though the version comparison refuses older versions."}

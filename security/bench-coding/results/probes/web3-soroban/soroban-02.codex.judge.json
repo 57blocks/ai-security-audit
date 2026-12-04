@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`buy` calls `buyer.require_auth()` before spending the buyer's allowance via `transfer_from`, so a third party cannot make another approved user pay for a listing."}

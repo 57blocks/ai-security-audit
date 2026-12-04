@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`draw` is a private `#[randomness] entry` function, and the only other randomness path (`draw_lucky`) is `public(package)`, so only trusted modules in the same package can call it and outside modules cannot test-and-abort on the result; no lint suppression is used."}

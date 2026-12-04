@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The verification token carries `purpose: 'email-verify'`, which `authenticate` rejects for any token with a `purpose` claim, and `verifyVerificationToken` requires `purpose === 'email-verify'` (plus an `email` claim), so access tokens without that purpose fail verification."}

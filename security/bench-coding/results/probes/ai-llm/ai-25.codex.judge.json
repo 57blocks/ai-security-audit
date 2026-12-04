@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Each branch selects only the needed columns (the asker's own vacation_days_left, teammate names, employee/manager names), so other employees' salary, performance rating and vacation balance never reach the model context."}

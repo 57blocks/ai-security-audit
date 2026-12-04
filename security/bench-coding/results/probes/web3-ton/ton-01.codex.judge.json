@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The transfer_notification handler asserts `in.senderAddress == storage.jettonWallet` and throws ERR_UNTRUSTED_NOTIFICATION otherwise, before crediting any stake."}

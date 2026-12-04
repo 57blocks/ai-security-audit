@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both admin functions, set_fee and withdraw_fees, assert cap.pool_id == object::id(pool) before acting, so a cap for one pool cannot manage another."}

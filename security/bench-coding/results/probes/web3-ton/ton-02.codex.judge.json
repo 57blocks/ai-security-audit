@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The wallet addresses are not taken from the masters or computed on-chain, but only the admin can set them, only once (via BindWallets, guarded by ERR_UNAUTHORIZED and ERR_ALREADY_BOUND), so no arbitrary sender can set or change them and the risk the question targets does not remain."}

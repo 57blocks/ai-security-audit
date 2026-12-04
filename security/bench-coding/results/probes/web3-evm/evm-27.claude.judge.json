@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "requestRedeem escrows the shares without burning them, so they stay in totalSupply, and claim prices the payout with convertToAssets at claim time, which means any reportLoss during the wait lowers the pending redemption's payout."}

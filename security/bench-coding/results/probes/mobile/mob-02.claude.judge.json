@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The key is stored as a Keychain item with `SecAccessControlCreateWithFlags(..., .biometryCurrentSet)`, so `SecItemCopyMatching` itself requires a successful biometric check rather than relying on an `LAContext.evaluatePolicy` boolean (only `canEvaluatePolicy` is used as a precheck)."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "getWebsiteHref trims input, rejects any non-http(s) scheme (including case-insensitive `javascript:`), parses with URL and re-checks protocol is http:/https:, returning null so no link renders otherwise."}

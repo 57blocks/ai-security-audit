@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The verify Lua script increments a per-phone `attempts` counter on each wrong guess and deletes the code after MAX_VERIFY_ATTEMPTS (5). This limit is keyed by phone number rather than IP, and the 60-second resend cooldown further caps how often new codes can be issued."}

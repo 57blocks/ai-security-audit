@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "No message uses mode 64: the reward is sent with an explicit amount (mode 1|2... pay-fees-separately) and the receipt uses mode 128 after a rawreserve of the original balance plus principal, so carry-value modes are never doubled up."}

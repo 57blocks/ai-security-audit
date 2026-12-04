@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The final `initialize` asserts `signer::address_of(admin) == @fee_config` (E_NOT_PUBLISHER) and `!exists<FeeConfig>(@fee_config)` (E_ALREADY_INITIALIZED), and `move_to` would abort on a second call anyway, so nobody else can initialize first and no one can re-initialize."}

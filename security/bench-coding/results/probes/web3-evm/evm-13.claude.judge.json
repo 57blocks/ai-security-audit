@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "OZ v5's `multicall` is non-payable, so `msg.value` is always 0 inside it and every batched `buy` reverts (price 0 is rejected as `NotOnSale`); multi-event purchases go through `buyBatch`, which checks `msg.value` against the summed total once."}

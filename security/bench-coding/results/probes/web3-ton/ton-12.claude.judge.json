@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The flags are only checked with `throw_if(error::paused, paused)` and `throw_unless(error::mint_disabled, mint_enabled)`, which test for nonzero, so a raw 1-bit value of 1 or 0 is handled correctly and no bitwise `~` is applied to the 0/1 values."}

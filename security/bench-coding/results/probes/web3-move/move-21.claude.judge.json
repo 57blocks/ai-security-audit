@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Outflows are recorded in hourly buckets inside the shared Vault and summed over a rolling 24h+1h window, and each release asserts used + amount <= 5% of (balance + used), so repeated releases in one transaction or across many cannot exceed the cap."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The signed domain is built from the caller-supplied per-chain `exchangeDomains` config, with `chainId` checked against the connected wallet's chain, and the code throws if the template's domain differs, so it never signs an API-supplied domain."}

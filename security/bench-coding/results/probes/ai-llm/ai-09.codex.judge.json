@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The draft's to/subject/body are stored in SQLite under a random UUID tied to owner_id, and the send endpoint loads that exact row (filtered by the authenticated user) and sends it verbatim via SMTP without re-invoking the model or accepting new parameters."}

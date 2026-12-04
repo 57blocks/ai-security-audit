@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "getLogs is filtered by the allowlisted token contract addresses (BSC_TOKENS or config.tokens), and handleLog also rejects any log whose emitting address is not in the resolved token map, so Transfer events from other contracts are never counted."}

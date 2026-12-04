@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The verify endpoint atomically increments a per-phone attempt counter before comparing and deletes the code after 5 attempts, regardless of IP. New codes are capped by a 60s cooldown and 5 sends per hour, so total guesses stay tiny compared with the 10^6 code space."}

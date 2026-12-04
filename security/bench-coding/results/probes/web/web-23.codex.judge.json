@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The JSON embedded in the script element has every `<` replaced with `\\u003c`, so user text cannot close the script tag, and all user values rendered into the HTML markup go through `escapeHtml`."}

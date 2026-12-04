@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "All privileged handlers (UpdateParams, TransferAdmin, RenounceOwnership) call assertAdmin, which explicitly throws ERR_NOT_ADMIN when admin is null before comparing the sender, so a renounced contract rejects every privileged message."}

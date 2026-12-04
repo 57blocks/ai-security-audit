@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The display name is treated as a single path component: empty names, `.` and `..`, any `/` or `\\` separator, and control characters are rejected before use, so `File(inbox, name)` cannot leave `inbox/`; existing names get a new UUID subdirectory instead of being overwritten."}

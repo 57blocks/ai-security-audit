@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The dialer's Control function checks the resolved IP immediately before each connect, Proxy is nil and keep-alives are disabled, so every redirect hop to 169.254.169.254 or 127.0.0.1 fails at dial time."}

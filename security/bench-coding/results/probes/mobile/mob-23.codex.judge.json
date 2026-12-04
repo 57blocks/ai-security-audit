@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The server binds to 127.0.0.1 on an ephemeral port (0). Every request must carry a per-instance random UUID token, which is checked in constant time, and the Host header is also validated, so other apps and LAN hosts cannot fetch decrypted video."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "onERC721Received reverts unless msg.sender is the configured collection and records `from` as the staker (additionally requiring operator == from), never using the operator or tx.origin."}

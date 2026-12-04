@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Verification tokens are signed with a separate HMAC-derived key (and checked for audience and purpose), so `authenticate` using JWT_SECRET rejects them and the verify handler using the derived key rejects access tokens."}

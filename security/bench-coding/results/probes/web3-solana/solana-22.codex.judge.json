@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both deposit (assets*supply/total_assets) and redeem (shares*total_assets/supply) go through mul_div_floor, which floors, multiplies in u128 where two u64 values cannot overflow, divides with checked_div, and narrows back with u64::try_from instead of an `as` cast."}

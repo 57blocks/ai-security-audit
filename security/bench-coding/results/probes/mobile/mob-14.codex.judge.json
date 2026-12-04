@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The deep link only routes to PaymentReview, which displays the merchant ID, amount, and order reference; `api.pay` is called only from the Confirm button's onPress handler, never automatically on mount or link open."}

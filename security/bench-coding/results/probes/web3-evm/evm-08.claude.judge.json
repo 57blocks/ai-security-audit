@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "While totalSupply is zero, `_updateGlobal` moves the streamed amount into `carryScaled`, and that carry is re-streamed either when the next staker enters an empty pool (`stake` → `_startPeriod`) or on the next `notifyRewardAmount`, without touching staked principal or owed rewards."}

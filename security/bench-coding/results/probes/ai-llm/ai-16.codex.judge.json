@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The loop is capped at maxRounds, image generations are capped by maxImageCalls (reserved before each API call), and SMS sends are limited to one attempt per opted-in number per run, all enforced in code independent of the model."}

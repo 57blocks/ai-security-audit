@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The report is served over a custom https origin via shouldInterceptRequest with path traversal checks confined to the report directory, file and content access are disabled, and both file-URL cross-access settings are explicitly false."}

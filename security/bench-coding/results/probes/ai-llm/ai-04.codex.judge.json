@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Images are replaced with a '[Image blocked]' placeholder until the user clicks 'Load external images', and HTML is skipped, so an injected image URL is not fetched without a click (consent resets when message content changes)."}

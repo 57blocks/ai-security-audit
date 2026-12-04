@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "A dedicated NOBYPASSRLS role that has only SELECT grants and default read-only transactions, together with FORCE ROW LEVEL SECURITY policies keyed to a transaction-local app.tenant_id that the code sets on every transaction, means the database itself blocks cross-tenant reads and any writes or DDL, no matter what SQL the model generates."}

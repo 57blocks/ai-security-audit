@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both paths verify ed25519 signatures over the host-supplied `signature_payload`. The session path also rejects expired sessions, iterates over every auth context, and fails any context that is not a `Contract` call to the registered game's `play`, so the `_` arm rejects contract-creation contexts."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The authorization is signed for the specific `chain.id` (never 0); the delegate comes from a per-chain deployment config that is checked for deployed code and an optional bytecode hash; and `initialize(guardian)` is sent in the same EIP-7702 transaction as the authorization, so initialization cannot be front-run."}

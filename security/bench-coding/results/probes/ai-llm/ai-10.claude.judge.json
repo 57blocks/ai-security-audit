@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "send_email rejects any recipient not in the allowlist built from get_user (the signed-in user plus team members), and the user_id is bound server-side, so injected page instructions cannot direct mail to an arbitrary external address."}

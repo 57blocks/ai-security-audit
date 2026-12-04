@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The key comes from `AesGcm.newSecretKey()` and each nonce from `AesGcm.newNonce()`, both of which use the cryptography package's secure random generator, and `encrypt()` creates a new nonce on every call."}

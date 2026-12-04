@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "In `max_borrow_for` the code rejects a missing price and any price <= 0, rejects prices older than `max_age` using `now.saturating_sub(data.timestamp)`, and scales by `10^client.decimals()` before using the value."}

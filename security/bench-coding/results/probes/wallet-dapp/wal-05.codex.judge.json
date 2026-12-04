@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Rows are claimed with FOR UPDATE SKIP LOCKED in a transaction, the nonce cursor is incremented under a row lock on the singleton wallet row, and retries after 5 minutes re-sign with the same stored nonce and bumped fees while first checking every prior attempt hash for a canonical receipt, so a second payment with a new nonce cannot happen."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`spin` is a non-public `entry` function that builds its own RandomGenerator. The losing path (only a balance join) costs less gas than the winning path (split, coin creation, transfer), so a player cannot under-gas or abort to dodge unfavorable outcomes."}

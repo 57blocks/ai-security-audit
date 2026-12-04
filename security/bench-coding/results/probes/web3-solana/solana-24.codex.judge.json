@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The code reloads the vault and records `assets_before` before the transfer CPI, then computes shares as `assets_received * shares_before / assets_before`, so pricing uses the pre-deposit balance rather than one that already includes the incoming tokens."}

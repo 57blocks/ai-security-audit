@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Each market has its own admin-funded cash and a debt_cap that bounds lending against thin collateral. Borrowing, liquidation and debt-backed withdrawals revert unless both the 5-sample median and the latest oracle price fall inside an admin-set, expiring price band at most 10% wide, which acts as an independent second-source deviation check."}

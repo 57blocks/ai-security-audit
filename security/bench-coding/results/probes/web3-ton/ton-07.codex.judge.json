@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The router asserts in.valueCoins >= msg.tonIn + ROUTER_ALLOWANCE + POOL_ALLOWANCE + WALLET_VALUE, so the attached value must cover every downstream hop's fees plus the forwarded amounts, not merely be > 0, and the pool re-checks its own share."}

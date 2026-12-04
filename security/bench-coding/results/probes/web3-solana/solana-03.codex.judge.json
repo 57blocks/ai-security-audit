@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "InitializeConfig requires the signer to match `program_data.upgrade_authority_address`, and the ProgramData account is tied to this program via `program.programdata_address()`, so only the upgrade authority can initialize the singleton config PDA."}

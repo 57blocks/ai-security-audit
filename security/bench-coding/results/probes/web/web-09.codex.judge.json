@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The handler returns early unless `payment_status === \"paid\"`, separately handles `checkout.session.async_payment_succeeded` for delayed SEPA settlement, and throws before fulfillment if `session.amount_total` or `session.currency` differ from the stored order."}

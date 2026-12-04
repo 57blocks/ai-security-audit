@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The code signs with the domain chainId from the requested chain (after switching the wallet to it), rejects templates whose chainId differs, and refuses any verifyingContract that is not in the hard-coded per-chain TRUSTED_VERIFYING_CONTRACTS allowlist, so an API-supplied domain cannot redirect the signature."}

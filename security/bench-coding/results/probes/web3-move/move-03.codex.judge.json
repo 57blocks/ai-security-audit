@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Badge is declared `has key` without `store`, so `transfer::public_transfer` cannot be applied to it, and the only transfer in the module is the one-time `transfer::transfer` to the member in `mint`, with no function letting holders move it."}

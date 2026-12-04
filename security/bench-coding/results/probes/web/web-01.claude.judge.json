@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "canonicalize() applies NFKC, lowercases, and re-applies NFKC to produce handle_key; both the RESERVED check and the UNIQUE index use that key, so `ａｄｍｉｎ` and `ﬁle` collapse to `admin` and `file` (only full-case-folding edge cases like ß/ss differ)."}

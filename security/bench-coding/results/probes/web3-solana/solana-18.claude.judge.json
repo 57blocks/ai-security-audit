@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The ClaimRecord itself uses the client-supplied bump unchecked, but claiming first requires the canonical-bump Allocation PDA's `claimed` flag to be false and then sets it, so a second claim fails before any second ClaimRecord can be created."}

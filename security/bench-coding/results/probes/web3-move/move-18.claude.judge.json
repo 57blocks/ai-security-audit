@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "read_price checks the feed id against the pinned SUI_USD_FEED_ID, uses get_price_no_older_than with a 30s max age, aborts if confidence exceeds 2% of price, and requires a negative exponent whose magnitude is bounded and then applies it via pow10 scaling."}

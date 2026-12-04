@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The `_checkSequencer` function reads the sequencer uptime feed and reverts if the status is nonzero (down), and also reverts until `SEQUENCER_GRACE_PERIOD` (1 hour) has passed since `startedAt`; `getPrice` calls it before every price read."}

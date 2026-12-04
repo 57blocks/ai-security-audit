@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The passphrase is 32 bytes from SecureRandom, created once, and stored only as ciphertext wrapped with a non-exportable AES-256-GCM Android Keystore key; it is never derived from device identifiers or hard-coded."}

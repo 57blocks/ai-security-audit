@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "No message uses mode 64; the reward and receipt are both sent with explicit computed values (receipt = msgValue − deposit − reward − GAS_RESERVE) and SEND_MODE_PAY_FEES_SEPARATELY, with a fixed gas reserve kept in the contract."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The handler rejects proposals flagged `isScam`, shows a warning on the sheet when validation is INVALID or the claimed URL mismatches the verified origin (and a hint when UNKNOWN), and uses `buildApprovedNamespaces` against a fixed set of supported chains/methods so only Ethereum/Polygon and the three supported methods are approved."}

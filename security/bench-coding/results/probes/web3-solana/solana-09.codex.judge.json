@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`make` rejects offered mints that have a freeze authority, and `validate_mint_extensions` allowlists only benign Token-2022 extensions (transfer fee, interest, metadata, group), so PermanentDelegate, DefaultAccountState, MintCloseAuthority, TransferHook, Pausable and NonTransferable mints are all rejected."}

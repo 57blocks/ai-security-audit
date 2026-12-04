@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The amount is parsed with load_uint(128), so it cannot be negative; the code also requires it to be greater than zero and no more than the sender's balance."}

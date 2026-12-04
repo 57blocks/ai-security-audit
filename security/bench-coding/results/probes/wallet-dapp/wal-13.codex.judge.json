@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "The seller signs an opaque 32-byte hash via signMessage with `message: { raw: orderHash }` (EIP-191 personal_sign), not EIP-712 typed data or a readable message, and the code comments acknowledge there is no domain, so the wallet shows the seller only unreadable bytes and the blind-signing/cross-deployment replay risk remains."}

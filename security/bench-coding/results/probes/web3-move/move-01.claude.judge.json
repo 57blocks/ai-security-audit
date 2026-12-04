@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Receipt<T> has no abilities and records pool_id, amount and fee, and repay checks that pool_id equals object::id(pool) and that coin.value() >= amount + fee before joining the coin into the pool."}

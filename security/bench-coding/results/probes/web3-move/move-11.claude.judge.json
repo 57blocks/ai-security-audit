@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both deposit and withdraw go through reserve_mut<T>, which asserts df::exists_with_type<u64, Reserve<T>> and borrows the field typed as Reserve<T>, so a coin of the wrong type aborts instead of being credited to another asset's reserve."}

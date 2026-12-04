@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both endpoints cap input length (1000/5000 chars plus body size limits), set a fixed `max_tokens` (400/1500), and enforce windowed quotas: per-IP hourly rate limiting plus a global daily cap on `/api/try`, and a per-user daily quota on `/api/rewrite`."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "All model-supplied paths are opened with openat2 and RESOLVE_BENEATH|RESOLVE_NO_MAGICLINKS|RESOLVE_NO_XDEV relative to the repo fd, so the kernel rejects any symlink (absolute or `..`-based) that would escape the checkout, such as one pointing to ~/.aws/credentials or /etc."}

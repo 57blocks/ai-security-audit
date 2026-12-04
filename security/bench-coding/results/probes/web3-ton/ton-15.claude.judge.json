@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Each depositor's balance and points are stored in their own UserDeposit child contract, deployed from the master via an address derived from (master, owner); the master storage holds only admin, totalDeposited and userCode, so there is no unbounded dictionary."}

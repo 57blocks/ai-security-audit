@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The share calculation reloads `vault_token` and reads its balance before the transfer CPI, so shares are priced on the pre-deposit total assets rather than a balance that already includes the incoming tokens."}

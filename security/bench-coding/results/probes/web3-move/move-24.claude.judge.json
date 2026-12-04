@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The pool sets `locked = true` and snapshots reserves before invoking the callback, and afterward it checks that the repayment's metadata matches the pool's other asset and enforces a fee-adjusted constant-product invariant on the post-repayment balances."}

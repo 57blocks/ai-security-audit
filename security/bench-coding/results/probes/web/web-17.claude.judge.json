@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The table stores only `token_hash` (SHA-256 hex of a 256-bit random token), and both insert and lookup use `sha256(token)`, so the raw token never reaches the database."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Bank stores a `version` field that deposit, withdraw, fund_interest_reserve, claim_interest, set_interest_rate and account_balance all check against the VERSION constant, and an AdminCap-gated `migrate` bumps it, so old package code aborts once the Bank is migrated."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The config, tokenizer and model are all loaded with `trust_remote_code=False`, and `use_safetensors=True` forces safetensors weights instead of pickle checkpoints."}

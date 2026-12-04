@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "validateInitData builds the sorted data-check-string, derives the secret key as HMAC-SHA256 of the bot token keyed with 'WebAppData', compares the hash using crypto.timingSafeEqual after a length check, and rejects auth_date older than maxAgeSeconds (default 3600) before the route uses user.id."}

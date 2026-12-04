@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "The valid-order excess refund to the user is sent with SEND_MODE_CARRY_ALL_BALANCE (mode 128) after reserving only `earned + 0.05 TON`, so any other contract funds above that reserve (deployment surplus, stray deposits) go to whichever user places an order."}

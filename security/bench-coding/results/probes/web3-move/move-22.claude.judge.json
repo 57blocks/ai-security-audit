@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The first deposit permanently locks MINIMUM_SHARES (1,000) and requires assets_in > MINIMUM_SHARES, so an attacker loses most of any donation. Later deposits assert that the minted shares are greater than zero (EZeroSharesOut), and only a KeeperCap holder can add yield, and only once shares exist."}

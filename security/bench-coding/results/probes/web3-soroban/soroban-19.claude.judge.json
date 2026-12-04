@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Each of add_signer, remove_signer and set_threshold calls env.current_contract_address().require_auth() as its first statement, before any storage read or write, so the account's __check_auth (threshold of signers) must approve before mutation."}

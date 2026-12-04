@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "On Stake the contract stores a pending entry keyed by an internal nextQueryId with the user and amount, and StakeConfirmed is accepted only when the sender is the pool and the queryId exists in the pending map; the entry is then deleted before crediting, so a response cannot be applied twice."}

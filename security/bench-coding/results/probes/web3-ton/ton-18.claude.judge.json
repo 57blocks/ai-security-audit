@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "ProposeUpgrade and ExecuteUpgrade both check that the sender is the owner; ProposeUpgrade only stores the code as pendingCode with upgradeAt = now + 7 days, and ExecuteUpgrade refuses to call setCodePostponed until that time has passed."}

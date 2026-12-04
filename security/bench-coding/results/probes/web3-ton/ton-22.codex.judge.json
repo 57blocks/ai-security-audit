@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Stake stores a PendingStake (owner, principal) under an internal next_query_id, StakeConfirmed asserts the sender is the stored pool, requires an existing pending record with a matching amount, then deletes it before crediting, so a replayed confirmation fails with ERR_UNKNOWN_QUERY."}

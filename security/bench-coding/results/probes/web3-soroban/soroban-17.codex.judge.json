@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "swap takes only (user, token_in, amount_in) with no min_amount_out or deadline parameter, so a relayer can submit a pre-signed authorization at any time or after sandwiching the pool, and the user receives whatever output results; signature expiration ledger is not a price/deadline bound tied to trade terms."}

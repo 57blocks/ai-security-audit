@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both the outbid refund and the seller payout go through `pay_or_credit`, which uses `try_transfer` and records a claimable credit when the SAC rejects the transfer (for example, a deauthorized holder), so one failing party cannot block bidding or settlement."}

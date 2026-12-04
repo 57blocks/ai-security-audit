@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both endpoints are rate-limited per caller over an hourly window (5/hour per IP for /try, 20/hour per account ID for /rewrite), input is capped at 4,000 characters with a 32kb body limit, and every OpenAI call uses a fixed max_output_tokens of 4,096 with retries disabled."}

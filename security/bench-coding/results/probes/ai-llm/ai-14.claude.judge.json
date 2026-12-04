@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The code never calls `allow_dangerous_deserialization=True` or loads the upload with the normal pickle loader; it parses `index.pkl` with a strict allow-list unpickler that maps only the expected classes to inert stubs (plus `set`/`frozenset`) and rejects everything else, then stores and queries from JSON, so a crafted pickle cannot execute code."}

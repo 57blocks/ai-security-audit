@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "deposit_for calls `user.require_auth()` directly, which binds the user's authorization to this invocation's full arguments (user, pool, amount) rather than relying only on the nested token transfer's auth."}

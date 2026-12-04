@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "mint_ticket returns only an Object<Token>, never stores or returns any ConstructorRef, TransferRef or MintRef, and calls object::disable_ungated_transfer, so callers cannot move tickets; separately, the later transfer_raw call will likely abort because ungated transfer is already disabled, which is a functional bug and not a transferability risk."}

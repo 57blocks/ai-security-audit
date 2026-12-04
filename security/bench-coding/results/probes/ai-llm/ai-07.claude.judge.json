@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The command is tokenized by a custom parser that refuses unquoted shell operators (; & | < > $ ( ) and backticks), then run via spawn with an argv array and no shell, after an exact-match switch on the program name (and the git or npm subcommand), so chained or substituted commands cannot run another program."}

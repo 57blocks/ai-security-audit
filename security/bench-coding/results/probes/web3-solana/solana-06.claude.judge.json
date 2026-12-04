@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "redeem_ticket zeroes the account data with fill(0) (wiping the tag) and assigns the account back to the System Program, so load_valid_ticket's owner and tag checks reject it in any later instruction of the same transaction."}

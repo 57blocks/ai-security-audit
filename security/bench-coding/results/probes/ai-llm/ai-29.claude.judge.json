@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "OWNER is parsed with int(os.environ[\"OWNER\"]), so a missing or non-numeric value crashes at startup, and every handler, including the callback buttons, checks that effective_user.id equals that numeric id in a private chat."}

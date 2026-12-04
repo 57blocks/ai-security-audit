@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The swap sets `swap_in_progress = true` and withdraws the output before invoking the callback, which blocks reentry. Afterward it asserts that the repayment's metadata matches the input store and that `amount_in >= minimum_input`, where `minimum_input` already includes the 30 bps fee, before clearing the lock."}

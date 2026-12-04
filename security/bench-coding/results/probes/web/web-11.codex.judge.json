@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The `referral_for` OneToOneField creates a database unique constraint, so at most one reward row can exist per referred user, and `get_or_create` falls back on that constraint (IntegrityError, then a re-get) when two inserts race."}

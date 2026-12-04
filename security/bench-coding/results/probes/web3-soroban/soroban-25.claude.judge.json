@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The cliff and end dates are calendar-month timestamps computed by `add_months`, and vesting compares them against `env.ledger().timestamp()`; ledger sequence numbers are used only for storage TTL, not for vesting timing."}

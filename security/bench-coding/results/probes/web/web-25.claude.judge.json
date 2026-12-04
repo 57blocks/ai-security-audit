@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The code uses `app.set('trust proxy', 1)` so req.ip is the right-most ALB-appended X-Forwarded-For entry, and both the limiter (default keyGenerator) and failed-login log use req.ip, preventing client spoofing."}

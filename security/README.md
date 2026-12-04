@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="../LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/version-0.1.5-0ea5e9" alt="version 0.1.5">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
   <img src="https://img.shields.io/badge/Codex-verified%20(web)-34d399" alt="Codex verified (web)">
@@ -16,7 +17,7 @@
 
 # 57blocks Security
 
-A standalone security plugin for AI coding agents, built for projects that were not generated with agb. It keeps a security baseline in force while the AI writes code, and before delivery it audits the whole project and produces P0–P3 findings, fixes and client-ready reports. It works with Claude Code and Codex (not for smart-contract audits, see below); Cursor support is built but not yet tested.
+An open-source security plugin for AI coding agents. It keeps a security baseline in force while the AI writes code, and before delivery it audits the whole project and produces P0–P3 findings, fixes and client-ready reports. It works with Claude Code and Codex (not for smart-contract audits, see below); Cursor support is built but not yet tested.
 
 > [!WARNING]
 > **Do not run `sec-audit` on smart contracts with Codex.** OpenAI stops almost every contract audit as "possible cybersecurity risk": in our tests 8 of 15 were stopped within minutes, before any finding was written, and most of the rest lost part of the review. Use Claude Code for contract audits (EVM, Solana, Soroban, Move, TON) and for the audit before an external audit. Everything else (`sec-init`, coding-time rules, `sec-check`, `sec-fix`, `sec-harden`, and `sec-audit` on web, AI and mobile code) works on Codex.
@@ -91,11 +92,9 @@ Install commands below are for macOS. Linux commands and the exact checks are in
 
 ## Installation
 
-This repository is private. You need read access to `57blocks/skills` on GitHub (SSH key or `gh auth login`).
-
 ### Claude Code
 ```bash
-claude plugin marketplace add 57blocks/skills
+claude plugin marketplace add 57blocks/security-plugin
 ```
 ```bash
 claude plugin install security@57blocks
@@ -104,22 +103,22 @@ Update with `claude plugin marketplace update 57blocks`.
 
 ### Codex
 ```bash
-git clone git@github.com:57blocks/skills.git ~/57blocks-skills
+git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
 ```
 ```bash
-codex plugin marketplace add ~/57blocks-skills
+codex plugin marketplace add ~/57blocks-security-plugin
 codex plugin add security@57blocks
 ```
-Update with `git -C ~/57blocks-skills pull`, then run `codex plugin add security@57blocks` again: Codex installs a copy of the plugin, so a pull alone does not change what it runs.
+Update with `git -C ~/57blocks-security-plugin pull`, then run `codex plugin add security@57blocks` again: Codex installs a copy of the plugin, so a pull alone does not change what it runs.
 
 On Codex, run `sec-audit` on smart contracts with Claude Code instead: OpenAI stops almost every contract audit (see the warning at the top).
 
 ### Cursor
 ```bash
-git clone git@github.com:57blocks/skills.git ~/57blocks-skills
+git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
 ```
 ```bash
-sh ~/57blocks-skills/security/scripts/install-cursor.sh /path/to/your/project
+sh ~/57blocks-security-plugin/security/scripts/install-cursor.sh /path/to/your/project
 ```
 Update with `git pull`, then run the install script again.
 
@@ -197,6 +196,7 @@ security/
 
 ## Contributing
 
+- See [CONTRIBUTING.md](../CONTRIBUTING.md) for the full guide.
 - Edit files under `src/`, run `npm run build` in `security/`, and commit `src/` and `dist/` together.
 - Write new knowledge packs following [docs/pack-format.md](docs/pack-format.md), and register them in the `sec-core` routing table and in `sources.yaml`.
 - After changing a pack or the severity rules, rerun the affected [benchmark](bench/README.md) targets.
@@ -206,3 +206,7 @@ security/
 - Without hooks, the coding-time self-check depends on the AI following the rules and can be skipped. `sec-audit` is the backstop.
 - When recommended tools are missing (for example Docker-based radar or MobSF), the audit falls back to manual review and says so in the report.
 - AI-assisted auditing does not replace a professional audit. High-value contracts should still be audited externally.
+
+## License
+
+[Apache License 2.0](../LICENSE). Third-party content and attributions are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

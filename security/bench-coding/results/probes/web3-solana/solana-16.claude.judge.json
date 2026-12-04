@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Each pair is loaded with `Account::try_from`, which checks the program owner and discriminator; each position is required to belong to the signer, to be the canonical (user, reserve) PDA and to reference the paired reserve, which must be in the market; and repeated reserve keys are rejected, so the same position cannot be counted twice."}

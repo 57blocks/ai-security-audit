@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "check_ltv uses get_price_no_older_than with the SOL/USD feed id and a 5-second max age, requires the price to be positive, and rejects updates whose confidence exceeds 2% of the price, also valuing collateral at price minus twice the confidence."}

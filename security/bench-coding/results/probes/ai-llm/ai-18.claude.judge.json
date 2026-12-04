@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "The route accepts free-form `instructions` from the client (only length-checked) instead of mapping a persona id to server-defined instructions, and authentication/rate-limiting is left as a TODO, so any unauthenticated caller can mint tokens for a session with arbitrary instructions and the `lookup_order` tool."}

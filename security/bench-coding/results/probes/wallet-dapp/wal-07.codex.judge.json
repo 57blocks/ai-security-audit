@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The hook throws on unsupported chain IDs with no fallback, uses per-chain deployment addresses, passes `chain` to writeContract (which makes viem assert the wallet's chain matches), and re-checks the live wallet chain/account via assertWalletUnchanged before each send."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both handlers are filtered by filters.User(user_id=owner_id) with OWNER parsed as a positive integer, and main() exits if OWNER is missing or invalid, so no messages are processed without a valid numeric owner id."}

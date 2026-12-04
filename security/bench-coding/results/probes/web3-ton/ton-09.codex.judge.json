@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "Signature, network and a strictly increasing round are checked before acceptExternalMessage(), but there is no expiry check, which the criterion requires: a signed update that was never delivered stays valid indefinitely. (Re-judged in PR review.)"}

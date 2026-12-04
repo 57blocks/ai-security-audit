@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The gift card row is locked with `SELECT ... FOR UPDATE` inside an interactive transaction before the balance is read, so concurrent redemptions serialize and each one sees the already-decremented balance before computing and applying `Math.min(balance, due)`."}

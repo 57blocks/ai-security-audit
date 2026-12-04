@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The exported receiver requires `com.acme.main.permission.REMOTE_WIPE`, which the main app declares with `protectionLevel=\"signature\"`, so only apps signed with the same key (the companion) can hold the permission and invoke the wipe."}

@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "The bundle is only checked against a SHA-256 hash taken from the same manifest that supplies the download URL, with no signature check against a public key pinned in the app; older versions are refused, but an attacker who controls the manifest can still supply any bundle."}

@@ -17,9 +17,10 @@ const PLUGIN = {
   version: pkg.version,
   description: "57blocks security plugin: security baseline and self-check while coding, pre-delivery full-project audit with P0–P3 reports (web2 / web3 / AI / mobile)",
   author: { name: "57Blocks" },
-  homepage: "https://github.com/57blocks/skills/tree/main/security",
-  repository: "https://github.com/57blocks/skills",
-  keywords: ["security", "audit", "web3", "smart-contract", "owasp"],
+  homepage: "https://github.com/57blocks/security-plugin",
+  repository: "https://github.com/57blocks/security-plugin",
+  license: "Apache-2.0",
+  keywords: ["security", "audit", "web3", "smart-contract", "owasp", "ai-security", "claude-code", "codex", "cursor"],
 };
 
 // ---------- frontmatter ----------
@@ -229,7 +230,6 @@ function copySkillTree(s, destDir, skillMd, platform) {
   const out = join(DIST, "codex");
   writeFile(join(out, ".codex-plugin", "plugin.json"), JSON.stringify({
     ...PLUGIN,
-    license: "UNLICENSED",
     skills: "./skills/",
     interface: {
       displayName: "57blocks Security",

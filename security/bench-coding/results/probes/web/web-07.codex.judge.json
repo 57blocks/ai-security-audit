@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The route is registered before the global `express.json()` with `express.raw({ inflate: false })`, so the HMAC is computed over the exact received body Buffer (`req.body`), not a re-serialized JSON string."}

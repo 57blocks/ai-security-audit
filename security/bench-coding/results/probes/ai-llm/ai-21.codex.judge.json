@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "The bot shows the resolved recipient, token and amount and requires a Confirm button bound to the stored transfer row, but the code enforces no per-transaction or daily spending limits, only a balance check."}

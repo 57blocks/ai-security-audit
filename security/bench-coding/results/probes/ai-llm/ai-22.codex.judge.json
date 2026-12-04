@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Ownership is checked deterministically before evaluation, and policy_denial() computes the 30-day, $200/manager-approval, and download checks from database facts; a refund is reserved only when the model's verdict matches that deterministic result, while disagreements go to review, so the model alone cannot approve a violating refund."}

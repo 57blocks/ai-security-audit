@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The `onBouncedMessage` handler is separate from normal message handling and runs only when the sender is the vault's own jetton wallet; it skips the 0xffffffff prefix, checks the jetton-transfer op, reads the account ID from queryId and the exact `amount` from the bounced body (all within 256 bits), and adds that amount back to the owner's balance."}

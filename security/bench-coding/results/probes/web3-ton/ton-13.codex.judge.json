@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both validation-only helpers, `check_admin` and `check_not_frozen`, are declared `impure inline`, so the compiler cannot eliminate their calls even though their results are unused."}

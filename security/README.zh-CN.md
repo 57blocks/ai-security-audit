@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="../LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/version-0.1.5-0ea5e9" alt="version 0.1.5">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
   <img src="https://img.shields.io/badge/Codex-verified%20(web)-34d399" alt="Codex verified (web)">
@@ -16,7 +17,7 @@
 
 # 57blocks Security
 
-我们为没有使用 agb 生成的项目，单独开发了这个独立的安全插件，适用于 AI 编码助手。AI 写代码时，它让安全基线始终生效；交付前，它对整个项目做审计，给出 P0–P3 分级的问题、修复方案和可以直接交给客户的报告。支持 Claude Code 和 Codex（Codex 不适合智能合约审计，见下方警告）；Cursor 的安装包已构建，但尚未测试。
+这是一个面向 AI 编码助手的开源安全插件。AI 写代码时，它让安全基线始终生效；交付前，它对整个项目做审计，给出 P0–P3 分级的问题、修复方案和可以直接交给客户的报告。支持 Claude Code 和 Codex（Codex 不适合智能合约审计，见下方警告）；Cursor 的安装包已构建，但尚未测试。
 
 > [!WARNING]
 > **智能合约不要用 Codex 跑 `sec-audit`。** OpenAI 会把几乎所有合约审计当作“潜在网络安全风险”拦下：我们的测试中 15 个有 8 个在开始几分钟内就被拦截，一条 finding 都没写出来，其余的大多也有部分审查被拦。合约审计（EVM、Solana、Soroban、Move、TON）以及外部审计前的那次审计，请用 Claude Code。其他功能（`sec-init`、编码时规则、`sec-check`、`sec-fix`、`sec-harden`，以及 web、AI、移动端代码的 `sec-audit`）在 Codex 上可以正常使用。
@@ -91,11 +92,9 @@
 
 ## 安装
 
-本仓库为私有仓库，需要有 GitHub 上 `57blocks/skills` 的读权限（配置 SSH key 或执行 `gh auth login`）。
-
 ### Claude Code
 ```bash
-claude plugin marketplace add 57blocks/skills
+claude plugin marketplace add 57blocks/security-plugin
 ```
 ```bash
 claude plugin install security@57blocks
@@ -104,22 +103,22 @@ claude plugin install security@57blocks
 
 ### Codex
 ```bash
-git clone git@github.com:57blocks/skills.git ~/57blocks-skills
+git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
 ```
 ```bash
-codex plugin marketplace add ~/57blocks-skills
+codex plugin marketplace add ~/57blocks-security-plugin
 codex plugin add security@57blocks
 ```
-升级：先 `git -C ~/57blocks-skills pull`，再重新运行一次 `codex plugin add security@57blocks`。Codex 安装的是插件的副本，只 pull 不会改变它实际运行的内容。
+升级：先 `git -C ~/57blocks-security-plugin pull`，再重新运行一次 `codex plugin add security@57blocks`。Codex 安装的是插件的副本，只 pull 不会改变它实际运行的内容。
 
 在 Codex 上，智能合约的 `sec-audit` 请改用 Claude Code 运行：OpenAI 几乎会拦下所有合约审计（见开头的警告）。
 
 ### Cursor
 ```bash
-git clone git@github.com:57blocks/skills.git ~/57blocks-skills
+git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
 ```
 ```bash
-sh ~/57blocks-skills/security/scripts/install-cursor.sh /path/to/your/project
+sh ~/57blocks-security-plugin/security/scripts/install-cursor.sh /path/to/your/project
 ```
 升级：`git pull` 后重新运行安装脚本。
 
@@ -197,6 +196,7 @@ security/
 
 ## 参与贡献
 
+- 完整指南见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
 - 修改 `src/` 下的文件，在 `security/` 下运行 `npm run build`，把 `src/` 和 `dist/` 一起提交。
 - 新知识包按 [docs/pack-format.md](docs/pack-format.md) 编写，并登记到 `sec-core` 的路由表和 `sources.yaml`。
 - 修改知识包或分级规则后，重跑受影响的[基准测试](bench/README.md)目标。
@@ -206,3 +206,7 @@ security/
 - 没有 hook，编码时的自查依赖 AI 遵守规则，可能被跳过；最终由 `sec-audit` 兜底。
 - 缺少建议工具（例如依赖 Docker 的 radar、MobSF）时，审计改为人工核查，并在报告中写明。
 - AI 辅助审计不能替代专业人工审计。高价值合约仍应请外部机构审计。
+
+## 许可证
+
+[Apache License 2.0](../LICENSE)。第三方内容及署名见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

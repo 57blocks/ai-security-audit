@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`add_stake`, `withdraw` and `close_position` each assert `object::is_owner(position, signer::address_of(user))` before touching the position, and the framework's `dispatchable_fungible_asset::withdraw` also enforces store ownership by the signer."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`mul_div` multiplies before dividing using an I256 intermediate, both minted shares and burned assets are floored (decimal scaling also rounds toward the pool), and `pow10` uses `10i128.checked_pow` rather than `^`."}

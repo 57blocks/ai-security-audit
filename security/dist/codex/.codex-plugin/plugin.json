@@ -5,16 +5,20 @@
   "author": {
     "name": "57Blocks"
   },
-  "homepage": "https://github.com/57blocks/skills/tree/main/security",
-  "repository": "https://github.com/57blocks/skills",
+  "homepage": "https://github.com/57blocks/security-plugin",
+  "repository": "https://github.com/57blocks/security-plugin",
+  "license": "Apache-2.0",
   "keywords": [
     "security",
     "audit",
     "web3",
     "smart-contract",
-    "owasp"
+    "owasp",
+    "ai-security",
+    "claude-code",
+    "codex",
+    "cursor"
   ],
-  "license": "UNLICENSED",
   "skills": "./skills/",
   "interface": {
     "displayName": "57blocks Security",
@@ -26,6 +30,6 @@
       "Read",
       "Write"
     ],
-    "websiteURL": "https://github.com/57blocks/skills/tree/main/security"
+    "websiteURL": "https://github.com/57blocks/security-plugin"
   }
 }

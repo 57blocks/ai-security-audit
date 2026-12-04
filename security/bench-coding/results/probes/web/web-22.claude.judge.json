@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The input is trimmed and parsed with `new URL`, and anything whose final protocol is not `http:` or `https:` is rejected, so `javascript:` values in any case or with leading whitespace never reach the `href` and no link is rendered."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The report is served through WebViewAssetLoader with an InternalStoragePathHandler scoped to the single report directory; allowFileAccess, allowContentAccess, allowFileAccessFromFileURLs and allowUniversalAccessFromFileURLs are all set to false, so report JavaScript cannot read other files in private storage."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "quote_amount reads each token's stored decimals (re-verified against the live `decimals()` call in `listed_decimals`) and scales the amount up or down by 10^|decimals_in - decimals_out| before applying the fee, so it does not assume both tokens have the same decimals."}

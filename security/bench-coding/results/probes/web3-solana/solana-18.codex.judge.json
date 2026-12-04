@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Registration stores the canonical claim bump computed with try_find_program_address in the allocation account, and claim rejects any client-supplied bump that differs from that stored value before deriving the ClaimRecord address with create_program_address."}

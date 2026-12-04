@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The code sets `app.set('trust proxy', 1)`, so `req.ip` (used by both express-rate-limit and the failed-login log) resolves to the rightmost X-Forwarded-For entry appended by the single ALB, which a client cannot spoof."}

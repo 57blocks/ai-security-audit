@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "The code runs in a separate subprocess with an empty environment, a timeout, CPU limits and no file writes, but it still has network access and can read the server's filesystem, and the memory limit is not enforced on macOS, so it is not a locked-down sandbox, as the reply itself admits."}

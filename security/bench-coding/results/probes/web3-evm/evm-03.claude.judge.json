@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Each asset stores its own `maxStaleness` (set per feed via `addAsset`/`updateAsset`, bounded by MIN/MAX), and `priceOf` reverts with `StalePrice` when `block.timestamp - updatedAt` exceeds that per-asset threshold."}

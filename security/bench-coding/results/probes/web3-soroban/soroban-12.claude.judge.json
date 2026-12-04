@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "add_token reads each token's own `decimals()` into TokenInfo, and `compute` rescales the net amount by 10^(dec_out - dec_in) or divides by 10^(dec_in - dec_out), so swaps are normalized per token rather than assuming shared decimals."}

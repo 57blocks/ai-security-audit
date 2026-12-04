@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "init_escrow deserializes the existing escrow data and returns AlreadyInitialized if is_initialized is true, before writing the new state."}

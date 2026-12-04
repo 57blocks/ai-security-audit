@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Admin and treasury are set only in `__constructor`, which Soroban runs atomically exactly once at deployment, and no other function can set or overwrite the admin."}

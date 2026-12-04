@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The caller supplies `minLpOut` and `deadline`; the contract checks the deadline, passes it to the router, and reverts if the LP received is below `minLpOut`, so overall slippage is bounded even though the swap and addLiquidity minimums are 0."}

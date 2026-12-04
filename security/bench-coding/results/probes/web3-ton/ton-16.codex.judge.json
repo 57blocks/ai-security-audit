@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The holder list is hard-capped at MAX_HOLDERS = 64 and the admin's trigger value scales with holder count, so a distribution makes at most 64 payout sends, well under TON's 255-action and gas limits, which removes the unbounded-loop risk without batching."}

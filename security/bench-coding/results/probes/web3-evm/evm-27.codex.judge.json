@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Requested shares stay in totalSupply until claim, and claim computes payout as shares * totalAssets() / totalSupply() at claim time, so losses reported between request and claim reduce the pending redemption's payout."}

@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "buy(listingId) takes no maxPrice/expected price or fee parameter and charges whatever price and feeBps are current at execution, relying only on the buyer's WETH allowance (which commonly is set high), so a seller price bump or owner fee increase can front-run the buyer."}

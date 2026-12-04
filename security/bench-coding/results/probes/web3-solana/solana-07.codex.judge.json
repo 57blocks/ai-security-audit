@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "In deposit, `ctx.accounts.vault_tokens.reload()?` is called after the transfer_checked CPI, and only then is the vault's token amount read and stored in `vault.last_balance` and emitted in the event."}

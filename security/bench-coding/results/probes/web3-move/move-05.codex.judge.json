@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "init_for_testing, create_updater_cap_for_testing, and set_price_for_testing are all annotated #[test_only], and the non-test internals they wrap (new_updater_cap, record_price, new_feed) are private, so no production path allows minting caps or setting arbitrary prices."}

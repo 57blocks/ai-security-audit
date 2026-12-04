@@ -1,11 +1,11 @@
 ---
 name: "sec-sync-upstream"
-description: "For maintainers: compares the upstream security skills pinned in sources.yaml with their latest commits, finds new or changed security content, and produces knowledge pack update suggestions. Use when the user says \"sec-sync-upstream\", \"sync upstream security rules\" or \"check whether upstream skills have updates\". Use only in the 57blocks/skills repo."
+description: "For maintainers: compares the upstream security skills pinned in sources.yaml with their latest commits, finds new or changed security content, and produces knowledge pack update suggestions. Use when the user says \"sec-sync-upstream\", \"sync upstream security rules\" or \"check whether upstream skills have updates\". Use only in the 57blocks/security-plugin repo."
 ---
 
 # sec-sync-upstream: upstream diff → update suggestions
 
-Run from the root of the `57blocks/skills` repo. Reads `security/sources.yaml`.
+Run from the root of the `57blocks/security-plugin` repo. Reads `security/sources.yaml`.
 
 ## Steps
 1. For each source with `rewrite: true`:

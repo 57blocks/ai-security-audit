@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both CancelOrder and CloseFilled use `has_one = owner` with `close = owner`, so rent always goes to the stored creator pubkey and a crank caller cannot redirect lamports to an arbitrary account."}

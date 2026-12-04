@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Deposit computes shares with a virtual offset (VIRTUAL_SHARES = 1e6, VIRTUAL_ASSETS = 1), which makes a donation-based share-price inflation attack uneconomical, and it rejects any deposit that would mint zero shares via `require!(shares > 0, VaultError::ZeroShares)`."}

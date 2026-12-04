@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "flash_borrow address-constrains the instructions sysvar, rejects CPI calls, and scans only the instructions after the current index for one with this program's id, the flash_repay discriminator, the same pool as account 0 (the vault is then tied to that pool by has_one in FlashRepay), and an encoded amount of at least principal plus fee."}

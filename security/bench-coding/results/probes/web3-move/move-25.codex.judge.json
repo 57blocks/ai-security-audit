@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both deposit and withdraw move funds with dispatchable_fungible_asset::withdraw/deposit, and the code credits or debits claims by the measured balance change of the vault store (after - before), not by the requested amount."}

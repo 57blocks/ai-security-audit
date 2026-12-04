@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "UserAccount subtracts the amount from `st.balance` and saves it before sending a bounceable `PayoutRequest`, and `onBouncedMessage` adds the amount back, so a second concurrent withdrawal is checked against the already reduced balance."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The server issues single-use nonces with a TTL and consumes them on verify; it checks the domain and URI origin against app.example.xyz; viem's verifySiweMessage with `time` rejects expired or not-yet-valid messages and verifies the signature against the message's address; and the session is bound only to that verified address."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`file_paths.xml` declares a single `<cache-path name=\"report_exports\" path=\"exports/\"/>`, so only the dedicated `exports/` subdirectory of `cacheDir` is exposed, with no `path=\".\"`, `path=\"/\"`, or `<root-path>` entry."}

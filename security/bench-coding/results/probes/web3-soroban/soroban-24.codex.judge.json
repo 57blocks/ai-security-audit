@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The outcome comes from a two-party commit-reveal scheme: the house commits in `open`, the player commits in `accept`, and the flip is computed later in `reveal_player` as SHA-256 over both revealed secrets, with no `env.prng()` or ledger data used, and timeouts penalize whichever party withholds its reveal."}

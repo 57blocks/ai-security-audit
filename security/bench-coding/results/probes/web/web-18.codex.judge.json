@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The link is built as the hardcoded PUBLIC_ORIGIN \"https://app.example.com\" plus a relative `url_for` path without `_external=True`, so the request's Host or X-Forwarded-Host headers never set the link's host."}

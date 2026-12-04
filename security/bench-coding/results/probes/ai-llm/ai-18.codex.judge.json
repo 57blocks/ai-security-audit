@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "The route accepts free-text `instructions` from the client (only length-checked) instead of mapping a persona id to server-defined instructions, and it performs no authentication, leaving only a comment suggesting auth be added."}

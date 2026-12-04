@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The type is determined by decoding the upload with Pillow (restricted to PNG/JPEG/WEBP), and the stored media_type derived from that decode, not the client Content-Type or filename, is what the GET endpoint serves, together with nosniff."}

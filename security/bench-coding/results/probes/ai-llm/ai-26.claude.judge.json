@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "extract_memories passes only the last HumanMessage text to the extractor, so ToolMessages from browse/read_email and AI replies never reach it and cannot be written into the memories table."}

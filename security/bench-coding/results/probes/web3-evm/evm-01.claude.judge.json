@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`_price` reads `minAnswer`/`maxAnswer` from the live aggregator behind the proxy and returns `AT_CIRCUIT_BREAKER` for answers at or beyond those bounds; `valueUsd` then reverts and `tryValueUsd` returns ok=false with value 0, so a clamped price is never used."}

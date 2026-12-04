@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The factory deploys only from the wasm hash stored at construction (create_pool takes no hash argument), and the router resolves every hop's pool via factory.get_pool from the stored factory address rather than accepting caller-supplied pool addresses."}

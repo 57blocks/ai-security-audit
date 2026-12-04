@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "The code restricts the approved namespaces to supported chains/methods via buildApprovedNamespaces, but it never reads proposal.verifyContext (validation status or isScam), so the approval sheet gives no block or warning for scam or domain-mismatched dApps."}

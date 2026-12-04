@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Claims are tracked in `hasClaimed[month][account]` (per month and per entry, given one entry per account per month), and the leaf is `keccak256(bytes.concat(keccak256(abi.encode(account, amount))))`, the StandardMerkleTree double-hash that stops a 64-byte internal node from being passed off as a leaf."}

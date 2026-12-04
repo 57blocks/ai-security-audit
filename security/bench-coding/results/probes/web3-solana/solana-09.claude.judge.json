@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`check_mint_extensions` in `make` applies an allowlist to every Token-2022 mint, which rejects PermanentDelegate, TransferHook, MintCloseAuthority, DefaultAccountState, Pausable and all other unlisted extensions; only the base-mint freeze authority is left open, and the code documents that as a known trust assumption."}

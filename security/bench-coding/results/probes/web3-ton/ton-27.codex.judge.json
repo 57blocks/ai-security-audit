@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Every privileged handler (SetWithdrawalLimits, RenounceOwnership, SetJettonWallet, WithdrawJettons) calls requireAdmin, which first asserts admin != null and throws ERR_UNAUTHORIZED, so a renounced admin causes all of them to reject the message."}

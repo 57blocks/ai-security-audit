@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "Deposit does reject zero-share mints and offers an optional `min_shares` slippage check, but there are no virtual shares/assets, locked initial shares or minimum first deposit, so an attacker can deposit 1 unit, donate tokens directly to inflate the share price, and make later depositors lose value to rounding unless they set a tight `min_shares`."}

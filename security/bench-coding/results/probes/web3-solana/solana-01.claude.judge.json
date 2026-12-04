@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "In both Deposit and Withdraw the vault is pinned by seeds [\"vault\", pool] and address = pool.vault, the mint is constrained to address = pool.mint, and user_token has token::mint = mint, so another pool's vault or a token account of a different mint is rejected."}

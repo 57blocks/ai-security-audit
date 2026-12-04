@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The uninitialized branch asserts in.senderAddress == st.collectionAddress before setting owner/content, and the Transfer handler asserts in.senderAddress == st.ownerAddress before changing ownership."}

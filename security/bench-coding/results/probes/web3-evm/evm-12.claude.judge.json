@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both withdraw and redeem route through _withdraw, which calls _spendAllowance(owner, caller, shares) whenever caller != owner before burning, so OpenZeppelin's check reverts on insufficient allowance."}

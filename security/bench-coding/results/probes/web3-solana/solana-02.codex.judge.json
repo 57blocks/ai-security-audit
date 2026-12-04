@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The vault authority is the pool account PDA itself, seeded by [\"pool\", creator, mint, pool_id], so each pool signs with its own unique PDA and cannot move another pool's vault, whose `token::authority = pool` constraint ties it to that pool."}

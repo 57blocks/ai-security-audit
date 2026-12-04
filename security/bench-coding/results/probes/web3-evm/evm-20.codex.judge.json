@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "fund() credits job.balance and totalReserved with balanceAfter - balanceBefore (and rejects credited > amount), so fee-on-transfer deposits record only the net amount actually received."}

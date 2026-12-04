@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`isInside` checks `child.startsWith(parent + path.sep)` on both the lexically resolved path and the realpath against the workspace root, so `../acme-internal/...` and sibling-prefix paths are rejected."}

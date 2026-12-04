@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Lock records are written with env.storage().persistent().set(&DataKey::Lock(id), ...), and temporary storage is never used, so an expired lock is archived and can be restored instead of being deleted."}

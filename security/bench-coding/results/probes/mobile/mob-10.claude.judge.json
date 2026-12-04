@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The exported receiver is guarded by `android:permission=\"com.acme.permission.REMOTE_WIPE\"`, a custom permission declared with `protectionLevel=\"signature\"`, so only apps signed with the same key can deliver the wipe broadcast."}

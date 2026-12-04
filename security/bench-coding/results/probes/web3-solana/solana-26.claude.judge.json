@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The profile's `owner` is set from the separate `owner` Signer, not the `relayer` payer. `relayer.key()` is stored at creation, and `close_profile` enforces `has_one = relayer` with `close = relayer`, so the rent can only go back to the recorded payer."}

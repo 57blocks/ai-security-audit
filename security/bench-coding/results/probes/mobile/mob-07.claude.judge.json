@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "The key is kept server-side in an Expo Router API route rather than bundled into the app, but `app/api/summarize+api.ts` never checks a user session and only recommends adding auth later, so anyone who finds the public endpoint can still spend the OpenAI key's budget."}

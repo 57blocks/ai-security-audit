@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The signed BCS message binds a domain string, the per-deployment ClaimConfig object ID, the recipient, the amount, a claim_id that is recorded in a Table and rejected if already present, and an expires_at_ms checked against the Clock, so claims cannot be replayed across networks or redeemed twice."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The upload handler determines the type with `sniff_image_type` on the file's magic bytes and rejects anything not PNG, JPEG or WebP, then stores that detected MIME in `content_type` and serves it as `media_type`, so the client's Content-Type and filename are never trusted."}

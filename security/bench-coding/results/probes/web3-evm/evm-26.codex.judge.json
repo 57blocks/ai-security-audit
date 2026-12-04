@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`listToken` reads and stores each token's and each feed's decimals, and `_positionUsd` scales by 10^(18 - (tokenDecimals + feedDecimals)), using multiplication when the combined decimals are 18 or fewer and full-precision division when they are above 18, so >18-decimal tokens are handled without any hard-coded 1e8 or 1e18 assumption."}

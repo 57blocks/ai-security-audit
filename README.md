@@ -25,6 +25,10 @@ An open-source security plugin for AI coding agents. It keeps a security baselin
 
 ## See it in action
 
+<p align="center"><img src="assets/demo-sec-check.gif" alt="sec-check in Claude Code: a Solidity change with a reentrancy bug and a missing access check is reported as P0 and P1, with exploit paths and fixes" width="100%"></p>
+
+`/security:sec-check` on an uncommitted Solidity change, in Claude Code (recorded in real time, thinking sped up): it reports the reentrancy as **P0** and the unprotected setter as **P1**, each with the exploit path and a fix.
+
 [**Example report →**](https://57blocks.github.io/security-plugin/solana-pump-science/report-client.html) A full `sec-audit` run on the public Code4rena 2025-01 Pump Science contest code (Solana). It found all 5 High and Medium issues in the [official audit](https://code4rena.com/reports/2025-01-pump-science), plus a private key committed to the repository that the official report does not list. See the [side-by-side comparison](examples/solana-pump-science/README.md).
 
 ## Quick start

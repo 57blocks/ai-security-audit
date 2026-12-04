@@ -25,6 +25,10 @@
 
 ## 效果示例
 
+<p align="center"><img src="assets/demo-sec-check.gif" alt="在 Claude Code 中运行 sec-check：Solidity 改动里的重入漏洞和缺失的权限校验被评为 P0 和 P1，并给出攻击路径和修复" width="100%"></p>
+
+在 Claude Code 中对一次未提交的 Solidity 改动运行 `/security:sec-check`（真实录制，思考过程已加速）：重入漏洞评为 **P0**，缺少权限校验的 setter 评为 **P1**，每条都附攻击路径和修复方案。
+
 [**示例报告 →**](https://57blocks.github.io/security-plugin/solana-pump-science/report-client.html) 对公开的 Code4rena 2025-01 Pump Science 竞赛代码（Solana）完整跑了一次 `sec-audit`：[官方审计](https://code4rena.com/reports/2025-01-pump-science)中的 5 个 High/Medium 问题全部找到，另外还发现了一个提交进仓库的私钥，官方报告里没有这一条。见[逐条对照](examples/solana-pump-science/README.md)。
 
 ## 快速开始

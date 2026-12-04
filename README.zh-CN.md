@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/57blocks/security-plugin/actions/workflows/ci.yml"><img src="https://github.com/57blocks/security-plugin/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/version-0.1.5-0ea5e9" alt="version 0.1.5">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
@@ -21,6 +22,67 @@
 
 > [!WARNING]
 > **智能合约不要用 Codex 跑 `sec-audit`。** OpenAI 会把几乎所有合约审计当作“潜在网络安全风险”拦下：我们的测试中 15 个有 8 个在开始几分钟内就被拦截，一条 finding 都没写出来，其余的大多也有部分审查被拦。合约审计（EVM、Solana、Soroban、Move、TON）以及外部审计前的那次审计，请用 Claude Code。其他功能（`sec-init`、编码时规则、`sec-check`、`sec-fix`、`sec-harden`，以及 web、AI、移动端代码的 `sec-audit`）在 Codex 上可以正常使用。
+
+## 安装
+
+### Claude Code
+
+安装：
+```bash
+claude plugin marketplace add 57blocks/security-plugin
+claude plugin install security@57blocks
+```
+升级：
+```bash
+claude plugin marketplace update 57blocks
+```
+
+### Codex
+
+安装：
+```bash
+git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
+codex plugin marketplace add ~/57blocks-security-plugin
+codex plugin add security@57blocks
+```
+升级（Codex 运行的是安装时的副本，只 `git pull` 不会生效）：
+```bash
+git -C ~/57blocks-security-plugin pull
+codex plugin add security@57blocks
+```
+在 Codex 上，智能合约的 `sec-audit` 请改用 Claude Code 运行（见上方警告）。
+
+### Cursor
+
+安装（按项目安装）：
+```bash
+git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
+sh ~/57blocks-security-plugin/scripts/install-cursor.sh /path/to/your/project
+```
+升级：
+```bash
+git -C ~/57blocks-security-plugin pull
+sh ~/57blocks-security-plugin/scripts/install-cursor.sh /path/to/your/project
+```
+
+### 第一次使用
+
+在项目里的 AI 对话中输入（以 Claude Code 为例；Cursor 和 Codex 的写法见[使用](#使用)）：
+
+```text
+/security:sec-init     # 一次：启用常驻安全规则
+/security:sec-audit    # 完整审计，输出 P0–P3 报告
+```
+
+编码时规则和 `sec-check` 不需要额外工具。`sec-audit` 会运行 gitleaks、osv-scanner、semgrep 等扫描器，需要安装哪些见[环境要求](#环境要求)。
+
+## 效果示例
+
+<p align="center"><img src="assets/demo-sec-check.gif" alt="在 Claude Code 中运行 sec-check：Solidity 改动里的重入漏洞和缺失的权限校验被评为 P0 和 P1，并给出攻击路径和修复" width="100%"></p>
+
+在 Claude Code 中对一次未提交的 Solidity 改动运行 `/security:sec-check`（真实录制，思考过程已加速）：重入漏洞评为 **P0**，缺少权限校验的 setter 评为 **P1**，每条都附攻击路径和修复方案。
+
+[**示例报告 →**](https://57blocks.github.io/security-plugin/solana-pump-science/report-client.html) 对公开的 Code4rena 2025-01 Pump Science 竞赛代码（Solana）完整跑了一次 `sec-audit`：[官方审计](https://code4rena.com/reports/2025-01-pump-science)中的 5 个 High/Medium 问题全部找到，另外还发现了一个提交进仓库的私钥，官方报告里没有这一条。见[逐条对照](examples/solana-pump-science/README.md)。
 
 ## 为什么需要它
 
@@ -90,38 +152,6 @@
 | AI | modelscan | 建议，有模型文件（`.pt`、`.pkl`、`.h5`……）时 | `pipx install modelscan` |
 | AI | promptfoo | 建议，有可用的测试环境时 | `npm install -g promptfoo` |
 
-## 安装
-
-### Claude Code
-```bash
-claude plugin marketplace add 57blocks/security-plugin
-```
-```bash
-claude plugin install security@57blocks
-```
-升级：`claude plugin marketplace update 57blocks`。
-
-### Codex
-```bash
-git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
-```
-```bash
-codex plugin marketplace add ~/57blocks-security-plugin
-codex plugin add security@57blocks
-```
-升级：先 `git -C ~/57blocks-security-plugin pull`，再重新运行一次 `codex plugin add security@57blocks`。Codex 安装的是插件的副本，只 pull 不会改变它实际运行的内容。
-
-在 Codex 上，智能合约的 `sec-audit` 请改用 Claude Code 运行：OpenAI 几乎会拦下所有合约审计（见开头的警告）。
-
-### Cursor
-```bash
-git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
-```
-```bash
-sh ~/57blocks-security-plugin/scripts/install-cursor.sh /path/to/your/project
-```
-升级：`git pull` 后重新运行安装脚本。
-
 ## 使用
 
 下面这些是**在 AI 编码助手的对话框里调用的 skill**，不是终端命令，不需要在命令行里运行。在 Claude Code、Cursor 或 Codex 的对话中输入即可，AI 会按步骤完成工作（读代码、运行扫描工具、写报告）。
@@ -178,7 +208,7 @@ Web 问题参照 OWASP Risk Rating Methodology，合约问题参照 Immunefi Vul
 
 ## 基准测试
 
-插件用公开的、经过专业审计或发布过安全公告的项目来衡量，代码固定在被审计时的 commit。结果见 [bench/results](bench/results/README.md)，运行和计分方法见 [bench/README.md](bench/README.md)。
+插件用公开的、经过专业审计或发布过安全公告的项目来衡量，代码固定在被审计时的 commit。结果见 [bench/results](bench/results/README.md)，运行和计分方法见 [bench/README.md](bench/README.md)。部分运行结果整理成了可直接阅读的[示例报告](examples/README.md)。
 
 ## 目录结构
 
@@ -193,13 +223,14 @@ Web 问题参照 OWASP Risk Rating Methodology，合约问题参照 Immunefi Vul
 ├── sources.yaml           # 上游来源、固定的 commit、许可证
 ├── docs/                  # 知识包格式与覆盖矩阵
 ├── bench/                 # 审计基准测试：目标、标准答案、运行脚本、结果
+├── examples/              # 与官方审计对照的示例报告（发布在 GitHub Pages）
 ├── bench-coding/          # 编码基准测试：写功能时插件能否减少漏洞
 └── THIRD_PARTY_NOTICES.md
 ```
 
 ## 参与贡献
 
-- 完整指南见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- 完整指南见 [CONTRIBUTING.md](CONTRIBUTING.md)，版本变更见 [CHANGELOG.md](CHANGELOG.md)。
 - 修改 `src/` 下的文件，在仓库根目录运行 `npm run build`，把 `src/` 和 `dist/` 一起提交。
 - 新知识包按 [docs/pack-format.md](docs/pack-format.md) 编写，并登记到 `sec-core` 的路由表和 `sources.yaml`。
 - 修改知识包或分级规则后，重跑受影响的[基准测试](bench/README.md)目标。

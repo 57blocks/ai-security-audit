@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>57blocks Security Plugin — example reports</title>
+<meta name="description" content="Example security audit reports produced by the 57blocks security plugin for Claude Code, Codex and Cursor, compared with published professional audits.">
+<style>
+  :root { --fg:#1a1d23; --muted:#5b6270; --line:#e3e6eb; --bg:#ffffff; --accent:#1f4fd1; --soft:#f5f7fa; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:16px/1.6 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  header { background:#0b1220; color:#fff; }
+  header .wrap { padding:48px 16px 40px; }
+  header h1 { margin:0 0 8px; font-size:32px; }
+  header p { margin:0; color:#cbd5e1; max-width:680px; }
+  header a { color:#7dd3fc; }
+  .wrap { max-width:880px; margin:0 auto; padding:0 16px; }
+  main .wrap { padding-top:32px; padding-bottom:80px; }
+  h2 { font-size:22px; margin:40px 0 8px; }
+  h3 { font-size:17px; margin:28px 0 8px; }
+  a { color:var(--accent); }
+  table { width:100%; border-collapse:collapse; margin:12px 0 20px; font-size:14px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { background:var(--soft); font-weight:600; }
+  td.num { font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .card { border:1px solid var(--line); border-radius:8px; padding:20px 24px; margin:16px 0; }
+  .links a { display:inline-block; margin-right:16px; font-weight:600; }
+  .muted { color:var(--muted); font-size:14px; }
+  code { font:13px ui-monospace, SFMono-Regular, Menlo, monospace; background:var(--soft); padding:1px 4px; border-radius:4px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>57blocks Security Plugin — example reports</h1>
+    <p>Reports from the <a href="https://github.com/57blocks/security-plugin">open-source security plugin</a> for Claude Code, Codex and Cursor. Each one was run on public code that already has a published professional audit, so you can compare the plugin's output with the human audit.</p>
+  </div>
+</header>
+<main>
+  <div class="wrap">
+    <section class="card" id="solana-pump-science">
+      <h2 style="margin-top:0">Pump Science — Solana (Anchor)</h2>
+      <p>A full <code>/security:sec-audit</code> run on the public <a href="https://github.com/code-423n4/2025-01-pump-science">Code4rena 2025-01 contest repository</a> at commit <code>768ef584</code>, compared with the <a href="https://code4rena.com/reports/2025-01-pump-science">official Code4rena report</a>. The run used Claude Code with Claude Opus and 8 review sub-agents, cost about $19 of model usage, and produced 30 findings (1 P0, 4 P1, 11 P2, 14 P3).</p>
+      <p class="links"><a href="solana-pump-science/report-client.html">Read the report →</a><a href="https://github.com/57blocks/security-plugin/blob/main/examples/solana-pump-science/report-client.md">Markdown version</a></p>
+
+      <h3>Official findings and the plugin's matches</h3>
+      <p>All 5 found: 4 at the official severity, 1 rated one level higher.</p>
+      <table>
+        <thead><tr><th>Official finding</th><th>Official</th><th>Plugin</th></tr></thead>
+        <tbody>
+          <tr><td>H-01 <code>lock_pool</code> can be permanently DoSed by pre-creating the lock escrow</td><td class="num">High</td><td class="num">SEC-003 · P1</td></tr>
+          <tr><td>H-02 <code>migration_token_allocation</code> is never stored</td><td class="num">High</td><td class="num">SEC-004 · P1</td></tr>
+          <tr><td>M-01 Last buy charges the fee on the full input</td><td class="num">Medium</td><td class="num">SEC-006 · P2</td></tr>
+          <tr><td>M-02 SOL invariant ignores the escrow's rent-exempt balance</td><td class="num">Medium</td><td class="num">SEC-005 · P1 (one level higher)</td></tr>
+          <tr><td>M-03 Fee drops abruptly from 8.76% to 1% at slot 250</td><td class="num">Medium</td><td class="num">SEC-007 · P2</td></tr>
+        </tbody>
+      </table>
+      <p>Beyond the official report, the plugin flagged that the secret key of the hard-coded creation authority is committed to the contest repository (SEC-001, P0, with a PoC that uses it to call <code>initialize</code>), and that anyone can create the Meteora pool first to block migration (SEC-002, P1, traced in code, not proven by a test). Code4rena did not judge these.</p>
+      <p class="muted">The run was not commissioned, reviewed or endorsed by Pump Science. It describes the contest snapshot, not any deployed program.</p>
+    </section>
+
+    <h2>Try it on your project</h2>
+    <p>Install the plugin in Claude Code, then run the audit inside the agent chat:</p>
+    <table>
+      <tbody>
+        <tr><td><code>claude plugin marketplace add 57blocks/security-plugin</code></td></tr>
+        <tr><td><code>claude plugin install security@57blocks</code></td></tr>
+        <tr><td><code>/security:sec-init</code> then <code>/security:sec-audit</code></td></tr>
+      </tbody>
+    </table>
+    <p>Codex and Cursor setup, benchmark results across 18+ targets and the full documentation are in the <a href="https://github.com/57blocks/security-plugin">repository</a>.</p>
+    <p class="muted">AI-assisted auditing does not replace a professional audit. High-value contracts should still be audited externally.</p>
+  </div>
+</main>
+</body>
+</html>

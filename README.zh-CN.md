@@ -84,6 +84,8 @@ sh ~/57blocks-security-plugin/scripts/install-cursor.sh /path/to/your/project
 
 [**示例报告 →**](https://57blocks.github.io/security-plugin/solana-pump-science/report-client.html) 对公开的 Code4rena 2025-01 Pump Science 竞赛代码（Solana）完整跑了一次 `sec-audit`：[官方审计](https://code4rena.com/reports/2025-01-pump-science)中的 5 个 High/Medium 问题全部找到，另外还发现了一个提交进仓库的私钥，官方报告里没有这一条。见[逐条对照](examples/solana-pump-science/README.md)。
 
+**盲测结果。** 在有公开专业审计报告、且编写规则时从未用过的盲测目标上，Web 应用的 Critical/High 找到 87%，AI/LLM 应用 13/14，Solana 程序 10/10，每个领域的严格 P0/P1 误报最多 1 条。Move 和 TON 偏弱，严重度也经常差一级。[完整结果和测试方法](#基准测试)。
+
 ## 为什么需要它
 
 现在大部分代码由 AI 编写，安全质量参差不齐。代价最大的问题（资金被盗、数据泄露、账号被接管）往往来自少数几类常见错误，只是交付前没人检查。这个插件在项目构建完成后加一道安全扫描，把“安全吗？”变成一份排好序的清单：哪些**必须**修（P0/P1），哪些可以排期（P2/P3）。

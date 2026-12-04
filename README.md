@@ -84,6 +84,8 @@ The coding-time rules and `sec-check` need no tools. `sec-audit` runs scanners s
 
 [**Example report →**](https://57blocks.github.io/security-plugin/solana-pump-science/report-client.html) A full `sec-audit` run on the public Code4rena 2025-01 Pump Science contest code (Solana). It found all 5 High and Medium issues in the [official audit](https://code4rena.com/reports/2025-01-pump-science), plus a private key committed to the repository that the official report does not list. See the [side-by-side comparison](examples/solana-pump-science/README.md).
 
+**Blind benchmark.** On holdout targets with published professional audits, never used while writing the rules, the plugin found 87% of Critical/High issues in web apps, 13 of 14 in AI/LLM apps and 10 of 10 in Solana programs, with at most one strict P0/P1 false positive per domain. Move and TON are weaker, and severity is often one level off. [Full results and method](#benchmark).
+
 ## Why
 
 AI writes most of our code now, and the security quality of that code varies. The most expensive problems — stolen funds, data leaks, account takeover — usually come from a handful of well-known mistakes that nobody checked before delivery. This plugin puts a security layer after the project is built and turns "is it safe?" into a ranked list of what **must** be fixed (P0/P1) and what can wait (P2/P3).

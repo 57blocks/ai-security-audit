@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Every helper (init_for_testing, create_feed_for_testing, create_updater_cap_for_testing, set_price_for_testing, and the destroy helpers) is marked #[test_only], so none of them ship in the published package."}

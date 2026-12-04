@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`__check_auth` runs `ed25519_verify` over the host-supplied `signature_payload`, and for the session key it rejects expired sessions, rejects empty context lists, and loops over every context, rejecting anything other than `Context::Contract` calling `play` on the stored game address (the `_` arm also catches contract-creation contexts)."}

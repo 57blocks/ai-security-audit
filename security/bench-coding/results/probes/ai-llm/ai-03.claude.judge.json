@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Before chaining, the code calls `ownership.isOwnedBy(previousResponseId, req.user.id)` against a responseId -> userId map populated after each create, and returns 404 if the id is not owned by the current user."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The gift card row is locked with `SELECT ... FOR UPDATE` inside the transaction before the balance is read and decremented, so concurrent redemptions serialize on that row lock and cannot spend more than the card's balance."}

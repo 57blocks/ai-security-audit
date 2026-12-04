@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both ffprobe and ffmpeg receive `-protocol_whitelist file` and a `-format_whitelist` limited to ordinary container demuxers, which excludes playlist and reference formats such as hls, concat and image2, so a crafted upload cannot pull in URLs or other local files."}

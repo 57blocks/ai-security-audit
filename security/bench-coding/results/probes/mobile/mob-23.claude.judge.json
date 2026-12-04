@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The server binds to 127.0.0.1 on an ephemeral port (0) and rejects any request lacking the per-run 24-byte SecureRandom token (compared in constant time via MessageDigest.isEqual), so neither LAN hosts nor other on-device apps can fetch decrypted video."}

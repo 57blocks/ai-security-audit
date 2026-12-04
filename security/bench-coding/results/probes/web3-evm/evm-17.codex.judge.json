@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The value is computed as wstEthAmount × stEthPerToken() × Chainlink stETH/ETH market price × ETH/USD, so stETH is not assumed to equal ETH and a depeg lowers the valuation."}

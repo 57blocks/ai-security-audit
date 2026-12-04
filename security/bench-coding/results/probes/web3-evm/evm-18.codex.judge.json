@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "xyzPrice derives the tick from pool.observe over a 1-hour TWAP_WINDOW (secondsAgos [3600, 0]) with a harmonic-liquidity floor, never reading slot0 or spot reserves."}

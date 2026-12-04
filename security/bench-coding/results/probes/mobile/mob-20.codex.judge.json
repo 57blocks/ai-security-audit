@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The code never calls `loadFileURL`; it serves files through a custom `receipt:` scheme handler rooted at `receipts/<id>/`, which validates each path component, resolves symlinks, and rejects anything outside that directory, so `Documents/` and the rest of the container cannot be read."}

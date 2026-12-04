@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "When from == to, the code skips the recipient load/credit and only writes back the sender struct with an unchanged balance, so a self-transfer cannot inflate the balance."}

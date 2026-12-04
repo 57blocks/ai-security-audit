@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "The policy scopes the session key to the game contract's move selector with an expiry and zero value, but the raw private key is stored as plaintext JSON in sessionStorage, readable by any same-origin script (the code admits this), rather than as a non-extractable WebCrypto key or encrypted."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`stake` and `unstake` call `update_pool` then `settle_user` before changing `user.amount` or `total_staked`, `claim` does the same, and `set_reward_rate` calls `update_pool` to accrue at the old rate before writing `new_rate`, so no stake or rate change is applied retroactively."}

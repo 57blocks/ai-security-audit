@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Per-user state is sharded across 1024 shard contracts, each with a dictionary capped at MAX_POSITIONS_PER_SHARD (4096) entries via an enforced assert, and entries are deleted on withdrawal, so no single contract holds an unbounded map."}

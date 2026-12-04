@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both tokens are stored only via `expo-secure-store` (`SecureStore.setItemAsync`/`getItemAsync`/`deleteItemAsync`), which is backed by Keychain/Keystore, and nothing touches AsyncStorage, MMKV or plain files."}

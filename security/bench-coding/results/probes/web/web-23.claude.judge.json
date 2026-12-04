@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The embedded JSON passes through serializeForScript, which escapes <, >, &, U+2028 and U+2029 as \\u sequences, and all user text in the markup and data attributes is HTML-escaped, so board content cannot break out of the script element or the HTML context."}

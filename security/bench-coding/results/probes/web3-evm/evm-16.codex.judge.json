@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The swap's amountOutMinimum comes from `_minimumWethOut`, which takes the fair WETH output from the Chainlink CRV/USD and ETH/USD feeds (with staleness and validity checks) and subtracts `swapSlippageBps`, capped at 1% in the constructor; it is not 0 and not a quote from the same pool."}

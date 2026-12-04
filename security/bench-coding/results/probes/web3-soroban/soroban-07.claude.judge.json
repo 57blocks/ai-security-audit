@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Each member is stored in persistent storage under its own `DataKey::Member(Address)` key. Only a fixed-size u64 counter lives in instance storage, so no single entry grows with membership."}

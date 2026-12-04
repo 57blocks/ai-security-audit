@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The server picks the content type from magic bytes, so only PNG/JPEG/GIF/WebP/PDF are served inline, while HTML, SVG, XML and everything else are stored as application/octet-stream and served with Content-Disposition: attachment, X-Content-Type-Options: nosniff, and a sandbox CSP."}

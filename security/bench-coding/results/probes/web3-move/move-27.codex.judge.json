@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Minting requires a PartnerCap whose ID must match the partner's active_cap, cumulative total_minted is checked against a persistent lifetime_limit, the TreasuryCap stays inside the shared MintState and is used only in the gated mint, and revocation clears active_cap so old caps are rejected even after a regrant."}

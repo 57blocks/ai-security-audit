@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both deposit and withdraw use `dynamic_field::borrow_mut<u64, Reserve<T>>`, and Sui aborts with a type mismatch if the field at `asset_index` holds a `Reserve` of a different coin type, so a worthless coin cannot be credited to another asset's reserve."}

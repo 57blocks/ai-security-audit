@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The listener requires ev.source === window.parent and an exact allowlisted ev.origin, stores connection grants per origin and enforces them for signing, shows the verified origin in every confirmation dialog, and replies via postMessage(msg, origin) with that specific origin, never '*'."}

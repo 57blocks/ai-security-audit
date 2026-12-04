@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The loop skips any public key not in the stored signer set and skips keys already in `verified`, so a repeated or unregistered signature never increments the count toward the threshold of 3."}

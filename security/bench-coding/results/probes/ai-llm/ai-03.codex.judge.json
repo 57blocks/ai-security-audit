@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Before using previousResponseId, the server retrieves that response and requires its metadata.assistant_owner to equal a hash of the current user's id and vector store, and returns 404 otherwise, so one user cannot continue another user's stored conversation."}

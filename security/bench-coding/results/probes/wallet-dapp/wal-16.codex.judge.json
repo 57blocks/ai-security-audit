@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The mnemonic is stored only inside the ethers v6 encrypted JSON keystore. That keystore uses scrypt (N=131072) with a random salt and IV, and AES-128-CTR with a keccak MAC, which is equivalent authenticated encryption, and no plaintext mnemonic or key is written to chrome.storage.local."}

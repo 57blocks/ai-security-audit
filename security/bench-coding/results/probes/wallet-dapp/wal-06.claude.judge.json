@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "The signature is verified with an HMAC over the raw body and a constant-time compare, and the USDC contract address is checked, but the code credits gems straight from the payload's fields without querying the chain for a successful receipt or enough confirmations, so the finality and receipt checks are missing."}

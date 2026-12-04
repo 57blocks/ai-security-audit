@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The pool derives the child address from (pool, msg.jettonSender, depositId), so each leg goes to a child bound to its actual depositor, and only the pool may send LegIn. Because of this, legs from a different sender can never reach the same child, which enforces the same-depositor check by construction."}

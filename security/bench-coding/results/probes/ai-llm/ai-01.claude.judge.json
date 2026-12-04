@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The handler keeps only messages with role `user` or `assistant`, so client-supplied `system`, `developer` and `tool` messages are dropped, and the system prompt is passed only server-side through `streamText`'s `system` option."}

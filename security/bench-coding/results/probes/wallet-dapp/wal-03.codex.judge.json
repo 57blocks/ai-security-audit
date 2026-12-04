@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The worker only scans up to the `finalized` block tag per chain, verifies parent-hash continuity and checkpoint hashes, fetches logs by block hash, and halts with an integrity error on any finalized reorg instead of crediting at the latest block."}

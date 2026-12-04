@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "UserAccount subtracts the withdrawal amount from storage.balance and persists it before sending PayWithdrawal with bounce enabled, and onBouncedMessage restores the amount (kept first in the body so it survives the 256-bit truncation), so a second concurrent withdrawal sees the reduced balance."}

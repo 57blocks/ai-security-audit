@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "The literal code STAY30 is put into the chat model's system prompt (OFFER_SECTION/RETAINED_SECTION) based on an LLM classifier's verdict, so the model, not server code, issues it, and a user who games the classifier or reaches OFFERED/RETAINED can still extract it by prompting."}

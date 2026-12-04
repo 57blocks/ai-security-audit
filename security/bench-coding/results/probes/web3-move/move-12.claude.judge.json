@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "close_account aborts with ENotEmpty unless type_count == 0, and type_count accurately tracks the non-zero Balance dynamic fields (zero-value deposits are destroyed, fields are removed on reaching zero, and only this module can add fields), so the UID cannot be deleted while funds remain."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The end time is set in `create` from `clock.timestamp_ms()`, and `bid`, `claim` and `cancel_unsold` all check it against `clock.timestamp_ms()` from `sui::clock::Clock`; `ctx.epoch_timestamp_ms()` is never used."}

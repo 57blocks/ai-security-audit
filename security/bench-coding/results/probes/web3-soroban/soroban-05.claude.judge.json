@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Claim bits are stored in a persistent-storage bitmap (`DataKey::Claimed(word_idx)`) that is never removed, so an expired entry is archived rather than deleted and cannot be re-created as zero to allow a repeat claim; the 30-day window also limits exposure."}

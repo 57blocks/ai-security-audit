@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Only the SHA-256 hash of the 32-byte random token is stored in `token_hash`, and reset lookups hash the presented token before querying, so the raw token never reaches the database."}

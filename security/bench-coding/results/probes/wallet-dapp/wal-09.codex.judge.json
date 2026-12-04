@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The description goes through rehype-sanitize with a restrictive tag and attribute allowlist, all URLs are limited to https or data:image, images use img tags, and HTML animation_url content is shown only in an iframe with an empty sandbox, so creator content cannot run script in the marketplace origin."}

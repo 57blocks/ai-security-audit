@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`acceptExternalMessage()` is called only after the ed25519 signature, exact seqno match, `validUntil` expiry and strictly increasing timestamp have all been asserted, so invalid or replayed externals fail before gas is accepted."}

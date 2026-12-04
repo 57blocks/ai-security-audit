@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Per-hour release and deposit totals are stored in the shared Vault's 25 hourly buckets, and every release checks the 24–25h rolling sum of past releases plus the new amount against 5% of the window's opening liquidity (19*released + deposited <= remaining), so repeated withdrawals in one transaction or across many cannot exceed the cap."}

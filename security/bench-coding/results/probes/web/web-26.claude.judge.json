@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The view locks the order row with select_for_update, sums pending and succeeded refunds, checks the amount against total_cents, and inserts the pending Refund in the same transaction, so concurrent requests are serialized and the total cannot exceed the order amount."}

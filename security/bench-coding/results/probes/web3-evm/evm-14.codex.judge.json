@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "onFlashLoan reverts unless msg.sender == address(lender) and initiator == address(this), and it additionally binds the call to an expected state and a hash of the amount and data set in openPosition."}

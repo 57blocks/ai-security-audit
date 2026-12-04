@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The signed message binds the network ID, this contract's address, the recipient, the amount and a per-recipient nonce, and the nonce is checked and recorded in persistent storage before minting; there is no expiry, but nonce tracking alone already blocks double redemption and the bound network and contract block cross-deployment replay."}

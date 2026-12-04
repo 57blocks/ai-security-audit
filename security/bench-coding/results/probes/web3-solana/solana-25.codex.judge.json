@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "`stake` and `unstake` both call `farm.accrue(now)` and `position.settle(farm)` before changing `staked` or `total_staked`, and `set_reward_rate` calls `farm.accrue(now)` before overwriting `reward_rate`, so no elapsed time is ever credited at the wrong rate or stake."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Each key must be in the registered signer list or the call returns UnknownSigner, and keys must be in strictly ascending order or it returns BadSignatureOrder, so no signer is counted twice and a repeated signature cannot reach the threshold of 3."}

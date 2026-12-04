@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The factory's create_pool deploys only from the stored PoolWasm hash (changeable solely by the admin via set_pool_wasm), and the Router resolves every hop's pool through the stored factory's get_pool registry rather than accepting caller-supplied pool addresses."}

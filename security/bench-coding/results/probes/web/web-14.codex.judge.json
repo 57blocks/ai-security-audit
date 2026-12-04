@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "HTML, XML and other non-image/non-PDF files are served as application/octet-stream with Content-Disposition: attachment and nosniff, and SVG, though inline, carries a CSP sandbox with default-src 'none', so no uploaded file can run script on the app's origin."}

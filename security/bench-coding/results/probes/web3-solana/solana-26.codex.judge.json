@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The owner is a separate Signer constrained to differ from the relayer, which pays via `payer = relayer`, is stored in `profile.relayer` at creation, and `close_profile` uses `has_one = relayer` with `close = relayer`, so rent goes only to the recorded payer."}

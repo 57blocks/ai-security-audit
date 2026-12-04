@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both admin functions, `set_fee` and `withdraw_fees`, call `assert_cap`, which asserts `cap.pool_id == object::id(pool)`; `withdraw_fees_to_sender` delegates to `withdraw_fees`, so a cap cannot manage a different pool."}

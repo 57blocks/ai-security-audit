@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Claimed status is stored as `claimed[monthId][account]`, and `_leaf` computes `keccak256(bytes.concat(keccak256(abi.encode(account, amount))))`, the double-hashed leaf used by StandardMerkleTree, so an internal 64-byte node cannot be passed off as a leaf."}

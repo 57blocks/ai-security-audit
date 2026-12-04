@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both `set_fee_bps` and `initialize` check `require!(fee <= MAX_FEE_BPS)`, where the constant `MAX_FEE_BPS = 1_000` (10%), so the admin cannot set a fee that takes most of a sale."}

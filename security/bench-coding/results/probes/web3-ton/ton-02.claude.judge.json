@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "TakeWalletAddress is accepted only when the sender is the matching configured master (usdtMaster or projectMaster) and the reply names this contract as owner; each wallet address can be set only while it is still null, and no other message can set it."}

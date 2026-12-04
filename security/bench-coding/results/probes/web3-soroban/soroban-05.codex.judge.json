@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Claim bitmaps are stored in persistent storage, never removed, and persistent entries are archived rather than deleted on TTL expiry, so a claimed flag cannot vanish and allow a repeat claim."}

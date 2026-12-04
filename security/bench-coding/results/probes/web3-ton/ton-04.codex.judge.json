@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Refunds are sent with an explicitly computed amount (in.valueCoins minus price, or the full attached value) using mode 1+16, never mode 128, and accrued revenue is additionally protected by reserveToncoinsOnBalance."}

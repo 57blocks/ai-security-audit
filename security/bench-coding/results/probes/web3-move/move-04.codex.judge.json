@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Both `credit` and `debit` in `ledger` are declared `public(package)`, so only modules in the `sui_bank` package (such as `bank`) can call them, and other packages cannot."}

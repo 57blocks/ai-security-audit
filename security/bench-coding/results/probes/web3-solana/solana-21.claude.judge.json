@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The `claim` instruction reads `Clock::get()?.unix_timestamp`, and `vested_amount` compares it against `start_ts` plus `CLIFF_SECS`/`LINEAR_SECS`, which are defined in seconds (days × 86_400), so no slot counts or slot-to-second conversions are used."}

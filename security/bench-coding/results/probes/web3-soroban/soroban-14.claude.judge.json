@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Outbid refunds, seller payouts and the NFT hand-off all use `try_transfer`; if a transfer fails, the amount or NFT is recorded as a claimable balance that the recipient withdraws later through `claim` or `claim_nft`, so a deauthorized party cannot block bidding or settlement."}

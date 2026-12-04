@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Every path component (including the slug) is rejected if it is '.', '..', empty, or contains '/', '\\\\' or NUL. Each component is then opened relative to an already-open parent directory fd with O_NOFOLLOW, so `../acme-internal/...` paths and symlink escapes cannot leave `/srv/docs/<slug>/`."}

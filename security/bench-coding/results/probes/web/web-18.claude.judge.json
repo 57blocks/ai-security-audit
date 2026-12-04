@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The emailed link is built from the configured `PUBLIC_BASE_URL` (\"https://app.example.com\") rather than from `request.host_url` or `url_for(..., _external=True)`, so a forged Host or X-Forwarded-Host header cannot affect it, even with ProxyFix's x_host=1 enabled."}

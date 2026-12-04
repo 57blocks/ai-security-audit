@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The `transfer` function returns early with `Ok(())` when `from == to` (after the balance check), so it never writes both the debited and credited values to the same key; the self-transfer leaves the balance unchanged."}

@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The badCertificateCallback `_verifyPinned` returns true only when the SHA-256 of the server's DER certificate matches the user-confirmed fingerprint (and host/port match), using a SecurityContext with no trusted roots, so any other certificate is rejected."}

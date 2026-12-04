@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "OpenZeppelin v5's inherited `multicall` is nonpayable, so `msg.value` is always 0 in its delegatecall subcalls and cannot be reused across them; the payable `buyBatch` sums every event's cost and requires a single exact payment."}

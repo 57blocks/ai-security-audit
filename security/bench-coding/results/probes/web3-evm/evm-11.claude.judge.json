@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "deposit() snapshots navBefore = totalAssets() before safeTransferFrom and mints shares via _toShares(received, navBefore) with totalSupply also unchanged, so the depositor's incoming tokens are excluded from the price."}

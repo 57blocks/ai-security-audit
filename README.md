@@ -23,6 +23,59 @@ An open-source security plugin for AI coding agents. It keeps a security baselin
 > [!WARNING]
 > **Do not run `sec-audit` on smart contracts with Codex.** OpenAI stops almost every contract audit as "possible cybersecurity risk": in our tests 8 of 15 were stopped within minutes, before any finding was written, and most of the rest lost part of the review. Use Claude Code for contract audits (EVM, Solana, Soroban, Move, TON) and for the audit before an external audit. Everything else (`sec-init`, coding-time rules, `sec-check`, `sec-fix`, `sec-harden`, and `sec-audit` on web, AI and mobile code) works on Codex.
 
+## Installation
+
+### Claude Code
+
+Install:
+```bash
+claude plugin marketplace add 57blocks/security-plugin
+claude plugin install security@57blocks
+```
+Update:
+```bash
+claude plugin marketplace update 57blocks
+```
+
+### Codex
+
+Install:
+```bash
+git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
+codex plugin marketplace add ~/57blocks-security-plugin
+codex plugin add security@57blocks
+```
+Update (Codex runs an installed copy, so `git pull` alone does not change it):
+```bash
+git -C ~/57blocks-security-plugin pull
+codex plugin add security@57blocks
+```
+On Codex, run `sec-audit` on smart contracts with Claude Code instead (see the warning above).
+
+### Cursor
+
+Install (per project):
+```bash
+git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
+sh ~/57blocks-security-plugin/scripts/install-cursor.sh /path/to/your/project
+```
+Update:
+```bash
+git -C ~/57blocks-security-plugin pull
+sh ~/57blocks-security-plugin/scripts/install-cursor.sh /path/to/your/project
+```
+
+### First run
+
+In the agent chat inside your project (Claude Code form shown; see [Usage](#usage) for Cursor and Codex):
+
+```text
+/security:sec-init     # once: enable the always-on security rules
+/security:sec-audit    # full audit with a P0–P3 report
+```
+
+The coding-time rules and `sec-check` need no tools. `sec-audit` runs scanners such as gitleaks, osv-scanner and semgrep; see [Requirements](#requirements) for what to install.
+
 ## See it in action
 
 <p align="center"><img src="assets/demo-sec-check.gif" alt="sec-check in Claude Code: a Solidity change with a reentrancy bug and a missing access check is reported as P0 and P1, with exploit paths and fixes" width="100%"></p>
@@ -30,22 +83,6 @@ An open-source security plugin for AI coding agents. It keeps a security baselin
 `/security:sec-check` on an uncommitted Solidity change, in Claude Code (recorded in real time, thinking sped up): it reports the reentrancy as **P0** and the unprotected setter as **P1**, each with the exploit path and a fix.
 
 [**Example report →**](https://57blocks.github.io/security-plugin/solana-pump-science/report-client.html) A full `sec-audit` run on the public Code4rena 2025-01 Pump Science contest code (Solana). It found all 5 High and Medium issues in the [official audit](https://code4rena.com/reports/2025-01-pump-science), plus a private key committed to the repository that the official report does not list. See the [side-by-side comparison](examples/solana-pump-science/README.md).
-
-## Quick start
-
-In a terminal (Claude Code shown; [Codex and Cursor below](#installation)):
-
-```bash
-claude plugin marketplace add 57blocks/security-plugin
-claude plugin install security@57blocks
-```
-
-Then, in the agent chat inside your project:
-
-```text
-/security:sec-init     # once: enable the always-on security rules
-/security:sec-audit    # full audit with a P0–P3 report
-```
 
 ## Why
 
@@ -114,38 +151,6 @@ Install commands below are for macOS. Linux commands and the exact checks are in
 | AI | SkillSpector | recommended, when the repo has skills, agent config or `.mcp.json` | `uv tool install git+https://github.com/NVIDIA/skillspector.git` |
 | AI | modelscan | recommended, when model files (`.pt`, `.pkl`, `.h5`…) exist | `pipx install modelscan` |
 | AI | promptfoo | recommended, when a test environment is available | `npm install -g promptfoo` |
-
-## Installation
-
-### Claude Code
-```bash
-claude plugin marketplace add 57blocks/security-plugin
-```
-```bash
-claude plugin install security@57blocks
-```
-Update with `claude plugin marketplace update 57blocks`.
-
-### Codex
-```bash
-git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
-```
-```bash
-codex plugin marketplace add ~/57blocks-security-plugin
-codex plugin add security@57blocks
-```
-Update with `git -C ~/57blocks-security-plugin pull`, then run `codex plugin add security@57blocks` again: Codex installs a copy of the plugin, so a pull alone does not change what it runs.
-
-On Codex, run `sec-audit` on smart contracts with Claude Code instead: OpenAI stops almost every contract audit (see the warning at the top).
-
-### Cursor
-```bash
-git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
-```
-```bash
-sh ~/57blocks-security-plugin/scripts/install-cursor.sh /path/to/your/project
-```
-Update with `git pull`, then run the install script again.
 
 ## Usage
 

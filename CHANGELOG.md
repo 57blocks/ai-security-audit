@@ -4,12 +4,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
 ### Added
 - Open-source release under the Apache License 2.0, with `CONTRIBUTING.md`, `SECURITY.md`, issue and pull request templates, and CI that builds the plugin and checks that `dist/` is up to date.
-- Example report: a full `sec-audit` run on the public Code4rena 2025-01 Pump Science contest code, mapped against the official audit (`examples/`).
+- Demo GIF of `sec-check` in the README, and an example report: a full `sec-audit` run on the public Code4rena 2025-01 Pump Science contest code, mapped against the official audit (`examples/`).
 
 ### Changed
 - The repository is now `57blocks/security-plugin`, and the plugin lives at the repository root instead of `security/`. Install commands use `57blocks/security-plugin`; the marketplace name `57blocks` and the plugin id `security@57blocks` are unchanged.
+
+### Fixed
+- Report template: P1 and P2 severity badges now meet WCAG AA contrast.
 
 ### Removed
 - Internal planning documents and raw coding-benchmark probe outputs.
@@ -57,7 +62,8 @@ First tagged version.
 - `sec-audit` file and entry-point coverage in both reports, and sharding for scopes above 15,000 lines.
 - Audit benchmark (`bench/`) against public projects with published professional audits.
 
-[Unreleased]: https://github.com/57blocks/security-plugin/compare/c039973...HEAD
+[Unreleased]: https://github.com/57blocks/security-plugin/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/57blocks/security-plugin/compare/c039973...v0.2.0
 [0.1.5]: https://github.com/57blocks/security-plugin/compare/v0.1.4...c039973
 [0.1.4]: https://github.com/57blocks/security-plugin/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/57blocks/security-plugin/compare/v0.1.2...v0.1.3

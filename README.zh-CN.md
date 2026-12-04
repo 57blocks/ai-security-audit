@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/57blocks/security-plugin/actions/workflows/ci.yml"><img src="https://github.com/57blocks/security-plugin/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/version-0.1.5-0ea5e9" alt="version 0.1.5">
+  <img src="https://img.shields.io/badge/version-0.2.0-0ea5e9" alt="version 0.2.0">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
   <img src="https://img.shields.io/badge/Codex-verified%20(web)-34d399" alt="Codex verified (web)">
   <img src="https://img.shields.io/badge/Cursor-untested-lightgrey" alt="Cursor">

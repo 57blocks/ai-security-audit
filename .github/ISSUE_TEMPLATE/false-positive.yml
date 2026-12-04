@@ -27,4 +27,4 @@ body:
     attributes:
       label: Environment
       description: Agent (Claude Code / Codex / Cursor), model, and plugin version
-      placeholder: "Codex, gpt-5, security 0.1.5"
+      placeholder: "Codex, gpt-5, security 0.2.0"

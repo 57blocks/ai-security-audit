@@ -208,7 +208,30 @@ Web findings follow the OWASP Risk Rating Methodology and contract findings foll
 
 ## Benchmark
 
-The plugin is measured against public projects with published professional audits or security advisories, pinned to the audited commit. Results are in [bench/results](bench/results/README.md); how to run and score is in [bench/README.md](bench/README.md). Selected runs are published as readable [example reports](examples/README.md).
+The plugin is measured against public projects with published professional audits or security advisories:
+
+1. The code is pinned to the commit that was audited, and the official findings (Critical, High, Medium) become the answer key.
+2. The plugin runs a full `sec-audit` with no hints.
+3. A separate grading agent matches findings against the key: a full match scores 1, a partial match 0.5. A **strict false positive** is a P0/P1 that is not in the key and does not hold up as a real issue.
+
+Some targets were used while writing the checklists, and their reports shaped the rules, so their scores are optimistic. The **holdout** targets below were never read while writing rules and were graded blind.
+
+| Domain | Holdout targets | Critical + High found | Critical + High + Medium found | Strict P0/P1 false positives |
+|---|---|---|---|---|
+| Web | 4 | 30.5 / 35 (87%) | 39.5 / 47 (84%) | 1 |
+| AI / LLM apps | 4 | 13 / 14 | 18.5 / 20 (all severities) | 0 |
+| Solana | 4 | 10 / 10 | 22 / 27 (81%) | 0 |
+| EVM | 4 | 0.5 / 1 | 12 / 15 | 0 |
+| Stellar Soroban | 3 | — | 12.5 / 15 | 1 |
+| Wallet / dApp | 2 | — | 11.25 / 15 | 0 |
+| Move (Sui) | 2 | — | 5.25 / 7 | 0 |
+| TON | 2 | — | 4 / 7 | 0 |
+
+"—": only the combined Critical + High + Medium score was recorded for that domain; across the Move, TON and wallet holdouts together, Critical + High is 9.5 / 11. Runs used Claude Code with Claude Opus; a full audit typically costs $10–40 of model usage and takes 20–60 minutes.
+
+Known gaps: severity is often one level off (on the Move, TON and wallet holdouts, 41% of matches carry the official severity, and more are rated too low than too high); Move and TON recall is lower than the other domains; without the chain's toolchain an audit falls back to static review (37.5% recall on an Initia target); on Codex most smart-contract audits are stopped by the provider.
+
+Per-target grades, including the weak ones, are in [bench/results](bench/results/README.md); how to run and score is in [bench/README.md](bench/README.md). Selected runs are published as readable [example reports](examples/README.md).
 
 ## Repository layout
 

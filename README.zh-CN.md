@@ -208,7 +208,30 @@ Web 问题参照 OWASP Risk Rating Methodology，合约问题参照 Immunefi Vul
 
 ## 基准测试
 
-插件用公开的、经过专业审计或发布过安全公告的项目来衡量，代码固定在被审计时的 commit。结果见 [bench/results](bench/results/README.md)，运行和计分方法见 [bench/README.md](bench/README.md)。部分运行结果整理成了可直接阅读的[示例报告](examples/README.md)。
+插件用公开的、有专业审计报告或安全公告的项目来衡量：
+
+1. 代码固定在被审计时的 commit，官方审计结论（Critical、High、Medium）作为标准答案。
+2. 插件在没有任何提示的情况下跑一次完整的 `sec-audit`。
+3. 由另一个独立的评分 agent 逐条对照：完全命中记 1 分，部分命中记 0.5 分。**严格误报**指标准答案里没有、复核后也不成立的 P0/P1。
+
+一部分目标在编写检查清单时用过，它们的报告影响了规则，得分会偏高。下表的**盲测（holdout）**目标在编写规则时从未被读过，评分也是盲评。
+
+| 领域 | 盲测目标数 | Critical + High 命中 | Critical + High + Medium 命中 | 严格 P0/P1 误报 |
+|---|---|---|---|---|
+| Web | 4 | 30.5 / 35（87%） | 39.5 / 47（84%） | 1 |
+| AI / LLM 应用 | 4 | 13 / 14 | 18.5 / 20（全部严重度） | 0 |
+| Solana | 4 | 10 / 10 | 22 / 27（81%） | 0 |
+| EVM | 4 | 0.5 / 1 | 12 / 15 | 0 |
+| Stellar Soroban | 3 | — | 12.5 / 15 | 1 |
+| 钱包 / DApp | 2 | — | 11.25 / 15 | 0 |
+| Move（Sui） | 2 | — | 5.25 / 7 | 0 |
+| TON | 2 | — | 4 / 7 | 0 |
+
+"—"表示该领域只记录了 Critical + High + Medium 的合计分；Move、TON、钱包三个领域的盲测合计，Critical + High 为 9.5 / 11。测试使用 Claude Code + Claude Opus，一次完整审计通常花费 10–40 美元的模型用量，耗时 20–60 分钟。
+
+已知不足：严重度经常差一级（Move、TON、钱包的盲测中只有 41% 与官方评级一致，评低的多于评高的）；Move 和 TON 的召回率低于其他领域；缺少对应链的工具链时只能静态审查（一个 Initia 目标召回率为 37.5%）；在 Codex 上，大部分智能合约审计会被服务方拦截。
+
+每个目标的评分明细（包括表现差的）见 [bench/results](bench/results/README.md)，运行和计分方法见 [bench/README.md](bench/README.md)。部分运行结果整理成了可直接阅读的[示例报告](examples/README.md)。
 
 ## 目录结构
 

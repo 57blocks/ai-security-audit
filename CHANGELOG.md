@@ -57,7 +57,7 @@ First tagged version.
 - `sec-audit` file and entry-point coverage in both reports, and sharding for scopes above 15,000 lines.
 - Audit benchmark (`bench/`) against public projects with published professional audits.
 
-[Unreleased]: https://github.com/57blocks/security-plugin/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/57blocks/security-plugin/compare/c039973...HEAD
 [0.1.5]: https://github.com/57blocks/security-plugin/compare/v0.1.4...c039973
 [0.1.4]: https://github.com/57blocks/security-plugin/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/57blocks/security-plugin/compare/v0.1.2...v0.1.3

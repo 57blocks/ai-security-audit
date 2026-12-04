@@ -4,7 +4,7 @@ A full `/security:sec-audit` run on the public [Code4rena 2025-01 Pump Science c
 
 - Client report: [HTML](report-client.html) · [Markdown](report-client.md)
 - Run: Claude Code with Claude Opus, 8 review sub-agents, about $19 of model usage, no safety-system stops.
-- Result: 30 findings (1 P0, 4 P1, 11 P2, 14 P3). Every High and Medium in the official report was found.
+- Result: 30 findings (1 P0, 4 P1, 11 P2, 14 P3). Every High and Medium in the official report was found: 4 at the official severity and 1 (M-02) one level higher, which the benchmark scores as 4.5/5 on strict severity.
 
 ## Official findings and the plugin's matches
 

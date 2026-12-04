@@ -39,7 +39,7 @@
 
 ## Conditions of use
 - Read only; never install, run or vendor either repository.
-- Rewrite in our own words; harmless confirmation steps only. C2, phishing, evasion, persistence and webshell content is not used (see the plan in `docs/sec-web-v2-plan.md` §2).
+- Rewrite in our own words; harmless confirmation steps only. C2, phishing, evasion, persistence and webshell content is not used.
 - CyberSecurity-Skills has known factual errors; every fact taken from it is verified independently.
 
 ## Reading of the 2026-11-10 scans (EVM sources)

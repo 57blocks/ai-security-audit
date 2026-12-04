@@ -361,7 +361,7 @@ sources:
     rewrite: false
     note: Solana static analyzer, invoked only as an external tool; knowledge packs only reference its rule names
 
-  # 2026-11-17: Move / TON / wallet v2 round (docs/sec-move-ton-wallet-v2-plan.md); SkillSpector results in docs/skillspector-scans.md
+  # 2026-11-17: Move / TON / wallet v2 round SkillSpector results in docs/skillspector-scans.md
   - repo: MystenLabs/skills
     commit: 495528ab
     license: Apache-2.0

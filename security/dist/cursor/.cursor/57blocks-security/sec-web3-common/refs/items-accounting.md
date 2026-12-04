@@ -239,7 +239,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 - **How to confirm**: create a loss (slash, write-off, depeg of the underlying, losing strategy, funds taken out of a sub-vault) and call the refresh; check whether the value drops by the loss and whether the call reverts.
 - **False positives**: losses are tracked separately and applied before every valuation and exit; a high-water mark is used only for the performance fee, never for the share price.
 - **Fix**: use signed deltas and apply losses on the same path as gains, before any exit is priced; add tests with negative yield.
-- **Source**: W3-70; docs/sec-web3-solana-v2-plan.md (new W3 topics)
+- **Source**: W3-70
 
 ### W3-71 Withdrawal queue integrity: totals not reduced and head-of-line blocking · default P1
 - **What to look for**: partial fills that do not reduce `totalQueuedShares`/`totalPendingAssets` proportionally (share price and capacity skewed); queue processing that `break`s/reverts on a cancelled/zero/unfillable entry, blocking everyone behind it; cancelled requests left in the array; entries whose recipient reverts.

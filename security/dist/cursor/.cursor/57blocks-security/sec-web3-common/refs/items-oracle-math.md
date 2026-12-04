@@ -54,7 +54,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 - **How to confirm**: list every term of each total and its unit; depeg or discount the secondary asset (or deposit the cheaper one) and check whether shares, borrowing power or redemptions change as if it were the primary asset.
 - **False positives**: each secondary amount is converted with a validated rate (W3-12, W3-15) before it is added; the secondary asset is redeemable 1:1 on demand by the protocol itself, with no delay or fee.
 - **Fix**: convert every term to one unit with an explicit, validated rate and a haircut where redemption is delayed; keep separate ledgers per asset.
-- **Source**: W3-15; docs/sec-web3-solana-v2-plan.md (new W3 topics)
+- **Source**: W3-15
 
 ### W3-116 In-flight withdrawal or unstake requests valued as if still holding the yield token · default P2 (P1 when the value prices collateral, shares or NAV)
 - **What to look for**: positions that hold a pending exit from an external protocol (LST or validator exit queue, sUSDe cooldown, batched redemptions, unbonding stake) but are valued at the yield token's current rate or oracle price. Once queued, the request usually stops earning, or its payout is fixed in the underlying at request time, or it carries a known penalty; the live rate then over- or under-values it and drifts for the whole queue period. When that value prices lending collateral, vault shares or NAV, the gap can be borrowed against or taken on exit.

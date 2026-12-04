@@ -1,6 +1,6 @@
 # sec-web3-soroban v2 coverage matrix
 
-Date: 2026-11-12. Maps every vulnerability class found in the four research passes (platform, audit reports, repository fixes, web/detectors) and the four user-named sources to SOR / W3 items, or records why it was not added. Plan: [sec-web3-soroban-checklist-plan.md](sec-web3-soroban-checklist-plan.md).
+Date: 2026-11-12. Maps every vulnerability class found in the four research passes (platform, audit reports, repository fixes, web/detectors) and the four user-named sources to SOR / W3 items, or records why it was not added.
 
 ## Platform (host, SDK, CAPs, advisories)
 

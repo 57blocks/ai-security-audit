@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Report a vulnerability in the plugin
-    url: https://github.com/57blocks/security-plugin/security/advisories/new
+    url: https://github.com/57blocks/ai-security-audit/security/advisories/new
     about: Report security issues in the plugin privately, not as a public issue.

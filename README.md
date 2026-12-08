@@ -7,9 +7,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/57blocks/security-plugin/actions/workflows/ci.yml"><img src="https://github.com/57blocks/security-plugin/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/57blocks/ai-security-audit/actions/workflows/ci.yml"><img src="https://github.com/57blocks/ai-security-audit/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/version-0.2.0-0ea5e9" alt="version 0.2.0">
+  <img src="https://img.shields.io/badge/version-0.2.1-0ea5e9" alt="version 0.2.1">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
   <img src="https://img.shields.io/badge/Codex-verified%20(web)-34d399" alt="Codex verified (web)">
   <img src="https://img.shields.io/badge/Cursor-untested-lightgrey" alt="Cursor">
@@ -29,7 +29,7 @@ An open-source security plugin for AI coding agents. It keeps a security baselin
 
 Install:
 ```bash
-claude plugin marketplace add 57blocks/security-plugin
+claude plugin marketplace add 57blocks/ai-security-audit
 claude plugin install security@57blocks
 ```
 Update:
@@ -41,13 +41,13 @@ claude plugin marketplace update 57blocks
 
 Install:
 ```bash
-git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
-codex plugin marketplace add ~/57blocks-security-plugin
+git clone https://github.com/57blocks/ai-security-audit.git ~/ai-security-audit
+codex plugin marketplace add ~/ai-security-audit
 codex plugin add security@57blocks
 ```
 Update (Codex runs an installed copy, so `git pull` alone does not change it):
 ```bash
-git -C ~/57blocks-security-plugin pull
+git -C ~/ai-security-audit pull
 codex plugin add security@57blocks
 ```
 On Codex, run `sec-audit` on smart contracts with Claude Code instead (see the warning above).
@@ -56,13 +56,13 @@ On Codex, run `sec-audit` on smart contracts with Claude Code instead (see the w
 
 Install (per project):
 ```bash
-git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
-sh ~/57blocks-security-plugin/scripts/install-cursor.sh /path/to/your/project
+git clone https://github.com/57blocks/ai-security-audit.git ~/ai-security-audit
+sh ~/ai-security-audit/scripts/install-cursor.sh /path/to/your/project
 ```
 Update:
 ```bash
-git -C ~/57blocks-security-plugin pull
-sh ~/57blocks-security-plugin/scripts/install-cursor.sh /path/to/your/project
+git -C ~/ai-security-audit pull
+sh ~/ai-security-audit/scripts/install-cursor.sh /path/to/your/project
 ```
 
 ### First run
@@ -82,7 +82,7 @@ The coding-time rules and `sec-check` need no tools. `sec-audit` runs scanners s
 
 `/security:sec-check` on an uncommitted Solidity change, in Claude Code (recorded in real time, thinking sped up): it reports the reentrancy as **P0** and the unprotected setter as **P1**, each with the exploit path and a fix.
 
-[**Example report →**](https://57blocks.github.io/security-plugin/solana-pump-science/report-client.html) A full `sec-audit` run on the public Code4rena 2025-01 Pump Science contest code (Solana). It found all 5 High and Medium issues in the [official audit](https://code4rena.com/reports/2025-01-pump-science), plus a private key committed to the repository that the official report does not list. See the [side-by-side comparison](examples/solana-pump-science/README.md).
+[**Example report →**](https://57blocks.github.io/ai-security-audit/solana-pump-science/report-client.html) A full `sec-audit` run on the public Code4rena 2025-01 Pump Science contest code (Solana). It found all 5 High and Medium issues in the [official audit](https://code4rena.com/reports/2025-01-pump-science), plus a private key committed to the repository that the official report does not list. See the [side-by-side comparison](examples/solana-pump-science/README.md).
 
 **Blind benchmark.** On holdout targets with published professional audits, never used while writing the rules, the plugin found 87% of Critical/High issues in web apps, 13 of 14 in AI/LLM apps and 10 of 10 in Solana programs, with at most one strict P0/P1 false positive per domain. Move and TON are weaker, and severity is often one level off. [Full results and method](#benchmark).
 

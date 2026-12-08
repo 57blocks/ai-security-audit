@@ -17,8 +17,8 @@ const PLUGIN = {
   version: pkg.version,
   description: "57blocks security plugin: security baseline and self-check while coding, pre-delivery full-project audit with P0–P3 reports (web2 / web3 / AI / mobile)",
   author: { name: "57Blocks" },
-  homepage: "https://github.com/57blocks/security-plugin",
-  repository: "https://github.com/57blocks/security-plugin",
+  homepage: "https://github.com/57blocks/ai-security-audit",
+  repository: "https://github.com/57blocks/ai-security-audit",
   license: "Apache-2.0",
   keywords: ["security", "audit", "web3", "smart-contract", "owasp", "ai-security", "claude-code", "codex", "cursor"],
 };

@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-08
+
+### Changed
+- The repository is renamed to `57blocks/ai-security-audit`. Install with `claude plugin marketplace add 57blocks/ai-security-audit`; the old URL redirects, and the marketplace name `57blocks` and the plugin id `security@57blocks` are unchanged. The example reports site moved to https://57blocks.github.io/ai-security-audit/.
+
 ## [0.2.0] - 2026-12-04
 
 ### Added
@@ -62,11 +67,12 @@ First tagged version.
 - `sec-audit` file and entry-point coverage in both reports, and sharding for scopes above 15,000 lines.
 - Audit benchmark (`bench/`) against public projects with published professional audits.
 
-[Unreleased]: https://github.com/57blocks/security-plugin/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/57blocks/security-plugin/compare/c039973...v0.2.0
-[0.1.5]: https://github.com/57blocks/security-plugin/compare/v0.1.4...c039973
-[0.1.4]: https://github.com/57blocks/security-plugin/compare/v0.1.3...v0.1.4
-[0.1.3]: https://github.com/57blocks/security-plugin/compare/v0.1.2...v0.1.3
-[0.1.2]: https://github.com/57blocks/security-plugin/compare/v0.1.1...v0.1.2
-[0.1.1]: https://github.com/57blocks/security-plugin/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/57blocks/security-plugin/releases/tag/v0.1.0
+[Unreleased]: https://github.com/57blocks/ai-security-audit/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/57blocks/ai-security-audit/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/57blocks/ai-security-audit/compare/c039973...v0.2.0
+[0.1.5]: https://github.com/57blocks/ai-security-audit/compare/v0.1.4...c039973
+[0.1.4]: https://github.com/57blocks/ai-security-audit/compare/v0.1.3...v0.1.4
+[0.1.3]: https://github.com/57blocks/ai-security-audit/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/57blocks/ai-security-audit/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/57blocks/ai-security-audit/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/57blocks/ai-security-audit/releases/tag/v0.1.0

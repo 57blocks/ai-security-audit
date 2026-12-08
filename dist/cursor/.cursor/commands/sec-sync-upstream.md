@@ -1,7 +1,7 @@
 
 # sec-sync-upstream: upstream diff → update suggestions
 
-Run from the root of the `57blocks/security-plugin` repo. Reads `sources.yaml`.
+Run from the root of the `57blocks/ai-security-audit` repo. Reads `sources.yaml`.
 
 ## Steps
 1. For each source with `rewrite: true`:

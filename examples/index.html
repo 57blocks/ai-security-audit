@@ -34,7 +34,7 @@
 <header>
   <div class="wrap">
     <h1>57blocks Security Plugin — example reports</h1>
-    <p>Reports from the <a href="https://github.com/57blocks/security-plugin">open-source security plugin</a> for Claude Code, Codex and Cursor. Each one was run on public code that already has a published professional audit, so you can compare the plugin's output with the human audit.</p>
+    <p>Reports from the <a href="https://github.com/57blocks/ai-security-audit">open-source security plugin</a> for Claude Code, Codex and Cursor. Each one was run on public code that already has a published professional audit, so you can compare the plugin's output with the human audit.</p>
   </div>
 </header>
 <main>
@@ -42,7 +42,7 @@
     <section class="card" id="solana-pump-science">
       <h2 style="margin-top:0">Pump Science — Solana (Anchor)</h2>
       <p>A full <code>/security:sec-audit</code> run on the public <a href="https://github.com/code-423n4/2025-01-pump-science">Code4rena 2025-01 contest repository</a> at commit <code>768ef584</code>, compared with the <a href="https://code4rena.com/reports/2025-01-pump-science">official Code4rena report</a>. The run used Claude Code with Claude Opus and 8 review sub-agents, cost about $19 of model usage, and produced 30 findings (1 P0, 4 P1, 11 P2, 14 P3).</p>
-      <p class="links"><a href="solana-pump-science/report-client.html">Read the report →</a><a href="https://github.com/57blocks/security-plugin/blob/main/examples/solana-pump-science/report-client.md">Markdown version</a></p>
+      <p class="links"><a href="solana-pump-science/report-client.html">Read the report →</a><a href="https://github.com/57blocks/ai-security-audit/blob/main/examples/solana-pump-science/report-client.md">Markdown version</a></p>
 
       <h3>Official findings and the plugin's matches</h3>
       <p>All 5 found: 4 at the official severity, 1 rated one level higher.</p>
@@ -64,12 +64,12 @@
     <p>Install the plugin in Claude Code, then run the audit inside the agent chat:</p>
     <table>
       <tbody>
-        <tr><td><code>claude plugin marketplace add 57blocks/security-plugin</code></td></tr>
+        <tr><td><code>claude plugin marketplace add 57blocks/ai-security-audit</code></td></tr>
         <tr><td><code>claude plugin install security@57blocks</code></td></tr>
         <tr><td><code>/security:sec-init</code> then <code>/security:sec-audit</code></td></tr>
       </tbody>
     </table>
-    <p>Codex and Cursor setup, benchmark results across 18+ targets and the full documentation are in the <a href="https://github.com/57blocks/security-plugin">repository</a>.</p>
+    <p>Codex and Cursor setup, benchmark results across 18+ targets and the full documentation are in the <a href="https://github.com/57blocks/ai-security-audit">repository</a>.</p>
     <p class="muted">AI-assisted auditing does not replace a professional audit. High-value contracts should still be audited externally.</p>
   </div>
 </main>

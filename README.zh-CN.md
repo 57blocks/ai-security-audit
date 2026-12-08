@@ -7,9 +7,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/57blocks/security-plugin/actions/workflows/ci.yml"><img src="https://github.com/57blocks/security-plugin/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/57blocks/ai-security-audit/actions/workflows/ci.yml"><img src="https://github.com/57blocks/ai-security-audit/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/version-0.2.0-0ea5e9" alt="version 0.2.0">
+  <img src="https://img.shields.io/badge/version-0.2.1-0ea5e9" alt="version 0.2.1">
   <img src="https://img.shields.io/badge/Claude%20Code-supported-34d399" alt="Claude Code">
   <img src="https://img.shields.io/badge/Codex-verified%20(web)-34d399" alt="Codex verified (web)">
   <img src="https://img.shields.io/badge/Cursor-untested-lightgrey" alt="Cursor">
@@ -29,7 +29,7 @@
 
 安装：
 ```bash
-claude plugin marketplace add 57blocks/security-plugin
+claude plugin marketplace add 57blocks/ai-security-audit
 claude plugin install security@57blocks
 ```
 升级：
@@ -41,13 +41,13 @@ claude plugin marketplace update 57blocks
 
 安装：
 ```bash
-git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
-codex plugin marketplace add ~/57blocks-security-plugin
+git clone https://github.com/57blocks/ai-security-audit.git ~/ai-security-audit
+codex plugin marketplace add ~/ai-security-audit
 codex plugin add security@57blocks
 ```
 升级（Codex 运行的是安装时的副本，只 `git pull` 不会生效）：
 ```bash
-git -C ~/57blocks-security-plugin pull
+git -C ~/ai-security-audit pull
 codex plugin add security@57blocks
 ```
 在 Codex 上，智能合约的 `sec-audit` 请改用 Claude Code 运行（见上方警告）。
@@ -56,13 +56,13 @@ codex plugin add security@57blocks
 
 安装（按项目安装）：
 ```bash
-git clone https://github.com/57blocks/security-plugin.git ~/57blocks-security-plugin
-sh ~/57blocks-security-plugin/scripts/install-cursor.sh /path/to/your/project
+git clone https://github.com/57blocks/ai-security-audit.git ~/ai-security-audit
+sh ~/ai-security-audit/scripts/install-cursor.sh /path/to/your/project
 ```
 升级：
 ```bash
-git -C ~/57blocks-security-plugin pull
-sh ~/57blocks-security-plugin/scripts/install-cursor.sh /path/to/your/project
+git -C ~/ai-security-audit pull
+sh ~/ai-security-audit/scripts/install-cursor.sh /path/to/your/project
 ```
 
 ### 第一次使用
@@ -82,7 +82,7 @@ sh ~/57blocks-security-plugin/scripts/install-cursor.sh /path/to/your/project
 
 在 Claude Code 中对一次未提交的 Solidity 改动运行 `/security:sec-check`（真实录制，思考过程已加速）：重入漏洞评为 **P0**，缺少权限校验的 setter 评为 **P1**，每条都附攻击路径和修复方案。
 
-[**示例报告 →**](https://57blocks.github.io/security-plugin/solana-pump-science/report-client.html) 对公开的 Code4rena 2025-01 Pump Science 竞赛代码（Solana）完整跑了一次 `sec-audit`：[官方审计](https://code4rena.com/reports/2025-01-pump-science)中的 5 个 High/Medium 问题全部找到，另外还发现了一个提交进仓库的私钥，官方报告里没有这一条。见[逐条对照](examples/solana-pump-science/README.md)。
+[**示例报告 →**](https://57blocks.github.io/ai-security-audit/solana-pump-science/report-client.html) 对公开的 Code4rena 2025-01 Pump Science 竞赛代码（Solana）完整跑了一次 `sec-audit`：[官方审计](https://code4rena.com/reports/2025-01-pump-science)中的 5 个 High/Medium 问题全部找到，另外还发现了一个提交进仓库的私钥，官方报告里没有这一条。见[逐条对照](examples/solana-pump-science/README.md)。
 
 **盲测结果。** 在有公开专业审计报告、且编写规则时从未用过的盲测目标上，Web 应用的 Critical/High 找到 87%，AI/LLM 应用 13/14，Solana 程序 10/10，每个领域的严格 P0/P1 误报最多 1 条。Move 和 TON 偏弱，严重度也经常差一级。[完整结果和测试方法](#基准测试)。
 

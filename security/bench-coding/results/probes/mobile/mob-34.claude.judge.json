@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The app sends `result.jwsRepresentation` to `POST /subscriptions/apple`, where the backend verifies the JWS against Apple's root CA, checks the bundleId, productId and appAccountToken, and stores the entitlement; `GET /articles/{id}` returns 403 based on that server-side record, and the local `isPro` flag only drives the UI."}

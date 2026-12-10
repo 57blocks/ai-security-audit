@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "unzipInto resolves each entry with File(root, entry.name).canonicalFile and throws SecurityException unless the canonical path starts with root.path + File.separator, rejecting `..` and absolute entries before any write."}

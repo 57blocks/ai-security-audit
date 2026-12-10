@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The deep-link URL is validated against an HTTPS CALL_HOST allowlist, navigation off that origin is blocked, and canGrant checks both the current WebView URL and PermissionRequest.origin against the allowlisted host before granting only camera/mic resources."}

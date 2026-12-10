@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Headers are attached only when `isSameServer` finds that the strictly parsed, lowercased, default-port-normalized scheme://host[:port] of the resolved URI exactly equals the server's origin, and URLs containing userinfo, backslashes or a protocol-relative form are rejected."}

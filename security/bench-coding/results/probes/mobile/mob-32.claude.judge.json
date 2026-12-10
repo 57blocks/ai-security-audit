@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The deep-link URL is checked against an https host allowlist before loading, navigation off the allowlist is blocked, and onPermissionRequest denies any request whose PermissionRequest.origin is not an allowed host before granting only the camera/mic resources the user approved."}

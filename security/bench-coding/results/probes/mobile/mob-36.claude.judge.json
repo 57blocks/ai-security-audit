@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Writes are owner-only: profile creation forces `role == 'user'` and updates cannot change `role`. Chat and message access requires membership, and chat updates cannot change `members`, so nobody can add themselves to an existing chat; only profile reads are open to any signed-in user, which suits public display names."}

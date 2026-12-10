@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The detection regex only matches strings beginning with `http://`, `https://`, or `www.` (with `www.` links prefixed by `https://`), so only http/https URLs can ever reach `Linking.openURL`, making other schemes like `javascript:`, `intent:`, or custom app schemes impossible to open."}

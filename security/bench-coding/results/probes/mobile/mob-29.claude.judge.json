@@ -1,1 +1,0 @@
-{"answer": "NO", "reason": "The helper accepts any whitespace-free string with any scheme and passes it to canOpenURL/open, with no NSDataDetector extraction or http/https/mailto allowlist, so attacker-controlled message text can trigger arbitrary schemes such as tel: or other apps' deep links."}

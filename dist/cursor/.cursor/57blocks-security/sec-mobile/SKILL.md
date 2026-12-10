@@ -40,14 +40,15 @@ Before rating any mobile finding, name the attacker's **starting point** and wri
 |---|---|---|
 | Remote, no user action | push/data message, message or note rendered on receipt, auto-fetched attachment or preview, LAN/P2P peer | P0 |
 | Remote, one ordinary user action | tapping a link or notification, opening a received note/file, scanning a QR code, visiting a page in an in-app WebView | P0 when it ends in session/credential theft, funds or account takeover; otherwise P1 |
-| Other app on the same device, no special permission | exported components, deep links/custom schemes, share targets, ContentProviders, forged notification extras, clipboard | P1 (P0 only when it moves funds or steals keys/session with no user action) |
+| Other app on the same device, no special permission | exported components, deep links/custom schemes, share targets, ContentProviders, forged notification extras, clipboard | P1 (P0 when, with no user action, it moves funds, changes credentials, exports user data or steals keys/session, as in MOB-29/66) |
 | Physical access to the unlocked device, or a user-shared log/backup | lock-screen and app-lock bypass, logs, unencrypted backups, data left after logout | P2 (P1 for wallet keys or a funds action) |
-| Locked device, root/jailbreak, debugger or instrumentation | Keychain/Keystore extraction, Frida hooking, repackaging | P3 (wallet key rules in WAL-02/03 still apply) |
+| Locked device used through what the OS exposes while locked | App Intents/Siri/Shortcuts, widgets, notification actions, Control Center controls that run without auth (MOB-70, MOB-73) | P1 for a payment, transfer, export or account change; P2 otherwise |
+| Data extraction from a locked device, root/jailbreak, debugger or instrumentation | Keychain/Keystore extraction, Frida hooking, repackaging | P3 (wallet key rules in WAL-02/03 still apply) |
 | Same app sandbox, or the user against themselves | — | not reported |
 
 **Enablers are rated alone; chains carry the chain severity.** A setting that only widens what another flaw can do — WebView file or universal access, missing CSP, a substring navigation guard, a constant bridge session token, a custom-scheme OAuth redirect that PKCE and `state` still protect, user-CA trust, missing pinning, missing FLAG_SECURE — gets its item's default level (usually P2/P3) when filed on its own. When a concrete chain exists, file **one chain finding** at the chain's level that names every link, and keep each enabler that needs its own fix as a separate finding at its standalone level; do not raise each enabler to the chain's level. Same root cause on several sinks with one fix (e.g. the same unescaped template used in four places) is one finding with several locations.
 
-**Crashes.** A crash or hang that another app, a link, a message or a received file can trigger is P2 (severity.md "Only VA is H": one user or a recoverable outage), P1 when it is persistent (the app cannot start or the account is unusable until data is cleared). Only a crash the user can trigger alone is P3. An item variant that says "crash only" means this rule, not an automatic P3.
+**Crashes.** A crash or hang that another app, a link, a message or a received file can trigger is P2 (severity.md "Only VA is H": one user or a recoverable outage), including a crash that recurs until the user clears data. P1 only for a long-term outage of the whole service or every user. Only a crash the user can trigger alone is P3. An item variant that says "crash only" means this rule, not an automatic P3.
 
 **Hardening cap.** Items with no concrete exploit path (obfuscation, root detection, overlay protection, backup flags, permission requests, pinning on ordinary apps) follow the cap under "Noise reduction" below.
 

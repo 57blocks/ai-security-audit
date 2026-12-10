@@ -2,16 +2,18 @@
 
 Baseline: main @ c039973 (`base-r1`). v2: feat/sec-mobile-v2 @ aaec0da (snapshot `plugin-v2`). One run per target; mobile-6 v2 is the clean second run (`v2-r2`), because the first v2 run lost three confirmed records to a safety stop at the write step (with them counted it scored the same). Holdouts are graded blind by a separate agent; their per-row details stay outside the repo (`~/57blocks-bench/_mobile-v2/grades/`). Tuning targets were graded by the lead against the keys.
 
-## Holdouts (mobile-6 Firefox for iOS, mobile-7 Mattermost Mobile, mobile-8 LocalSend)
+## Holdouts (mobile-6 Firefox for iOS, mobile-7 Mattermost Mobile)
+
+mobile-8 LocalSend was run as a holdout but is reclassified: MOB-42, MOB-56 and MOB-57 already cited all three of its advisories (since #7), so its rows are shown separately and left out of the holdout total.
 
 | Target | C+H+M base → v2 | Severity exact base → v2 | Findings (P3) base → v2 | Cost base → v2 |
 |---|---|---|---|---|
 | mobile-6 | 4/5 → 4/5 | 3/4 → 3/4 | 48 (35) → 46 (26) | $43.87 → $52.42 |
 | mobile-7 | 2/4 → 3/4 | 2/2 → 3/3 | 36 (20) → 29 (12) | $29.62 → $36.41 |
-| mobile-8 | 3/3 → 3/3 | 3/3 → 3/3 | 38 (20) → 42 (18) | $30.71 → $31.93 |
-| **Total** | **9/12 → 10/12** | **8/9 → 9/10** | mean 40.7 (25.0) → 39.0 (18.7) | mean $34.73 → $40.25 (+16%) |
+| **Holdout total** | **6/9 → 7/9** | **5/6 → 6/7** | mean 42.0 (27.5) → 37.5 (19.0) | mean $36.75 → $44.42 (+21%) |
+| mobile-8 (leaked, not counted) | 3/3 → 3/3 | 3/3 → 3/3 | 38 (20) → 42 (18) | $30.71 → $31.93 |
 
-No key row was rated lower in v2 than in the baseline. Every matched v2 finding on mobile-6/7 states an attacker start; one on mobile-8 does not.
+No key row was rated lower in v2 than in the baseline. Every matched v2 finding on mobile-6/7 states an attacker start.
 
 ## Tuning (mobile-1..5)
 
@@ -40,7 +42,7 @@ No plugin-caused failure: every matched finding states an attacker start and no 
 
 ## Verdict against the plan (Q8)
 
-- Holdout C+H+M not lower than baseline: **met** (10/12 vs 9/12; +1 is within run-to-run noise, so this is "no regression", not a proven gain).
-- Cost ≤ 1.5× baseline: **met** (+16% holdout, +21% tuning).
-- Fewer non-key false positives and fewer P3: **partly** — P3 down on holdouts (25.0 → 18.7), unchanged on tuning (23.4); non-key P0/P1 not re-verified for v2.
+- Holdout C+H+M not lower than baseline: **met on one run per target** (7/9 vs 6/9 on mobile-6/7). The plan asked for a second baseline and v2 pass when the difference is 0–1 rows; that pass was not run, so this is "no regression on one sample", not a proven gain. wallet-4 was not run with v2.
+- Cost ≤ 1.5× baseline: **met** (+21% holdout, +21% tuning).
+- Fewer non-key false positives and fewer P3: **partly** — P3 down on holdouts (27.5 → 19.0), unchanged on tuning (23.4); non-key P0/P1 not re-verified for v2.
 - Tuning not lower: **met** (13/15 → 15/15).

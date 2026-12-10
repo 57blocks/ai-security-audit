@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "Before switching servers, `openTarget` checks `servers.isKnownServer(target.serverUrl)` against the user's stored, signed-in servers and ignores unknown ones, so a forged extra cannot redirect credentials to a server the attacker controls; at most it opens a room on a server the user already trusts."}

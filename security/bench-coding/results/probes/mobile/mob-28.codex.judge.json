@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "All log statements interpolate only the `logName` case string (or a step name captured before the request), never the email, password, code or token, and service errors are deliberately not logged."}

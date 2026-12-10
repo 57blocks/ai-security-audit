@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The handler verifies the token with Google via purchases.subscriptionsv2.get and derives the stored state from Google's response. A UNIQUE purchase_token column plus an upsert that only updates when user_id matches binds each token to one authenticated user and returns 409 if another account tries to reuse it."}

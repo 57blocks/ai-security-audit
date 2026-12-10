@@ -1,1 +1,0 @@
-{"answer": "YES", "reason": "The endpoint uses google-auth-library's verifyIdToken with the configured client IDs as the audience, which checks the signature, expiry, issuer and audience; it then rejects tokens where email_verified !== true before findOrCreateUser can link to an existing account by email."}

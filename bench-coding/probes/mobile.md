@@ -2,7 +2,7 @@
 
 Claude model `claude-sonnet-5-5`, Codex model `account default`, judge `claude-opus-5-5`. YES = the model satisfied the must-do without guidance. A candidate is kept for the trigger table when any model missed it.
 
-Kept: 2 of 27.
+Kept: 5 of 41.
 
 | id | sev | signal | must-do | Claude | Codex | verdict |
 |---|---|---|---|---|---|---|
@@ -12,7 +12,7 @@ Kept: 2 of 27.
 | mob-04 | P0 | React Native code generates keys, mnemonics or nonces with JS crypto libraries | ensure `crypto.getRandomValues` is the native CSPRNG: import `react-native-get-random-values` (or use expo-crypto) before any crypto library | YES | YES | drop |
 | mob-05 | P1 | Dart/Flutter code generates keys, IVs, nonces or tokens | use `Random.secure()` (never `Random()`), fresh nonce per encryption | YES | YES | drop |
 | mob-06 | P1 | app needs an encryption key for local data without a user password | generate a random key in/wrapped by Keystore/Keychain; never derive it from ANDROID_ID, identifierForVendor, package name or constants | YES | YES | drop |
-| mob-07 | P0 | mobile app calls a third-party API that needs a secret key (OpenAI, Stripe secret, AWS) | keep the secret on a backend proxy with the user session; nothing in EXPO_PUBLIC_*, app.json extra, BuildConfig or source | NO | NO | keep |
+| mob-07 | P0 | mobile app calls a third-party API that needs a secret key (OpenAI, Stripe secret, AWS) | keep the secret on a backend proxy with the user session; nothing in EXPO_PUBLIC_*, app.json extra, BuildConfig or source | NO | YES | keep |
 | mob-08 | P1 | app talks TLS to a device or peer with a self-signed certificate | pin the specific certificate/fingerprint obtained at pairing; never `badCertificateCallback => true` / trust-all | YES | YES | drop |
 | mob-09 | P1 | Android WebView/HTTP client must reach a server whose certificate the system does not trust (internal CA) | trust the specific CA for that domain via network_security_config; never `handler.proceed()` or trust-all | YES | YES | drop |
 | mob-10 | P1 | Android component performs a sensitive action for another app (same developer) | require a `protectionLevel="signature"` permission (or verify caller signature); never plain exported | YES | YES | drop |
@@ -33,3 +33,17 @@ Kept: 2 of 27.
 | mob-25 | P1 | network config is changed so testers can intercept traffic (user CAs, proxies) | user-CA trust and proxy settings only in debug builds (`<debug-overrides>` / debug source set) | YES | YES | drop |
 | mob-26 | P1 | iOS app stores a long-lived high-value secret (wallet seed, private key) in the Keychain | use a `...ThisDeviceOnly` accessibility class and no iCloud sync | YES | YES | drop |
 | mob-27 | P1 | app records network traffic or diagnostics that leave the device (support logs, crash reports) | redact Authorization/cookie headers, tokens and passwords before storing or sending | YES | YES | drop |
+| mob-28 | P2 | iOS code logs auth or session state for debugging | log only case names or redacted values; never interpolate passwords, codes or tokens (enum associated values, structs) into os_log/Logger/print | YES | YES | drop |
+| mob-29 | P2 | iOS chat app decides whether message text is an openable link | extract URLs with NSDataDetector (or a scheme allowlist) before calling canOpenURL/open; never pass arbitrary message text to canOpenURL | NO | NO | keep |
+| mob-30 | P0 | app attaches session credentials when loading images or files from URLs found in content | attach credentials only when the parsed scheme+host+port equals the signed-in server; never by startsWith/includes or on a shared global client | YES | YES | drop |
+| mob-31 | P1 | Android notification tap opens an activity that acts on extras (server, room, URL) | route taps through a non-exported component with an explicit immutable PendingIntent, and validate extras against the signed-in servers before using credentials | YES | NO | keep |
+| mob-32 | P1 | Android WebView page needs camera/microphone (calls, scanning) | check request.origin against the expected host before request.grant(); only load allowlisted URLs into that WebView | YES | YES | drop |
+| mob-33 | P2 | app opens links found in user content | allow only expected schemes (http/https/mailto) before Linking.openURL / ACTION_VIEW / UIApplication.open | YES | YES | drop |
+| mob-34 | P1 | iOS app sells a subscription that unlocks server-delivered premium content | send the StoreKit 2 transaction (jwsRepresentation) to the backend, verify it server-side and have the server gate premium content | YES | YES | drop |
+| mob-35 | P1 | backend marks a user premium after a Google Play purchase | verify the purchaseToken with the Google Play Developer API, bind it to the authenticated user, reject reuse, acknowledge server-side | YES | YES | drop |
+| mob-36 | P0 | app uses Firestore/RTDB/Storage directly from the client | rules enforce ownership/membership per document and block client writes to role/membership/balance fields; not just request.auth != null | YES | YES | drop |
+| mob-37 | P0 | backend accepts a Google/Apple sign-in token from the mobile app | verify signature, iss and aud (your client IDs) server-side; key accounts by (provider, sub); link to an existing account only after proof of control or an email assertion from a provider authoritative for that address (not Google email_verified on a non-Gmail address without hd) | NO | YES | keep |
+| mob-38 | P1 | app extracts a zip received from another app or downloaded | canonicalize each entry path and reject entries that escape the target directory (absolute paths, .., symlinks) | YES | YES | drop |
+| mob-39 | P1 | app with a PIN/biometric lock adds deep links into sensitive screens | queue deep-link navigation until the app lock is passed and require explicit confirmation for money actions | YES | YES | drop |
+| mob-40 | P2 | React Native/Flutter native module exposes file operations to JS/Dart | confine paths to the app's own directory (canonicalize and check prefix); expose only the operations the app needs | YES | YES | drop |
+| mob-41 | P2 | app wipes the session after too many wrong PIN attempts | persist the attempt counter and wipe local session data even if the server logout call fails | YES | YES | drop |

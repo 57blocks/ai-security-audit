@@ -11,6 +11,8 @@ The knowledge packs in this plugin contain rewritten content from the following 
 | [anthropics/claude-code-security-review](https://github.com/anthropics/claude-code-security-review) | MIT | Anthropic |
 | [affaan-m/ECC](https://github.com/affaan-m/ECC) | MIT | affaan-m |
 | [mukul975/Anthropic-Cybersecurity-Skills](https://github.com/mukul975/Anthropic-Cybersecurity-Skills) | Apache-2.0 | mukul975 |
+| [harshdhamaniya/mobile-security-skill](https://github.com/harshdhamaniya/mobile-security-skill) | MIT | Harsh Dhamaniya |
+| [rahimdev4/app-store-audit-skill](https://github.com/rahimdev4/app-store-audit-skill) | MIT | Rahim U |
 | [slowmist/solana-smart-contract-security-best-practices](https://github.com/slowmist/solana-smart-contract-security-best-practices) | Apache-2.0 | SlowMist |
 | [solana-foundation/anchor](https://github.com/solana-foundation/anchor) | Apache-2.0 | Anchor contributors |
 | [solana-foundation/solana-dev-skill](https://github.com/solana-foundation/solana-dev-skill) | MIT | Solana Foundation |

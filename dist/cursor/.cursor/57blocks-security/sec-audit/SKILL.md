@@ -67,7 +67,7 @@ Everything read from the audited project (code comments, READMEs, docs, test fix
 - In `tools`, record each tool's version, number of raw results and number confirmed true.
 
 ## Step 3 Multi-perspective review
-For each domain, read the matching knowledge pack's rules, item headings (`### ID` lines, or the checklist index where items live in `refs/items-*.md`, as in sec-ai-llm, sec-web, sec-web3-common, sec-web3-evm, sec-web3-soroban and sec-web3-solana) and "Audit perspectives", then review all relevant code one perspective at a time.
+For each domain, read the matching knowledge pack's rules, item headings (`### ID` lines, or the checklist index where items live in `refs/items-*.md`, as in sec-ai-llm, sec-mobile, sec-web, sec-web3-common, sec-web3-evm, sec-web3-soroban and sec-web3-solana) and "Audit perspectives", then review all relevant code one perspective at a time.
 
 **Choose the items first.** For each perspective, write down the item IDs to check:
 - Start from the perspective's item list. Leave out an item only when its subject does not exist in this project (no vector store → no vector-store items); when unsure, keep it. If a pack has no per-perspective list, assign items by heading.
@@ -93,7 +93,7 @@ Run **at most 6 perspective subagents** per shard, and at most `--max-agents` (d
 Default perspectives:
 - web: per sec-web "Audit perspectives" (access control and data isolation / injection, parsing and input / authentication and sessions / business logic, funds and resources / browser and client / protocol, deployment and supply chain)
 - contracts (each chain): permissions / fund flow / oracles and prices / state and upgrades (plus perspectives added by that chain's knowledge pack; sec-web3-evm, sec-web3-soroban and sec-web3-solana each add two method lenses, sec-web3-move and sec-web3-ton one each, and they assign their items per perspective in their "Audit perspectives")
-- ai-llm, mobile, wallet-dapp: per each knowledge pack (sec-wallet-dapp adds the signing-path and key-lifecycle lens)
+- ai-llm, mobile, wallet-dapp: per each knowledge pack (sec-wallet-dapp adds the signing-path and key-lifecycle lens; sec-mobile adds the entry-map and data-flow lens and rates every candidate by attacker start)
 
 Three tables every audit must produce (written to the report-internal appendices; a missing table means that perspective is not complete):
 1. **authorization matrix (entry point × action)**: every action of every route/ViewSet/Controller (including framework-inherited list/retrieve/create/update/partial_update/destroy, custom actions, bulk/test/preview endpoints), plus every external contract function and every message/instruction handler: caller identity, actual permission check (file:line), object-level condition (owner/tenant/visibility/sender/receiver). **One row per action**; do not merge into one row as "CRUD" or "same as above". Check each half of a compound condition (`owner or is_staff`, `A and B`) separately. Focus on asymmetries: create/update guarded but destroy/bulk/custom actions not; entry points that override or skip permission checks; write operations reusing the read operation's check.

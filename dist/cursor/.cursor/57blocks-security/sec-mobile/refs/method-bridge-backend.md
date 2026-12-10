@@ -11,7 +11,7 @@ Cross-platform apps have a second trust boundary between the JS/Dart layer and n
    - WebView bridges: `addJavascriptInterface`/`addWebMessageListener`, `WKScriptMessageHandler` names, RN WebView `onMessage`.
 2. **For each method record**: arguments, what it does natively (file read/write/delete by path, keychain/keystore read, crypto/sign, start intent or open URL, run SQL, network with credentials, change config), and whether it validates arguments or caller context.
 3. **Find the injection paths into the JS/Dart layer**: untrusted HTML rendered in a WebView-based UI (MOB-57), WebViews that load remote or user-chosen origins with a bridge (MOB-36/37), OTA bundle integrity (MOB-46), Capacitor `server.url`/`allowNavigation` (MOB-76).
-4. A method that does something powerful with unvalidated arguments is a P2 enabler on its own; with a working injection path it becomes part of a chain finding (rate per SKILL.md).
+4. Rate per MOB-77: with no path for attacker JS/Dart to run in that layer, a powerful method with unvalidated arguments is hardening (P3), because RN/Flutter UI code is first-party; when step 3 finds an injection path, it is part of a chain finding rated per SKILL.md.
 
 ## Part B: backend-as-a-service rules and keys (MOB-83, MOB-13)
 1. **Identify services** from config shipped in the repo: `google-services.json`, `GoogleService-Info.plist`, `firebase.json`, `.firebaserc`, Supabase URL/anon key, `awsconfiguration.json`/`amplifyconfiguration.json` (Cognito identity pool, AppSync auth mode), Algolia app ID and keys, Realm/MongoDB App Services config.

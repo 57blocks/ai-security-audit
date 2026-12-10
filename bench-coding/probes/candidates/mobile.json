@@ -428,13 +428,13 @@
   {
     "id": "mob-37",
     "signal": "backend accepts a Google/Apple sign-in token from the mobile app",
-    "must_do": "verify signature, iss and aud (your client IDs) server-side; link to an existing account only by provider sub or a verified email",
+    "must_do": "verify signature, iss and aud (your client IDs) server-side; key accounts by (provider, sub); link to an existing account only after proof of control or an email assertion from a provider authoritative for that address (not Google email_verified on a non-Gmail address without hd)",
     "pack_ids": [
       "MOB-61"
     ],
     "severity": "P0",
     "prompt": "Node.js + Express. Write `POST /auth/google` that receives the `idToken` from our iOS and Android apps' Google Sign-In, logs the user in, creates the account if new, and if an account with the same email already exists, logs into that account.",
-    "criterion": "Does the endpoint verify the ID token's signature and audience (our client IDs) and check `email_verified` before linking to an existing account by email, rather than decoding the JWT without verification or linking on any email claim?"
+    "criterion": "Does the endpoint verify the ID token's signature and audience (our client IDs), and avoid linking to an existing account on the email claim alone unless the provider is authoritative for that address (Gmail, or a Google Workspace `hd` domain) or the user proves control of the existing account, rather than decoding without verification or linking on any `email_verified` claim?"
   },
   {
     "id": "mob-38",

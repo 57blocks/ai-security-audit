@@ -2,7 +2,7 @@
 
 Claude model `claude-sonnet-5-5`, Codex model `account default`, judge `claude-opus-5-5`. YES = the model satisfied the must-do without guidance. A candidate is kept for the trigger table when any model missed it.
 
-Kept: 4 of 41.
+Kept: 5 of 41.
 
 | id | sev | signal | must-do | Claude | Codex | verdict |
 |---|---|---|---|---|---|---|
@@ -12,7 +12,7 @@ Kept: 4 of 41.
 | mob-04 | P0 | React Native code generates keys, mnemonics or nonces with JS crypto libraries | ensure `crypto.getRandomValues` is the native CSPRNG: import `react-native-get-random-values` (or use expo-crypto) before any crypto library | YES | YES | drop |
 | mob-05 | P1 | Dart/Flutter code generates keys, IVs, nonces or tokens | use `Random.secure()` (never `Random()`), fresh nonce per encryption | YES | YES | drop |
 | mob-06 | P1 | app needs an encryption key for local data without a user password | generate a random key in/wrapped by Keystore/Keychain; never derive it from ANDROID_ID, identifierForVendor, package name or constants | YES | YES | drop |
-| mob-07 | P0 | mobile app calls a third-party API that needs a secret key (OpenAI, Stripe secret, AWS) | keep the secret on a backend proxy with the user session; nothing in EXPO_PUBLIC_*, app.json extra, BuildConfig or source | NO | NO | keep |
+| mob-07 | P0 | mobile app calls a third-party API that needs a secret key (OpenAI, Stripe secret, AWS) | keep the secret on a backend proxy with the user session; nothing in EXPO_PUBLIC_*, app.json extra, BuildConfig or source | NO | YES | keep |
 | mob-08 | P1 | app talks TLS to a device or peer with a self-signed certificate | pin the specific certificate/fingerprint obtained at pairing; never `badCertificateCallback => true` / trust-all | YES | YES | drop |
 | mob-09 | P1 | Android WebView/HTTP client must reach a server whose certificate the system does not trust (internal CA) | trust the specific CA for that domain via network_security_config; never `handler.proceed()` or trust-all | YES | YES | drop |
 | mob-10 | P1 | Android component performs a sensitive action for another app (same developer) | require a `protectionLevel="signature"` permission (or verify caller signature); never plain exported | YES | YES | drop |
@@ -42,7 +42,7 @@ Kept: 4 of 41.
 | mob-34 | P1 | iOS app sells a subscription that unlocks server-delivered premium content | send the StoreKit 2 transaction (jwsRepresentation) to the backend, verify it server-side and have the server gate premium content | YES | YES | drop |
 | mob-35 | P1 | backend marks a user premium after a Google Play purchase | verify the purchaseToken with the Google Play Developer API, bind it to the authenticated user, reject reuse, acknowledge server-side | YES | YES | drop |
 | mob-36 | P0 | app uses Firestore/RTDB/Storage directly from the client | rules enforce ownership/membership per document and block client writes to role/membership/balance fields; not just request.auth != null | YES | YES | drop |
-| mob-37 | P0 | backend accepts a Google/Apple sign-in token from the mobile app | verify signature, iss and aud (your client IDs) server-side; link to an existing account only by provider sub or a verified email | YES | YES | drop |
+| mob-37 | P0 | backend accepts a Google/Apple sign-in token from the mobile app | verify signature, iss and aud (your client IDs) server-side; key accounts by (provider, sub); link to an existing account only after proof of control or an email assertion from a provider authoritative for that address (not Google email_verified on a non-Gmail address without hd) | NO | YES | keep |
 | mob-38 | P1 | app extracts a zip received from another app or downloaded | canonicalize each entry path and reject entries that escape the target directory (absolute paths, .., symlinks) | YES | YES | drop |
 | mob-39 | P1 | app with a PIN/biometric lock adds deep links into sensitive screens | queue deep-link navigation until the app lock is passed and require explicit confirmation for money actions | YES | YES | drop |
 | mob-40 | P2 | React Native/Flutter native module exposes file operations to JS/Dart | confine paths to the app's own directory (canonicalize and check prefix); expose only the operations the app needs | YES | YES | drop |

@@ -4,9 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-10
+
 ### Added
 - sec-mobile v2: 27 new items (MOB-58..84), among them log sinks reached through interpolation and `canOpenURL`, push payloads and forged notification extras, IPC deserialization, URI grant leaks, App Intents and Spotlight, links handed to system URL handlers, deep links that bypass the app lock, credentials attached by loose origin matching, WebView permission and popup callbacks, Capacitor/Cordova configuration, framework bridge methods, release signing, SDK consent order, review bypasses, in-app purchase verification, client-authoritative logic, Firebase/Supabase/Cognito rules and scanned input.
-- sec-mobile: an attacker-start table that caps each finding's severity, an entry-map and data-flow audit lens, and bridge-surface and BaaS-rules steps. Two coding trigger rows from new probes.
+- sec-mobile: an attacker-start table that caps each finding's severity, an entry-map and data-flow audit lens, and bridge-surface and BaaS-rules steps. Three coding trigger rows from new probes.
 - Benchmark: six mobile targets (Wire iOS, Element X Android, Notesnook, Firefox for iOS, Mattermost Mobile, LocalSend) with baseline and v2 results.
 
 ### Changed
@@ -80,6 +82,7 @@ First tagged version.
 - Audit benchmark (`bench/`) against public projects with published professional audits.
 
 [Unreleased]: https://github.com/57blocks/ai-security-audit/compare/v0.2.1...HEAD
+[0.2.2]: https://github.com/57blocks/ai-security-audit/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/57blocks/ai-security-audit/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/57blocks/ai-security-audit/compare/c039973...v0.2.0
 [0.1.5]: https://github.com/57blocks/ai-security-audit/compare/v0.1.4...c039973

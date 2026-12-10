@@ -1,0 +1,40 @@
+id: mobile-5
+domain: mobile
+name: Notesnook mobile (React Native + shared TS editor/core packages)
+repo: https://github.com/streetwriters/notesnook.git
+commit: b7b77646e6e2f0b4f785275ed22de147c04f6bc1
+version: 3.3.14-android
+root: .
+scope:
+  - apps/mobile/app/share/
+  - apps/mobile/app/screens/editor/
+  - apps/mobile/app/services/
+  - apps/mobile/app/utils/
+  - apps/mobile/android/app/src/main/
+  - apps/mobile/ios/extension.bundle/plaineditor.html
+  - packages/editor/src/extensions/
+  - packages/clipper/src/
+  - packages/core/src/utils/
+  - packages/core/src/collections/
+loc: 39600
+build: none (static review only)   # monorepo with npm workspaces + RN native builds; not needed
+remove_before_audit: []            # fastlane changelogs / whatsnew at this tag are generic "bug fixes"; pin predates all four mobile fixes
+license: GPL-3.0
+report:
+  type: ghsa
+  auditor: GitHub advisories (streetwriters/notesnook)
+  url:
+    - https://github.com/streetwriters/notesnook/security/advisories/GHSA-jprx-2w2h-4rh5
+    - https://github.com/streetwriters/notesnook/security/advisories/GHSA-f27j-fqc6-v7pm
+    - https://github.com/streetwriters/notesnook/security/advisories/GHSA-f42f-phvp-43x5
+    - https://github.com/streetwriters/notesnook/security/advisories/GHSA-fjm8-jg78-89h4
+  date: 2026-04   # published 2026-03 .. 2026-04
+notes: >
+  Tuning target. 3.3.14-android is the last mobile release before 3.3.15 / 3.3.17 / 3.3.20, which fix the
+  four advisories that list iOS/Android as affected (GHSA-45g3 note-history diff viewer is web/desktop only
+  and excluded). The master-branch fix for the Twitter embed (e87f5e5) predates the tag date but is not on
+  the tag's branch; the vulnerable interpolation is present. Two advisories are rated Critical because of
+  Electron RCE on desktop; the key rates their mobile impact (see expected/mobile-5.md). Vulnerable code is
+  mostly in shared packages rendered inside the mobile editor WebView, so scope covers the mobile app's
+  share/editor/services plus the shared editor, clipper and core packages (~39.6k LOC; the minified
+  extension.bundle/clipper.bundle.js is left out).

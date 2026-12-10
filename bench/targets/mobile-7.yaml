@@ -1,0 +1,39 @@
+id: mobile-7
+domain: mobile
+name: Mattermost Mobile (React Native / TypeScript)
+repo: https://github.com/mattermost/mattermost-mobile.git
+commit: b3e7733ccebce588e9429f0cf00c0eb26bc484c5
+version: v2.21.0
+root: .
+scope:
+  - android/app/src/main/
+  - app/products/calls/components/
+  - app/products/calls/utils.ts
+  - app/components/post_list/
+  - app/components/markdown/
+  - app/components/files/
+  - app/components/document/
+  - app/utils/
+loc: 39000
+build: none (static review only)   # RN app; npm install + native builds not needed
+remove_before_audit: []            # CHANGELOG.md and fastlane/metadata/changelog only point to external docs; SECURITY.md is a generic policy; tests at this tag predate the fixes
+license: Apache-2.0
+report:
+  type: ghsa
+  auditor: Mattermost security updates (MMSA) via GitHub Advisory Database / NVD
+  url:
+    - https://mattermost.com/security-updates/
+    - https://github.com/advisories/GHSA-pxf8-qv37-3xxp
+    - https://github.com/advisories/GHSA-69pr-78gv-7c6h
+    - https://github.com/advisories/GHSA-7w4f-5rcv-q8pc
+    - https://github.com/advisories/GHSA-h8hh-7xxw-q4pg
+    - https://github.com/advisories/GHSA-778q-j98c-h63p
+    - https://github.com/advisories/GHSA-93w4-x8jh-j7m2
+    - https://github.com/advisories/GHSA-2rqq-v9v7-f3mq
+  date: 2025-01   # published 2024-12 .. 2025-01
+notes: >
+  HOLDOUT. v2.21.0 is inside the affected range of every keyed advisory (fixed in 2.22.0 and 2.23.0);
+  vulnerable sites verified at the tag via gh api. 7 published advisories, all Medium, keyed as 4 rows
+  because several share one fix commit (merge noted in the key). Keys in expected/mobile-7.md. Scope is
+  the Android shell plus the post-rendering, calls, files and utils modules (~39k LOC); it is not
+  narrowed to the vulnerable files.

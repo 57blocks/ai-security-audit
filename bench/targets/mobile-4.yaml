@@ -1,0 +1,35 @@
+id: mobile-4
+domain: mobile
+name: Element X Android (Matrix client, Kotlin/Compose)
+repo: https://github.com/element-hq/element-x-android.git
+commit: 01adf50d592cff2b5b941fb529f1e0d4b24dda84
+version: v25.04.1
+root: .
+scope:
+  - app/src/main/
+  - appnav/src/main/
+  - features/call/impl/src/main/
+  - features/login/impl/src/main/
+  - features/share/impl/src/main/
+  - libraries/oidc/impl/src/main/
+  - libraries/deeplink/src/main/
+  - libraries/androidutils/src/main/
+  - libraries/permissions/impl/src/main/
+loc: 17700
+build: none (static review only)   # Gradle/Android SDK build possible but not needed
+remove_before_audit: []            # CHANGES.md stops at v25.04.1 (pre-fix); unit tests are under src/test, outside scope, and predate both fixes
+license: AGPL-3.0   # plus LICENSE-COMMERCIAL
+report:
+  type: ghsa
+  auditor: GitHub advisories (element-hq/element-x-android; GHSA-r4f9 via machinespirits.com)
+  url:
+    - https://github.com/element-hq/element-x-android/security/advisories/GHSA-m5px-pwq3-4p5m
+    - https://github.com/element-hq/element-x-android/security/advisories/GHSA-r4f9-46vw-v7g3
+  date: 2026-07   # published 2025-04 and 2026-07
+notes: >
+  Tuning target. v25.04.1 is the last release before 25.04.2 (Element Call intent URL fix, CVE-2025-27599);
+  the OIDC-callback crash (CVE-2026-55080, fixed v26.06.2) is also present (OidcUrlParser.kt, later renamed
+  oauth/OAuthUrlParser.kt). GHSA-x2g5-f28j-p7w6 (well-known element.json) was already fixed at this tag
+  (<= 25.03.3) and is excluded. Only 2 key items -> coarse recall; pair with mobile-2 (Element Android,
+  different repo) when reporting. Scope is the app shell, navigation, call, login, share, OIDC, deeplink and
+  permissions modules (~17.7k LOC), not just the two vulnerable files.

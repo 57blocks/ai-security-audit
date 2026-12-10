@@ -1,0 +1,32 @@
+id: mobile-3
+domain: mobile
+name: Wire iOS (Swift/ObjC messenger)
+repo: https://github.com/wireapp/wire-ios.git
+commit: e4ff5e8767efa3adf54ba1072c6737d7f9168917
+version: appstore/3.124.0
+root: .
+scope:
+  - wire-ios/Wire-iOS/Sources/UserInterface/Conversation/Content/
+  - wire-ios/Wire-iOS/Sources/Authentication/
+  - wire-ios/Wire-iOS/Sources/Helpers/syncengine/
+  - wire-ios-utilities/Source/
+loc: 38000
+build: none (static review only)   # 1.7 GB monorepo; Xcode + SPM/Carthage build not needed
+remove_before_audit: []            # pin predates all three fixes; no CHANGELOG/SECURITY.md in the tree; tests live outside scope and predate the fixes
+license: GPL-3.0
+report:
+  type: ghsa
+  auditor: GitHub advisories (wireapp/wire-ios; GHSA-v6wg reported by Blackwing Intelligence)
+  url:
+    - https://github.com/wireapp/wire-ios/security/advisories/GHSA-pj5p-96xx-hc7m
+    - https://github.com/wireapp/wire-ios/security/advisories/GHSA-p9pv-h29j-jvqm
+    - https://github.com/wireapp/wire-ios/security/advisories/GHSA-v6wg-c7qc-x66g
+  date: 2026-05   # published 2025-07 (two) and 2026-05
+notes: >
+  Tuning target. appstore/3.124.0 is the last App Store build before 3.124.1 (emergency fix for message
+  contents reaching the iOS system log via canOpenURL), and is inside the affected ranges of the other two
+  advisories (auth-flow step values logged, fixed 4.0.0; integer underflow on short Proteus external payload,
+  fixed 4.16.0). All three vulnerable sites verified at the pin. Two of three items are logging hygiene
+  (local / physical-access impact); the third is ObjC in wire-ios-utilities whose caller
+  (wire-ios-data-model GenericMessage+External.swift) is outside scope. Scope is full modules (~38k LOC),
+  not narrowed to the vulnerable files.

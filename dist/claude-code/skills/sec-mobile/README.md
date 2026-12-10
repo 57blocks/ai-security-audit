@@ -12,13 +12,21 @@ Mobile security knowledge pack covering Flutter, React Native / Expo, native iOS
 - Anti-reversing MASVS-RESILIENCE (defense in depth): root/jailbreak, obfuscation, anti-tampering, Play Integrity / App Attest (MOB-48–51)
 - Privacy MASVS-PRIVACY: permissions, tracking and privacy manifests, device identifiers and PII (MOB-52–54)
 - Local services, nearby peers and hybrid UI: unauthenticated loopback/LAN servers and proxies, P2P discovery and peer TLS, untrusted content rendered as HTML in WebView-based app UI (MOB-55–57)
+- v2 additions (MOB-58–84), all item bodies now in `refs/items-*.md` with an index in SKILL.md:
+  - Storage, crypto, auth: log sinks via interpolation and API side effects (`canOpenURL`), data scope across profiles and Direct Boot, unauthenticated/fail-open encryption framing, social-login token verification and account linking, account recovery and re-enrollment, logout/deletion revocation (MOB-58–63)
+  - Push payloads and forged notification extras (MOB-64)
+  - Android/iOS platform: IPC deserialization, class/route injection, URI grant leaks, account and credential providers, accessibility and secondary displays, App Intents/Spotlight/Handoff, iOS unarchiver/predicate/format sinks, links handed to system URL handlers, deep links bypassing the app lock, credentials attached by loose origin matching (MOB-65–74)
+  - WebView permission/popup callbacks, Capacitor/Cordova/Ionic configuration, framework bridge methods (MOB-75–77)
+  - Release artifact and signing defects (with an optional artifact check), SDKs collecting before consent or reading photos/clipboard, review/demo bypasses (MOB-78–80)
+  - In-app purchase and entitlement verification, client-authoritative business logic, BaaS rules and keys, scanned/nearby input (MOB-81–84)
 - Framework specifics: `refs/flutter.md` (15 items), `refs/react-native-expo.md` (16 items), `refs/ios-swift.md` (15 items), `refs/android-kotlin.md` (19 items)
 
 **Not covered**
 - Backend APIs (IDOR, JWT, server-side OAuth, payment callbacks, etc.) → `sec-web`
 - Mnemonic/private key generation, storage semantics, signing display, DApp interaction → `sec-wallet-dapp` (this pack covers platform mechanisms only and cross-references WAL items)
 - Dynamic testing playbooks (Frida/Objection scripts, concrete steps to bypass pinning), malware analysis, MDM/MAM
-- Pitfalls specific to Xamarin/.NET MAUI, Cordova/Ionic, Kotlin Multiplatform (the general items still apply)
+- Pitfalls specific to Xamarin/.NET MAUI and Kotlin Multiplatform (the general items still apply); Capacitor/Cordova/Ionic configuration is MOB-76
+- Pure store-policy compliance (pricing rules, metadata, age ratings); only rules with a security or privacy consequence are included (MOB-63, 79, 80)
 - Compliance mapping (PCI MPoC, GDPR, national financial regulations)
 
 ## Upstream sources
@@ -28,6 +36,8 @@ Mobile security knowledge pack covering Flutter, React Native / Expo, native iOS
 | [mukul975/Anthropic-Cybersecurity-Skills](https://github.com/mukul975/Anthropic-Cybersecurity-Skills) | `54a79883` | Apache-2.0 | Under `skills/`: exploiting-insecure-data-storage-in-mobile, testing-android-intents-for-vulnerabilities, performing-mobile-app-certificate-pinning-bypass, testing-mobile-api-authentication, performing-ios-app-security-assessment, conducting-mobile-app-penetration-test, performing-android-app-static-analysis-with-mobsf (storage locations, IPC enumeration, pinning implementation points and authentication testing ideas, rewritten as "How to confirm") |
 | [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) | `c1c8a8c1` | MIT | `skills/security-audit/DESKTOP-MOBILE-AND-LOCAL-IPC.md`: deep link ambiguity, account callback confusion, WebView bridge and origin, file/universal access, exported components, credential store boundaries, logout and restore residue, pending-action confusion, update path trust; verification rules (attacker starting capabilities) used in the self-check workflow |
 | [affaan-m/ECC](https://github.com/affaan-m/ECC) | `b38be6a7` | MIT | `.cursor/rules/swift-security.md` (Keychain, ATS, extracting keys via decompilation), `.cursor/rules/kotlin-security.md` (key management), the "Security" section of `agents/flutter-reviewer.md` (plaintext storage, cleartext, logging, deep links, exported components) |
+| [harshdhamaniya/mobile-security-skill](https://github.com/harshdhamaniya/mobile-security-skill) | `9edac3bd` | MIT | `skills/mobile-security-skill/references/*.md` and `agents/*.md`: source-review-relevant checklist IDs (MAN/PLS/STO/CRY/TNT/WEB/CLP/OAU/DLK/ADV) behind MOB-58–84 and several Also-check additions; the source→sink taint lists and attacker-start ordering. Binary/device workflow not used. Corrected: named pasteboards are not deprecated (only persistent ones were) |
+| [rahimdev4/app-store-audit-skill](https://github.com/rahimdev4/app-store-audit-skill) | `b48c7e0b` | MIT | `AUDIT_SKILL.md`: account deletion (AAPL-DEL, GOOG-DEL), privacy manifest required-reason APIs, reviewer/demo bypass, SDK collection rules — only where there is a security consequence. Not adopted: outdated AAPL-AUTH-001 (Sign in with Apple no longer mandatory since 2024-01) and over-absolute promo-code/NFT/download rules |
 | OWASP MASVS v2 | — | CC-BY-SA-4.0 (cited by name/ID only) | MASVS-STORAGE/CRYPTO/AUTH/NETWORK/PLATFORM/CODE/RESILIENCE/PRIVACY categories and control IDs |
 | OWASP MASTG / MASWE | — | CC-BY-SA-4.0 | **Not adapted into this pack**; only linked under Further reading |
 | Android Developers docs, Android Lint check list | — | Cited by name/link | Keystore, network security config, App Links, backup, Intent/PendingIntent security guidance; Lint check IDs; AndroidX Security release notes (security-crypto 1.1.0-alpha07 deprecates all APIs) |

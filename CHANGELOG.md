@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- sec-mobile v2: 27 new items (MOB-58..84), among them log sinks reached through interpolation and `canOpenURL`, push payloads and forged notification extras, IPC deserialization, URI grant leaks, App Intents and Spotlight, links handed to system URL handlers, deep links that bypass the app lock, credentials attached by loose origin matching, WebView permission and popup callbacks, Capacitor/Cordova configuration, framework bridge methods, release signing, SDK consent order, review bypasses, in-app purchase verification, client-authoritative logic, Firebase/Supabase/Cognito rules and scanned input.
+- sec-mobile: an attacker-start table that caps each finding's severity, an entry-map and data-flow audit lens, and bridge-surface and BaaS-rules steps. Two coding trigger rows from new probes.
+- Benchmark: six mobile targets (Wire iOS, Element X Android, Notesnook, Firefox for iOS, Mattermost Mobile, LocalSend) with baseline and v2 results.
+
+### Changed
+- sec-mobile item bodies moved from `SKILL.md` into `refs/items-*.md`, with an index in `SKILL.md`; item IDs are unchanged.
+- Two upstream sources added: `harshdhamaniya/mobile-security-skill` and `rahimdev4/app-store-audit-skill` (both MIT).
+
+### Fixed
+- Benchmark runner: `claude -p` runs now wait for background sub-agents (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`) instead of exiting before `findings.json` is written.
+
 ## [0.2.1] - 2026-12-08
 
 ### Changed

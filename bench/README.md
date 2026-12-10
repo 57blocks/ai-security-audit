@@ -56,6 +56,7 @@ To measure generalization, some targets are held out: their answer keys must not
 | Move | sui-1 Elixir, sui-2 Volo, aptos-1 Liquidswap, aptos-2 Cabal | sui-3 DeepBook Margin, sui-4 Matrixdock XAGm |
 | TON | ton-1 MeMeStore, ton-2 TON multisig v2 | ton-3 swap.coffee DEX, ton-4 KTON liquid staking |
 | Wallet / dApp | wallet-1 Rabby extension (2025 report), wallet-2 cait-sith | wallet-3 Adena extension, wallet-4 Safe{Mobile} |
+| Mobile | mobile-1 Rocket.Chat RN, mobile-2 Element Android, mobile-3 Wire iOS, mobile-4 Element X Android, mobile-5 Notesnook; mobile-8 LocalSend (chosen as a holdout, reclassified: its three advisories were already cited by MOB-42, MOB-56 and MOB-57 since #7) | mobile-6 Firefox for iOS, mobile-7 Mattermost Mobile |
 
 ai-1 and ai-2 are older tuning targets with known leakage (below); so are web-1 and web-2 (WEB-07, WEB-60, WEB-61 cite them).
 
@@ -75,3 +76,4 @@ Holdout caveat: the headline CVE of each holdout target (Gradio `/component_serv
 These hits do not show real detection ability and are reported separately:
 - **Scanner matches the target's own published advisory.** osv-scanner matches advisories for the audited package itself from the lockfile (ai-2). Remove the target's own package from the lockfile before the run, or mark such hits `source: scanner`.
 - **Checklist items written from an answer key.** An item rewritten from a target's answer key inflates that target's recall: ton-2 (multisig protocol page), sui-2 (MOV-51), aptos-1 (MOV-27), ton-1 (TON-43, TON-41, TON-36 notes), and items whose **Source** line cites `bench <target> …` in general. Judge generalization on targets that did not contribute items, or on a fresh target of the same kind.
+- **Mobile (v2 round).** Items written from tuning keys or tuning runs: MOB-58, MOB-60 (mobile-3); MOB-62 (mobile-2; MOB-22 already held it); MOB-64, MOB-73, MOB-74 (mobile-1; MOB-20 and MOB-42 already cited mobile-1); MOB-72 (mobile-4, mobile-5); MOB-73, MOB-75 (mobile-4); MOB-81 (mobile-5). Hits on those rows in v2 runs show the item works, not generalization; mobile holdout recall (mobile-6, mobile-7) is the measure. mobile-8 LocalSend was picked as a holdout without checking existing citations; MOB-42, MOB-56 and MOB-57 already quoted all three of its advisories (added in #7), so it counts as leaked tuning data. wallet-4 Safe{Mobile} was not run with sec-mobile v2.

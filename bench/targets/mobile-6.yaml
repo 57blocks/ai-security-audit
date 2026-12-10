@@ -1,0 +1,31 @@
+id: mobile-6
+domain: mobile
+name: Firefox for iOS (Swift + injected JS), main 2026-05
+repo: https://github.com/mozilla-mobile/firefox-ios.git
+commit: eceed162c6597984f72f47e0eb0059b56600953e
+version: main@2026-05-07 (pre-151.0)
+root: .
+scope:
+  - firefox-ios/Client/Application/
+  - firefox-ios/Client/Frontend/Reader/
+  - firefox-ios/Client/Frontend/UserContent/
+  - firefox-ios/Client/Frontend/Share/
+  - firefox-ios/Client/TabManagement/
+  - BrowserKit/Sources/WebEngine/
+loc: 22400
+build: none (static review only)   # Xcode project; build not needed
+remove_before_audit: []            # SECURITY.md is a generic Mozilla security FAQ; no CHANGELOG in the tree; unit tests live outside scope and predate the fixes
+license: MPL-2.0
+report:
+  type: vendor-advisory
+  auditor: Mozilla Foundation Security Advisories (Firefox for iOS)
+  url:
+    - https://www.mozilla.org/en-US/security/advisories/mfsa2026-49/
+    - https://www.mozilla.org/en-US/security/advisories/mfsa2026-53/
+    - https://www.mozilla.org/en-US/security/advisories/mfsa2026-56/
+  date: 2026-06   # announced 2026-05 .. 2026-06
+notes: >
+  HOLDOUT. Pinned on main just before the first fix of a group of later iOS security releases; all
+  keyed vulnerable sites verified present at this commit via gh api. 5 key items, all vendor impact "high".
+  Keys in expected/mobile-6.md. Scope is full app modules (~22k LOC), not narrowed to the vulnerable files.
+  The repository is large; the runner fetches only the pinned commit.

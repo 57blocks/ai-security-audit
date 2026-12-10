@@ -167,6 +167,20 @@ sources:
     paths: ["."]
     maps_to: [sec-web, sec-ai-llm, sec-mobile, sec-web3-evm]
 
+  - repo: harshdhamaniya/mobile-security-skill
+    commit: 9edac3bd0a8a
+    license: MIT
+    rewrite: true
+    paths: [skills, agents]   # source-review-relevant checklist items and attacker-model/taint method; binary/device workflow not used
+    maps_to: [sec-mobile]
+
+  - repo: rahimdev4/app-store-audit-skill
+    commit: b48c7e0be655
+    license: MIT
+    rewrite: true
+    paths: [AUDIT_SKILL.md]   # only rules with a security/privacy angle (account deletion, review bypasses, privacy manifest, SDK collection)
+    maps_to: [sec-mobile]
+
   - repo: Tencent/AI-Infra-Guard
     commit: 7e6df02a
     license: Apache-2.0   # attribution required when integrating its code; we only rewrite vulnerability classes and link its datasets

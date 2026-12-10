@@ -45,6 +45,8 @@ Before rating any mobile finding, name the attacker's **starting point** and wri
 
 **Enablers are rated alone; chains carry the chain severity.** A setting that only widens what another flaw can do — WebView file or universal access, missing CSP, a substring navigation guard, a constant bridge session token, a custom-scheme OAuth redirect that PKCE and `state` still protect, user-CA trust, missing pinning, missing FLAG_SECURE — gets its item's default level (usually P2/P3) when filed on its own. When a concrete chain exists, file **one chain finding** at the chain's level that names every link, and keep each enabler that needs its own fix as a separate finding at its standalone level; do not raise each enabler to the chain's level. Same root cause on several sinks with one fix (e.g. the same unescaped template used in four places) is one finding with several locations.
 
+**Crashes.** A crash or hang that another app, a link, a message or a received file can trigger is P2 (severity.md "Only VA is H": one user or a recoverable outage), P1 when it is persistent (the app cannot start or the account is unusable until data is cleared). Only a crash the user can trigger alone is P3. An item variant that says "crash only" means this rule, not an automatic P3.
+
 **Hardening cap.** Items with no concrete exploit path (obfuscation, root detection, overlay protection, backup flags, permission requests, pinning on ordinary apps) follow the cap under "Noise reduction" below.
 
 ---
@@ -109,7 +111,7 @@ The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - MOB-40 iOS App Extension, App Group and Keychain sharing boundaries · default P2
 - MOB-41 Overlay tapjacking and task hijacking · default P2 (wallet confirmation/authorization buttons) · P3 (other)
 - MOB-42 Received shared/opened files and content not validated · default P2
-- MOB-65 Unsafe deserialization of IPC, link or file input (Android) · default P2 (P1 when `ObjectInputStream`, Jackson default typing or a Parcelable read/write mismatch is reachable from another app, a link or a received file) · P3 (crash only)
+- MOB-65 Unsafe deserialization of IPC, link or file input (Android) · default P2 (P1 when `ObjectInputStream`, Jackson default typing or a Parcelable read/write mismatch is reachable from another app, a link or a received file) · crash only: P2 when another app, a link or a received file triggers it (severity.md "Only VA is H"), P3 when only the user can trigger it
 - MOB-66 Component, class or route chosen by external input · default P1 (P0 when the reachable screen or action changes credentials or moves funds without a further gate) · P2 (only screens that are public anyway)
 - MOB-67 URI permission grants leaked to other apps · default P1 (P0 when the granted URI exposes keys, wallet files or session databases) · P2 (provider holds only non-sensitive files)
 - MOB-68 Account and credential provider boundaries · default P1 (P0 when a password manager, passkey provider or token authenticator releases credentials to an app or origin that does not own them)

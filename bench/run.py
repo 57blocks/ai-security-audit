@@ -266,6 +266,9 @@ def run_audit_codex(t, root, args, scope):
     })
     # cargo and rustup proxies live in ~/.cargo/bin; keep them on PATH although CARGO_HOME moved
     env["PATH"] = os.path.expanduser("~/.cargo/bin") + os.pathsep + env.get("PATH", "")
+    # claude -p stops background sub-agents 10 min after the main turn ends and exits before findings.json
+    # is written (mobile-3 v2 run, 2026-12); wait for them instead unless the caller set a ceiling
+    env.setdefault("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "0")
     env.update(target_env(t, env))
     # stdin closed: codex exec otherwise waits for more prompt text on a non-terminal stdin
     with open(events, "w") as f, open(RESULTS / f"{t['id']}.stderr", "w") as err:

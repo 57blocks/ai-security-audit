@@ -129,3 +129,13 @@
 - 新方法页：`refs/method-entry-taint.md`（镜头 5：入口地图 + A 类不可信输入 → 危险 sink、B 类敏感数据 → 泄露 sink）；`refs/method-bridge-backend.md`（A：RN/Expo/Flutter/Capacitor/Cordova 桥接面，挂视角 3；B：Firebase/Supabase/Cognito/Algolia/AppSync rules 静态审查，挂视角 2）。全量审计 5 个子 agent（原 4 个 + 镜头 5）。
 - 降噪新增：粘贴到凭据框不报；放大器单独不越过默认等级；纯商店政策不报。审计流程加可选产物检查（有 APK/AAB/IPA 时，见 MOB-78）。sec-audit 的默认视角列表注明 mobile 的镜头。
 - Coding probe：新增 mob-28..41 共 14 个，两个模型都做对 12 个；保留 2 个写入 trigger table（mob-29 `canOpenURL` 传入任意消息文本，两模型都错；mob-31 通知 extras 进入导出的 launcher activity，Codex 错）。trigger table 2 → 4 行。
+
+## 8. P4 验收结果（2026-12-10）
+
+详见 `bench/results/compare-mobile-v2/summary.md`。
+- holdout C+H+M 9/12 → 10/12（mobile-7 多 1 条；+1 在噪声范围内，结论是“不退化”），严重性一致 8/9 → 9/10，无一条答案项评低；P3 平均 25.0 → 18.7；成本 +16%。
+- 调参 13/15 → 15/15（mobile-3 两条日志项找回，属泄漏条目）；严重性一致 8/13 → 10/15；mobile-5 P0 2 → 0；调参 P3 未下降；成本 +21%。
+- Codex（仅 v2）：mobile-6 被 OpenAI 网络安全过滤拦截；mobile-7 1/4（2 次安全中断导致两处代码未读）；mobile-8 3/3。
+- 运行中发现并修复：runner 默认 `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`（`claude -p` 等后台子 agent 超 10 分钟会退出且不写 findings.json）；MOB-65 “crash only → P3” 与 severity.md 冲突，改为他人/远程可触发的崩溃 P2，并在 SKILL.md 加 “Crashes” 规则（运行后修复，未重测）。
+- 未完成：holdout 第二遍（判断 +1 是否真实）；v2 非答案 P0/P1 的真假复核；放大器规则仅部分生效（mobile-5），可作后续改进。
+- 已知平台问题（不在本轮范围）：安全中断发生在写结果步骤时，已确认的发现会丢失（mobile-6 v2 第一遍）。

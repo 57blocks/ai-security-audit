@@ -42,6 +42,7 @@ Before a target is added to the test set, grep `src/skills` for its advisory and
 - **Runs:** two independent runs per target, on fresh checkouts (`BENCH_RESULTS=bench/results/release-<version>/r1` and `.../r2`).
 - **Retries:** a run that a safety system stopped before any finding file was written is retried once (the runner's default). A run that ends on the account session limit is discarded and rerun; it is not graded.
 - **Window:** all runs of a round finish within 14 days.
+- **Toolchains:** a target's `toolchain:` (Solana release, Anchor version) is put first in `PATH` from `~/.57blocks-bench-toolchains/`, with rustup's cargo before Homebrew's; nothing switches the global Solana or avm version. Solana targets run one at a time (`BENCH_JOBS=1`), because an agent that calls `anchor` or `agave-install` can still switch global state.
 
 ## Grading
 
@@ -88,7 +89,7 @@ Confirmed P0/P1 findings outside the key may be real vulnerabilities the project
 
 To show what the plugin adds over the tools it runs, the same 27 targets are scanned with the domain's scanners alone, no model involved. `python3 bench/run.py scan <id>` runs it ([measure.py](measure.py) holds the tool list).
 - **Build first.** The target's `build:` command runs before the scanners, as the audit would build the project; slither, aderyn and cargo-based scanners need compiled code and installed dependencies. A failed build is recorded and the scanners still run.
-- **Tools:** the finding-producing scanners for the target's domain in `src/skills/sec-core/tools.yaml`, with their public default rulesets, on the whole target root as the audit runs them. Build, test, fuzzing and live-mode tools are left out, and so are the plugin's own semgrep rules (wallet domain). A tool whose condition does not hold, or that is not installed, is listed as skipped. Tool versions and the list of skipped tools go in the round header.
+- **Tools:** the finding-producing scanners for the target's domain in `src/skills/sec-core/tools.yaml`, with their public default rulesets, on the whole target root as the audit runs them. Build, test, fuzzing and live-mode tools are left out, and so are the plugin's own semgrep rules (wallet domain) and aig-mcp-scan, which is an LLM agent rather than a scanner. A tool whose condition does not hold, or that is not installed, is listed as skipped. Tool versions and the list of skipped tools go in the round header.
 - **Environment:** the target's `env:`, with rustup's `~/.cargo/bin` first in `PATH` so a project's `rust-toolchain.toml` is honoured.
 - **Recorded per tool:** exit code, time, result count, results inside the audit scope, and parts of the code the tool could not analyse (for example crates that failed to compile).
 - **Grading:** the same grader and match rules. A scanner result counts as a HIT only if it points at the key item's location and its rule describes the item's root cause; a result at the right location with a different rule counts as PARTIAL.

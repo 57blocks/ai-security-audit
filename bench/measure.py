@@ -216,6 +216,7 @@ def _move_toml(root, needle):
 # Finding-producing tools from src/skills/sec-core/tools.yaml, with their public default rules only.
 # Build, test, fuzzing and live-mode tools are left out: they support the audit but report no findings by themselves.
 # The wallet domain's 57blocks semgrep rules ($WALLET_RULES) are part of the plugin, so they are not in the baseline.
+# aig-mcp-scan is left out: it is an LLM agent (it needs a model API key), not a scanner.
 # $OUT is the output directory; cmd runs in the target root.
 SCANNERS = {
     "all": [
@@ -234,9 +235,6 @@ SCANNERS = {
         {"name": "skillspector", "version": "skillspector --version", "out": "skillspector.json",
          "when": lambda r: _has(r, "SKILL.md", ".mcp.json") or any((r / d).exists() for d in (".claude", ".agents/skills", ".cursor")),
          "cmd": "skillspector scan . --recursive --no-llm --format json --output $OUT/skillspector.json"},
-        {"name": "aig-mcp-scan", "version": "aig-mcp-scan --version", "out": "aig-mcp.sarif.json",
-         "when": lambda r: _has(r, ".mcp.json") or _grep(r, r"(from mcp|import mcp|@modelcontextprotocol/sdk|fastmcp)", ("*.py", "*.ts", "*.js")),
-         "cmd": 'D=$(mktemp -d) && (cd "$D" && aig-mcp-scan --repo "$OLDPWD" -o "$OUT/aig-mcp.sarif.json")'},
         {"name": "modelscan", "version": "modelscan --version", "out": "modelscan.json",
          "when": lambda r: _has(r, "*.pt", "*.pth", "*.pkl", "*.joblib", "*.h5", "*.keras", "*.npy"),
          "cmd": "modelscan -p . -r json -o $OUT/modelscan.json"},

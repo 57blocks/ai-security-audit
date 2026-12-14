@@ -76,7 +76,55 @@ def target_env(t, base):
     def sub(v):
         v = os.path.expanduser(str(v))
         return re.sub(r"\$(\w+)|\$\{(\w+)\}", lambda m: base.get(m.group(1) or m.group(2), m.group(0)), v)
-    return {k: sub(v) for k, v in (t.get("env") or {}).items()}
+    env = {k: sub(v) for k, v in (t.get("env") or {}).items()}
+    # rustup's cargo first, so a project's rust-toolchain.toml and `cargo +toolchain` (cargo build-sbf, scout) work
+    # when Homebrew's cargo is also on PATH
+    front = []
+    rustup_bin = Path.home() / ".cargo" / "bin"
+    if (rustup_bin / "rustup").exists():
+        front.append(str(rustup_bin))
+    # acton's installer puts it in ~/.acton/bin without touching PATH
+    if (Path.home() / ".acton" / "bin" / "acton").exists():
+        front.append(str(Path.home() / ".acton" / "bin"))
+    front = toolchain_path(t) + front
+    if front:
+        path = env.get("PATH", base.get("PATH", ""))
+        env["PATH"] = ":".join(front + [p for p in path.split(":") if p not in front])
+    return env
+
+
+# Pinned Solana releases live in a bench-owned directory: `agave-install init` (also run by anchor on a version
+# mismatch) switches the global release and garbage-collects other releases under its own directory
+SOLANA_RELEASES = Path(os.path.expanduser(os.environ.get("BENCH_TOOLCHAINS") or "~/.57blocks-bench-toolchains")) / "solana"
+AVM_BIN = Path.home() / ".avm" / "bin"
+
+
+def toolchain_path(t):
+    """PATH entries for a target's pinned chain toolchain (toolchain: in the target file), without switching any global state.
+
+    solana: <version> puts that release's bin directory (solana, cargo-build-sbf) first; it must be unpacked under
+    ~/.57blocks-bench-toolchains/solana/<version>/solana-release (the agave release tarball, not agave-install). anchor: <version> adds a per-target shim directory
+    whose `anchor` is avm's anchor-<version> binary, so neither `avm use` nor `agave-install init` is needed.
+    """
+    tc = t.get("toolchain") or {}
+    front = []
+    if tc.get("anchor"):
+        binary = AVM_BIN / f"anchor-{tc['anchor']}"
+        if not binary.exists():
+            sys.exit(f"{t['id']}: anchor {tc['anchor']} not installed (avm install {tc['anchor']})")
+        shim = WORK / ".toolchains" / f"anchor-{tc['anchor']}"
+        shim.mkdir(parents=True, exist_ok=True)
+        link = shim / "anchor"
+        if not link.is_symlink() or link.resolve() != binary.resolve():
+            link.unlink(missing_ok=True)
+            link.symlink_to(binary)
+        front.append(str(shim))
+    if tc.get("solana"):
+        release = SOLANA_RELEASES / str(tc["solana"]) / "solana-release" / "bin"
+        if not (release / "solana").exists():
+            sys.exit(f"{t['id']}: Solana {tc['solana']} not unpacked under {release.parent}")
+        front.append(str(release))
+    return front
 
 
 def load_targets(ids):
@@ -660,10 +708,6 @@ def main():
         if cmd == "scan":
             shutil.rmtree(RESULTS / f"{t['id']}.scan", ignore_errors=True)
             env = dict(os.environ)
-            # rustup's cargo first, so `cargo +toolchain` (cargo build-sbf, scout) works when Homebrew's cargo is also on PATH
-            rustup_bin = Path.home() / ".cargo" / "bin"
-            if (rustup_bin / "rustup").exists():
-                env["PATH"] = f"{rustup_bin}:{env.get('PATH', '')}"
             env.update(target_env(t, env))
             rec = measure.run_scanners(t, root, RESULTS / f"{t['id']}.scan", env)
             for x in rec["tools"]:

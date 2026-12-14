@@ -11,6 +11,9 @@ scope:
   - crates/library/src/math/tick.rs
 nsloc: 3261   # non-blank, non-comment; the full C4 scope (119 files: liquidity, vaults, lending, oracle, flashloan, library) is ~12.5k
 build: anchor build   # Anchor.toml [toolchain] anchor_version 0.32.0, solana_version 2.3.0; rust-toolchain 1.89.0; pnpm workspace for TS tests
+toolchain:   # Anchor.toml [toolchain]; run.py puts these first in PATH without switching global state
+  solana: "2.3.0"
+  anchor: "0.32.0"
 remove_before_audit: []   # no audit files in the tree; README only links to earlier third-party reports hosted elsewhere
 license: BUSL-1.1   # Business Source License 1.1 (Instadapp Labs) - keep the checkout local, do not redistribute
 report:

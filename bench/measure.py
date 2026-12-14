@@ -279,6 +279,8 @@ SCANNERS = {
          "cmd": "mobsfscan . --json -o $OUT/mobsfscan.json --no-fail"},
         {"name": "android-lint", "version": "true", "out": "android-lint.log",
          "when": lambda r: _has(r, "AndroidManifest.xml") and ((r / "gradlew").exists() or (r / "android" / "gradlew").exists()),
+         "needs": lambda env: None if env.get("ANDROID_HOME") or env.get("ANDROID_SDK_ROOT")
+                  or (Path.home() / "Library" / "Android" / "sdk").exists() else "Android SDK not installed",
          "cmd": '(cd "$( [ -x android/gradlew ] && echo android || echo . )" && ./gradlew lint) > $OUT/android-lint.log 2>&1'},
     ],
     "wallet-dapp": [
@@ -409,6 +411,10 @@ def run_scanners(t, root, out_dir, env, timeout=1800):
         cond = tool.get("when")
         if cond and not cond(root):
             skipped.append({"name": tool["name"], "reason": "condition not met"})
+            continue
+        missing = tool.get("needs") and tool["needs"](env)
+        if missing:
+            skipped.append({"name": tool["name"], "reason": missing})
             continue
         exe = shlex.split(tool["version"])[0]
         if exe != "true" and subprocess.run(f"command -v {exe}", shell=True, capture_output=True).returncode:

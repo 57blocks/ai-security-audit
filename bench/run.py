@@ -7,6 +7,8 @@ Usage (from the skills repo root):
   python3 bench/run.py run [id ...]     # prepare + run sec-audit with Claude Code (BENCH_AGENT=codex: with Codex)
   python3 bench/run.py status           # show the run results of each target
   python3 bench/run.py record [id ...]  # (re)write the harness run record into the outputs of finished runs
+  python3 bench/run.py loc [id ...]     # prepare + count lines audited with scc (bench/SPEC.md) into <results>/<id>.loc.json
+  python3 bench/run.py scan [id ...]    # prepare + scanner-only baseline into <results>/<id>.scan/ and <id>.scan.json
 
 Concurrency: BENCH_JOBS=3 python3 bench/run.py run   (default 1, one at a time)
 
@@ -23,6 +25,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import measure
 
 try:
     import yaml
@@ -607,7 +611,7 @@ def status(targets):
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in {"check", "prepare", "run", "status", "record"}:
+    if len(sys.argv) < 2 or sys.argv[1] not in {"check", "prepare", "run", "status", "record", "loc", "scan"}:
         sys.exit(__doc__)
     cmd, ids = sys.argv[1], sys.argv[2:]
     targets = load_targets(ids)
@@ -622,7 +626,9 @@ def main():
                   f"stops {rec['safetyStops']} · models {len(rec['models'])} · sub-agents {rec['subagents']['completed']}/{rec['subagents']['spawned']}"
                   + (" · written into reports" if record_text(rec) else " · nothing to disclose")))
         return
-    if not PLUGIN_DIR.exists():
+    if cmd in ("loc", "scan") and not shutil.which("scc"):
+        sys.exit("scc required for lines audited: brew install scc")
+    if cmd in ("run", "prepare") and not PLUGIN_DIR.exists():
         sys.exit("Run npm run build first")
     if cmd == "run":
         print("Note: the audit agent runs with Bash inside third-party repositories and may execute their build and install scripts. "
@@ -642,6 +648,34 @@ def main():
             # Remove the half-prepared checkout so a failed fetch (e.g. network loss) is not mistaken for a target
             shutil.rmtree(WORK / t["id"], ignore_errors=True)
             print(f"  {t['id']} prepare failed (check network access and the commit), not run: {e}")
+            return
+        if cmd == "run" and shutil.which("scc") and not (RESULTS / f"{t['id']}.loc.json").exists():
+            # Lines audited are counted on the fresh checkout, before the audit adds PoC files
+            measure.measure_loc(t, root, RESULTS / f"{t['id']}.loc.json")
+        if cmd == "loc":
+            rec = measure.measure_loc(t, root, RESULTS / f"{t['id']}.loc.json")
+            print(f"  {t['id']} {rec['linesAudited']} lines in {rec['files']} files, main language {rec['mainLanguage']}"
+                  + (f" · scope paths missing: {', '.join(rec['scopeMissing'])}" if rec["scopeMissing"] else ""))
+            return
+        if cmd == "scan":
+            shutil.rmtree(RESULTS / f"{t['id']}.scan", ignore_errors=True)
+            env = dict(os.environ)
+            # rustup's cargo first, so `cargo +toolchain` (cargo build-sbf, scout) works when Homebrew's cargo is also on PATH
+            rustup_bin = Path.home() / ".cargo" / "bin"
+            if (rustup_bin / "rustup").exists():
+                env["PATH"] = f"{rustup_bin}:{env.get('PATH', '')}"
+            env.update(target_env(t, env))
+            rec = measure.run_scanners(t, root, RESULTS / f"{t['id']}.scan", env)
+            for x in rec["tools"]:
+                if x.get("build"):
+                    print(f"  {t['id']} {x['name']} (build): exit {x['exit']} · {x['seconds']} s")
+                    continue
+                n = "unknown format" if x["results"] is None else f"{x['results']} results" + (
+                    f" ({x['resultsInScope']} in scope)" if x["resultsInScope"] is not None else "")
+                gaps = f" · not analysed: {', '.join(x['notAnalysed'])}" if x.get("notAnalysed") else ""
+                print(f"  {t['id']} {x['name']}: exit {x['exit']} · {x['seconds']} s · {n}{gaps}")
+            for x in rec["skipped"]:
+                print(f"  {t['id']} {x['name']}: skipped ({x['reason']})")
             return
         if cmd == "run":
             run_audit(t, root)

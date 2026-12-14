@@ -9,6 +9,8 @@ Measures whether the plugin finds the issues that professional auditors found. E
 | `expected/<id>.md` | Answer key: reference issues, expected P level, location and root cause. Never given to the AI during a run |
 | `run.py` | Runner: shallow-fetches the audited commit, runs `/security:sec-audit` with Claude Code, collects the outputs |
 | `results/README.md` | Latest results per target |
+| `SPEC.md` | Release benchmark: what a release round runs and the numbers it publishes |
+| `measure.py` | Lines audited and the scanner-only baseline, used by `run.py loc` and `run.py scan` |
 
 ## Running
 From the repository root:
@@ -19,6 +21,8 @@ python3 bench/run.py run evm-2 ai-1     # prepare and audit selected targets (al
 python3 bench/run.py status             # cost, time, safety stops, models and P0–P3 counts of the last run
 python3 bench/run.py record [id ...]     # rewrite the run record into finished runs (done automatically after run)
 python3 bench/clean.py --yes            # free disk: delete build output (target/, node_modules/), keep reports and findings
+python3 bench/run.py loc [id ...]        # count lines audited with scc (release rounds, see SPEC.md)
+python3 bench/run.py scan [id ...]       # scanner-only baseline: build, then run the domain's scanners without a model (SPEC.md)
 ```
 
 > **Run it isolated.** The audit agent runs unattended with Bash inside freshly cloned third-party repositories, and building or testing PoCs may execute their install and build scripts (`npm install`, `build.rs`, `uv sync`). Run the benchmark in a VM, a container, or a separate user account that cannot read your SSH keys, cloud credentials or other projects.

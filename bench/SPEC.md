@@ -86,18 +86,24 @@ Confirmed P0/P1 findings outside the key may be real vulnerabilities the project
 
 ## Scanner-only baseline
 
-To show what the plugin adds over the tools it runs, the same 27 targets are scanned with the domain's scanners alone, no model involved:
-- Tools: the required and recommended scanners for the target's domain in `src/skills/sec-core/tools.yaml` (for example gitleaks, osv-scanner, semgrep, slither, cargo-scout-audit, clippy, mobsfscan, misti), with their default rulesets, on the same scope. Tool versions are recorded in the round header.
-- Grading: the same grader and match rules. A scanner result counts as a HIT only if it points at the key item's location and its rule describes the item's root cause; a result at the right location with a different rule counts as PARTIAL.
-- Reported: detection rate and high-severity detection per domain, next to the plugin's, and the number of scanner results per target (to show the triage load).
+To show what the plugin adds over the tools it runs, the same 27 targets are scanned with the domain's scanners alone, no model involved. `python3 bench/run.py scan <id>` runs it ([measure.py](measure.py) holds the tool list).
+- **Build first.** The target's `build:` command runs before the scanners, as the audit would build the project; slither, aderyn and cargo-based scanners need compiled code and installed dependencies. A failed build is recorded and the scanners still run.
+- **Tools:** the finding-producing scanners for the target's domain in `src/skills/sec-core/tools.yaml`, with their public default rulesets, on the whole target root as the audit runs them. Build, test, fuzzing and live-mode tools are left out, and so are the plugin's own semgrep rules (wallet domain). A tool whose condition does not hold, or that is not installed, is listed as skipped. Tool versions and the list of skipped tools go in the round header.
+- **Environment:** the target's `env:`, with rustup's `~/.cargo/bin` first in `PATH` so a project's `rust-toolchain.toml` is honoured.
+- **Recorded per tool:** exit code, time, result count, results inside the audit scope, and parts of the code the tool could not analyse (for example crates that failed to compile).
+- **Grading:** the same grader and match rules. A scanner result counts as a HIT only if it points at the key item's location and its rule describes the item's root cause; a result at the right location with a different rule counts as PARTIAL.
+- **Reported:** detection rate and high-severity detection per domain, next to the plugin's, and the number of scanner results inside the scope per target (the triage load).
 - Domains with no mature scanner (for example Move or FunC) are reported as measured, even when the result is near zero, with a note.
 
 ## Measuring lines audited
 
-- Tool: `scc` (pinned version recorded in the round header), the **Code** count: lines that are not blank and not comments.
-- Files: the target's `scope:` at the pinned commit, after the files listed for removal are deleted, which is exactly what the audit sees.
-- Excluded: test files and directories, generated files, vendored dependencies, lockfiles, documentation and data files (Markdown, JSON, YAML, images). Configuration that the audit reviews as code (for example Dockerfiles, CI workflows) is counted.
-- The count is taken once per target per round and written to the round's results with the per-language breakdown. The `loc:` and `nsloc:` values in `targets/*.yaml` are estimates for planning and are not published.
+`python3 bench/run.py loc <id>` measures it on a fresh checkout; `run` also measures it before the audit starts ([measure.py](measure.py), rules `loc-v1`).
+- **Tool:** `scc` (version recorded in the round header), the **Code** count: lines that are not blank and not comments. Minified and generated files are dropped (`--no-min-gen`). Move, Tact, Tolk and FunC, which scc does not know, are counted by `measure.py` with the same rule.
+- **Files:** every file under the target's `scope:` entries (the whole root when there is none) at the pinned commit, after the files listed for removal are deleted.
+- **Excluded directories** at any depth: dependencies and build output (`node_modules`, `vendor`, `target`, `dist`, `build`, `out`, …), tests (`test`, `tests`, `__tests__`, `spec`, `e2e`, `fixtures`, `mocks`, …), and `lib` in EVM projects (Foundry and Hardhat dependencies).
+- **Excluded files:** tests and scripts by name (`*.test.ts`, `*_test.go`, `test_*.py`, `*.t.sol`, `*.s.sol`, `*Test.java`, …), generated code (`*.pb.go`, `*.g.dart`, `*.d.ts`, …).
+- **Excluded languages:** documentation and data, including Markdown, JSON, YAML, TOML, XML and CSV. CI workflows and other YAML configuration are therefore not counted.
+- The count is written to `<id>.loc.json` with the per-language breakdown and any scope path that does not exist. The `loc:` and `nsloc:` values in `targets/*.yaml` are estimates for planning and are not published.
 
 ## Reported output
 

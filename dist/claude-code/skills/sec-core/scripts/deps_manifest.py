@@ -33,8 +33,17 @@ def walk(root):
             yield os.path.join(d, f)
 
 
+# Gradle and NuGet lockfiles cover only their own project directory: an ancestor's lock does not lock a child
+LOCAL_LOCKS = {"gradle", "csproj"}
+
+
 def has_lock(path, kind, root):
     d = os.path.dirname(path)
+    if kind in LOCAL_LOCKS:
+        here = [d]
+        if os.path.basename(path).endswith(".versions.toml"):  # gradle/libs.versions.toml belongs to the build root
+            here.append(os.path.dirname(d))
+        return any(os.path.exists(os.path.join(x, lock)) for x in here for lock in LOCKS[kind])
     # a lockfile in this directory or an ancestor up to the project root (monorepo workspaces), never above it:
     # a stray lockfile in a parent directory must not switch the OSV check off
     while True:
@@ -103,8 +112,19 @@ def parse_package_json(path, text):
 
 
 def parse_csproj(path, text):
-    rx = re.compile(r'<Package(?:Reference|Version)\s+(?:Include|Update)="([^"]+)"\s+Version="([^"]+)"', re.I)
-    return [("NuGet", m.group(1), m.group(2), lineno(text, m.start())) for m in rx.finditer(text)]
+    """PackageReference / PackageVersion elements, attributes in any order, version as an attribute
+    (Version, VersionOverride) or a nested <Version> element; a package with no version is kept (not queried)."""
+    out = []
+    rx = re.compile(r"<(PackageReference|PackageVersion)\b([^>]*?)(?:/>|>(.*?)</\1\s*>)", re.I | re.S)
+    for m in rx.finditer(text):
+        attrs, body = m.group(2), m.group(3) or ""
+        name = re.search(r'\b(?:Include|Update)\s*=\s*["\']([^"\']+)["\']', attrs, re.I)
+        if not name:
+            continue
+        ver = (re.search(r'\bVersion(?:Override)?\s*=\s*["\']([^"\']+)["\']', attrs, re.I)
+               or re.search(r"<Version(?:Override)?>\s*([^<\s]+)\s*</Version(?:Override)?>", body, re.I))
+        out.append(("NuGet", name.group(1), ver.group(1) if ver else None, lineno(text, m.start())))
+    return out
 
 
 def parse_pubspec(path, text):

@@ -646,10 +646,11 @@ def cmd_report(a):
     # item that no return names at all is as unconcluded as one marked not-reached
     assigned_path = os.path.join(cov, "items.json")
     assigned = load(assigned_path) if os.path.exists(assigned_path) else None
+    # Verdicts are kept per (perspective, item): one perspective's "clear" does not cover another's gap
     if isinstance(assigned, dict):
-        for ids in assigned.values():
+        for who, ids in assigned.items():
             for iid in ids or []:
-                item_best.setdefault(str(iid), "not-reached")
+                item_best.setdefault((str(who), str(iid)), "not-reached")
     reviewed, named_entries = set(), set()
     group_of = {u: g["id"] for s in inv["shards"] for g in s.get("readGroups") or [] for u in g["units"]}
     for f in known.values():  # a whole sliced file named by path belongs to its slices' groups
@@ -693,6 +694,8 @@ def cmd_report(a):
             if st != "not-read":
                 by[unit_path[targets[0]]].append(agent)
         items = r.get("items")
+        # a backfill or extra-hunt return concludes another perspective's items with "for": "<agent>"
+        owner = str(r.get("for") or agent)
         if isinstance(items, dict):
             for iid, st in items.items():
                 # "candidate: <location>", "Clear", "not reached" are accepted; anything else counts as not reached
@@ -701,9 +704,9 @@ def cmd_report(a):
                 if st not in ITEM_STATUS:
                     odd_verdicts.append(f"{agent} {iid}={raw!r}")
                     st = "not-reached"
-                prev = item_best.get(iid)
+                prev = item_best.get((owner, iid))
                 if prev is None or ITEM_STATUS[st] > ITEM_STATUS[prev]:
-                    item_best[iid] = st
+                    item_best[(owner, iid)] = st
         elif not backfill_return and "owns" in r:
             no_verdicts.append(agent)
         for eid, st in (r.get("entryPoints") or {}).items():
@@ -805,7 +808,7 @@ def cmd_report(a):
         # (field audit: a basic account-lockout item fell between two perspectives and was never checked).
         "items": {"assigned": len(item_best),
                   "concluded": sum(1 for v in item_best.values() if v != "not-reached"),
-                  "notReached": sorted(i for i, v in item_best.items() if v == "not-reached"),
+                  "notReached": sorted(f"{i} ({who})" for (who, i), v in item_best.items() if v == "not-reached"),
                   "returnsWithoutVerdicts": sorted(no_verdicts),
                   "assignmentRecorded": isinstance(assigned, dict),
                   "unknownVerdicts": odd_verdicts},

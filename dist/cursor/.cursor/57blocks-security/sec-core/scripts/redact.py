@@ -41,12 +41,13 @@ ASSIGN = re.compile(
          private[_\-]?key|credentials?|auth|signing[_\-]?key|keystore[_\-]?pass(?:word)?|store[_\-]?pass(?:word)?|
          key[_\-]?pass(?:word)?|connection[_\-]?string|sas|sig|accountkey|instrumentationkey|mnemonic|seed)
          (?:[_\-]?(?:key|value|token|secret|string))?)
-    (?P<sep>["']?\s*(?:=|:|=>)\s*["']?)
-    (?P<val>[^\s"',;}{)]{4,})""")
+    (?P<sep>["']?\s*(?:=>|=|:)\s*)
+    (?:(?P<q>["'])(?P<val>[^"'\n]{4,}?)(?P=q)|(?P<uval>[^\s"',;}{)]{4,}))""")
+# A quoted value is taken whole, spaces included: a passphrase or a 12-word mnemonic is one value
 # the key must end with the secret word (or a short suffix such as _key): "tokenizer", "designDoc" and
 # "AuthService" are not secret names
 # Gradle / Groovy style: storePassword "value", keyPassword 'value'
-SPACED = re.compile(r"""(?i)(?P<key>\b[A-Za-z0-9_]*(?:password|secret|token|apikey|api_key)[A-Za-z0-9_]*\s+)(?P<q>["'])(?P<val>[^"'\s]{4,})(?P=q)""")
+SPACED = re.compile(r"""(?i)(?P<key>\b[A-Za-z0-9_]*(?:password|secret|token|apikey|api_key)[A-Za-z0-9_]*\s+)(?P<q>["'])(?P<val>[^"'\n]{4,})(?P=q)""")
 HEX64 = re.compile(r"(?:0x)?[0-9a-fA-F]{64}")
 KEY_BEFORE = re.compile(r"(?i)(private|secret|seed|mnemonic|key)\W{0,20}$")
 # Secrets inside connection strings and URLs
@@ -58,7 +59,10 @@ NOT_SECRET = re.compile(
     r"(?ix)^(?:\$\{?[A-Za-z_]|%\(|\{\{|<|process\.env|os\.environ|getenv|env\(|true$|false$|null$|none$|undefined$|"
     r"x{4,}|\*{3,}|changeme|example|placeholder|your[_\-]|dummy|redacted|test$|secret$|password$)")
 # Paths and URLs after a secret-looking key name are references, not values (secrets inside URLs are URL_CRED)
-PATH_LIKE = re.compile(r"(?i)^(?:[a-z][a-z0-9+.\-]*://|\.{0,2}/|~/)|^[\w.\-]+(?:/[\w.\-]+)+(?:\.[a-z]{1,5})?(?::\d+)?$")
+# Only identifiable references are exempt: a URL, a ./ ../ ~/ path, or a relative path ending in a file
+# extension. A bare slash-containing literal is not (an AWS secret access key may contain "/").
+PATH_LIKE = re.compile(r"(?i)^(?:[a-z][a-z0-9+.\-]*://|\.{1,2}/|~/)|^[\w.\-]+(?:/[\w.\-]+)+\.[a-z]{1,5}(?::\d+(?:-\d+)?)?$")
+MNEMONIC = re.compile(r"^(?:[a-z]{3,8}\s+){11,23}[a-z]{3,8}$")
 
 
 def _not_value(v):
@@ -68,7 +72,8 @@ def _not_value(v):
 def mask(value):
     """A short value shows nothing of itself: four characters of an eight-character password are half of it."""
     h = hashlib.sha256(value.encode()).hexdigest()[:8]
-    prefix = value[:4] if len(value) >= 16 else ""
+    # no prefix for short values or phrases (the first letters of a passphrase or mnemonic are part of the secret)
+    prefix = value[:4] if len(value) >= 16 and not re.search(r"\s", value) else ""
     return f"{prefix}…[redacted {len(value)} chars, sha256 {h}]"
 
 
@@ -81,10 +86,11 @@ def redact(text):
     text = PEM.sub(lambda m: "-----BEGIN PRIVATE KEY----- …[redacted private key block] -----END PRIVATE KEY-----", text)
 
     def assign(m):
-        v = m.group("val")
+        v = _val(m)
         if _not_value(v):
             return m.group(0)
-        return m.group("key") + m.group("sep") + mask(v)
+        q = m.group("q") or ""
+        return m.group("key") + m.group("sep") + q + mask(v) + q
 
     text = ASSIGN.sub(assign, text)
     text = INLINE.sub(lambda m: m.group("key") + (m.group("val") if "…[redacted" in m.group("val") else mask(m.group("val"))), text)
@@ -93,6 +99,10 @@ def redact(text):
     text = URL_CRED.sub(lambda m: m.group("key") + mask(m.group("val")), text)
     text = TOKEN.sub(lambda m: m.group(0) if _plain_hash(text, m) else mask(m.group(0)), text)
     return text
+
+
+def _val(m):
+    return m.group("val") if m.group("val") is not None else m.group("uval")
 
 
 def _plain_hash(text, m):
@@ -118,11 +128,19 @@ def find_secrets(text):
         found.append(tok[:4] + "…")
     for rx in (ASSIGN, INLINE, SPACED):
         for m in rx.finditer(text):
-            v = m.group("val")
+            v = _val(m) if rx is ASSIGN else m.group("val")
+            if _not_value(v):
+                continue
+            # a seed phrase assigned to a key: 12-24 lowercase words
+            if MNEMONIC.match(v.strip()):
+                found.append(f"{m.group('key')}=<mnemonic>")
             # reports name things; flag only values that look generated: long, mixed letters and digits, high entropy
-            if not _not_value(v) and len(v) >= 16 and re.search(r"\d", v) and re.search(r"[A-Za-z]", v) \
-                    and _entropy(v) >= 3.5:
+            elif len(v) >= 16 and re.search(r"\d", v) and re.search(r"[A-Za-z]", v) and _entropy(v) >= 3.5:
                 found.append(f"{m.group('key')}={v[:4]}…")
+    # credentials inside URLs (scheme://user:password@host) need no key name
+    for m in URL_CRED.finditer(text):
+        if not _not_value(m.group("val")):
+            found.append(m.group("key").split("://")[0] + "://…:…@")
     return found
 
 

@@ -35,8 +35,9 @@ jobs:
         run: python -m compileall -q src scripts bench bench-coding tests
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # the newest image that still offers Python 3.9
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.9", "3.12"]   # 3.9: the system Python on macOS, without tomllib
     steps:

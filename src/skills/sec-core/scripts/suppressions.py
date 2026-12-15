@@ -19,6 +19,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from redact import redact  # noqa: E402
+from report_common import CI_HIDDEN_DIRS  # noqa: E402
 
 SKIP = {"node_modules", ".git", "build", "dist", "out", "target", "Pods", ".gradle", "vendor", "security-audit",
         ".venv", "venv", "bin", "obj", ".dart_tool", "__pycache__", "coverage"}
@@ -72,7 +73,7 @@ def main():
     root = os.path.abspath(a.root)
     inline, configs = [], []
     for d, dirs, files in os.walk(root):
-        dirs[:] = [x for x in dirs if x not in SKIP and (not x.startswith(".") or x in (".github", ".gitlab"))]
+        dirs[:] = [x for x in dirs if x not in SKIP and (not x.startswith(".") or x in CI_HIDDEN_DIRS)]
         for f in files:
             path = os.path.join(d, f)
             rel = os.path.relpath(path, root)

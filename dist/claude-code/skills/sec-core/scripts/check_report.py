@@ -43,7 +43,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from redact import find_secrets  # noqa: E402
+from redact import find_secrets, redact  # noqa: E402
 from report_common import C_REF, SEC_REF, TEXT_FIELDS, candidate_refs, norm_cid, outside_scope  # noqa: E402
 
 SEC_ID = SEC_REF  # ASCII-edged, so ids next to CJK text are found (report_common)
@@ -136,12 +136,15 @@ def ledger_errors(root, doc, filed):
         outcome, sources = (cells[i] if i < len(cells) else "" for i in cols)
         cited |= set(re.findall(r"[^\s,;`|]+#[^\s,;`|]+", sources))
         ids = set(SEC_ID.findall(outcome)) | {f"C-{int(x)}" for x in C_ID.findall(outcome)}
-        if re.search(r"dismissed|non-security", outcome, re.I):
+        # The outcome opens the cell: "not dismissed yet" or "needs verification, maybe SEC-003" is none
+        if re.match(r"[\W_]*(?:dismissed|non-security)\b", outcome, re.I):
             continue  # its reason may cite other dismissed candidates
+        settled = re.match(r"[\W_]*(?:(?:merged into|filed as)\b[\W_]*)?(?:SEC|C)-\d", outcome, re.I)
         if ids - filed:
             yield f"ledger.md:{n}", f"outcome names {', '.join(sorted(ids - filed))}, which is not a filed finding"
-        elif not ids:
-            yield f"ledger.md:{n}", f"no outcome ({outcome[:40]!r}); write the finding's id, merged into <id>, or dismissed"
+        elif not ids or not settled:
+            yield f"ledger.md:{n}", (f"no outcome ({redact(outcome)[:40]!r}); open the cell with the finding's id, "
+                                     "merged into <id>, or dismissed: <reason>")
     missing = [r for r in reported if r not in cited]
     if missing:
         yield "ledger.md", (f"{len(missing)} of {len(reported)} reported candidates are in no row's Sources "
@@ -170,7 +173,7 @@ def main():
     errors = []
 
     def err(kind, where, msg):
-        errors.append(f"ERROR [{kind}] {where}: {msg}")
+        errors.append(redact(f"ERROR [{kind}] {where}: {msg}"))  # a diagnostic must not print a secret either
 
     # ids inside findings.json
     for f in findings:
@@ -296,7 +299,7 @@ def main():
             for rx, why in INTERNAL:
                 m = rx.search(line)
                 if m:
-                    err("internal", f"{name}:{n}", f"{why}: {m.group(0)[:40]!r}")
+                    err("internal", f"{name}:{n}", f"{why}: {redact(m.group(0))[:40]!r}")
             m = agent_rx.search(line) if agent_rx else None
             if m:
                 err("internal", f"{name}:{n}", f"sub-agent name {m.group(0)!r}; describe the review in words")
@@ -309,7 +312,7 @@ def main():
                 elif loc_col is not None and loc_col < len(cells) and not set(cells[loc_col]) <= set("-: "):
                     cell = cells[loc_col]
                     if len(PATH_LINE.findall(cell)) > 1 or MANY_LOCATIONS.search(cell) or cell.count("`") > 2:
-                        err("location", f"{name}:{n}", f"more than one location in the cell: {cell[:80]!r}; "
+                        err("location", f"{name}:{n}", f"more than one location in the cell: {redact(cell)[:80]!r}; "
                             "keep the main one and list the rest under the description")
             else:
                 loc_col = None
@@ -329,11 +332,16 @@ def main():
     for own, where, text in sources:
         if not isinstance(text, str):
             continue
-        for m in SEC_ID.finditer(text):
-            ref = m.group(0)
+        # Mask the whole text before cutting the context out of it: a cut value has lost its key name.
+        # When masking took an id with it, the references are listed without their context
+        safe, ids = redact(text), SEC_ID.findall(text)
+        shown = list(SEC_ID.finditer(safe))
+        aligned = [m.group(0) for m in shown] == ids
+        for i, ref in enumerate(ids):
             if ref != own and ref in by_id:
-                ctx = text[max(0, m.start() - 60):m.end() + 30].replace("\n", " ")
-                refs.append(f"  {where} -> {ref} «{by_id[ref].get('title', '')[:60]}»: …{ctx}…")
+                ctx = (safe[max(0, shown[i].start() - 60):shown[i].end() + 30].replace("\n", " ") if aligned
+                       else "context left out: it holds a secret-looking value")
+                refs.append(f"  {where} -> {ref} «{redact(by_id[ref].get('title', ''))[:60]}»: …{ctx}…")
 
     # No secret value may reach findings, report text or a rendered report: name the secret by type,
     # location and the masked form redact.py prints, never by value

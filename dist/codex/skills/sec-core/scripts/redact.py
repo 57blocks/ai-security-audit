@@ -33,7 +33,8 @@ TOKEN_PATTERNS = [
     r"(?<=Basic )[A-Za-z0-9+/]{12,}={0,2}", r"(?<=Bearer )[A-Za-z0-9._\-]{16,}",  # HTTP auth headers
     r"(?:0x)?[0-9a-fA-F]{64}(?![0-9a-fA-F])",                         # raw 32-byte keys (EVM private keys, seeds)
 ]
-TOKEN = re.compile(r"(?<![A-Za-z0-9_\-])(?:" + "|".join(TOKEN_PATTERNS) + r")")
+# "-" before a token is part of a longer word, except as the prefix of a removed diff line (git log -p)
+TOKEN = re.compile(r"(?m)(?:(?<![A-Za-z0-9_\-])|(?<=^-)|(?<=^--)|(?<=^ -))(?:" + "|".join(TOKEN_PATTERNS) + r")")
 # key = value / key: value / "key": "value" where the key names a secret
 ASSIGN = re.compile(
     r"""(?ix)
@@ -58,7 +59,7 @@ XML_ELEM = re.compile(r"(?i)(?P<key><(?P<tag>[\w:.\-]*" + _SECRET_WORD + r")\b[^
 XML_NAMED = re.compile(r"(?i)(?P<key><(?:string|item|entry|setting)\b[^>]*\bname\s*=\s*[\"'][\w.\-]*" + _SECRET_WORD
                        + r"[\w.\-]*[\"'][^>]*>)(?P<val>[^<\n]{4,})(?=</)")
 XML_ATTR = re.compile(r"(?i)(?P<key><\w+\b[^>]*\b(?:name|key)\s*=\s*[\"'][\w.\-]*" + _SECRET_WORD
-                      + r"[\w.\-]*[\"'][^>]*?\bvalue\s*=\s*[\"'])(?P<val>[^\"'\n]{4,})(?=[\"'])")
+                      + r"[\w.\-]*[\"'][^>]*?\bvalue\s*=\s*(?P<q>[\"']))(?P<val>(?:(?!(?P=q))[^\n]){4,})(?=(?P=q))")
 PLIST = re.compile(r"(?i)(?P<key><key>[^<]*" + _SECRET_WORD + r"[^<]*</key>\s*<string>)(?P<val>[^<\n]{4,})(?=</string>)")
 HEX64 = re.compile(r"(?:0x)?[0-9a-fA-F]{64}")
 KEY_BEFORE = re.compile(r"(?i)(private|secret|seed|mnemonic|key)\W{0,20}$")

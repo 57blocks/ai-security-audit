@@ -23,7 +23,14 @@ SKIP = {"node_modules", ".git", "build", "dist", "out", "target", "Pods", ".grad
 LOCKS = {"package.json": ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "npm-shrinkwrap.json"),
          "pubspec.yaml": ("pubspec.lock",), "Podfile": ("Podfile.lock",), "Package.swift": ("Package.resolved",),
          "Cargo.toml": ("Cargo.lock",), "csproj": ("packages.lock.json",), "gradle": ("gradle.lockfile",)}
-COORD = re.compile(r"""["']([\w.\-]+):([\w.\-]+):([\w.\-+]+)["']""")
+# "group:name:version", with an optional classifier and @type. The version may be interpolated
+# ("$okhttpVersion", "${libs.x}") or a range: kept as declared, and listed as not queried
+COORD = re.compile(r"""["']([\w.\-]+):([\w.\-]+):((?:\$\{[^}\n]*\}|[\w.\-+$\[\](),!])+)(?::[\w.\-${}]+)?(?:@\w+)?["']""")
+# implementation("group:name") with the version from a BoM or a constraint, and the map notation
+NO_VERSION = re.compile(r"""\b\w*(?:implementation|api|compileOnly|runtimeOnly|compile|kapt|ksp|annotationProcessor|classpath|platform)"""
+                        r"""\s*\(?\s*["']([\w.\-]+):([\w.\-]+)["']""", re.I)
+MAP_COORD = re.compile(r"""\bgroup\s*[:=]\s*["']([\w.\-]+)["']\s*,\s*name\s*[:=]\s*["']([\w.\-]+)["']"""
+                       r"""(?:\s*,\s*version\s*[:=]\s*["']?([^"',)\s]+))?""")
 
 
 def walk(root):
@@ -69,6 +76,8 @@ def lineno(text, pos):
 def pin(v):
     """The version to query: exact, or the lowest version a simple range allows; None when unknown."""
     v = v.strip().strip("\"'")
+    if "$" in v:  # interpolated: "1.$minor" is not version 1
+        return None, True
     m = re.match(r"^(?:\^|~>?|>=|=|==|v)?\s*(\d+(?:\.\d+){0,3}(?:[-+][\w.\-]+)?)", v)
     return (m.group(1), not re.match(r"^v?\d", v)) if m else (None, True)
 
@@ -95,7 +104,8 @@ def parse_catalog(path, text):
 
 
 def parse_gradle(path, text):
-    return [("Maven", f"{m.group(1)}:{m.group(2)}", m.group(3), lineno(text, m.start())) for m in COORD.finditer(text)]
+    return [("Maven", f"{m.group(1)}:{m.group(2)}", m.group(3) if rx.groups > 2 else None, lineno(text, m.start()))
+            for rx in (COORD, MAP_COORD, NO_VERSION) for m in rx.finditer(text)]
 
 
 def parse_package_json(path, text):
@@ -156,7 +166,7 @@ def parse_cargo(path, text):
     [target.'cfg(...)'.dependencies] and [dependencies.<name>] tables; a renamed dependency
     (alias = { package = "real-name", ... }) is queried under its registry name."""
     out = []
-    tables = list(re.finditer(r"^\[([^\]\n]+)\][ \t]*$", text, re.M))
+    tables = list(re.finditer(r"^[ \t]*\[\[?([^\[\]\n]+)\]\]?[ \t]*(?:#.*)?$", text, re.M))
     for i, t in enumerate(tables):
         head = t.group(1).strip()
         body_start = t.end()

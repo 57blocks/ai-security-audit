@@ -6,6 +6,10 @@ that the client report names them, so both must decide "out of scope" the same w
 
 import re
 
+# Hidden directories that hold CI configuration: in the inventory (coverage.py) and searched for scanner
+# suppressions (suppressions.py)
+CI_HIDDEN_DIRS = {".github", ".gitlab", ".circleci", ".buildkite", ".azure-pipelines", ".azuredevops"}
+
 # Finding fields that hold prose; ids cited in them are rewritten and checked
 TEXT_FIELDS = ("title", "description", "exploit", "impact", "recommendation", "severityRationale",
                "verification", "poc")

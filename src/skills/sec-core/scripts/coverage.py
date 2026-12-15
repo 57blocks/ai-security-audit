@@ -77,7 +77,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from report_common import candidate_refs  # noqa: E402
+from report_common import CI_HIDDEN_DIRS, candidate_refs  # noqa: E402
 
 SOURCE_EXT = {
     ".py": "python", ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript",
@@ -155,7 +155,6 @@ DEPLOY_FILES = ("Dockerfile*", "*.dockerfile", "docker-compose*.yml", "docker-co
                 "fly.toml", "render.yaml", "kustomization.yaml", "kustomization.yml",
                 "k8s/*.yaml", "k8s/*.yml", "deploy/*.yaml", "deploy/*.yml", "helm/*.yaml", "charts/*.yaml")
 # Hidden directories that hold CI configuration: walked instead of skipped
-CI_HIDDEN_DIRS = {".github", ".gitlab", ".circleci", ".buildkite", ".azure-pipelines", ".azuredevops"}
 CONFIG_KINDS = {"pipeline", "build-config", "deploy-config", "android-manifest", "ios-plist", "android-config",
                 "extension-manifest", "iis-config", "nginx", "dockerfile", "compose"}
 STATUS_RANK = {"read": 2, "entry-only": 1, "not-read": 0}

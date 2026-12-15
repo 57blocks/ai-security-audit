@@ -37,12 +37,14 @@ TOKEN = re.compile(r"(?<![A-Za-z0-9_\-])(?:" + "|".join(TOKEN_PATTERNS) + r")")
 # key = value / key: value / "key": "value" where the key names a secret
 ASSIGN = re.compile(
     r"""(?ix)
+    (?:(?P<param>(?<=[?&]))|(?<![?&]))
     (?P<key>\b[A-Za-z0-9_.\-]*?(?:secret|passw(?:or)?d|pwd|passphrase|token|api[_\-]?key|apikey|access[_\-]?key|
          private[_\-]?key|credentials?|auth|signing[_\-]?key|keystore[_\-]?pass(?:word)?|store[_\-]?pass(?:word)?|
          key[_\-]?pass(?:word)?|connection[_\-]?string|sas|sig|accountkey|instrumentationkey|mnemonic|seed)
          (?:[_\-]?(?:key|value|token|secret|string))?)
-    (?P<sep>["']?\s*(?:(?::\s*[A-Za-z_][\w.<>\[\]?]*\??\s*)?(?:=>|=)|:)\s*)
+    (?P<sep>["']?\s*(?:(?::\s*[A-Za-z_][\w.<>\[\]?]*\??\s*)?(?:=>|=)|:)(?(param)|\s*))
     (?:"(?P<dq>(?:[^"\\\n]|\\.){4,}?)"|'(?P<sq>(?:[^'\\\n]|\\.){4,}?)'|(?P<uval>[^\s"',;}{)]{4,}))""")
+# A query parameter followed by a space is empty: in "GET /config?token= (handler.ts:82)" the rest is prose
 # A quoted value is taken whole, spaces included: a passphrase or a 12-word mnemonic is one value
 # A type annotation between the name and "=" is skipped (let apiKey: String = "…", val token: String? = "…")
 # the key must end with the secret word (or a short suffix such as _key): "tokenizer", "designDoc" and
@@ -67,11 +69,13 @@ PEM = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]
 # Values that are not secrets: placeholders, references to variables, booleans
 NOT_SECRET = re.compile(
     r"(?ix)^(?:\$\{?[A-Za-z_]|%\(|\{\{|<|process\.env|os\.environ|getenv|env\(|true$|false$|null$|none$|undefined$|"
-    r"x{4,}|\*{3,}|changeme|example|placeholder|your[_\-]|dummy|redacted|test$|secret$|password$)")
+    r"(?:\.{3}|…)(?:&[\w.\-]+=(?:\.{3}|…))*`?$|x{4,}|\*{3,}|changeme|example|placeholder|your[_\-]|dummy|redacted|test$|secret$|password$)")
 # Paths and URLs after a secret-looking key name are references, not values (secrets inside URLs are URL_CRED)
 # Only identifiable references are exempt: a URL, a ./ ../ ~/ path, or a relative path ending in a file
-# extension. A bare slash-containing literal is not (an AWS secret access key may contain "/").
-PATH_LIKE = re.compile(r"(?i)^(?:[a-z][a-z0-9+.\-]*://|\.{1,2}/|~/)|^[\w.\-]+(?:/[\w.\-]+)+\.[a-z]{1,5}(?::\d+(?:-\d+)?)?$")
+# extension, or a file name with a line number (onboarding.controller.ts:82), in brackets or not. A bare
+# slash-containing literal is not (an AWS secret access key may contain "/").
+PATH_LIKE = re.compile(r"(?i)^(?:[a-z][a-z0-9+.\-]*://|\.{1,2}/|~/)|^[\w.\-]+(?:/[\w.\-]+)+\.[a-z]{1,5}(?::\d+(?:-\d+)?)?$"
+                       r"|^[(\[]?[\w.\-]+(?:/[\w.\-]+)*\.[a-z]{1,5}:\d+(?:-\d+)?[)\],]*$")
 MNEMONIC = re.compile(r"^(?:[a-z]{3,8}\s+){11,23}[a-z]{3,8}$")
 
 

@@ -23,6 +23,10 @@ report is checked when it exists). Errors, each with file and line:
              neither blocks nor a notApplicable reason
   proof      a P0/P1 marked confirmed without a passing PoC test or live check
              (pocKind unit-test or live), or with an empty poc field
+  ledger     ledger.md is missing, a candidate a sub-agent's coverage return lists is in no
+             ledger row, or a row has no outcome (a filed finding, or dismissed); checked
+             for audits whose coverage.py recorded the candidates
+  secret     a secret-looking value in findings.json, report-text.json or a report
   scope      a finding located outside scope.paths, or under scope.excluded, that the
              client report's Scope section (section 2, which holds Limitations) does
              not name
@@ -40,7 +44,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from redact import find_secrets  # noqa: E402
-from report_common import C_REF, SEC_REF, TEXT_FIELDS, norm_cid, outside_scope  # noqa: E402
+from report_common import C_REF, SEC_REF, TEXT_FIELDS, candidate_refs, norm_cid, outside_scope  # noqa: E402
 
 SEC_ID = SEC_REF  # ASCII-edged, so ids next to CJK text are found (report_common)
 C_ID = C_REF
@@ -93,6 +97,58 @@ def load(path):
         sys.exit(f"check_report: cannot read {path}: {e}")
 
 
+def ledger_errors(root, doc, filed):
+    """Every candidate a sub-agent reported ends in a ledger row with an outcome. `filed` holds the SEC ids in
+    findings.json and the C ids assembled into it."""
+    paths = sorted(glob.glob(os.path.join(root, "coverage", "returns", "*.json")))
+    # Audits written before coverage.py recorded candidates, and checkouts without the returns, cannot be checked
+    if "candidates" not in (doc.get("coverage") or {}) or not paths:
+        return
+    reported = []
+    for p in paths:
+        ret = load(p)
+        agent = ret.get("agent") or os.path.splitext(os.path.basename(p))[0]
+        refs = candidate_refs(agent, ret)
+        if refs is None:
+            yield f"coverage/returns/{os.path.basename(p)}", ("no usable candidates list; number every candidate in the "
+                                                              "sub-agent's report ({} when it reported none)")
+        else:
+            reported += refs
+    ledger = os.path.join(root, "ledger.md")
+    if not os.path.exists(ledger):
+        yield "ledger.md", (f"missing; {len(reported)} candidates were reported and none has a recorded outcome. Write it from "
+                            "the sub-agents' reports, and settle every candidate that was neither filed nor dismissed")
+        return
+    with open(ledger, encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    cited, cols = set(), None
+    for n, line in enumerate(lines, 1):
+        if not line.lstrip().startswith("|"):
+            cols = None
+            continue
+        cells = table_cells(line)
+        heads = [c.lower() for c in cells]
+        if "outcome" in heads and "sources" in heads:
+            cols = heads.index("outcome"), heads.index("sources")
+            continue
+        if cols is None or set("".join(cells)) <= set("-: "):
+            continue
+        outcome, sources = (cells[i] if i < len(cells) else "" for i in cols)
+        cited |= set(re.findall(r"[^\s,;`|]+#[^\s,;`|]+", sources))
+        ids = set(SEC_ID.findall(outcome)) | {f"C-{int(x)}" for x in C_ID.findall(outcome)}
+        if re.search(r"dismissed|non-security", outcome, re.I):
+            continue  # its reason may cite other dismissed candidates
+        if ids - filed:
+            yield f"ledger.md:{n}", f"outcome names {', '.join(sorted(ids - filed))}, which is not a filed finding"
+        elif not ids:
+            yield f"ledger.md:{n}", f"no outcome ({outcome[:40]!r}); write the finding's id, merged into <id>, or dismissed"
+    missing = [r for r in reported if r not in cited]
+    if missing:
+        yield "ledger.md", (f"{len(missing)} of {len(reported)} reported candidates are in no row's Sources "
+                            f"({', '.join(missing[:12])}{' ...' if len(missing) > 12 else ''}); go back to each one in the "
+                            "sub-agent's report and file or dismiss it")
+
+
 def scope_section(lines):
     """Lines of the client report's section 2 (Scope and its Limitations)."""
     start = next((i for i, l in enumerate(lines) if re.match(r"^##\s*2\b", l)), None)
@@ -129,6 +185,7 @@ def main():
 
     # Every per-finding file must have been assembled: _mapping.json lists the ids assembled
     parts = os.path.join(root, "findings")
+    assembled = set()
     if os.path.isdir(parts):
         files = [n for n in os.listdir(parts) if re.fullmatch(r"C-?\d+\.json", n)]
         mapping = load(os.path.join(parts, "_mapping.json")) if os.path.exists(os.path.join(parts, "_mapping.json")) else {}
@@ -137,6 +194,9 @@ def main():
         if missing:
             err("assembly", "findings/", f"{len(missing)} of {len(files)} finding files are not in findings.json "
                 f"({', '.join(missing[:6])}{' ...' if len(missing) > 6 else ''}); run assemble_findings.py and render again")
+
+    for where, msg in ledger_errors(root, doc, set(by_id) | assembled):
+        err("ledger", where, msg)
 
     # A P0/P1 is confirmed only by a PoC test or a live check, and always says what was tried
     for f in findings:
@@ -290,6 +350,18 @@ def main():
             for v in obj:
                 yield from strings(v)
 
+    # Where each hit is, so one sentence gets fixed instead of a bulk replacement over the whole report
+    # (bench web-9: a regex run to satisfy this check garbled a finding's description)
+    def places(obj, path=""):
+        if isinstance(obj, str):
+            return [path] if find_secrets(obj) else []
+        if isinstance(obj, dict):
+            return [p for k, v in obj.items() for p in places(v, f"{path}.{k}".lstrip("."))]
+        if isinstance(obj, list):
+            return [p for i, v in enumerate(obj)
+                    for p in places(v, f"{path}[{v['id'] if isinstance(v, dict) and v.get('id') else i}]")]
+        return []
+
     secret_sources = [("findings.json", "\n".join(strings(doc)))]
     if os.path.exists(text_path):
         secret_sources.append(("report-text.json", "\n".join(strings(report_text))))
@@ -300,8 +372,10 @@ def main():
     for name, text in secret_sources:
         hits = find_secrets(text)
         if hits:
+            at = places({"findings.json": doc, "report-text.json": report_text}.get(name))
             err("secret", name, f"{len(hits)} secret-looking values ({', '.join(sorted(set(hits))[:5])}); "
-                "replace each with the masked form from redact.py")
+                "replace each with the masked form from redact.py"
+                + (f"; at {', '.join(at[:8])}{' ...' if len(at) > 8 else ''}" if at else ""))
 
     for e in errors:
         print(e)

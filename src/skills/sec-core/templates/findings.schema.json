@@ -85,6 +85,14 @@
             }
           }
         },
+        "candidates": {
+          "type": "object",
+          "description": "Candidates the sub-agents' returns list; check_report.py requires each in a ledger.md row with an outcome",
+          "properties": {
+            "reported": { "type": "integer" },
+            "returnsWithout": { "type": "array", "items": { "type": "string" }, "description": "Returns with no usable candidates list" }
+          }
+        },
         "uncovered": {
           "type": "array",
           "items": {

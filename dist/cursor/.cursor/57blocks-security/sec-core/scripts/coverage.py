@@ -37,7 +37,11 @@ report
   sub-agent:
     {"agent": "S1-access-control", "shard": "S1",
      "files": {"src/a.py": "read" | "entry-only" | "not-read", ...},
-     "entryPoints": {"E3": "reviewed" | "not-reviewed", ...}}
+     "entryPoints": {"E3": "reviewed" | "not-reviewed", ...},
+     "candidates": {"1": "src/a.py:42 one line", ...}}
+  Every return lists the candidates its sub-agent reported, numbered ({} when none).
+  check_report.py requires each one, as <agent>#<number>, in a ledger.md row with an
+  outcome; returns without the list are named in candidates.returnsWithout.
   A return may name a slice id instead of a path; a path names every slice of its file. A
   file is read when all its slices are, and read lines are counted per slice. Units still
   unread are packed into backfillGroups of at most --read-max lines, one per backfill
@@ -71,6 +75,9 @@ import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from report_common import candidate_refs  # noqa: E402
 
 SOURCE_EXT = {
     ".py": "python", ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript",
@@ -642,6 +649,7 @@ def cmd_report(a):
     first_read = set()
     unknown = set()
     item_best, no_verdicts, odd_verdicts = {}, [], []
+    candidate_ids, no_candidates = [], []
     # The item assignment written in Step 3 (coverage/items.json: {"<agent>": ["WEB-11", ...]}): an assigned
     # item that no return names at all is as unconcluded as one marked not-reached
     assigned_path = os.path.join(cov, "items.json")
@@ -693,6 +701,11 @@ def cmd_report(a):
                     first_read.add(u)
             if st != "not-read":
                 by[unit_path[targets[0]]].append(agent)
+        ids = candidate_refs(agent, r)
+        if ids is None:
+            no_candidates.append(agent)
+        else:
+            candidate_ids += ids
         items = r.get("items")
         # a backfill or extra-hunt return concludes another perspective's items with "for": "<agent>"
         owner = str(r.get("for") or agent)
@@ -812,12 +825,15 @@ def cmd_report(a):
                   "returnsWithoutVerdicts": sorted(no_verdicts),
                   "assignmentRecorded": isinstance(assigned, dict),
                   "unknownVerdicts": odd_verdicts},
+        # What the sub-agents reported, so check_report.py can tell when one never got an outcome
+        # (bench web-9: a reviewer's correct P1 candidate was neither filed nor dismissed)
+        "candidates": {"reported": len(candidate_ids), "returnsWithout": sorted(no_candidates)},
     }
     dump(summary, os.path.join(cov, "summary.json"))
     if meta is not None:
         meta["coverage"] = {k: summary[k] for k in
                             ("level", "threshold", "met", "allShardsAudited", "backfillRounds", "files", "entryPoints", "shards",
-                             "uncovered", "ownership", "items")}
+                             "uncovered", "ownership", "items", "candidates")}
         meta.setdefault("scope", {})["sharded"] = inv["sharded"]
         dump(meta, meta_path)
     print(f"files: {count['read']}/{len(known)} read, {count['entry-only']} entry-only, {count['not-read']} not read"
@@ -865,6 +881,10 @@ def cmd_report(a):
     if its["returnsWithoutVerdicts"]:
         print(f"warning: perspective returns without item verdicts: {', '.join(its['returnsWithoutVerdicts'])} "
               "(sharding.md §3: every assigned item gets candidate, clear or not-reached)")
+    print(f"candidates: {len(candidate_ids)} reported by sub-agents; each needs a ledger.md row with an outcome")
+    if no_candidates:
+        print(f"warning: returns without a usable candidates list: {', '.join(sorted(no_candidates))} "
+              "(sharding.md §3: number every candidate the sub-agent reported, {} when none)")
     print("coverage met" if met else "coverage NOT met")
     if skipped:
         print(f"shards not audited (not chosen at this level, or over the shard cap): {', '.join(sorted(skipped))}; report them under Limitations")

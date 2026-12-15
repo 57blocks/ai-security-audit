@@ -27,6 +27,21 @@ def norm_cid(x):
     return f"C-{int(m.group(1))}" if m else x
 
 
+def candidate_refs(agent, ret):
+    """Ledger references (<agent>#<n>) of the candidates a coverage return lists; None when the return has no
+    usable list: the key is missing, or it is empty although an item verdict says "candidate"."""
+    c = ret.get("candidates")
+    if isinstance(c, list):
+        c = {str(i): x for i, x in enumerate(c, 1)}
+    if not isinstance(c, dict):
+        return None
+    items = ret.get("items")
+    said = isinstance(items, dict) and any(str(v).strip().lower().startswith("candidate") for v in items.values())
+    if said and not c:
+        return None
+    return [f"{agent}#{str(k).strip().lstrip('#')}" for k in c]
+
+
 def strip_dot(p):
     p = str(p or "").strip()
     while p.startswith("./"):

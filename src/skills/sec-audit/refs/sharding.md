@@ -69,8 +69,10 @@ Each perspective brief adds:
   {"agent": "S2-access-control", "shard": "S2", "owns": ["S2-R1"],
    "files": {"<path>": "read" | "entry-only" | "not-read"},
    "entryPoints": {"E12": "reviewed" | "not-reviewed"},
-   "items": {"WEB-11": "candidate" | "clear" | "not-reached"}}
+   "items": {"WEB-11": "candidate" | "clear" | "not-reached"},
+   "candidates": {"1": "src/a.ts:42 one line", "2": "…"}}
   ```
+  `candidates` lists every candidate in the report, hand-offs included, under the number it has there (`{}` when there are none). The main agent's ledger cites each as `<agent>#<n>`, and check_report.py fails on one with no outcome, so a candidate missing from this list is one that can be lost. Every sub-agent that can return candidates sends this block, the Step 3b, backfill and extra-hunt ones too, and each has its own `agent` name (the second `--thorough` set as well).
   Before dispatch, the main agent writes the item assignment table to `security-audit/coverage/items.json` (`{"<agent>": ["WEB-11", …]}`), so an item a perspective leaves out of its return still counts as unconcluded. `items` gives every checklist item the brief assigned: `candidate` (it returned one), `clear` (checked on its code, nothing found) or `not-reached`. Verdicts count per perspective: one perspective's `clear` does not cover the same item left open by another. A backfill or extra-hunt sub-agent that concludes another perspective's items adds `"for": "<that agent>"` to its return. `coverage.py report` lists each item a perspective did not conclude (`items.notReached`, as `ID (agent)`) and the returns without verdicts; the main agent sends each unconcluded item to the Step 3b extra hunting round.
   Keys are file paths, or slice ids (`<path>#L<start>-<end>`) for a sliced file; a path stands for every slice of its file. `read` means the whole unit was read and checked against the assigned items; `entry-only` means only the functions on traced paths were read. `owns` lists the read groups the brief gave this perspective (`[]` when none). Every unit of the owned group gets a status; a unit outside it is `entry-only` at most, since the owner reads it in full; every entry-point id in the shard gets one. `coverage.py report` lists groups with no owner or two owners and the lines each perspective marked `read` outside its groups; the internal report gives these numbers, and a perspective that re-read another group is told so when it is re-dispatched.
 
@@ -86,7 +88,7 @@ Sharded audits only: a third Step 3b sub-agent, dispatched with the coverage cri
 - secrets and credentials: where they are created, stored, logged, passed on, rotated and revoked;
 - privilege changes: role, permission and membership writes, and every cache or token that keeps the old value.
 
-It returns candidates in the perspective format, one line per flow traced ("held" or the candidate), and its own coverage return for any file it read in full.
+It returns candidates in the perspective format, one line per flow traced ("held" or the candidate), and its own coverage return: its `candidates`, and any file it read in full.
 
 ## 5. Coverage report and backfill (Step 3b)
 Run `coverage.py report security-audit --threshold <P> --round 0` twice: once when the perspectives have returned, before the Step 3b sub-agents are dispatched (so the coverage critic gets `coverage/summary.json`), and again when the Step 3b sub-agents have returned (so the key-flow tracer's and the sweep's returns count). Backfill is decided on the second run. It merges the returns (best status per file), computes line-weighted file coverage (on the audited shards, and on the whole scope) and entry-point coverage, lists what falls short grouped by directory, writes `coverage/summary.json`, and puts `coverage` and `scope.sharded` into `findings/_meta.json` (create `_meta.json` first with the threat model, so entry points are counted).

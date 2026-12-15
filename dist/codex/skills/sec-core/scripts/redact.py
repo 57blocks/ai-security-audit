@@ -42,12 +42,12 @@ ASSIGN = re.compile(
          key[_\-]?pass(?:word)?|connection[_\-]?string|sas|sig|accountkey|instrumentationkey|mnemonic|seed)
          (?:[_\-]?(?:key|value|token|secret|string))?)
     (?P<sep>["']?\s*(?:=>|=|:)\s*)
-    (?:(?P<q>["'])(?P<val>[^"'\n]{4,}?)(?P=q)|(?P<uval>[^\s"',;}{)]{4,}))""")
+    (?:"(?P<dq>(?:[^"\\\n]|\\.){4,}?)"|'(?P<sq>(?:[^'\\\n]|\\.){4,}?)'|(?P<uval>[^\s"',;}{)]{4,}))""")
 # A quoted value is taken whole, spaces included: a passphrase or a 12-word mnemonic is one value
 # the key must end with the secret word (or a short suffix such as _key): "tokenizer", "designDoc" and
 # "AuthService" are not secret names
 # Gradle / Groovy style: storePassword "value", keyPassword 'value'
-SPACED = re.compile(r"""(?i)(?P<key>\b[A-Za-z0-9_]*(?:password|secret|token|apikey|api_key)[A-Za-z0-9_]*\s+)(?P<q>["'])(?P<val>[^"'\n]{4,})(?P=q)""")
+SPACED = re.compile(r"""(?i)(?P<key>\b[A-Za-z0-9_]*(?:password|secret|token|apikey|api_key)[A-Za-z0-9_]*\s+)(?:"(?P<dq>(?:[^"\\\n]|\\.){4,})"|'(?P<sq>(?:[^'\\\n]|\\.){4,})')""")
 HEX64 = re.compile(r"(?:0x)?[0-9a-fA-F]{64}")
 KEY_BEFORE = re.compile(r"(?i)(private|secret|seed|mnemonic|key)\W{0,20}$")
 # Secrets inside connection strings and URLs
@@ -71,6 +71,9 @@ def _not_value(v):
 
 def mask(value):
     """A short value shows nothing of itself: four characters of an eight-character password are half of it."""
+    # no digest for short values either: an unsalted hash of a 4-digit PIN is recovered in 10,000 guesses
+    if len(value) < 16:
+        return f"…[redacted {len(value)} chars]"
     h = hashlib.sha256(value.encode()).hexdigest()[:8]
     # no prefix for short values or phrases (the first letters of a passphrase or mnemonic are part of the secret)
     prefix = value[:4] if len(value) >= 16 and not re.search(r"\s", value) else ""
@@ -89,20 +92,34 @@ def redact(text):
         v = _val(m)
         if _not_value(v):
             return m.group(0)
-        q = m.group("q") or ""
+        q = _quote(m)
         return m.group("key") + m.group("sep") + q + mask(v) + q
 
     text = ASSIGN.sub(assign, text)
     text = INLINE.sub(lambda m: m.group("key") + (m.group("val") if "…[redacted" in m.group("val") else mask(m.group("val"))), text)
-    text = SPACED.sub(lambda m: m.group("key") + m.group("q") + (
-        m.group("val") if NOT_SECRET.search(m.group("val")) else mask(m.group("val"))) + m.group("q"), text)
+    text = SPACED.sub(lambda m: m.group("key") + _quote(m) + (
+        _val(m) if _not_value(_val(m)) else mask(_val(m))) + _quote(m), text)
     text = URL_CRED.sub(lambda m: m.group("key") + mask(m.group("val")), text)
-    text = TOKEN.sub(lambda m: m.group(0) if _plain_hash(text, m) else mask(m.group(0)), text)
+    # Every 64-hex value is masked here (a .key file may hold a bare private key with no name before it);
+    # only find_secrets() lets plain hashes through, where reports cite commits and digests
+    text = TOKEN.sub(lambda m: mask(m.group(0)), text)
     return text
 
 
 def _val(m):
-    return m.group("val") if m.group("val") is not None else m.group("uval")
+    """The value of an ASSIGN or SPACED match, quoted with either quote (the other one may appear inside)."""
+    for g in ("dq", "sq", "uval"):
+        if g in m.re.groupindex and m.group(g) is not None:
+            return m.group(g)
+    return ""
+
+
+def _quote(m):
+    if m.group("dq") is not None:
+        return '"'
+    if m.group("sq") is not None:
+        return "'"
+    return ""
 
 
 def _plain_hash(text, m):
@@ -128,7 +145,7 @@ def find_secrets(text):
         found.append(tok[:4] + "…")
     for rx in (ASSIGN, INLINE, SPACED):
         for m in rx.finditer(text):
-            v = _val(m) if rx is ASSIGN else m.group("val")
+            v = _val(m) if rx in (ASSIGN, SPACED) else m.group("val")
             if _not_value(v):
                 continue
             # a seed phrase assigned to a key: 12-24 lowercase words
@@ -136,7 +153,7 @@ def find_secrets(text):
                 found.append(f"{m.group('key')}=<mnemonic>")
             # reports name things; flag only values that look generated: long, mixed letters and digits, high entropy
             elif len(v) >= 16 and re.search(r"\d", v) and re.search(r"[A-Za-z]", v) and _entropy(v) >= 3.5:
-                found.append(f"{m.group('key')}={v[:4]}…")
+                found.append(f"{m.group('key').strip()}=…")  # the key name only: the error output must not leak the value
     # credentials inside URLs (scheme://user:password@host) need no key name
     for m in URL_CRED.finditer(text):
         if not _not_value(m.group("val")):

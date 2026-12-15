@@ -172,6 +172,7 @@
           "fixCommit": { "type": "string" },
           "acceptedBy": { "type": "string", "description": "Name of the person accepting the risk; cannot be an AI" },
           "acceptedReason": { "type": "string" },
+          "reopened": { "type": "string", "description": "In per-finding files only: why an earlier accepted-risk or false-positive record is open again (expired or unowned acceptance, broader impact); removed at assembly" },
           "verification": { "type": "string", "description": "How the fix was verified (test name / re-run result)" },
           "fixVerdict": { "enum": ["closed", "partial", "not-fixed", "regressed", "broken-by-fix"], "description": "sec-fix verification verdict for the latest fix attempt" }
         },

@@ -128,14 +128,14 @@ def parse_csproj(path, text):
 
 
 def parse_pubspec(path, text):
+    """Top-level dependencies: and dev_dependencies: blocks, in any order (a substring split misread them)."""
     out = []
-    for sec in ("dependencies:", "dev_dependencies:"):
-        if sec not in text:
-            continue
-        block = text.split(sec, 1)[1]
-        block = re.split(r"^\S", block, maxsplit=1, flags=re.M)[0]
-        for m in re.finditer(r'^\s{2}([\w]+):\s*["\']?([\^~>=<\d][^"\'\s]*)', block, re.M):
-            out.append(("Pub", m.group(1), m.group(2), lineno(text, text.find(m.group(0)))))
+    for sec in re.finditer(r"^(dependencies|dev_dependencies|dependency_overrides):[ \t]*$\n((?:^[ \t]+.*\n?|^\s*\n)*)",
+                           text, re.M):
+        base = sec.start(2)
+        for m in re.finditer(r"^  ([\w]+):[ \t]*[\"']?([\^~>=<\d][^\"'\s]*)?", sec.group(2), re.M):
+            # "  name:" with no version (a path, git or sdk dependency on the following lines) is kept unqueried
+            out.append(("Pub", m.group(1), m.group(2), lineno(text, base + m.start())))
     return out
 
 
@@ -152,10 +152,31 @@ def parse_swift(path, text):
 
 
 def parse_cargo(path, text):
+    """[dependencies], [dev-dependencies], [build-dependencies], [workspace.dependencies],
+    [target.'cfg(...)'.dependencies] and [dependencies.<name>] tables; a renamed dependency
+    (alias = { package = "real-name", ... }) is queried under its registry name."""
     out = []
-    for sec in re.finditer(r"^\[(?:workspace\.)?(?:dev-|build-)?dependencies\]\s*$(.*?)(?=^\[|\Z)", text, re.M | re.S):
-        for m in re.finditer(r'^\s*([\w\-]+)\s*=\s*(?:"([^"]+)"|\{[^}]*version\s*=\s*"([^"]+)")', sec.group(1), re.M):
-            out.append(("crates.io", m.group(1), m.group(2) or m.group(3), lineno(text, sec.start(1) + m.start())))
+    tables = list(re.finditer(r"^\[([^\]\n]+)\][ \t]*$", text, re.M))
+    for i, t in enumerate(tables):
+        head = t.group(1).strip()
+        body_start = t.end()
+        body = text[body_start:tables[i + 1].start() if i + 1 < len(tables) else len(text)]
+        sub = re.fullmatch(r"(?:target\.(?:'[^']*'|\"[^\"]*\"|[\w\-]+)\.)?(?:workspace\.)?(?:dev-|build-)?dependencies(?:\.([\w\-]+))?", head)
+        if not sub:
+            continue
+        if sub.group(1):  # [dependencies.openssl] with version = "..." in the table body
+            ver = re.search(r'^\s*version\s*=\s*"([^"]+)"', body, re.M)
+            pkg = re.search(r'^\s*package\s*=\s*"([^"]+)"', body, re.M)
+            out.append(("crates.io", pkg.group(1) if pkg else sub.group(1), ver.group(1) if ver else None,
+                        lineno(text, t.start())))
+            continue
+        for m in re.finditer(r'^[ \t]*([\w\-]+)[ \t]*=[ \t]*(?:"([^"]+)"|\{([^}]*)\})', body, re.M):
+            name, ver, inline = m.group(1), m.group(2), m.group(3)
+            if inline is not None:
+                pv = re.search(r'\bversion\s*=\s*"([^"]+)"', inline)
+                pk = re.search(r'\bpackage\s*=\s*"([^"]+)"', inline)
+                ver, name = (pv.group(1) if pv else None), (pk.group(1) if pk else name)
+            out.append(("crates.io", name, ver, lineno(text, body_start + m.start())))
     return out
 
 

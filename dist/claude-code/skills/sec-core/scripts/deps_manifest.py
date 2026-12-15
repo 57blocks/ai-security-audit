@@ -130,7 +130,7 @@ def parse_csproj(path, text):
 def parse_pubspec(path, text):
     """Top-level dependencies: and dev_dependencies: blocks, in any order (a substring split misread them)."""
     out = []
-    for sec in re.finditer(r"^(dependencies|dev_dependencies|dependency_overrides):[ \t]*$\n((?:^[ \t]+.*\n?|^\s*\n)*)",
+    for sec in re.finditer(r"^(dependencies|dev_dependencies|dependency_overrides):[ \t]*(?:#.*)?$\n((?:^[ \t]+.*\n?|^\s*\n)*)",
                            text, re.M):
         base = sec.start(2)
         for m in re.finditer(r"^  ([\w]+):[ \t]*[\"']?([\^~>=<\d][^\"'\s]*)?", sec.group(2), re.M):

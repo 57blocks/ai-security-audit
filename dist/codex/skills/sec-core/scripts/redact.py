@@ -41,13 +41,23 @@ ASSIGN = re.compile(
          private[_\-]?key|credentials?|auth|signing[_\-]?key|keystore[_\-]?pass(?:word)?|store[_\-]?pass(?:word)?|
          key[_\-]?pass(?:word)?|connection[_\-]?string|sas|sig|accountkey|instrumentationkey|mnemonic|seed)
          (?:[_\-]?(?:key|value|token|secret|string))?)
-    (?P<sep>["']?\s*(?:=>|=|:)\s*)
+    (?P<sep>["']?\s*(?:(?::\s*[A-Za-z_][\w.<>\[\]?]*\??\s*)?(?:=>|=)|:)\s*)
     (?:"(?P<dq>(?:[^"\\\n]|\\.){4,}?)"|'(?P<sq>(?:[^'\\\n]|\\.){4,}?)'|(?P<uval>[^\s"',;}{)]{4,}))""")
 # A quoted value is taken whole, spaces included: a passphrase or a 12-word mnemonic is one value
+# A type annotation between the name and "=" is skipped (let apiKey: String = "…", val token: String? = "…")
 # the key must end with the secret word (or a short suffix such as _key): "tokenizer", "designDoc" and
 # "AuthService" are not secret names
 # Gradle / Groovy style: storePassword "value", keyPassword 'value'
 SPACED = re.compile(r"""(?i)(?P<key>\b[A-Za-z0-9_]*(?:password|secret|token|apikey|api_key)[A-Za-z0-9_]*\s+)(?:"(?P<dq>(?:[^"\\\n]|\\.){4,})"|'(?P<sq>(?:[^'\\\n]|\\.){4,})')""")
+# XML and plist: <AndroidSigningStorePass>v</AndroidSigningStorePass>, <string name="api_key">v</string>,
+# <key>API_KEY</key><string>v</string>
+_SECRET_WORD = r"(?:secret|passw(?:or)?d|pass|pwd|passphrase|token|api[_\-]?key|apikey|access[_\-]?key|private[_\-]?key|credentials?|accountkey|instrumentationkey|mnemonic|seed|connection[_\-]?string)"
+XML_ELEM = re.compile(r"(?i)(?P<key><(?P<tag>[\w:.\-]*" + _SECRET_WORD + r")\b[^>]*>)(?P<val>[^<\n]{4,})(?=</(?P=tag)\s*>)")
+XML_NAMED = re.compile(r"(?i)(?P<key><(?:string|item|entry|setting)\b[^>]*\bname\s*=\s*[\"'][\w.\-]*" + _SECRET_WORD
+                       + r"[\w.\-]*[\"'][^>]*>)(?P<val>[^<\n]{4,})(?=</)")
+XML_ATTR = re.compile(r"(?i)(?P<key><\w+\b[^>]*\b(?:name|key)\s*=\s*[\"'][\w.\-]*" + _SECRET_WORD
+                      + r"[\w.\-]*[\"'][^>]*?\bvalue\s*=\s*[\"'])(?P<val>[^\"'\n]{4,})(?=[\"'])")
+PLIST = re.compile(r"(?i)(?P<key><key>[^<]*" + _SECRET_WORD + r"[^<]*</key>\s*<string>)(?P<val>[^<\n]{4,})(?=</string>)")
 HEX64 = re.compile(r"(?:0x)?[0-9a-fA-F]{64}")
 KEY_BEFORE = re.compile(r"(?i)(private|secret|seed|mnemonic|key)\W{0,20}$")
 # Secrets inside connection strings and URLs
@@ -95,6 +105,8 @@ def redact(text):
         q = _quote(m)
         return m.group("key") + m.group("sep") + q + mask(v) + q
 
+    for rx in (XML_ELEM, XML_NAMED, XML_ATTR, PLIST):
+        text = rx.sub(lambda m: m.group("key") + (m.group("val") if _not_value(m.group("val")) else mask(m.group("val"))), text)
     text = ASSIGN.sub(assign, text)
     text = INLINE.sub(lambda m: m.group("key") + (m.group("val") if "…[redacted" in m.group("val") else mask(m.group("val"))), text)
     text = SPACED.sub(lambda m: m.group("key") + _quote(m) + (
@@ -143,7 +155,7 @@ def find_secrets(text):
         if text[max(0, m.start() - 7):m.start()].rstrip().endswith(("Basic", "Bearer")) and not re.search(r"\d", tok):
             continue
         found.append(tok[:4] + "…")
-    for rx in (ASSIGN, INLINE, SPACED):
+    for rx in (ASSIGN, INLINE, SPACED, XML_ELEM, XML_NAMED, XML_ATTR, PLIST):
         for m in rx.finditer(text):
             v = _val(m) if rx in (ASSIGN, SPACED) else m.group("val")
             if _not_value(v):

@@ -277,9 +277,22 @@ def main():
 
     # No secret value may reach findings, report text or a rendered report: name the secret by type,
     # location and the masked form redact.py prints, never by value
-    secret_sources = [("findings.json", json.dumps(doc, ensure_ascii=False))]
+    # Scan the decoded strings, not serialized JSON: json.dumps escapes quotes, which hides a quoted
+    # assignment, and client wording left out of a summary report is never rendered to be scanned there
+    def strings(obj):
+        if isinstance(obj, str):
+            yield obj
+        elif isinstance(obj, dict):
+            for k, v in obj.items():
+                yield str(k)
+                yield from strings(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                yield from strings(v)
+
+    secret_sources = [("findings.json", "\n".join(strings(doc)))]
     if os.path.exists(text_path):
-        secret_sources.append(("report-text.json", json.dumps(report_text, ensure_ascii=False)))
+        secret_sources.append(("report-text.json", "\n".join(strings(report_text))))
     for name, path in reports.items():
         if os.path.exists(path):
             with open(path) as fh:

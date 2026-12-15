@@ -40,7 +40,8 @@ def candidate_refs(agent, ret):
     if not isinstance(c, dict):
         return None
     items = ret.get("items")
-    said = isinstance(items, dict) and any(str(v).strip().lower().startswith("candidate") for v in items.values())
+    said = isinstance(items, dict) and any("candidate" in (v.values() if isinstance(v, dict) else [re.split(r"[\s:(]", str(v).strip().lower())[0]])
+                                           for v in items.values())
     if said and not c:
         return None
     return [f"{agent}#{str(k).strip().lstrip('#')}" for k in c]

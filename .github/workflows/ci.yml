@@ -32,4 +32,17 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile Python scripts
-        run: python -m compileall -q src scripts bench bench-coding
+        run: python -m compileall -q src scripts bench bench-coding tests
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.12"]   # 3.9: the system Python on macOS, without tomllib
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Test the audit scripts
+        run: python -m unittest discover -s tests

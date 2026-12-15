@@ -128,8 +128,9 @@
           "name": { "type": "string" },
           "version": { "type": "string" },
           "status": { "enum": ["ran", "failed", "skipped", "not-applicable"], "description": "skipped = a level: recommended tool was not installed and the fallback was applied" },
-          "rawResults": { "type": "integer" },
-          "truePositives": { "type": "integer" },
+          "rawResults": { "type": "integer", "description": "Every result the tool reported (each gitleaks hit, not unique secrets)" },
+          "truePositives": { "type": "integer", "description": "Raw results that became or were merged into findings" },
+          "dismissedResults": { "type": "integer", "description": "Raw results dismissed after triage; truePositives + dismissedResults = rawResults (check_report.py)" },
           "note": { "type": "string" }
         }
       }

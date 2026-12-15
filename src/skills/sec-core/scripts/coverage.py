@@ -126,7 +126,44 @@ CONFIG_FILES = {
     "network_security_config.xml": "android-config", "web.config": "iis-config", "nginx.conf": "nginx",
     "Dockerfile": "dockerfile", "docker-compose.yml": "compose", "docker-compose.yaml": "compose",
 }
+# CI, build and deployment configuration: small files with high-risk decisions (secrets, signing, who can
+# trigger a release, what ships). They are kept as source and put in their own read group per shard
+# (`<shard>-C1`), which is read in full at every scan level, focused included (field reports: CI that
+# decoded signing keys for PR builds, orphan pipeline templates, release-only switches were missed when
+# focused left these files out). Patterns match the path relative to the project root.
+PIPELINE_FILES = (
+    ".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/*action.yml",
+    ".github/actions/*action.yaml", ".gitlab-ci.yml", ".gitlab/*.yml", ".gitlab/*.yaml",
+    "*azure-pipelines*.yml", "*azure-pipelines*.yaml", ".azure-pipelines/*", ".azuredevops/*.yml",
+    "*pipelines/*.yml", "*pipelines/*.yaml", "ci/*.yml", "ci/*.yaml", "*Jenkinsfile*", "*codemagic.yaml",
+    "*codemagic.yml", "*bitrise.yml", ".circleci/*.yml", ".buildkite/*.yml", "*cloudbuild*.yaml",
+    "*cloudbuild*.yml", "*buildspec*.yml", "bitbucket-pipelines.yml", ".travis.yml", "appveyor.yml",
+    ".drone.yml",
+)
+BUILD_FILES = ("*.gradle", "*.gradle.kts", "*.versions.toml", "gradle.properties", "*.xcconfig", "*.entitlements", "Podfile", "Fastfile", "Appfile", "Matchfile",
+               "exportOptions*.plist", "Makefile", "*.csproj", "Directory.Build.props")
+DEPLOY_FILES = ("Dockerfile*", "*.dockerfile", "docker-compose*.yml", "docker-compose*.yaml", "*.tf",
+                "serverless.yml", "serverless.yaml", "app.yaml", "firebase.json", "firestore.rules",
+                "storage.rules", "database.rules.json", "*.rules", "vercel.json", "netlify.toml", "Procfile",
+                "fly.toml", "render.yaml", "kustomization.yaml", "kustomization.yml",
+                "k8s/*.yaml", "k8s/*.yml", "deploy/*.yaml", "deploy/*.yml", "helm/*.yaml", "charts/*.yaml")
+# Hidden directories that hold CI configuration: walked instead of skipped
+CI_HIDDEN_DIRS = {".github", ".gitlab", ".circleci", ".buildkite", ".azure-pipelines", ".azuredevops"}
+CONFIG_KINDS = {"pipeline", "build-config", "deploy-config", "android-manifest", "ios-plist", "android-config",
+                "extension-manifest", "iis-config", "nginx", "dockerfile", "compose"}
 STATUS_RANK = {"read": 2, "entry-only": 1, "not-read": 0}
+ITEM_STATUS = {"candidate": 2, "clear": 2, "not-reached": 0}
+
+
+def config_kind(rel, name):
+    """pipeline / build-config / deploy-config for CI, build and deployment files, else None."""
+    if matches(rel, PIPELINE_FILES):
+        return "pipeline"
+    if matches(name, BUILD_FILES):
+        return "build-config"
+    if matches(name, DEPLOY_FILES) or matches(rel, DEPLOY_FILES):
+        return "deploy-config"
+    return None
 
 
 def fail(msg):
@@ -193,7 +230,7 @@ def scan(root, scope, exclude, include=()):
                 rel_d = os.path.relpath(os.path.join(d, x), root).replace(os.sep, "/")
                 if under(rel_d, excl) and not any(i.startswith(rel_d + "/") for i in incl):
                     skipped.append({"path": rel_d, "reason": "excluded"})
-                elif (x in SKIP_DIRS or x.startswith(".")) and not under(rel_d, incl) \
+                elif (x in SKIP_DIRS or (x.startswith(".") and x not in CI_HIDDEN_DIRS)) and not under(rel_d, incl) \
                         and not any(i.startswith(rel_d + "/") for i in incl):
                     if x not in (".git", ".hg", ".svn"):
                         skipped.append({"path": rel_d, "reason": "dependency or build output" if x in SKIP_DIRS else "hidden"})
@@ -209,7 +246,8 @@ def scan(root, scope, exclude, include=()):
                 if under(rel, excl) and not under(rel, incl):
                     continue
                 explicit = rel in named or under(rel, incl_files)
-                lang = SOURCE_EXT.get(os.path.splitext(n)[1].lower()) or (
+                kind = config_kind(rel, n)
+                lang = kind or SOURCE_EXT.get(os.path.splitext(n)[1].lower()) or (
                     CONFIG_FILES.get(n) or ("other" if explicit else None))
                 if not lang:
                     left_out["non-source"] = left_out.get("non-source", 0) + 1
@@ -220,6 +258,9 @@ def scan(root, scope, exclude, include=()):
                 except OSError:
                     continue
                 reason = None if explicit or under(rel, incl) else classify(rel, text)
+                # configuration is kept even when it looks generated or minified, but not in tests or vendored code
+                if kind and reason in ("generated", "minified"):
+                    reason = None
                 if reason:
                     left_out[reason] = left_out.get(reason, 0) + 1
                     continue
@@ -228,7 +269,10 @@ def scan(root, scope, exclude, include=()):
                     continue
                 entries = len(ENTRY_MARK.findall(text))
                 risk = (3 if RISK_PATH.search(rel) else 0) + entries
-                files.append({"path": rel, "lines": lines, "lang": lang, "entryMarkers": entries, "risk": risk})
+                rec = {"path": rel, "lines": lines, "lang": lang, "entryMarkers": entries, "risk": risk}
+                if lang in CONFIG_KINDS:
+                    rec["config"] = True
+                files.append(rec)
     if skipped:
         left_out["skippedDirs"] = len(skipped)
     return root, files, left_out, skipped
@@ -280,9 +324,7 @@ def slice_file(root, rel, file_max):
     return out
 
 
-def read_groups(shard_id, files, read_max):
-    """Pack a shard's reading units (whole files, or slices) in path order into groups of
-    at most read_max lines; each group is read in full by one sub-agent."""
+def _pack(files, read_max):
     groups, cur, n = [], [], 0
     for f in sorted(files, key=lambda f: f["path"]):
         for u in f.get("slices") or [{"id": f["path"], "lines": f["lines"]}]:
@@ -293,7 +335,19 @@ def read_groups(shard_id, files, read_max):
             n += u["lines"]
     if cur:
         groups.append((cur, n))
-    return [{"id": f"{shard_id}-R{i}", "lines": n, "units": g} for i, (g, n) in enumerate(groups, 1)]
+    return groups
+
+
+def read_groups(shard_id, files, read_max):
+    """Pack a shard's reading units (whole files, or slices) in path order into groups of
+    at most read_max lines; each group is read in full by one sub-agent. CI, build and deployment
+    configuration goes into its own groups (`<shard>-C<n>`, `config: true`), read in full at every level."""
+    code = [f for f in files if not f.get("config")]
+    conf = [f for f in files if f.get("config")]
+    out = [{"id": f"{shard_id}-R{i}", "lines": n, "units": g} for i, (g, n) in enumerate(_pack(code, read_max), 1)]
+    out += [{"id": f"{shard_id}-C{i}", "lines": n, "units": g, "config": True}
+            for i, (g, n) in enumerate(_pack(conf, read_max), 1)]
+    return out
 
 
 def module_of(root, rel, cache):
@@ -441,6 +495,21 @@ def cmd_inventory(a):
         if f["lines"] > a.file_max:
             f["slices"] = slice_file(root, f["path"], a.file_max)
     shards, shared = plan(root, files, a.single_max, a.shard_max, a.max_shards, a.select)
+    # CI, build and deployment files are audited even when their shard is not selected: they move to the
+    # configuration group of the highest-risk selected shard
+    chosen_shards = sorted((s for s in shards if s["selected"]), key=lambda s: s["riskRank"])
+    by_id = {s["id"]: s for s in shards}
+    if chosen_shards:
+        target = chosen_shards[0]
+        for f in files:
+            if f.get("config") and not by_id[f["shard"]]["selected"]:
+                src = by_id[f["shard"]]
+                src["files"] -= 1
+                src["lines"] -= f["lines"]
+                target["files"] += 1
+                target["lines"] += f["lines"]
+                target.setdefault("configFrom", []).append(f["path"])
+                f["shard"] = target["id"]
     for s in shards:
         s["readGroups"] = read_groups(s["id"], [f for f in files if f["shard"] == s["id"]], a.read_max)
     unknown = set(a.select or []) - {s["id"] for s in shards}
@@ -465,7 +534,8 @@ def cmd_inventory(a):
             s["key"] = key if s["selected"] else False
             s["perspectives"] = chosen["perspectives"]["key" if key else "traced"] if s["selected"] else 0
             for g in s["readGroups"]:
-                g["fullRead"] = s["selected"] and key
+                # configuration groups are read in full at every level
+                g["fullRead"] = s["selected"] and (key or bool(g.get("config")))
     inv_level = a.level
     inv = {
         "root": root,
@@ -510,8 +580,9 @@ def cmd_inventory(a):
               + ", ".join(f"{f['path']} ({len(f['slices'])})" for f in sliced[:8]) + (" ..." if len(sliced) > 8 else ""))
     # Each read group has one owner that reads it in full, so a shard needs at least as
     # many perspectives as read groups
-    def owned(s):  # groups that need an owner: all of them, or only the key shards' when focused
-        return [g for g in s["readGroups"] if g.get("fullRead", True)]
+    def owned(s):  # groups that need an owner: all of them, or only the key shards' when focused;
+        # a configuration group is small and may be owned on top of one code group, so it is not counted
+        return [g for g in s["readGroups"] if g.get("fullRead", True) and not g.get("config")]
     need = sum(max(len(owned(s)), 3) for s in shards if s["selected"])
     short = [s["id"] for s in shards if s["selected"] and len(owned(s)) > min(6, s.get("perspectives") or per_shard)]
     if short:
@@ -570,6 +641,15 @@ def cmd_report(a):
     ustat, by = {u: "not-read" for u in units}, {p: [] for p in known}
     first_read = set()
     unknown = set()
+    item_best, no_verdicts, odd_verdicts = {}, [], []
+    # The item assignment written in Step 3 (coverage/items.json: {"<agent>": ["WEB-11", ...]}): an assigned
+    # item that no return names at all is as unconcluded as one marked not-reached
+    assigned_path = os.path.join(cov, "items.json")
+    assigned = load(assigned_path) if os.path.exists(assigned_path) else None
+    if isinstance(assigned, dict):
+        for ids in assigned.values():
+            for iid in ids or []:
+                item_best.setdefault(str(iid), "not-reached")
     reviewed, named_entries = set(), set()
     group_of = {u: g["id"] for s in inv["shards"] for g in s.get("readGroups") or [] for u in g["units"]}
     for f in known.values():  # a whole sliced file named by path belongs to its slices' groups
@@ -612,6 +692,20 @@ def cmd_report(a):
                     first_read.add(u)
             if st != "not-read":
                 by[unit_path[targets[0]]].append(agent)
+        items = r.get("items")
+        if isinstance(items, dict):
+            for iid, st in items.items():
+                # "candidate: <location>", "Clear", "not reached" are accepted; anything else counts as not reached
+                raw = str(st).split(":")[0].strip()
+                st = re.sub(r"[\s_]+", "-", raw.lower())
+                if st not in ITEM_STATUS:
+                    odd_verdicts.append(f"{agent} {iid}={raw!r}")
+                    st = "not-reached"
+                prev = item_best.get(iid)
+                if prev is None or ITEM_STATUS[st] > ITEM_STATUS[prev]:
+                    item_best[iid] = st
+        elif not backfill_return and "owns" in r:
+            no_verdicts.append(agent)
         for eid, st in (r.get("entryPoints") or {}).items():
             m = ENTRY_ID.match(eid)
             eid = m.group(1) if m else eid.strip()
@@ -706,12 +800,21 @@ def cmd_report(a):
         "fileTable": [{"path": p, "lines": known[p]["lines"], "shard": known[p].get("shard"),
                        "status": status[p], "by": sorted(set(by[p]))} for p in sorted(known)],
         "unknownPaths": sorted(unknown),
+        # Every assigned checklist item ends with a verdict from some perspective: a candidate, or checked
+        # and clear. An item no perspective concluded goes to the Step 3b extra hunting round
+        # (field audit: a basic account-lockout item fell between two perspectives and was never checked).
+        "items": {"assigned": len(item_best),
+                  "concluded": sum(1 for v in item_best.values() if v != "not-reached"),
+                  "notReached": sorted(i for i, v in item_best.items() if v == "not-reached"),
+                  "returnsWithoutVerdicts": sorted(no_verdicts),
+                  "assignmentRecorded": isinstance(assigned, dict),
+                  "unknownVerdicts": odd_verdicts},
     }
     dump(summary, os.path.join(cov, "summary.json"))
     if meta is not None:
         meta["coverage"] = {k: summary[k] for k in
                             ("level", "threshold", "met", "allShardsAudited", "backfillRounds", "files", "entryPoints", "shards",
-                             "uncovered", "ownership")}
+                             "uncovered", "ownership", "items")}
         meta.setdefault("scope", {})["sharded"] = inv["sharded"]
         dump(meta, meta_path)
     print(f"files: {count['read']}/{len(known)} read, {count['entry-only']} entry-only, {count['not-read']} not read"
@@ -746,6 +849,19 @@ def cmd_report(a):
         if outside:
             print(f"warning: owners re-read {sum(outside.values())} lines outside their own groups: "
                   + ", ".join(f"{a} {n}" for a, n in sorted(outside.items(), key=lambda x: -x[1])))
+    its = summary["items"]
+    if its["assigned"]:
+        print(f"checklist items: {its['concluded']}/{its['assigned']} concluded"
+              + (f"; no verdict yet (extra hunting round): {', '.join(its['notReached'][:20])}"
+                 + (" ..." if len(its["notReached"]) > 20 else "") if its["notReached"] else ""))
+    if not its["assignmentRecorded"]:
+        print("warning: no coverage/items.json; items a perspective left out of its return cannot be caught "
+              "(write the item assignment there in Step 3)")
+    if its["unknownVerdicts"]:
+        print(f"warning: unknown item verdicts counted as not-reached: {', '.join(its['unknownVerdicts'][:10])}")
+    if its["returnsWithoutVerdicts"]:
+        print(f"warning: perspective returns without item verdicts: {', '.join(its['returnsWithoutVerdicts'])} "
+              "(sharding.md §3: every assigned item gets candidate, clear or not-reached)")
     print("coverage met" if met else "coverage NOT met")
     if skipped:
         print(f"shards not audited (not chosen at this level, or over the shard cap): {', '.join(sorted(skipped))}; report them under Limitations")

@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Mask secret values in text, so they never reach an agent transcript, a finding or a report.
+
+Usage:
+  git show <commit>:<path> | python3 redact.py
+  git log -p -- <path> | python3 redact.py
+  sed -n '40,60p' <file> | python3 redact.py
+  python3 redact.py <file> [<file> ...]
+
+Each secret is replaced by `<first 4 chars>…[redacted N chars, sha256 <8 hex>]`: enough to tell two
+secrets apart and to match a gitleaks fingerprint, not enough to use one. check_report.py imports
+find_secrets() to reject reports and findings that still hold a secret value.
+"""
+
+import hashlib
+import math
+import re
+import sys
+
+# Known token formats (prefix + body)
+TOKEN_PATTERNS = [
+    r"AKIA[0-9A-Z]{16}", r"ASIA[0-9A-Z]{16}",                       # AWS access key ids
+    r"gh[pousr]_[A-Za-z0-9]{30,}", r"github_pat_[A-Za-z0-9_]{40,}",  # GitHub
+    r"glpat-[A-Za-z0-9_\-]{20,}",                                    # GitLab
+    r"xox[abposr]-[A-Za-z0-9\-]{10,}",                               # Slack
+    r"sk-(?:proj-|ant-)?[A-Za-z0-9_\-]{20,}",                        # OpenAI / Anthropic style
+    r"(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}",                  # Stripe
+    r"AIza[0-9A-Za-z_\-]{35}",                                       # Google API key
+    r"ya29\.[0-9A-Za-z_\-]{20,}",                                    # Google OAuth access token
+    r"eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}",  # JWT
+    r"SG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}",                 # SendGrid
+    r"npm_[A-Za-z0-9]{36}", r"pypi-[A-Za-z0-9_\-]{40,}",
+    r"(?<=Basic )[A-Za-z0-9+/]{12,}={0,2}", r"(?<=Bearer )[A-Za-z0-9._\-]{16,}",  # HTTP auth headers
+    r"(?:0x)?[0-9a-fA-F]{64}(?![0-9a-fA-F])",                         # raw 32-byte keys (EVM private keys, seeds)
+]
+TOKEN = re.compile(r"(?<![A-Za-z0-9_\-])(?:" + "|".join(TOKEN_PATTERNS) + r")")
+# key = value / key: value / "key": "value" where the key names a secret
+ASSIGN = re.compile(
+    r"""(?ix)
+    (?P<key>\b[A-Za-z0-9_.\-]*?(?:secret|passw(?:or)?d|pwd|passphrase|token|api[_\-]?key|apikey|access[_\-]?key|
+         private[_\-]?key|credentials?|auth|signing[_\-]?key|keystore[_\-]?pass(?:word)?|store[_\-]?pass(?:word)?|
+         key[_\-]?pass(?:word)?|connection[_\-]?string|sas|sig|accountkey|instrumentationkey|mnemonic|seed)
+         (?:[_\-]?(?:key|value|token|secret|string))?)
+    (?P<sep>["']?\s*(?:=|:|=>)\s*["']?)
+    (?P<val>[^\s"',;}{)]{4,})""")
+# the key must end with the secret word (or a short suffix such as _key): "tokenizer", "designDoc" and
+# "AuthService" are not secret names
+# Gradle / Groovy style: storePassword "value", keyPassword 'value'
+SPACED = re.compile(r"""(?i)(?P<key>\b[A-Za-z0-9_]*(?:password|secret|token|apikey|api_key)[A-Za-z0-9_]*\s+)(?P<q>["'])(?P<val>[^"'\s]{4,})(?P=q)""")
+HEX64 = re.compile(r"(?:0x)?[0-9a-fA-F]{64}")
+KEY_BEFORE = re.compile(r"(?i)(private|secret|seed|mnemonic|key)\W{0,20}$")
+# Secrets inside connection strings and URLs
+INLINE = re.compile(r"(?i)(?P<key>(?:AccountKey|SharedAccessKey|Password|Pwd|sig|InstrumentationKey)=)(?P<val>[^;&\s\"']{6,})")
+URL_CRED = re.compile(r"(?P<key>[a-z][a-z0-9+.\-]*://[^:/\s@]+:)(?P<val>[^@\s/]{4,})(?=@)")
+PEM = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", re.S)
+# Values that are not secrets: placeholders, references to variables, booleans
+NOT_SECRET = re.compile(
+    r"(?ix)^(?:\$\{?[A-Za-z_]|%\(|\{\{|<|process\.env|os\.environ|getenv|env\(|true$|false$|null$|none$|undefined$|"
+    r"x{4,}|\*{3,}|changeme|example|placeholder|your[_\-]|dummy|redacted|test$|secret$|password$)")
+# Paths and URLs after a secret-looking key name are references, not values (secrets inside URLs are URL_CRED)
+PATH_LIKE = re.compile(r"(?i)^(?:[a-z][a-z0-9+.\-]*://|\.{0,2}/|~/)|^[\w.\-]+(?:/[\w.\-]+)+(?:\.[a-z]{1,5})?(?::\d+)?$")
+
+
+def _not_value(v):
+    return bool(NOT_SECRET.search(v) or PATH_LIKE.search(v) or "…[redacted" in v)
+
+
+def mask(value):
+    """A short value shows nothing of itself: four characters of an eight-character password are half of it."""
+    h = hashlib.sha256(value.encode()).hexdigest()[:8]
+    prefix = value[:4] if len(value) >= 16 else ""
+    return f"{prefix}…[redacted {len(value)} chars, sha256 {h}]"
+
+
+def _entropy(v):
+    counts = {c: v.count(c) for c in set(v)}
+    return -sum(n / len(v) * math.log2(n / len(v)) for n in counts.values())
+
+
+def redact(text):
+    text = PEM.sub(lambda m: "-----BEGIN PRIVATE KEY----- …[redacted private key block] -----END PRIVATE KEY-----", text)
+
+    def assign(m):
+        v = m.group("val")
+        if _not_value(v):
+            return m.group(0)
+        return m.group("key") + m.group("sep") + mask(v)
+
+    text = ASSIGN.sub(assign, text)
+    text = INLINE.sub(lambda m: m.group("key") + (m.group("val") if "…[redacted" in m.group("val") else mask(m.group("val"))), text)
+    text = SPACED.sub(lambda m: m.group("key") + m.group("q") + (
+        m.group("val") if NOT_SECRET.search(m.group("val")) else mask(m.group("val"))) + m.group("q"), text)
+    text = URL_CRED.sub(lambda m: m.group("key") + mask(m.group("val")), text)
+    text = TOKEN.sub(lambda m: m.group(0) if _plain_hash(text, m) else mask(m.group(0)), text)
+    return text
+
+
+def _plain_hash(text, m):
+    """A 64-hex value is usually a commit, content hash or tx id: a secret only with a key name just before it."""
+    return bool(HEX64.fullmatch(m.group(0))) and not KEY_BEFORE.search(text[max(0, m.start() - 30):m.start()])
+
+
+def find_secrets(text):
+    """Secret-looking values left in text (already-masked values are ignored)."""
+    found = []
+    # each private key block on its own: one redacted block does not excuse another
+    for m in PEM.finditer(text):
+        if "…[redacted private key block]" not in m.group(0):
+            found.append("private key block")
+    for m in TOKEN.finditer(text):
+        tok = m.group(0)
+        # a 64-hex value is often a commit, hash or tx id in reports: only flag it when a key name is near
+        if _plain_hash(text, m):
+            continue
+        # after Basic/Bearer, prose such as "Bearer accessTokenFromStorage" is not a token: need a digit
+        if text[max(0, m.start() - 7):m.start()].rstrip().endswith(("Basic", "Bearer")) and not re.search(r"\d", tok):
+            continue
+        found.append(tok[:4] + "…")
+    for rx in (ASSIGN, INLINE, SPACED):
+        for m in rx.finditer(text):
+            v = m.group("val")
+            # reports name things; flag only values that look generated: long, mixed letters and digits, high entropy
+            if not _not_value(v) and len(v) >= 16 and re.search(r"\d", v) and re.search(r"[A-Za-z]", v) \
+                    and _entropy(v) >= 3.5:
+                found.append(f"{m.group('key')}={v[:4]}…")
+    return found
+
+
+def main():
+    if len(sys.argv) > 1:
+        for path in sys.argv[1:]:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                sys.stdout.write(redact(fh.read()))
+    else:
+        sys.stdout.write(redact(sys.stdin.read()))
+
+
+if __name__ == "__main__":
+    main()

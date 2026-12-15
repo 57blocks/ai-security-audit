@@ -59,6 +59,10 @@ Not valid reasons to downgrade:
 - User exit (sell, withdraw, redeem) blocked, requiring a third-party donation or admin action to recover: do not downgrade for "small amounts involved" or "anyone can unblock it".
 - Rate by the **worst reachable state**, not the typical state: e.g. if with tiny reserves a pre-check value truncates to 0 and any swap passes, rate by the impact in that state.
 
+Not findings, in any domain: reliability, correctness, concurrency and code-style issues with no attacker and no security consequence (a permission request that can hang, a race that only loses the app's own work, a missing `await`, two checks written differently with the same effect). List them in the internal report's `non-security` appendix so the team still sees them. A field audit of a mobile app filed four such items among its 14 extra findings, which the team had to sort out by hand. When the same flaw also lets someone else read, change or block data, it is a finding.
+
+**Every P2 names its victim.** Before filing a P2, write in `severityRationale` who other than the attacker is harmed (another user, the operator, the business, funds held for others) and how. When no one else is harmed, or the harm needs a precondition that is neither filed as a finding nor reachable on a default install, rate P3. Field audits found P2 the noisiest level (172 P2 in one web backend audit); missing defense in depth without an attack path keeps its item's default, which is usually P3.
+
 ### web3 / funds
 - When an external program's/contract's semantics can be confirmed from a public IDL or source, it is not "insufficient evidence": keep the level, `confidence: likely`.
 - Fund accounting errors (overcharge, undercharge, locked funds) are at least P2.

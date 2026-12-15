@@ -39,6 +39,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from redact import find_secrets  # noqa: E402
 from report_common import C_REF, SEC_REF, TEXT_FIELDS, norm_cid, outside_scope  # noqa: E402
 
 SEC_ID = SEC_REF  # ASCII-edged, so ids next to CJK text are found (report_common)
@@ -147,6 +148,20 @@ def main():
         if not str(f.get("poc") or "").strip():
             err("proof", f"findings.json {f['id']}", "no poc: name the PoC test and its result, or why none could be written")
 
+    # Every raw scanner result ends as a finding (or part of one) or a dismissal: none may drop out
+    # silently (field audit: a gitleaks hit on a connection string never reached the findings)
+    for t in doc.get("tools") or []:
+        raw = t.get("rawResults")
+        if t.get("status") != "ran" or not isinstance(raw, int) or raw == 0:
+            continue
+        tp, dr = t.get("truePositives"), t.get("dismissedResults")
+        if not isinstance(dr, int):
+            err("triage", f"findings.json tools[{t.get('name')}]", f"{raw} raw results but no dismissedResults; "
+                "record how many were dismissed (truePositives + dismissedResults = rawResults)")
+        elif (tp or 0) + dr != raw:
+            err("triage", f"findings.json tools[{t.get('name')}]", f"{raw} raw results, {tp or 0} true and {dr} dismissed: "
+                f"{raw - (tp or 0) - dr} have no outcome; triage them")
+
     text_path = os.path.join(root, "report-text.json")
     report_text = load(text_path) if os.path.exists(text_path) else {}
     client_text = (report_text.get("client") or {}).get("findings") or {}
@@ -167,7 +182,7 @@ def main():
         need = required_appendices(doc)
         known_kinds = set(need) | set(ALWAYS) | set(OPTIONAL) | {
             "ai-capability", "ai-sinks", "shard-plan", "key-flow-tracer", "backfill", "poc-review", "variant-search",
-            "guard-matrix", "invariants-fuzzing", "build-artifacts"}
+            "guard-matrix", "invariants-fuzzing", "build-artifacts", "non-security"}
         have = set()
         for i, a in enumerate(apps, 1):
             kind = a.get("kind")
@@ -204,8 +219,15 @@ def main():
     if client_lines is not None:
         name = "report-client.md"
         text = "\n".join(client_lines)
-        for f in findings:  # false positives are left out of the client report
-            if f.get("status") != "false-positive" and f.get("id") not in text:
+        client_cfg = report_text.get("client") or {}
+        full_client = str(client_cfg.get("detail") or "").lower() == "full"
+        shared = set(client_cfg.get("share") or [])
+        for fid in sorted(shared - set(by_id)):
+            err("ids", "report-text.json client.share", f"names {fid}, which is not a finding")
+        for f in findings:  # false positives are left out; a summary report shows only the shared findings
+            if f.get("status") == "false-positive" or not (full_client or f.get("id") in shared):
+                continue
+            if f.get("id") not in text:
                 err("ids", name, f"{f['id']} ({f.get('severity')}) does not appear in the client report")
         loc_col = None
         for n, line in enumerate(client_lines, 1):
@@ -252,6 +274,21 @@ def main():
             if ref != own and ref in by_id:
                 ctx = text[max(0, m.start() - 60):m.end() + 30].replace("\n", " ")
                 refs.append(f"  {where} -> {ref} «{by_id[ref].get('title', '')[:60]}»: …{ctx}…")
+
+    # No secret value may reach findings, report text or a rendered report: name the secret by type,
+    # location and the masked form redact.py prints, never by value
+    secret_sources = [("findings.json", json.dumps(doc, ensure_ascii=False))]
+    if os.path.exists(text_path):
+        secret_sources.append(("report-text.json", json.dumps(report_text, ensure_ascii=False)))
+    for name, path in reports.items():
+        if os.path.exists(path):
+            with open(path) as fh:
+                secret_sources.append((name, fh.read()))
+    for name, text in secret_sources:
+        hits = find_secrets(text)
+        if hits:
+            err("secret", name, f"{len(hits)} secret-looking values ({', '.join(sorted(set(hits))[:5])}); "
+                "replace each with the masked form from redact.py")
 
     for e in errors:
         print(e)

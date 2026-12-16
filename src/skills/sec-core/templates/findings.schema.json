@@ -85,6 +85,14 @@
             }
           }
         },
+        "candidates": {
+          "type": "object",
+          "description": "Candidates the sub-agents' returns list; check_report.py requires each in a ledger.md row with an outcome",
+          "properties": {
+            "reported": { "type": "integer" },
+            "returnsWithout": { "type": "array", "items": { "type": "string" }, "description": "Returns with no usable candidates list" }
+          }
+        },
         "uncovered": {
           "type": "array",
           "items": {
@@ -128,8 +136,9 @@
           "name": { "type": "string" },
           "version": { "type": "string" },
           "status": { "enum": ["ran", "failed", "skipped", "not-applicable"], "description": "skipped = a level: recommended tool was not installed and the fallback was applied" },
-          "rawResults": { "type": "integer" },
-          "truePositives": { "type": "integer" },
+          "rawResults": { "type": "integer", "description": "Every result the tool reported (each gitleaks hit, not unique secrets)" },
+          "truePositives": { "type": "integer", "description": "Raw results that became or were merged into findings" },
+          "dismissedResults": { "type": "integer", "description": "Raw results dismissed after triage; truePositives + dismissedResults = rawResults (check_report.py)" },
           "note": { "type": "string" }
         }
       }
@@ -171,6 +180,7 @@
           "fixCommit": { "type": "string" },
           "acceptedBy": { "type": "string", "description": "Name of the person accepting the risk; cannot be an AI" },
           "acceptedReason": { "type": "string" },
+          "reopened": { "type": "string", "description": "In per-finding files only: why an earlier accepted-risk or false-positive record is open again (expired or unowned acceptance, broader impact); removed at assembly" },
           "verification": { "type": "string", "description": "How the fix was verified (test name / re-run result)" },
           "fixVerdict": { "enum": ["closed", "partial", "not-fixed", "regressed", "broken-by-fix"], "description": "sec-fix verification verdict for the latest fix attempt" }
         },

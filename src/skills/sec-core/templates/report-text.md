@@ -7,6 +7,8 @@ You write only the words below, in the project language (sec-core "Output langua
 ```json
 {
   "client": {
+    "detail": "summary",
+    "share": [],
     "summary": "…",
     "systemOverview": "…",
     "scope": ["…"],
@@ -34,6 +36,8 @@ Blocks are `{"text": "…"}`, `{"bullets": ["…", "…"]}`, `{"table": {"column
 
 The client report is formal and factual: no internal discussion, fix diffs or raw scanner output, and nothing from the audit's own machinery. No checklist item ids (WEB-12, EVM-07) or `NEW`, no invariant tags (I5), no temporary C ids, sub-agent or shard-agent ids, and no review history ("re-review adds …"); fold what a later pass added into the text. [check_report.py](../scripts/check_report.py) enforces this on the rendered file.
 
+- `detail` (optional): `"full"` puts every finding in the client report. Absent or `"summary"` (the default) gives counts by severity and category and no per-finding details, so nothing reaches a client that a person has not chosen to share (field audit: a full client report could not be sent without manual filtering).
+- `share` (optional): SEC ids whose full section appears in a summary client report. Only the user adds ids here.
 - `summary`: two to four sentences: what was assessed, what was found, the overall judgement (where the risk concentrates, what is sound), and the current status. If any Critical/High finding is `needs-verification`, say how many and that they are traced in code but not yet proven by a test. When a safety system blocked any step, say that the assessment is incomplete and name every stop in one sentence.
 - `systemOverview`: assets, privileged roles and their permissions, external dependencies (oracles, bridges, third-party APIs, LLM providers).
 - `scope` (optional): extra Scope bullets. Contracts: the SHA-256 of each built contract and whether it matches the deployed code when addresses were given.
@@ -86,4 +90,5 @@ The client report is formal and factual: no internal discussion, fix diffs or ra
   | `live-environment` | start command, versions, seeded accounts, checks run (contracts: chain id, fork block) | live mode |
   | `guard-matrix` | state variable × writer × guard, lifted rules, gaps | contract domains |
   | `invariants-fuzzing` | each property, SHOULD-HOLD / EXPLORATORY, handler, runs and depth, result, tool versions; Halmos checks with bounds | contract domains |
+  | `non-security` | reliability, correctness and code-style observations that are not security findings (severity.md), one line each with location | optional |
   | `build-artifacts` | SHA-256 of each built contract and the toolchain; deployed hash and match/mismatch when an address was given | contract domains |

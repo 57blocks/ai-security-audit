@@ -23,6 +23,11 @@ report is checked when it exists). Errors, each with file and line:
              neither blocks nor a notApplicable reason
   proof      a P0/P1 marked confirmed without a passing PoC test or live check
              (pocKind unit-test or live), or with an empty poc field
+  ledger     ledger.md is missing, a candidate a sub-agent's coverage return lists is in no
+             ledger row, or a row has no outcome (a filed finding, or dismissed); checked
+             for audits whose coverage.py recorded the candidates
+  secret     a secret-looking value in findings.json, report-text.json or a report
+  format     a file does not have the shape of its schema (the rest of it is still checked)
   scope      a finding located outside scope.paths, or under scope.excluded, that the
              client report's Scope section (section 2, which holds Limitations) does
              not name
@@ -39,7 +44,8 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from report_common import C_REF, SEC_REF, TEXT_FIELDS, norm_cid, outside_scope  # noqa: E402
+from redact import find_secrets, gitleaks_hits, mask_hits, redact  # noqa: E402
+from report_common import C_REF, SEC_REF, TEXT_FIELDS, candidate_refs, norm_cid, outside_scope  # noqa: E402
 
 SEC_ID = SEC_REF  # ASCII-edged, so ids next to CJK text are found (report_common)
 C_ID = C_REF
@@ -86,10 +92,138 @@ def required_appendices(doc):
 
 def load(path):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, ValueError, RecursionError) as e:  # ValueError: invalid JSON or UTF-8
         sys.exit(f"check_report: cannot read {path}: {e}")
+
+
+def read_text(path):
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+
+
+def shaped(x, kind, where, err, required=False):
+    """x when it has the JSON type the schema gives it, else an empty one and an error. A missing or null value is
+    an error when the schema requires it (an audit with nothing to check must not pass), else just empty."""
+    if isinstance(x, kind):
+        return x
+    if x is not None or required:
+        err("format", where, f"must be {'an object' if kind is dict else 'a list'}, is {'missing or null' if x is None else type(x).__name__}")
+    return kind()
+
+
+def normalize(doc, err):
+    """findings.json with the types the checks below rely on; every deviation is an error, none a traceback."""
+    doc = dict(shaped(doc, dict, "findings.json", err, required=True))
+    findings = []
+    for i, f in enumerate(shaped(doc.get("findings"), list, "findings.json findings", err, required=True)):
+        if not isinstance(f, dict) or not isinstance(f.get("id"), str):
+            err("format", f"findings.json findings[{i}]", "must be an object with a string id; not checked further")
+            continue
+        f = dict(f)
+        if not isinstance(f.get("title"), str):
+            err("format", f"findings.json {f['id']}", "title is missing")
+            f["title"] = ""
+        loc = f.get("location")
+        if loc is not None and not isinstance(loc, list):
+            err("format", f"findings.json {f['id']}", "location must be a list")
+            f["location"] = loc = [loc]
+        if any(not isinstance(x, str) for x in loc or []):
+            err("format", f"findings.json {f['id']}", 'each location must be a string such as "src/a.ts:12"')
+            f["location"] = [f"{x.get('file') or x.get('path')}:{x.get('line', 1)}" if isinstance(x, dict) else str(x) for x in loc]
+        findings.append(f)
+    doc["findings"] = findings
+    doc["tools"] = [t for t in shaped(doc.get("tools"), list, "findings.json tools", err, required=True) if shaped(t, dict, "findings.json tools[]", err, required=True)]
+    for k in ("project", "scope", "coverage"):
+        doc[k] = dict(shaped(doc.get(k), dict, f"findings.json {k}", err, required=k != "coverage"))
+    for part, k in (("project", "domains"), ("scope", "paths"), ("scope", "excluded")):
+        v = doc[part].get(k)
+        doc[part][k] = [str(x) for x in (shaped([v] if isinstance(v, str) else v, list, f"findings.json {part}.{k}", err))]
+    return doc
+
+
+# An outcome that says in the same breath that it is none
+UNDECIDED = re.compile(r"^[\s)*_`]*\?|^[\s\-(:,;]*pending\b(?=\s*(?:$|[,.;:)]))|[,;(]\s*pending\s*(?:$|[,.;)])|~~|待定|待确认|未决|\bor (?:dismissed|SEC-\d)|"
+                       r"\b(?:tb[cd]|todo|undecided|unresolved|reopened|maybe|perhaps|to be (?:confirmed|decided|checked|verified)|will (?:decide|check|confirm)|for now|revisit|"
+                       r"awaiting|not (?:yet |been )?(?:decided|verified|settled|confirmed|checked)|needs[ -](?:verification|check|review))\b", re.I)
+
+
+def undecided(rest):
+    """Whether the words after an outcome take it back. Only the opening is read, without quoted code: a reason may
+    speak of a pending withdrawal or hold a ternary."""
+    return bool(UNDECIDED.search(re.sub(r"`[^`]*`", "code", rest)[:70]))
+
+
+def weight(reason):
+    """Length of a reason; a CJK character says about as much as four letters."""
+    return sum(4 if ord(c) > 0x2E7F else 1 for c in re.sub(r"[\W_]+", " ", reason).strip())
+
+
+def ledger_errors(root, doc, filed):
+    """Every candidate a sub-agent reported ends in a ledger row with an outcome. `filed` holds the SEC ids in
+    findings.json and the C ids assembled into it."""
+    paths = sorted(glob.glob(os.path.join(root, "coverage", "returns", "*.json")))
+    # Audits written before coverage.py recorded candidates, and checkouts without the returns, cannot be checked
+    if "candidates" not in (doc.get("coverage") or {}) or not paths:
+        return
+    reported = []
+    for p in paths:
+        ret = load(p)
+        if not isinstance(ret, dict):
+            yield f"coverage/returns/{os.path.basename(p)}", "is not an object"
+            continue
+        agent = ret.get("agent") or os.path.splitext(os.path.basename(p))[0]
+        refs = candidate_refs(agent, ret)
+        if refs is None:
+            yield f"coverage/returns/{os.path.basename(p)}", ("no usable candidates list; number every candidate in the "
+                                                              "sub-agent's report ({} when it reported none)")
+        else:
+            twice = sorted(set(refs) & set(reported))
+            if twice:  # one ledger row would settle two different candidates
+                yield f"coverage/returns/{os.path.basename(p)}", (f"repeats {', '.join(twice[:5])} of another return; give each sub-agent "
+                                                                  "its own agent name, in the return and in the ledger")
+            reported += refs
+    ledger = os.path.join(root, "ledger.md")
+    if not os.path.exists(ledger):
+        yield "ledger.md", (f"missing; {len(reported)} candidates were reported and none has a recorded outcome. Write it from "
+                            "the sub-agents' reports, and settle every candidate that was neither filed nor dismissed")
+        return
+    lines = read_text(ledger).splitlines()
+    cited, cols = set(), None
+    for n, line in enumerate(lines, 1):
+        if "|" not in line:
+            cols = None
+            continue
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", re.sub(r"^\s*\||\|\s*$", "", line))]
+        heads = [c.lower().strip("*_` ") for c in cells]
+        if "outcome" in heads and "sources" in heads:
+            cols = heads.index("outcome"), heads.index("sources")
+            continue
+        if cols is None or set("".join(cells)) <= set("-: "):
+            continue
+        outcome, sources = (cells[i] if i < len(cells) else "" for i in cols)
+        cited |= {r for r in reported if re.search(r"(?<![A-Za-z0-9_#\-])" + re.escape(r) + r"(?![\w\-])", sources)} - {
+            r for r in reported if re.search(r"\bnot\s+`?" + re.escape(r) + r"(?![\w\-])", sources)}
+        ids = set(SEC_ID.findall(outcome)) | {f"C-{int(x)}" for x in C_ID.findall(outcome)}
+        # The outcome opens the cell: "not dismissed yet" or "needs verification, maybe SEC-003" is none
+        dis = re.match(r"[\W_]*(dismissed|non-security)\b[\W_]*(.*)", outcome, re.I | re.S)
+        if dis:  # its reason may cite other dismissed candidates
+            # a reason may mention a "?" or "todo" in code; only its opening words can take the decision back
+            if dis.group(1).lower() == "dismissed" and weight(dis.group(2)) < 8 or undecided(outcome[dis.end(1):]) or "~~" in outcome[:dis.start(1)]:
+                yield f"ledger.md:{n}", f"dismissed without a decision or a reason ({redact(outcome, 'prose')[:60]!r}); write dismissed: <reason>"
+            continue
+        settled = re.match(r"[\W_]*(?:(?:merged into|filed as)\b[\W_]*)?(?:SEC|C)-\d+", outcome, re.I)
+        if ids - filed:
+            yield f"ledger.md:{n}", f"outcome names {', '.join(sorted(ids - filed))}, which is not a filed finding"
+        elif not ids or not settled or undecided(outcome[settled.end():]):
+            yield f"ledger.md:{n}", (f"no outcome ({redact(outcome, 'prose')[:40]!r}); open the cell with the finding's id, "
+                                     "merged into <id>, or dismissed: <reason>")
+    missing = [r for r in reported if r not in cited]
+    if missing:
+        yield "ledger.md", (f"{len(missing)} of {len(reported)} reported candidates are in no row's Sources "
+                            f"({', '.join(missing[:12])}{' ...' if len(missing) > 12 else ''}); go back to each one in the "
+                            "sub-agent's report and file or dismiss it")
 
 
 def scope_section(lines):
@@ -106,14 +240,17 @@ def table_cells(line):
 
 
 def main():
+    sys.stdout.reconfigure(errors="backslashreplace")
     root = sys.argv[1] if len(sys.argv) > 1 else "security-audit"
-    doc = load(os.path.join(root, "findings.json"))
-    findings = doc.get("findings", [])
-    by_id = {f.get("id"): f for f in findings}
-    errors = []
+    errors, leaks = [], []
 
     def err(kind, where, msg):
-        errors.append(f"ERROR [{kind}] {where}: {msg}")
+        errors.append(mask_hits(redact(f"ERROR [{kind}] {where}: {msg}", "prose"), leaks))  # a diagnostic must not print a secret either
+
+    raw_doc = load(os.path.join(root, "findings.json"))
+    doc = normalize(raw_doc, err)
+    findings = doc["findings"]
+    by_id = {f["id"]: f for f in findings}
 
     # ids inside findings.json
     for f in findings:
@@ -128,14 +265,19 @@ def main():
 
     # Every per-finding file must have been assembled: _mapping.json lists the ids assembled
     parts = os.path.join(root, "findings")
+    assembled = set()
     if os.path.isdir(parts):
         files = [n for n in os.listdir(parts) if re.fullmatch(r"C-?\d+\.json", n)]
         mapping = load(os.path.join(parts, "_mapping.json")) if os.path.exists(os.path.join(parts, "_mapping.json")) else {}
+        mapping = shaped(mapping, dict, "findings/_mapping.json", err)
         assembled = {norm_cid(k) for k in mapping}
         missing = sorted(n for n in files if norm_cid(n[:-5]) not in assembled)
         if missing:
             err("assembly", "findings/", f"{len(missing)} of {len(files)} finding files are not in findings.json "
                 f"({', '.join(missing[:6])}{' ...' if len(missing) > 6 else ''}); run assemble_findings.py and render again")
+
+    for where, msg in ledger_errors(root, doc, set(by_id) | assembled):
+        err("ledger", where, msg)
 
     # A P0/P1 is confirmed only by a PoC test or a live check, and always says what was tried
     for f in findings:
@@ -147,30 +289,50 @@ def main():
         if not str(f.get("poc") or "").strip():
             err("proof", f"findings.json {f['id']}", "no poc: name the PoC test and its result, or why none could be written")
 
+    # Every raw scanner result ends as a finding (or part of one) or a dismissal: none may drop out
+    # silently (field audit: a gitleaks hit on a connection string never reached the findings)
+    for t in doc.get("tools") or []:
+        raw = t.get("rawResults")
+        if t.get("status") != "ran" or not isinstance(raw, int) or raw == 0:
+            continue
+        tp, dr = t.get("truePositives"), t.get("dismissedResults")
+        if tp is not None and not isinstance(tp, int):
+            err("triage", f"findings.json tools[{t.get('name')}]", "truePositives must be a number")
+        elif not isinstance(dr, int):
+            err("triage", f"findings.json tools[{t.get('name')}]", f"{raw} raw results but no dismissedResults; "
+                "record how many were dismissed (truePositives + dismissedResults = rawResults)")
+        elif (tp or 0) + dr != raw:
+            err("triage", f"findings.json tools[{t.get('name')}]", f"{raw} raw results, {tp or 0} true and {dr} dismissed: "
+                f"{raw - (tp or 0) - dr} have no outcome; triage them")
+
     text_path = os.path.join(root, "report-text.json")
-    report_text = load(text_path) if os.path.exists(text_path) else {}
-    client_text = (report_text.get("client") or {}).get("findings") or {}
+    raw_text = load(text_path) if os.path.exists(text_path) else {}
+    report_text = dict(shaped(raw_text, dict, "report-text.json", err, required=True))
+    for k in ("client", "internal"):
+        report_text[k] = dict(shaped(report_text.get(k), dict, f"report-text.json {k}", err))
+    client_text = shaped(report_text["client"].get("findings"), dict, "report-text.json client.findings", err)
     # The sub-agents' own names (S2-access-control, fresh-eyes), from their coverage returns
     agent_names = set()
     for rp in glob.glob(os.path.join(root, "coverage", "returns", "*.json")):
         try:
-            with open(rp) as fh:
-                name = str(json.load(fh).get("agent") or "")
-        except (OSError, ValueError):
+            name = str(json.loads(read_text(rp)).get("agent") or "")
+        except (OSError, ValueError, AttributeError, RecursionError):
             continue
         if "-" in name and len(name) > 4:
             agent_names.add(name)
     agent_rx = (re.compile(r"(?<![A-Za-z0-9_-])(?:" + "|".join(map(re.escape, sorted(agent_names, key=len, reverse=True)))
                            + r")(?![A-Za-z0-9_-])") if agent_names else None)
     if os.path.exists(text_path):
-        apps = ((report_text.get("internal") or {}).get("appendices")) or []
+        apps = shaped(report_text["internal"].get("appendices"), list, "report-text.json internal.appendices", err)
         need = required_appendices(doc)
         known_kinds = set(need) | set(ALWAYS) | set(OPTIONAL) | {
             "ai-capability", "ai-sinks", "shard-plan", "key-flow-tracer", "backfill", "poc-review", "variant-search",
-            "guard-matrix", "invariants-fuzzing", "build-artifacts"}
+            "guard-matrix", "invariants-fuzzing", "build-artifacts", "non-security"}
         have = set()
         for i, a in enumerate(apps, 1):
-            kind = a.get("kind")
+            if not shaped(a, dict, f"report-text.json internal.appendices[{i}]", err, required=True):
+                continue
+            kind = str(a.get("kind"))
             if kind not in known_kinds:
                 err("appendix", f"report-text.json internal.appendices[{i}]", f"unknown kind {kind!r} ({a.get('title', '')!r})")
                 continue
@@ -188,8 +350,7 @@ def main():
     for name, path in reports.items():
         if not os.path.exists(path):
             continue
-        with open(path) as fh:
-            lines = fh.read().splitlines()
+        lines = read_text(path).splitlines()
         if name == "report-client.md":
             client_lines = lines
         for n, line in enumerate(lines, 1):
@@ -204,8 +365,15 @@ def main():
     if client_lines is not None:
         name = "report-client.md"
         text = "\n".join(client_lines)
-        for f in findings:  # false positives are left out of the client report
-            if f.get("status") != "false-positive" and f.get("id") not in text:
+        client_cfg = report_text.get("client") or {}
+        full_client = str(client_cfg.get("detail") or "").lower() == "full"
+        shared = {str(x) for x in shaped(client_cfg.get("share"), list, "report-text.json client.share", err)}
+        for fid in sorted(shared - set(by_id)):
+            err("ids", "report-text.json client.share", f"names {fid}, which is not a finding")
+        for f in findings:  # false positives are left out; a summary report shows only the shared findings
+            if f.get("status") == "false-positive" or not (full_client or f.get("id") in shared):
+                continue
+            if f.get("id") not in text:
                 err("ids", name, f"{f['id']} ({f.get('severity')}) does not appear in the client report")
         loc_col = None
         for n, line in enumerate(client_lines, 1):
@@ -214,7 +382,7 @@ def main():
             for rx, why in INTERNAL:
                 m = rx.search(line)
                 if m:
-                    err("internal", f"{name}:{n}", f"{why}: {m.group(0)[:40]!r}")
+                    err("internal", f"{name}:{n}", f"{why}: {m.group(0)!r}" if not m.group(0).startswith("(a") and not m.group(0).startswith("（a") else why)
             m = agent_rx.search(line) if agent_rx else None
             if m:
                 err("internal", f"{name}:{n}", f"sub-agent name {m.group(0)!r}; describe the review in words")
@@ -227,7 +395,7 @@ def main():
                 elif loc_col is not None and loc_col < len(cells) and not set(cells[loc_col]) <= set("-: "):
                     cell = cells[loc_col]
                     if len(PATH_LINE.findall(cell)) > 1 or MANY_LOCATIONS.search(cell) or cell.count("`") > 2:
-                        err("location", f"{name}:{n}", f"more than one location in the cell: {cell[:80]!r}; "
+                        err("location", f"{name}:{n}", f"more than one location in the cell: {redact(cell, 'prose')[:80]!r}; "
                             "keep the main one and list the rest under the description")
             else:
                 loc_col = None
@@ -247,11 +415,64 @@ def main():
     for own, where, text in sources:
         if not isinstance(text, str):
             continue
-        for m in SEC_ID.finditer(text):
-            ref = m.group(0)
+        # Mask the whole text before cutting the context out of it: a cut value has lost its key name.
+        # When masking took an id with it, the references are listed without their context
+        safe, ids = redact(text, "prose"), SEC_ID.findall(text)
+        shown = list(SEC_ID.finditer(safe))
+        aligned = [m.group(0) for m in shown] == ids
+        for i, ref in enumerate(ids):
             if ref != own and ref in by_id:
-                ctx = text[max(0, m.start() - 60):m.end() + 30].replace("\n", " ")
-                refs.append(f"  {where} -> {ref} «{by_id[ref].get('title', '')[:60]}»: …{ctx}…")
+                ctx = (safe[max(0, shown[i].start() - 60):shown[i].end() + 30].replace("\n", " ") if aligned
+                       else "context left out: it holds a secret-looking value")
+                refs.append(f"  {where} -> {ref} «{redact(by_id[ref]['title'], 'prose')[:60]}»: …{ctx}…")
+
+    # No secret value may reach findings, report text or a rendered report: name the secret by type,
+    # location and the masked form redact.py prints, never by value
+    # Scan the decoded strings, not serialized JSON: json.dumps escapes quotes, which hides a quoted
+    # assignment, and client wording left out of a summary report is never rendered to be scanned there
+    def strings(obj):
+        if isinstance(obj, str):
+            yield obj
+        elif isinstance(obj, dict):
+            for k, v in obj.items():
+                yield str(k)
+                yield from strings(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                yield from strings(v)
+
+    # Where each hit is, so one sentence gets fixed instead of a bulk replacement over the whole report
+    # (bench web-9: a regex run to satisfy this check garbled a finding's description)
+    def places(obj, path=""):
+        if isinstance(obj, str):
+            return [path] if find_secrets(obj) or any(secret in obj for _, secret in leaks) else []
+        if isinstance(obj, dict):
+            return [p for k, v in obj.items() for p in places(v, f"{path}.{k}".lstrip("."))]
+        if isinstance(obj, list):
+            return [p for i, v in enumerate(obj)
+                    for p in places(v, f"{path}[{v['id'] if isinstance(v, dict) and v.get('id') else i}]")]
+        return []
+
+    secret_sources = [("findings.json", "\n".join(strings(raw_doc)))]
+    if os.path.exists(text_path):
+        secret_sources.append(("report-text.json", "\n".join(strings(raw_text))))
+    for name, path in reports.items():
+        if os.path.exists(path):
+            secret_sources.append((name, read_text(path)))
+    # gitleaks knows many more token formats. Its generic-api-key rule is left out: it takes ordinary prose for keys
+    found = gitleaks_hits("\n".join(text for _, text in secret_sources))
+    if found is None:
+        print("check_report: gitleaks did not run; reports were checked with the built-in patterns only", file=sys.stderr)
+    leaks += [h for h in found or [] if h[0] != "generic-api-key"]
+    errors[:] = [mask_hits(e, leaks) for e in errors]
+    refs = [mask_hits(r, leaks) for r in refs]
+    for name, text in secret_sources:
+        hits = find_secrets(text) + [f"{rule} (gitleaks)" for rule, secret in leaks if secret in text]
+        if hits:
+            at = places({"findings.json": raw_doc, "report-text.json": raw_text}.get(name))
+            err("secret", name, f"{len(hits)} secret-looking values ({', '.join(sorted(set(hits))[:5])}); "
+                "replace each with the masked form from redact.py"
+                + (f"; at {', '.join(at[:8])}{' ...' if len(at) > 8 else ''}" if at else ""))
 
     for e in errors:
         print(e)
@@ -263,4 +484,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except RecursionError:
+        sys.exit("check_report: a file is nested too deeply to check")

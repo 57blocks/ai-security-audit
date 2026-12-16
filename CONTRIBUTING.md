@@ -17,6 +17,7 @@ npm run build     # validates skills, names and relative links, then writes dist
 
 1. Edit files under `src/`, never under `dist/` directly.
 2. Run `npm run build` and commit `src/` and `dist/` together.
+   After changing a script in `src/skills/sec-core/scripts/`, also run `python3 -m unittest discover -s tests`, and add the case you fixed as a test.
 3. Every skill directory needs `SKILL.md` (for the AI) and `README.md` (for people).
 4. Write new knowledge packs following [docs/pack-format.md](docs/pack-format.md), and register them in the `sec-core` routing table and in [sources.yaml](sources.yaml).
 5. Content taken from another project must be rewritten, not copied, and its source pinned to a commit in `sources.yaml` and listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Only use sources whose license allows it.

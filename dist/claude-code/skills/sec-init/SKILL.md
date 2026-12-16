@@ -22,7 +22,7 @@ Language precedence: the `language=` argument of this run > the language already
    - web3-move: `Move.toml`
    - web3-ton: `*.fc` `*.func` `*.tact` `*.tolk`
    - ai-llm: depends on openai / anthropic / langchain / llamaindex / ai-sdk / vector stores
-   - mobile: `pubspec.yaml`, react-native / expo, `*.xcodeproj` / `*.xcworkspace` / `Podfile`, any `AndroidManifest.xml` (native Android keeps it under `app/src/main/`), `build.gradle(.kts)` applying `com.android.application` or `com.android.library`. A Gradle project is mobile, not web, unless it also has Spring dependencies.
+   - mobile: `pubspec.yaml`, react-native / expo, `*.xcodeproj` / `*.xcworkspace` / `Podfile`, any `AndroidManifest.xml` (native Android keeps it under `app/src/main/`), `build.gradle(.kts)` applying `com.android.application` or `com.android.library`, a `.csproj` with `<UseMaui>true</UseMaui>` or Xamarin references (.NET MAUI / Xamarin apps: the Android and iOS items apply to their manifests, plists and C# code). A Gradle project is mobile, not web, unless it also has Spring dependencies.
    - wallet-dapp: wagmi / viem / ethers / web3.js / @solana/wallet-adapter / stellar-wallets-kit / freighter
 2. **Write the always-on rule** (if a `<!-- 57blocks-security:start -->` block already exists, replace it instead of appending again):
    - Claude Code → `CLAUDE.md` at the project root

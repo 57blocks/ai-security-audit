@@ -123,8 +123,21 @@ def main():
             fail(f"{f['id']}: previousId {old['id']} is already used by another finding; merge them or fix previousId")
         matched.add(old["id"])
         if old.get("status") in ("accepted-risk", "false-positive"):
-            dropped.append((f["id"], old["id"], old["status"]))
-            mapping[f["id"]] = old["id"]  # references to the dropped duplicate point at the kept record
+            # The earlier decision stands unless this audit revalidated it: "reopened" (an expired or unowned
+            # acceptance, a broader impact) makes the record open again, and a new accepted-risk with a named
+            # owner replaces the old acceptance. Otherwise the new duplicate is dropped.
+            reopened = str(f.pop("reopened", "") or "").strip()
+            reaccepted = f.get("status") == "accepted-risk" and f.get("acceptedBy")
+            if not (reopened or reaccepted):
+                dropped.append((f["id"], old["id"], old["status"]))
+                mapping[f["id"]] = old["id"]  # references to the dropped duplicate point at the kept record
+                continue
+            mapping[f["id"]] = old["id"]
+            if reopened:
+                f["status"] = "open"
+                for k in ("acceptedBy", "acceptedReason"):
+                    f.pop(k, None)
+                f["verification"] = f"Reopened: {old['id']} was {old['status']}; {reopened}. " + f.get("verification", "")
             continue
         mapping[f["id"]] = old["id"]
         for k in CARRY:

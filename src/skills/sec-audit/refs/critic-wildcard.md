@@ -44,4 +44,4 @@ For every function in scope that changes state (contracts: every external/public
 3. **State machine**: can the function run out of order (before init, after close, pause, expiry or migration, twice, between the steps of a multi-step flow, while a callback or async message is pending)? Does a failed or bounced step leave state half-updated?
 4. **Docs vs code**: for each claim the README, docs, NatSpec or comments make about this function (limits, fees, who may call, order of steps, what is refunded), find the line that enforces it. A claim with no enforcing line is a candidate.
 
-It returns candidates in the perspective format (initial severity = the matched item's default, often P2), plus the per-function lines that found nothing, so the critic and the ledger can see what was swept.
+It returns candidates in the perspective format (initial severity = the matched item's default, often P2), plus the per-function lines that found nothing, so the critic and the ledger can see what was swept. The sweep ends with one coverage return ([sharding.md](sharding.md) §3) whose `candidates` number those of both passes.

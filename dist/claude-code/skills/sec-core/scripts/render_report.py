@@ -44,6 +44,12 @@ L10N = {
         "proof": {"test": "Verified by test", "live": "Verified on a running instance", "trace": "Traced in code",
                   "unverified": "Needs verification"},
         "priority": "Highest-priority findings:",
+        "priority_count": "{n} Critical/High findings are open; they are listed in the detailed findings report.",
+        "summary_note": "This report gives the overall result only. The detailed findings (locations, descriptions and fixes) are documented separately for the people responsible for fixing them.",
+        "summary_shared": "Findings described in this report: {ids}. The remaining findings are counted above and provided separately.",
+        "h_bycat": "Findings by category",
+        "cat_cols": ["Category", "Critical", "High", "Medium", "Low"],
+        "cat_hardening": "Hardening",
         "scope_repo": "Paths in scope", "scope_commit": "Commit", "scope_out": "Out of scope",
         "scope_method": "Methodology: automated analysis ({tools}) + AI-assisted multi-perspective manual review + adversarial verification of every Critical/High finding.",
         "coverage": "Coverage: {read} of {total} files read in full ({pct}% of in-scope lines); {ep} entry points reviewed; {shards}; {left} files not read in full.",
@@ -81,7 +87,7 @@ L10N = {
         "i_loc": "Location", "i_meta": "Category", "i_issue": "Issue", "i_exploit": "Exploit path", "i_impact": "Impact",
         "i_poc": "PoC", "i_fix": "Fix", "i_rationale": "Severity rationale", "i_cvss": "CVSS", "i_status": "Status",
         "i_onefix": "One-step fix", "i_conf": "confidence", "i_source": "source", "i_pockind": "PoC kind",
-        "t_cols": ["Tool", "Version", "Status", "Raw results", "Confirmed", "Notes"],
+        "t_cols": ["Tool", "Version", "Status", "Raw results", "Confirmed", "Dismissed", "Notes"],
         "d_cols": ["Suspected issue", "Location", "Reason dismissed"],
         "tm_assets": "Assets", "tm_roles": "Privileged roles", "tm_bounds": "Trust boundaries",
         "tm_entries": "Entry points: {n}, numbered E1–E{n} in findings.json threatModel.entryPoints.",
@@ -106,6 +112,12 @@ L10N = {
         "count_cols": ["级别", "发现", "已修复", "已接受风险", "待修复", "其中待确认"],
         "proof": {"test": "已用测试验证", "live": "已在运行环境验证", "trace": "代码追踪成立", "unverified": "待确认"},
         "priority": "最需要优先处理的问题：",
+        "priority_count": "{n} 个严重 / 高危问题尚未修复，详见单独提供的问题明细报告。",
+        "summary_note": "本报告只给出整体结论。逐条的问题明细（位置、描述与修复建议）另有单独文档，供负责修复的人员使用。",
+        "summary_shared": "本报告中详细说明的问题：{ids}。其余问题只计入上方统计，明细单独提供。",
+        "h_bycat": "按类别统计",
+        "cat_cols": ["类别", "严重", "高危", "中危", "低危"],
+        "cat_hardening": "加固",
         "scope_repo": "范围内路径", "scope_commit": "代码版本", "scope_out": "范围外",
         "scope_method": "方法：自动化分析（{tools}）+ AI 辅助的多视角人工审查 + 对每个严重 / 高危问题的对抗性复核。",
         "coverage": "覆盖：{total} 个文件中 {read} 个逐行通读（占范围内代码行的 {pct}%）；接口入口 {ep}已审查；{shards}；{left} 个文件未逐行通读。",
@@ -143,7 +155,7 @@ L10N = {
         "i_loc": "位置", "i_meta": "类别", "i_issue": "问题", "i_exploit": "利用路径", "i_impact": "影响",
         "i_poc": "PoC", "i_fix": "修复", "i_rationale": "定级理由", "i_cvss": "CVSS", "i_status": "状态",
         "i_onefix": "一键修复", "i_conf": "置信度", "i_source": "来源", "i_pockind": "验证方式",
-        "t_cols": ["工具", "版本", "状态", "原始结果", "确认为真", "说明"],
+        "t_cols": ["工具", "版本", "状态", "原始结果", "确认为真", "已排除", "说明"],
         "d_cols": ["疑似问题", "位置", "排除理由"],
         "tm_assets": "资产", "tm_roles": "特权角色", "tm_bounds": "信任边界",
         "tm_entries": "接口入口：{n} 个，在 findings.json threatModel.entryPoints 中编号 E1–E{n}。",
@@ -432,11 +444,23 @@ def coverage_line(L, doc):
 
 
 # ---------- client report ----------
+def client_detail(ct):
+    """summary (default): counts and categories only, plus the findings listed in client.share;
+    full: every finding with its location, description and fix."""
+    return "full" if str(ct.get("detail") or "").lower() == "full" else "summary"
+
+
+def detailed_in_client(ct, f):
+    return client_detail(ct) == "full" or f.get("id") in set(ct.get("share") or [])
+
+
 def client_report(L, doc, text, findings):
     proj, scope = doc.get("project") or {}, doc.get("scope") or {}
     ct = text.get("client") or {}
     cf = ct.get("findings") or {}
     shown = [f for f in findings if f.get("status") != "false-positive"]
+    full = client_detail(ct) == "full"
+    detailed = [f for f in shown if detailed_in_client(ct, f)]
     d = Doc()
     d.h(1, L["client_title"].format(name=proj.get("name", "")))
     d.p(L["meta"].format(client=proj.get("client", ""), date=scope.get("date", ""),
@@ -454,10 +478,25 @@ def client_report(L, doc, text, findings):
                      sum(f.get("confidence") == "needs-verification" for f in fs)])
     d.table(L["count_cols"], rows)
     top = [f for f in shown if f["severity"] in ("P0", "P1") and f.get("status", "open") == "open"]
-    if top:
+    top_shown = [f for f in top if f in detailed]
+    if top_shown:
         d.p(L["priority"])
         d.ul([f"**{f['id']}** {cf.get(f['id'], {}).get('title') or f['title']}"
-          + L["paren"].format(x=L["sev"][f["severity"]] + " · " + proof(L, f)) for f in top])
+          + L["paren"].format(x=L["sev"][f["severity"]] + " · " + proof(L, f)) for f in top_shown])
+    if len(top_shown) < len(top):
+        d.p(L["priority_count"].format(n=len(top) - len(top_shown)))
+    if not full:
+        # Summary client report (the default): counts by category instead of per-finding details,
+        # so nothing goes to the client that a person has not chosen to share
+        cats = {}
+        for f in shown:
+            c = str(cf.get(f["id"], {}).get("category") or "").strip() or L["cat_hardening"]
+            cats.setdefault(c, {k: 0 for k in ORDER})[f["severity"]] += 1
+        d.h(3, L["h_bycat"])
+        d.table(L["cat_cols"], [[c, *[n[k] for k in ORDER]] for c, n in
+                                sorted(cats.items(), key=lambda kv: [-kv[1][k] for k in ORDER])])
+        if detailed:
+            d.p(L["summary_shared"].format(ids=", ".join(f["id"] for f in detailed)))
 
     d.h(2, L["h_scope"])
     tools = ", ".join(t.get("name", "") for t in doc.get("tools") or []) or "—"
@@ -477,7 +516,9 @@ def client_report(L, doc, text, findings):
     d.p(ct.get("systemOverview", ""))
 
     d.h(2, L["h_findings"])
-    for f in [f for f in shown if has_section(f)]:
+    if not full:
+        d.p(L["summary_note"])
+    for f in [f for f in detailed if has_section(f)]:
         c = cf.get(f["id"], {})
         locs = f.get("location") or []
         d.open(f"finding {f['severity'].lower()}")
@@ -492,20 +533,21 @@ def client_report(L, doc, text, findings):
         d.field(L["f_rec"], c.get("recommendation") or f.get("recommendation"))
         d.field(L["f_res"], resolution(L, f) + ((" " + L["f_notreval"]) if f.get("notRevalidated") else ""))
         d.close()
-    hard = [f for f in shown if not has_section(f)]
+    hard = [f for f in detailed if not has_section(f)]
     if hard:
         d.h(3, L["h_hardening"])
         d.table(L["h_cols"], [[f["id"], cf.get(f["id"], {}).get("title") or f["title"],
                                f"`{f['location'][0]}`" if f.get("location") else "",
                                cf.get(f["id"], {}).get("recommendation") or f.get("recommendation", ""),
                                L["status"].get(f.get("status", "open"), f.get("status"))] for f in hard], "hardening")
-    d.h(3, L["h_central"])
     cent = ct.get("centralization") or []
-    if cent:
-        d.table(L["c_cols"], [[r.get("role", ""), r.get("power", ""), r.get("impact", ""), r.get("mitigation", "")]
-                              for r in cent])
-    else:
-        d.p(L["none"])
+    if full:  # privileged powers are details too: only in the full client report
+        d.h(3, L["h_central"])
+        if cent:
+            d.table(L["c_cols"], [[r.get("role", ""), r.get("power", ""), r.get("impact", ""), r.get("mitigation", "")]
+                                  for r in cent])
+        else:
+            d.p(L["none"])
     if ct.get("invariantTests"):
         d.h(3, L["h_invariants"])
         d.blocks_from(ct["invariantTests"])
@@ -577,7 +619,8 @@ def internal_report(L, doc, text, findings):
 
     d.h(2, L["h_tools"])
     d.table(L["t_cols"], [[t.get("name", ""), t.get("version", ""), t.get("status", ""), t.get("rawResults", ""),
-                           t.get("truePositives", ""), t.get("note", "")] for t in doc.get("tools") or []])
+                           t.get("truePositives", ""), t.get("dismissedResults", ""), t.get("note", "")]
+                          for t in doc.get("tools") or []])
     d.h(2, L["h_dismissed"])
     dis = doc.get("dismissed") or []
     d.table(L["d_cols"], [[x.get("summary", ""), f"`{x['location']}`" if x.get("location") else "", x.get("reason", "")]

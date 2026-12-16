@@ -226,13 +226,16 @@ GRADLE_MAP = re.compile(r"""[:=]\s*["']([A-Za-z][\w\-]*(?:\.[\w\-]+)+):([\w.\-]+
 GRADLE_LOCAL = re.compile(r"\b(?:project|projects|files|fileTree|gradleApi|localGroovy|gradleTestKit|gradleKotlinDsl)\s*[(.]|\blibs\.[\w.]+")
 
 
+READ = "\x00"  # stands for a coordinate that was read
+
+
 def parse_gradle(path, text):
     code = blank(text, "//")
-    out, spans = [], []
+    out, left, spans = [], [], []
     for rx in (COORD, MAP_COORD, NO_VERSION):
         for m in rx.finditer(code):
             out.append(("Maven", f"{m.group(1)}:{m.group(2)}", m.group(3) if rx.groups > 2 else None, lineno(code, m.start())))
-            spans.append((lineno(code, m.start()), lineno(code, m.end())))
+            spans.append(m.span())
     for m in GRADLE_PLUGIN.finditer(code):
         pid = ("org.jetbrains.kotlin." if m.group(1) == "kotlin" else "") + m.group(2)
         out.append(("Maven", plugin(pid), m.group(3) or f"${m.group(4)}", lineno(code, m.start())))
@@ -242,19 +245,29 @@ def parse_gradle(path, text):
         out.append(("Maven", f"{m.group(1)}:{m.group(2)}", ver, lineno(code, m.start())))
     for m in GRADLE_MAP.finditer(code):
         out.append(("Maven", f"{m.group(1)}:{m.group(2)}", f"${m.group(3)}" if m.group(3) else None, lineno(code, m.start())))
-        spans.append((lineno(code, m.start()), lineno(code, m.end())))
+        spans.append(m.span())
     # an interpolated group or name cannot be resolved: list the line
-    left = [(lineno(code, m.start()), m.group(0)) for m in re.finditer(r"""["'](?=[^"'\n]*\$)[\w.\-${}]+:[\w.\-${}]+:[^"'\s]+["']""", code)
-            if not any(a <= lineno(code, m.start()) <= b for a, b in spans)]
-    seen = {n for a, b in spans for n in range(a, b + 1)} | {n for n, _ in left}
+    for m in re.finditer(r"""["'](?=[^"'\n]*\$)[\w.\-${}]+:[\w.\-${}]+:[^"'\s]+["']""", code):
+        if not any(a < m.end() and m.start() < b for a, b in spans):
+            left.append((lineno(code, m.start()), m.group(0)))
+            spans.append(m.span())
+    # What was read is replaced by a marker, so the rest of its line (a second declaration) is still looked at
+    rest = list(code)
+    for a, b in spans:
+        rest[a:b] = [c if c == "\n" else READ for c in code[a:b]]
+    rest = "".join(rest)
     for m in re.finditer(r"\bdependencies\s*\{", code):
-        first = lineno(code, m.start())
-        body = code[m.start():block_at(code, m.end() - 1)]
-        for i, raw in enumerate(body.split("\n")):
-            line = re.sub(r"^.*?\bdependencies\s*\{", "", raw) if i == 0 else raw
-            if first + i in seen or GRADLE_KNOWN.match(line.strip()) or GRADLE_LOCAL.search(line):
+        # statement by statement: one line may hold several, between ";" and braces
+        for st in re.finditer(r'(?:"(?:[^"\\\n]|\\.)*"|' + r"'(?:[^'\\\n]|\\.)*'|[^;{}\n])+", rest[m.end():block_at(code, m.end() - 1)]):
+            text_ = st.group(0).strip()
+            known = READ in text_ or GRADLE_LOCAL.search(text_)
+            # implementation("g:a:1.0", deps.b): an argument after the ones that were read
+            args = re.sub(GRADLE_LOCAL.pattern + r"(?:[^()]*\))?", READ, text_)
+            if GRADLE_KNOWN.match(text_) or known and not re.search(r",\s*[A-Za-z_][\w.]*\s*(?:\(|,|\)|$)", args):
                 continue
-            left.append((first + i, line.strip()))
+            start = m.end() + st.start()
+            whole = code[start:start + len(st.group(0))].strip()
+            left.append((lineno(code, start + len(st.group(0)) - len(st.group(0).lstrip())), whole))
     return out, left
 
 

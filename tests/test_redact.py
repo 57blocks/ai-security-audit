@@ -301,6 +301,14 @@ class SecondRound(unittest.TestCase):
         self.strict("secrets.json", '{"https://bob:hunterpw@host.io": 1}')
         self.assertIn("NEXT_KEY=", R.redact_input('# don\'t\nA="x" # it\'s\nNEXT_KEY=1\n', ".env"))
 
+    def test_every_masking_rule_also_detects(self):
+        for t in ("run it with --password %s", "ENV DB_PASSWORD %s", "CREATE USER x IDENTIFIED BY '%s'", "password: |\n  %s\n", "api_key: >-\n  %s\nnext: 1\n"):
+            found = R.find_secrets(t % RAND)
+            self.assertTrue(found, t)
+            self.assertNotIn(RAND, str(found))
+        for t in ("pass --password <value> on the command line", "the --token option reads src/auth/token.ts", "password: |\n  see the vault\n"):
+            self.assertEqual(R.find_secrets(t), [], t)
+
     def test_public_values_in_prose(self):
         b58 = "TokenkegQfeZyiNwAJbNbGKPFXCwuBvf9Ss623VQ5DA"
         for t in ('token = "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984"', "token: " + b58, "auth: G" + "A5ZSEJYB3" * 6 + "A", 'SEED: "position-v2-ab12cd34"', "sig = 0x" + HEX64,

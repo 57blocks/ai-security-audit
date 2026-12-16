@@ -172,6 +172,21 @@ versionCatalogs { libs { version("ok", "4.0"); library("http", "com.sq", "http")
         found, _ = D.parse_gradle("", 'plugins {\n kotlin("jvm") version "1.4.0"\n id("a.b").version("2.5.0")\n id("c.d") version springVersion\n id("e.f") version libs.versions.x.get()\n}')
         self.assertEqual({n.split(":")[0]: v for _, n, v, _ in found}, {"org.jetbrains.kotlin.jvm": "1.4.0", "a.b": "2.5.0", "c.d": "$springVersion", "e.f": "$libs.versions.x.get"})
 
+    def test_gradle_declarations_sharing_a_line(self):
+        for line, read, lost in (
+                ('implementation("g:known:1.0"); implementation(deps.custom)', ["g:known"], ["implementation(deps.custom)"]),
+                ('implementation(libs.okhttp); implementation(deps.custom)', [], ["implementation(deps.custom)"]),
+                ('implementation project(":core"); api deps.custom', [], ["api deps.custom"]),
+                ('if (a) { implementation("g:known:1.0") } else { implementation(deps.custom) }', ["g:known"], ["implementation(deps.custom)"]),
+                ('implementation("g:known:1.0"); implementation("$grp:x:1.0")', ["g:known"], ['"$grp:x:1.0"']),
+                ('implementation "g:known:1.0", deps.custom', ["g:known"], ['implementation "g:known:1.0", deps.custom']),
+                ('implementation libs.a, deps.custom', [], ["implementation libs.a, deps.custom"]),
+                ('implementation("g:a:1.0"); api("g:b:2.0") { exclude group: "z", module: "y" }', ["g:a", "g:b"], []),
+                ('implementation files("a.jar", "b.jar"); implementation(platform(libs.bom))', [], [])):
+            found, left = D.parse_gradle("", "dependencies {\n    " + line + "\n}\n")
+            self.assertEqual(sorted(names(found)), read, line)
+            self.assertEqual(left, [(2, x) for x in lost], line)
+
     def test_yarn_resolution_paths(self):
         doc = {"resolutions": {"**/lodash": "1.0", "webpack/minimist": "2.0", "@babel/core/semver": "3.0", "x/@s/y@^1": "4.0"}}
         self.assertEqual(names(D.parse_package_json("", json.dumps(doc))[0]), {"lodash": "1.0", "minimist": "2.0", "semver": "3.0", "@s/y": "4.0"})

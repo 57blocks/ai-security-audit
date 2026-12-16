@@ -98,6 +98,20 @@ class CheckReport(unittest.TestCase):
             self.errors("x")
             self.assertNotIn("Summer2024x", self.out, t)
 
+    def test_missing_required_parts_are_errors(self):
+        good = {"project": {}, "scope": {}, "tools": [], "findings": []}
+        self.doc = good
+        self.assertEqual(self.errors("format"), [])
+        self.doc = None
+        self.assertTrue(self.errors("format"))
+        for k in good:
+            for bad in ({**good, k: None}, {x: v for x, v in good.items() if x != k}):
+                self.doc = bad
+                self.assertEqual(len(self.errors("format")), 1, bad)
+        self.doc = good
+        self.write("report-text.json", "null")
+        self.assertEqual(len(self.errors("format")), 1)
+
     def test_table_forms(self):
         self.write("coverage/returns/x.json", {"agent": "a", "candidates": {"1": "x"}})
         self.write("ledger.md", "Candidate | **Outcome** | Sources\n---|---|---\na \\| b | SEC-001 | a#1\n")

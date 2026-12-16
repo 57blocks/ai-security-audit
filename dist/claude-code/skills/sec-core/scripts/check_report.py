@@ -103,20 +103,21 @@ def read_text(path):
         return fh.read()
 
 
-def shaped(x, kind, where, err):
-    """x when it has the JSON type the schema gives it, else an empty one and an error; a missing value is just empty."""
+def shaped(x, kind, where, err, required=False):
+    """x when it has the JSON type the schema gives it, else an empty one and an error. A missing or null value is
+    an error when the schema requires it (an audit with nothing to check must not pass), else just empty."""
     if isinstance(x, kind):
         return x
-    if x is not None:
-        err("format", where, f"must be {'an object' if kind is dict else 'a list'}, is {type(x).__name__}")
+    if x is not None or required:
+        err("format", where, f"must be {'an object' if kind is dict else 'a list'}, is {'missing or null' if x is None else type(x).__name__}")
     return kind()
 
 
 def normalize(doc, err):
     """findings.json with the types the checks below rely on; every deviation is an error, none a traceback."""
-    doc = dict(shaped(doc, dict, "findings.json", err))
+    doc = dict(shaped(doc, dict, "findings.json", err, required=True))
     findings = []
-    for i, f in enumerate(shaped(doc.get("findings"), list, "findings.json findings", err)):
+    for i, f in enumerate(shaped(doc.get("findings"), list, "findings.json findings", err, required=True)):
         if not isinstance(f, dict) or not isinstance(f.get("id"), str):
             err("format", f"findings.json findings[{i}]", "must be an object with a string id; not checked further")
             continue
@@ -133,9 +134,9 @@ def normalize(doc, err):
             f["location"] = [f"{x.get('file') or x.get('path')}:{x.get('line', 1)}" if isinstance(x, dict) else str(x) for x in loc]
         findings.append(f)
     doc["findings"] = findings
-    doc["tools"] = [t for t in shaped(doc.get("tools"), list, "findings.json tools", err) if shaped(t, dict, "findings.json tools[]", err)]
+    doc["tools"] = [t for t in shaped(doc.get("tools"), list, "findings.json tools", err, required=True) if shaped(t, dict, "findings.json tools[]", err, required=True)]
     for k in ("project", "scope", "coverage"):
-        doc[k] = dict(shaped(doc.get(k), dict, f"findings.json {k}", err))
+        doc[k] = dict(shaped(doc.get(k), dict, f"findings.json {k}", err, required=k != "coverage"))
     for part, k in (("project", "domains"), ("scope", "paths"), ("scope", "excluded")):
         v = doc[part].get(k)
         doc[part][k] = [str(x) for x in (shaped([v] if isinstance(v, str) else v, list, f"findings.json {part}.{k}", err))]
@@ -306,7 +307,7 @@ def main():
 
     text_path = os.path.join(root, "report-text.json")
     raw_text = load(text_path) if os.path.exists(text_path) else {}
-    report_text = dict(shaped(raw_text, dict, "report-text.json", err))
+    report_text = dict(shaped(raw_text, dict, "report-text.json", err, required=True))
     for k in ("client", "internal"):
         report_text[k] = dict(shaped(report_text.get(k), dict, f"report-text.json {k}", err))
     client_text = shaped(report_text["client"].get("findings"), dict, "report-text.json client.findings", err)
@@ -329,7 +330,7 @@ def main():
             "guard-matrix", "invariants-fuzzing", "build-artifacts", "non-security"}
         have = set()
         for i, a in enumerate(apps, 1):
-            if not shaped(a, dict, f"report-text.json internal.appendices[{i}]", err):
+            if not shaped(a, dict, f"report-text.json internal.appendices[{i}]", err, required=True):
                 continue
             kind = str(a.get("kind"))
             if kind not in known_kinds:

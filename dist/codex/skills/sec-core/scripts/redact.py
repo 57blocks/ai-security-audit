@@ -303,7 +303,7 @@ def find_secrets(text):
 
     links = []
     _sub_links(text, lambda m: links.append(m) or (None if _keep_literal(m) else ""))
-    for rx, matches in [(LINK, links)] + [(r, r.finditer(text)) for r in (PARAM, PAIR, TF_DEFAULT, XML_ELEM, XML_NAMED, PLIST, INLINE, UNQUOTED)]:
+    for rx, matches in [(LINK, links)] + [(r, r.finditer(text)) for r in (PARAM, PAIR, TF_DEFAULT, BLOCK, COMMAND, XML_ELEM, XML_NAMED, PLIST, INLINE, UNQUOTED)]:
         for m in matches:
             v = m.group("val")
             if rx is UNQUOTED:

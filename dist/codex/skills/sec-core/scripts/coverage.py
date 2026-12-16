@@ -163,11 +163,14 @@ ITEM_STATUS = {"candidate": 2, "clear": 2, "not-reached": 0}
 
 def config_kind(rel, name):
     """pipeline / build-config / deploy-config for CI, build and deployment files, else None."""
-    if matches(rel, PIPELINE_FILES):
+    # .yml and .yaml are the same thing: a pattern for one covers the other
+    other = {".yml": ".yaml", ".yaml": ".yml"}.get(os.path.splitext(name)[1].lower())
+    names = [(rel, name)] + ([(os.path.splitext(rel)[0] + other, os.path.splitext(name)[0] + other)] if other else [])
+    if any(matches(r, PIPELINE_FILES) for r, _ in names):
         return "pipeline"
-    if matches(name, BUILD_FILES):
+    if any(matches(n, BUILD_FILES) for _, n in names):
         return "build-config"
-    if matches(name, DEPLOY_FILES) or matches(rel, DEPLOY_FILES):
+    if any(matches(n, DEPLOY_FILES) or matches(r, DEPLOY_FILES) for r, n in names):
         return "deploy-config"
     return None
 

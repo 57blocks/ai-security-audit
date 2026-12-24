@@ -57,16 +57,19 @@ For each shard, choose the perspectives that have attack surface in that shard's
 
 **Give every read group one owner.** Assign each of the shard's `readGroups` to exactly one perspective, the one whose items concern most of that code: routes, controllers, guards and middleware → access control or authentication; services and domain rules that change money, balances, quotas or state → business logic and funds; parsers, renderers, query builders, uploads → injection and parsing; deployment, configuration and pipelines → deployment and supply chain. A perspective owns at most one code group (plus a configuration group, above); when a shard has more groups than perspectives, add a second sub-agent for the perspective with the most surface rather than doubling a group's owner. The owner reads every unit of its group in full and returns it `read`. The other perspectives read only what their traces reach and return those units `entry-only`; they do not re-read a group they do not own. Write a **read-group assignment table** per shard (group, units, lines, owner) into the internal report appendix.
 
+**Second reading (smart-contract domains).** One reader per line leaves the code that moves value read once, and two runs of the same audit then miss different issues in it. When the audit has a smart-contract domain, pick per audited shard the one or two code groups that hold the most value writes (the funds/accounting write table rows and the invariants that touch funds; break ties by `risk`), and give each a **second reader**: a perspective other than the owner whose items also concern that code (for a group owned by funds flow, state and upgrade or oracle and price; for one owned by permissions, funds flow). The second reader reads the group in full against its own items, as if it owned it, and still owns its own group; no sub-agent is added. Its brief names it on a line of its own, `Read in full (second reading): S1-R2 — <units>`, and its coverage return lists the group in `"secondRead": ["S1-R2"]`, so coverage.py records it as a second reading rather than as an owner reading outside its group. Candidates it finds in the group are its own, not hand-offs. Write the choice (groups, owners, second readers, the reason each group was chosen) into the shard plan appendix. Skip it for a group whose second reader would then own more than 12,000 lines in all, and say so.
+
 **Hand-offs.** An owner reads code that other perspectives also care about. While reading, it notes anything that matches another perspective's concern (a missing ownership check seen by the funds owner, an unchecked amount seen by the access-control owner) as a candidate tagged `hand-off: <perspective>`, with location and one line; it does not trace it. Hand-off candidates join the ledger like any other, and the main agent gives each to the named perspective's items in Step 4. Caps and merging: sec-audit Step 3.
 
 Each perspective brief adds:
-- the units of the read group it owns (paths and slice ranges, from `readGroups`), to read in full, or none;
+- the units of the read group it owns (paths and slice ranges, from `readGroups`), to read in full, or none; and the units of any group it reads as second reader;
 - the shard's file list from `inventory.json` (paths only) and the shared-context directories, read-only, to trace into;
 - the whole threat model and the entry-point ids that fall in the shard;
 - the instruction to read code outside the shard only to follow a call, and to report a candidate there under the file where the flaw is;
 - a **coverage return** at the end of its final message, a JSON block in this form:
   ```json
   {"agent": "S2-access-control", "shard": "S2", "owns": ["S2-R1"],
+   "secondRead": [],
    "files": {"<path>": "read" | "entry-only" | "not-read"},
    "entryPoints": {"E12": "reviewed" | "not-reviewed"},
    "items": {"WEB-11": "candidate" | "clear" | "not-reached"},

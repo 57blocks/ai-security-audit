@@ -40,6 +40,32 @@ Floors (to stop high-impact issues being folded into a P2):
 
 When the level and the vector disagree, fix whichever is wrong and say so in `severityRationale`; a finding whose vector meets a floor but is rated below it needs a rationale citing a downgrade rule from this file.
 
+## Downgrade tags
+A finding rated below its matched item's default level names the rule that lowers it, as a tag in `severityRationale` (check_report.py rejects a downgrade without one). Use the tag of the rule you applied; several may apply.
+
+| Tag | Rule |
+|---|---|
+| `[SEV-item-variant]` | The matched item's own variant level ("P2 when …") |
+| `[SEV-exploitability]` | Rating rules: admin privileges or a chain of several vulnerabilities needed, one level lower |
+| `[SEV-trust-model]` | The trust model and the owner-only/centralization rule (funds rules) |
+| `[SEV-no-exploit-today]` | "No exploit today": at most one level below the code's impact |
+| `[SEV-high-vs-medium]` | High (P1) vs Medium (P2) for fund-accounting bugs |
+| `[SEV-griefing]` | Griefing cap, and "a freeze is not a theft" |
+| `[SEV-liveness]` | Liveness issue with no attacker that an admin can recover |
+| `[SEV-cvss-ceiling]` | A ceiling in "CVSS 4.0 vector" |
+| `[SEV-web-idor]` | The IDOR levels under web / AI |
+| `[SEV-web-local-tool]` | Local stdio MCP server or CLI tool preconditions |
+| `[SEV-web-privileged-role]` | A privileged role such as manager or delegated admin must trigger it |
+| `[SEV-web-needs-secret]` | The attacker must already hold another secret or the victim's own factor |
+| `[SEV-web-nondefault-config]` | Only when the operator changes the default configuration |
+| `[SEV-p2-no-victim]` | "Every P2 names its victim": no one else harmed, so P3 |
+| `[SEV-no-impact]` | P3: no fund impact and no function made permanently unusable |
+| `[SEV-unwritable-path]` | Evidence rule: the exploit path cannot be written, so P2 `needs-verification` |
+
+A P3 below its item's default carries `[SEV-no-impact]`, `[SEV-trust-model]` or `[SEV-p2-no-victim]`. A finding two or more levels below its item's default cannot rest on `[SEV-no-exploit-today]` alone.
+
+**Reachability is judged from the attacker's entry points.** "Unreachable", "no caller does this" and "the SDK always passes the right value" are claims about honest callers. Before any downgrade or dismissal on reachability, list the entry points an attacker can call directly (a public instruction or function, a message anyone can send, a transaction built without the official SDK or frontend) and show the line that rejects the harmful input on each of them. Behaviour of the official client, SDK, router or keeper is not a protection unless the on-chain or server code enforces it.
+
 ## Calibration rules (correct systematic over- or under-rating)
 **Starting point**: the default level of the matched checklist item; a variant level written in the item body ("P1 when …", "rate as P1") takes precedence over the default. Write a `severityRationale` when deviating. The generic calibration bullets below (High vs Medium for accounting, "no exploit today", the freeze rules) adjust a level that the item leaves open; they do not lower an item's explicit variant level, which only the trust-model and owner-only rules can lower, with the item's level quoted in `severityRationale`.
 

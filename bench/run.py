@@ -267,6 +267,22 @@ def collect_audit_dir(t, root):
         dest = RESULTS / t["id"]
         # Build outputs (cargo target/, node_modules) are not results and can be gigabytes per PoC project
         shutil.copytree(audit_dir, dest, ignore=shutil.ignore_patterns("raw", "target", "node_modules", ".cargo"))
+        assemble_if_missing(dest)
+
+
+def assemble_if_missing(dest):
+    """A run that stopped before Step 5 leaves finding files but no findings.json (web-12 r2, 0.2.2 release round).
+    Assemble the results copy so it can be graded like the others, and mark that the runner did it."""
+    parts = dest / "findings"
+    if (dest / "findings.json").exists() or not (parts / "_meta.json").exists() or not list(parts.glob("C-*.json")):
+        return
+    script = PLUGIN_DIR / "skills" / "sec-core" / "scripts" / "assemble_findings.py"
+    r = subprocess.run([sys.executable, str(script), str(dest)], capture_output=True, text=True)
+    ok = r.returncode == 0 and (dest / "findings.json").exists()
+    (dest / "assembled-by-runner.txt").write_text(
+        "findings.json was assembled by bench/run.py from the finding files the audit left; the audit itself stopped before Step 5.\n"
+        if ok else f"assemble_findings.py failed:\n{r.stdout}\n{r.stderr}\n")
+    print(f"  {dest.name}: {'assembled findings.json from the finding files' if ok else 'could not assemble findings.json'}")
 
 
 def codex_setup():

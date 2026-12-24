@@ -226,6 +226,72 @@ def ledger_errors(root, doc, filed):
                             "sub-agent's report and file or dismiss it")
 
 
+SEV_TAG = re.compile(r"\[(SEV-[a-z0-9-]+)\]")
+SEV_TAGS = {"SEV-item-variant", "SEV-exploitability", "SEV-trust-model", "SEV-no-exploit-today", "SEV-high-vs-medium",
+            "SEV-griefing", "SEV-liveness", "SEV-cvss-ceiling", "SEV-web-idor", "SEV-web-local-tool",
+            "SEV-web-privileged-role", "SEV-web-needs-secret", "SEV-web-nondefault-config", "SEV-p2-no-victim",
+            "SEV-no-impact", "SEV-unwritable-path"}
+P3_TAGS = {"SEV-no-impact", "SEV-trust-model", "SEV-p2-no-victim"}
+DISMISS_CATEGORIES = ("already-protected", "trusted-role", "unreachable", "not-realistic", "defense-in-depth",
+                      "by-design", "false-positive", "duplicate", "out-of-scope")
+ITEM_HEAD = re.compile(r"^###\s+([A-Z][A-Z0-9]*-\d+)\b[^\n]*?·\s*default\s+(P[0-3])", re.M)
+
+
+def item_defaults():
+    """Default level of every checklist item, read from the knowledge packs next to sec-core
+    (`### W3-18 Title · default P1`). Empty when the packs are not there."""
+    skills = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    found = {}
+    for path in glob.glob(os.path.join(skills, "*", "SKILL.md")) + glob.glob(os.path.join(skills, "*", "refs", "*.md")):
+        try:
+            for m in ITEM_HEAD.finditer(read_text(path)):
+                found.setdefault(m.group(1), m.group(2))
+        except OSError:
+            continue
+    return found
+
+
+def severity_errors(findings, defaults):
+    """A finding below its item's default level names the severity.md rule that lowers it."""
+    out = []
+    for f in findings:
+        if f.get("status") in ("fixed", "false-positive"):
+            continue
+        sev, default = str(f.get("severity") or ""), defaults.get(str(f.get("category") or "").strip())
+        if not default or sev not in ("P0", "P1", "P2", "P3"):
+            continue
+        drop = int(sev[1]) - int(default[1])
+        if drop <= 0:
+            continue
+        tags = set(SEV_TAG.findall(str(f.get("severityRationale") or "")))
+        where = f"findings.json {f.get('id')}"
+        for t in sorted(tags - SEV_TAGS):
+            out.append((where, f"unknown downgrade tag [{t}]; use a tag from severity.md \"Downgrade tags\""))
+        tags &= SEV_TAGS
+        if not tags:
+            out.append((where, f"{sev} is below the {default} default of {f.get('category')} but severityRationale names no "
+                        "rule: add the severity.md downgrade tag that applies, or return to the default level"))
+        elif drop >= 2 and tags == {"SEV-no-exploit-today"}:
+            out.append((where, f"{sev} is {drop} levels below the {default} default of {f.get('category')} on "
+                        "[SEV-no-exploit-today] alone, which lowers at most one level"))
+        if sev == "P3" and tags and not tags & P3_TAGS:
+            out.append((where, f"P3 below the {default} default of {f.get('category')}: say why there is no fund or functional "
+                        "impact with [SEV-no-impact] (or [SEV-trust-model] / [SEV-p2-no-victim] when that rule applies)"))
+    return out
+
+
+def dismissal_errors(doc):
+    """Every dismissal names its kind, so the dismissal review can take the weak kinds whatever their level."""
+    out = []
+    for i, d in enumerate(doc.get("dismissed") or [], 1):
+        if not isinstance(d, dict):
+            continue
+        cat = d.get("category")
+        if cat not in DISMISS_CATEGORIES:
+            out.append((f"findings.json dismissed[{i}]", f"category {cat!r}; use one of {', '.join(DISMISS_CATEGORIES)}"))
+    return out
+
+
 def scope_section(lines):
     """Lines of the client report's section 2 (Scope and its Limitations)."""
     start = next((i for i, l in enumerate(lines) if re.match(r"^##\s*2\b", l)), None)
@@ -288,6 +354,11 @@ def main():
                 "passing PoC test or live check is at most likely")
         if not str(f.get("poc") or "").strip():
             err("proof", f"findings.json {f['id']}", "no poc: name the PoC test and its result, or why none could be written")
+
+    for where, msg in severity_errors(findings, item_defaults()):
+        err("severity", where, msg)
+    for where, msg in dismissal_errors(doc):
+        err("dismissal", where, msg)
 
     # Every raw scanner result ends as a finding (or part of one) or a dismissal: none may drop out
     # silently (field audit: a gitleaks hit on a connection string never reached the findings)

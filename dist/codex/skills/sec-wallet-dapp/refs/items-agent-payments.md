@@ -1,6 +1,6 @@
 # sec-wallet-dapp items: agent payments and agent wallets
 
-Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model and platform guarantees apply to every item here. Session-key scope for smart accounts is WAL-53 and ERC-7715 permission requests are covered there; this file covers HTTP payment protocols such as x402 and wallets driven by an AI agent.
+Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section applies to every item here. Session-key scope for smart accounts is WAL-53 and ERC-7715 permission requests are covered there; this file covers HTTP payment protocols such as x402 and wallets driven by an AI agent.
 
 Attacker model: the paying agent reads attacker-controlled content (web pages, API responses, tool output), and any HTTP server can answer `402 Payment Required` with its own terms. A limit the agent can change is not a limit.
 

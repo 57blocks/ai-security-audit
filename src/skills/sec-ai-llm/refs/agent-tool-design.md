@@ -1,6 +1,6 @@
 # Security design patterns for agents and tools
 
-Use with group B (AI-08–23) of [SKILL.md](../SKILL.md). The goal is not "make the model immune to injection" (impossible), but **ensure a successful injection still cannot reach dangerous capabilities**.
+Use with AI-08–23 in [items-tools.md](items-tools.md). The goal is not "make the model immune to injection" (impossible), but **ensure a successful injection still cannot reach dangerous capabilities**.
 
 ## 0. Threat triage first: Rule of Two / lethal trifecta
 

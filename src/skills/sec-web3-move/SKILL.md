@@ -1,7 +1,7 @@
 ---
 name: sec-web3-move
 description: >-
-  Security checklist for Move smart contracts (Sui, Aptos and Initia). Triggers when the project contains Move.toml or sources/**/*.move: capabilities and abilities (copy/drop/store/key), object ownership and shared objects, visibility (public/public(package)/friend/entry), init/OTW, Coin/Balance/TreasuryCap, Aptos signer/SignerCapability/ConstructorRef, Fungible Asset and dispatchable hooks, randomness, upgrade policy and version gating, oracles, flash-loan hot potato, PTB composition attacks.
+  Security checklist for Move smart contracts (Sui, Aptos and Initia). Triggers when the project contains Move.toml or sources/**/*.move: capabilities and abilities (copy/drop/store/key), object ownership and shared objects, visibility (public/public(package)/friend/entry), init/OTW, Coin/Balance/TreasuryCap, Aptos signer/SignerCapability/ConstructorRef, Fungible Asset and dispatchable hooks, randomness, upgrade policy and version gating, oracles, flash-loan hot potato, PTB composition attacks. In a project whose CLAUDE.md / AGENTS.md has the 57blocks-security block, a coding task reads only the items its trigger lines cite.
 globs: ["**/Move.toml", "**/sources/**/*.move"]
 user-invocable: false
 ---
@@ -50,7 +50,8 @@ Initia's MoveVM is derived from Aptos Move (`initia_std` corresponds to `aptos_f
 
 The 69 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
-- Writing or changing code, or `sec-check`: read the files covering what the change touches.
+- `sec-check`: read the files covering what the change touches.
+- Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
 - Full audit: sec-audit assigns item IDs to each perspective (see "Audit perspectives"); read only those items.
 - Looking up one item: open the file named here and read from its `### MOV-NN` heading to the next `###` heading.
 

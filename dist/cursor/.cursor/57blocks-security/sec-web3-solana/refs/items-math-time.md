@@ -16,10 +16,10 @@ Part of [sec-web3-solana](../SKILL.md). Its "Read first" section, attacker model
 - **Source**: slowmist@1efbc2e9 "Integer overflow or underflow"; radar `unchecked_arithmetics`
 
 ### SOL-32 Type truncation, rounding direction, division by zero, saturating masking errors · default P1
-- **What to look for**: `u128 as u64`, `i64 as u64` silently truncate/change sign (overflow-checks does not cover `as`); share/interest math rounds in the user's favor (`try_round_u64` should be `try_floor_u64`, W3-18); `saturating_sub` turns an underflow that should error into 0 (an overpaid fee becomes 0); a zero divisor panics; `f64` for amounts (Anchor v2 lets NaN into instruction arguments).
+- **What to look for**: `u128 as u64`, `i64 as u64` silently truncate/change sign (overflow-checks does not cover `as`); share/interest math rounds in the user's favor (`try_round_u64` should be `try_floor_u64`, W3-18); `saturating_sub` turns an underflow that should error into 0 (an overpaid fee becomes 0); a zero divisor panics; float amounts (SOL-69).
 - **How to confirm**: minimum/maximum/zero inputs; whether a deposit->withdraw round trip yields a net profit.
 - **False positives**: the value range is already strictly limited by earlier checks.
-- **Fix**: `u64::try_from(x).map_err(|_| ErrorCode::Overflow)?`; round by quantity in the protocol's favour (W3-18): shares minted on deposit ↓, assets paid on redemption ↓, shares burned for an exact-asset withdrawal ↑, debt ↑; use `checked_sub` and return an error; integer fixed-point instead of floating point.
+- **Fix**: `u64::try_from(x).map_err(|_| ErrorCode::Overflow)?`; round by quantity in the protocol's favour (W3-18): shares minted on deposit ↓, assets paid on redemption ↓, shares burned for an exact-asset withdrawal ↑, debt ↑; use `checked_sub` and return an error.
 - **Source**: slowmist@1efbc2e9 "Loss of precision", "Inaccurate calculation results", "Panic due to division by zero"; solana-foundation/anchor@d5b56d8d release-notes/2-0-0-rc-2.mdx (NaN); radar `unsafe_integer_downcast`, `loss_of_precision`
 
 ### SOL-68 Slot vs seconds: durations, rates and staleness in slots (slot time is no longer ~400 ms) · default P1 (P2 when display-only)
@@ -30,7 +30,7 @@ Part of [sec-web3-solana](../SKILL.md). Its "Read first" section, attacker model
 - **Source**: solana-foundation/solana-improvement-documents@ae7b00f proposals/0525-reduce-slot-times.md; sanbir/solana-auditor-skills@e501915 solana-auditor/references/attack-vectors/attack-vectors-3.md V68; solanabr/auditor-skill@8ecccb4 known-vectors/138-slot-denominated-time-assumptions.md (ideas only)
 
 ### SOL-69 Floating point in value math · default P2
-- **What to look for**: `f32`/`f64`, `as f64`, `powf`, `sqrt` or `ui_amount` in amounts, prices, shares, fees or interest. `f64` holds integers exactly only up to 2^53, so large `u64` base-unit amounts lose units; float-to-int `as` saturates silently (NaN becomes 0, negatives 0, infinity `u64::MAX`); rounding direction cannot be chosen per side (W3-18); equality tests on floats; NaN/infinity reaching math from instruction arguments (SOL-32). SBF has no FPU, so float operations are software-emulated and cost many CU (SOL-45).
+- **What to look for**: `f32`/`f64`, `as f64`, `powf`, `sqrt` or `ui_amount` in amounts, prices, shares, fees or interest. `f64` holds integers exactly only up to 2^53, so large `u64` base-unit amounts lose units; float-to-int `as` saturates silently (NaN becomes 0, negatives 0, infinity `u64::MAX`); rounding direction cannot be chosen per side (W3-18); equality tests on floats; NaN/infinity reaching math from instruction arguments (Anchor v2 accepts NaN there). SBF has no FPU, so float operations are software-emulated and cost many CU (SOL-45).
 - **False positives**: logging or display only; a float heuristic whose result is bounded afterwards by integer checks.
 - **How to confirm**: test with amounts above 2^53, values that round in the user's favour, and NaN/infinity arguments.
 - **Fix**: integer fixed-point (`u128` scaled by 1e12/1e18, or Q64.64) with explicit floor/ceil; integer square root; reject float instruction arguments.

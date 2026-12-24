@@ -4,6 +4,8 @@ Use together with [../SKILL.md](../SKILL.md). Goal: every P0/P1 finding has a ru
 
 Rewritten from stellar/stellar-dev-skill@313832e9 skills/smart-contracts/testing.md (Apache-2.0), combined with the public soroban-sdk testutils API. API names differ slightly across major SDK versions; follow the documentation for the project's pinned `soroban-sdk` version.
 
+Build with the toolchain the project pins (`rust-toolchain.toml`); from SDK 28 build contracts with `stellar contract build` (stellar-cli 25.2+), because plain `cargo build --target wasm32v1-none` stops with an error.
+
 ## 1. Base skeleton
 
 ```toml
@@ -199,4 +201,4 @@ Upgrade rehearsal: pull the live version with `stellar contract fetch --id C... 
 
 - Test function name and the output of `cargo test <name> -- --nocapture`;
 - Quantified impact (balances before/after, the replaced admin);
-- After the fix, the same test with the assertion reversed, as a regression test.
+- After the fix, the same test with the assertion reversed, as a regression test: the exploit test fails and a `test_fixed_*` test (same steps, asserting the failure or an unprofitable outcome) passes.

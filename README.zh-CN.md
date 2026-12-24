@@ -120,6 +120,8 @@ sh ~/ai-security-audit/scripts/install-cursor.sh /path/to/your/project
 
 **Codex 上**所有命令都实际跑过，`sec-audit` 在各领域都做过基准测试（见[结果](bench/results/compare-codex/README.md)）。web、AI、移动端的审计成绩接近 Claude Code，但很多次运行会有 1~3 个审查子 agent 被 OpenAI 拦截，它们负责的代码就没有被审到（报告会在“局限”里写明）。智能合约审计大多直接被拦，见开头的警告。Cursor 尚未测试。
 
+**在隔离环境里运行 `sec-audit`。** 审计会构建项目、安装依赖、运行它的测试和 PoC，被审计仓库里的代码会在本机执行。请在虚拟机、容器或单独的系统账户里运行，不要让它访问你自己的凭据、钱包和其他项目，审计不受信任的代码时尤其如此。
+
 **`sec-audit` 用到的扫描工具。** 编码时规则和 `sec-check` 不需要任何工具。`sec-audit` 开始前会检查工具：
 - **必需**工具缺失：停止审计，并给出安装命令。
 - **建议**工具缺失：继续审计，改为人工核查，并在报告“局限”中注明。

@@ -1,5 +1,5 @@
 ---
-description: "Security checklist for TON smart contracts (FunC / Tact / Tolk). Triggers when writing or auditing *.fc, *.func, *.tact, *.tolk contracts or Blueprint wrappers: async messages and bounce rollback, sender/workchain checks, external message replay and accept_message, send modes 64/128/+2/+32, gas and storage fees, Jetton/NFT standards, cell parsing, randomness, set_code upgrades, message races."
+description: "Security checklist for TON smart contracts (FunC / Tact / Tolk). Triggers when writing or auditing *.fc, *.func, *.tact, *.tolk contracts or Blueprint wrappers: async messages and bounce rollback, sender/workchain checks, external message replay and accept_message, send modes 64/128/+2/+32, gas and storage fees, Jetton/NFT standards, cell parsing, randomness, set_code upgrades, message races. In a project whose CLAUDE.md / AGENTS.md has the 57blocks-security block, a coding task reads only the items its trigger lines cite."
 globs: "**/*.fc,**/*.func,**/*.tact,**/*.tolk,**/wrappers/**/*.ts"
 alwaysApply: false
 ---
@@ -37,7 +37,8 @@ Smart contracts on the TON blockchain and their Blueprint test/wrapper code. Lan
 
 The 60 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
-- Writing or changing code, or `sec-check`: read the files covering what the change touches.
+- `sec-check`: read the files covering what the change touches.
+- Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
 - Full audit: sec-audit assigns item IDs to each perspective (see "Audit perspectives"); read only those items.
 - Looking up one item: open the file named here and read from its `### TON-NN` heading to the next `###` heading.
 
@@ -123,43 +124,30 @@ Implementation details per protocol type; chain-agnostic principles stay in the 
 
 ## PoC guide
 
-See [refs/poc-guide.md](.cursor/57blocks-security/sec-web3-ton/refs/poc-guide.md) for full templates. Key points:
-
-1. Blueprint + `@ton/sandbox`: `Blockchain.create()` → `blockchain.treasury('attacker')` → `blockchain.openContract(...)`; run with `npx blueprint test`.
-2. Assert the whole trace: `expect(res.transactions).toHaveTransaction({ from, to, op, success, exitCode, aborted })`; `printTransactionFees(res.transactions)` shows per-hop fees (TON-17).
-3. Forged messages: send arbitrary ops directly from the attacker treasury to the target (TON-01/02/34), bypassing the normal jetton wallet.
-4. Partial execution/races: control the attached value so hop N fails; use step-by-step processing (e.g. `sendMessageIter`) to interleave two message chains (TON-23/24).
-5. External messages: `blockchain.sendMessage(external({ to, body }))` replays the same message twice (TON-05).
-6. Assert the **impact**: contract and attacker balances (`getBalance()`), jetton balances, storage fields — not just `success`. P0/P1 reports attach the test name and `npx blueprint test <name>` output.
+Full templates: [refs/poc-guide.md](.cursor/57blocks-security/sec-web3-ton/refs/poc-guide.md) (forged notifications §2, partial execution and bounce §3, races §4, external replay §5, modes §6). Assert balances and storage, not `success`.
 
 ## Audit perspectives
 
-Run the tools first: `misti --output-format json ...` for Tact, `acton check` for Tolk, TSA on compiled code when installed (see README), plus `npx blueprint test`; map detector names to items in this pack, then judge manually.
+The audit uses six sub-agents: the four perspectives below, lens 6 and lens 7. Each perspective also takes the W3 items of the sec-web3-common perspective it stands for: Messages and senders = 1 (permissions); Funds and gas = 2 (funds flow) and 3 (oracle and price); State and concurrency = 4 (state and upgrade), except W3-07~10 and W3-93, which go to Upgrades, languages and standard implementations. Perspective 5 (sibling-function diff) runs inside lens 6. Items named for lens 6 or lens 7 (TON and W3) are reviewed by that lens only: leave them out of every perspective list, so no item is assigned twice.
 
-**Messages and senders** (TON-01~12, 40, 46, 50, 57, 60)
-- For each contract, build an op table: op → allowed sender (owner / specific contract / computed child address / anyone) → bounceable or not → bounce handling.
+**Messages and senders** (TON-03~07, 12, 46, 57)
 - Do all "notification" messages (`transfer_notification`, `ownership_assigned`, `take_wallet_address`, custom callbacks) verify their source?
 - External message entry points: validation before accept, seqno/valid_until/contract ID, signature coverage; are signed vouchers bound to the claim address (TON-07)?
-- Every `sender == this contract / parent` branch: can the contract's own generic execution capability (arbitrary send_message actions) reach it (TON-40)? Developer comments like "only trusts itself / no security issue" are hypotheses to falsify, not reasons to dismiss.
 
-**Funds and gas** (TON-13~22, 41~42, 45, 54)
-- List of messages each handler sends: mode, value, bounce, destination; verify `final_value` using the algorithm in modes.mdx.
-- Minimum attached value at the entry point vs measured fees of the whole trace; where excess goes; `raw_reserve` and storage fee reserve; whether `myBalance()` includes the inbound value (TON-41).
-- Can the balance of each child / escrow contract be recovered in every terminal state (success, expired, voided, bounced) (TON-42)?
-- Can users make the contract pay for them (forward_ton_amount, huge payloads, sending in loops)?
+**Funds and gas** (TON-20, 54)
+- Storage users can grow (TON-20) and extra currencies (TON-54), plus the sec-web3-common funds and oracle bullets. Lens 7, not this perspective, fills the value-accounting table; send modes, fees, refunds and child balances are lens 6's.
 
-**State and concurrency** (TON-23~25, 27~32, 44, 55, 59)
-- Draw the full trace of each business flow, mark the "state committed" point of each hop, and ask for each hop what failure and concurrent insertion would cause.
-- Cell reads and writes consistent in pairs, randomness source. Amount types, division and rounding belong to lens 7.
+**State and concurrency** (TON-25, 27~32)
+- Cell reads and writes consistent in pairs, randomness source. Amount types, division and rounding belong to lens 7; message traces, races and ordering belong to lens 6.
 
 **Upgrades, languages and standard implementations** (TON-33~39, 47~49, 51~53, 56, 58)
 - Upgrade entry authentication, delay, data migration, code source; admin wallet type (multisig?).
 - Jetton/NFT: diff against TEP-74/62/89 reference implementations, and check the sender verification and bounce rollback of each modified handler.
 - Tact/FunC language pitfalls (TON-36/37); wrappers and off-chain crediting (TON-38).
 
-**Lens 6, message flow and bounce state machine** ([method-message-flow.md](.cursor/57blocks-security/sec-web3-ton/refs/method-message-flow.md)). Runs as its own sub-agent next to the four perspectives above: per-contract op tables, per-flow trace tables (bounce, fee loss, duplicate, reorder, direct entry) and the pending-operation state machine. Items: TON-01, 02, 08~11, 13~19, 21~24, 40~45, 50, 55, 59, 60, plus W3-114 (reviewed by the lens only).
+**Lens 6, message flow and bounce state machine** ([method-message-flow.md](.cursor/57blocks-security/sec-web3-ton/refs/method-message-flow.md)). Runs as its own sub-agent and includes sec-web3-common perspective 5 (sibling-function diff): per-contract op tables, per-flow trace tables (bounce, fee loss, duplicate, reorder, direct entry), the pending-operation state machine and the sibling diff. Items: TON-01, 02, 08~11, 13~19, 21~24, 40~45, 50, 55, 59, 60, plus W3-114.
 
-**Lens 7, value accounting** ([method-value-accounting.md](.cursor/57blocks-security/sec-web3-common/refs/method-value-accounting.md), TON section). Runs as its own sub-agent: one row per value write (amount source; requested, moved and recorded amounts; the fees and reserves on each side of every sufficiency check; units; rounding direction and who benefits; the quantities each cap or coverage check compares, including accrued and in-flight amounts; freshness of rates and totals), then the counterpart pairs and a counterexample with numbers for every candidate. For lending, borrowing and validator-loan pools also load [proto-lending-pool.md](.cursor/57blocks-security/sec-web3-ton/refs/proto-lending-pool.md). Items: TON-26, plus W3-17~21, W3-56, W3-61, W3-63, W3-69 (reviewed by the lens only). TON-19, 21 and 41 stay with lens 6; this lens uses them for the fee columns and hands a candidate to lens 6's items when the cause is a send mode or a bounce. The audit uses six sub-agents: the four perspectives, lens 6 and lens 7.
+**Lens 7, value accounting** ([method-value-accounting.md](.cursor/57blocks-security/sec-web3-common/refs/method-value-accounting.md), TON section). Runs as its own sub-agent. For lending, borrowing and validator-loan pools also load [proto-lending-pool.md](.cursor/57blocks-security/sec-web3-ton/refs/proto-lending-pool.md). Items: TON-26, plus W3-17~21, W3-56, W3-61, W3-63, W3-69. TON-19, 21 and 41 stay with lens 6; this lens uses them for the fee columns and hands a candidate to lens 6's items when the cause is a send mode or a bounce. The other items its columns name (W3-14, W3-22~24, W3-100, W3-102, W3-110, W3-112) stay with Funds and gas; this lens records them and hands candidates off.
 
 Tools run per [method-tools.md](.cursor/57blocks-security/sec-web3-ton/refs/method-tools.md) (misti for Tact, `acton check` for Tolk, TSA only for P0/P1 claims). After the perspectives return and before Step 4, run [method-sandbox-properties.md](.cursor/57blocks-security/sec-web3-ton/refs/method-sandbox-properties.md) on the value-moving flows (at most 30 minutes).
 

@@ -15,7 +15,7 @@ user-invocable: true
 - `sec-fix SEC-003 false-positive "reason"`: mark as false positive.
 
 ## Fix steps
-1. Read the finding in `security-audit/findings.json` and the knowledge pack item its `category` points to (e.g. EVM-07 → `../sec-web3-evm/SKILL.md`; AI-xx and WEB-xx → the file named in the `../sec-ai-llm/SKILL.md` or `../sec-web/SKILL.md` index).
+1. Read the finding in `security-audit/findings.json` and the knowledge pack item its `category` points to (the index in the pack's `SKILL.md` names the item file, e.g. EVM-07 → `../sec-web3-evm/refs/items-proxy-deploy.md`).
 2. Read the code to confirm the issue still exists (it may have been resolved as a side effect of another fix).
 3. Make a **minimal** fix: change only the necessary code, no opportunistic refactoring; change all locations of the same root cause together.
 4. Verify against the **fix contract**. A fix is done only when all four hold:

@@ -1,6 +1,6 @@
 # sec-wallet-dapp items: dApp frontend
 
-Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model and platform guarantees apply to every item here.
+Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section applies to every item here.
 
 ### WAL-28 Trusting cached wallet account and chain state · default P1
 - **What to look for**: `address`/`chainId` recorded at connect time and never updated; no listener for `accountsChanged`/`chainChanged`; the current chain is not re-read before sending; the `address` returned by the wallet used directly as backend identity (no SIWE).

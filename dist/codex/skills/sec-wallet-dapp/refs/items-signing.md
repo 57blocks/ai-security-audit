@@ -1,6 +1,6 @@
 # sec-wallet-dapp items: signing and authorization
 
-Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model and platform guarantees apply to every item here.
+Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section applies to every item here.
 
 ### WAL-15 Blind signing: signed content not decoded and displayed · default P1
 - **What to look for**: the wallet shows calldata only as hex; typed data only as raw JSON; the content the DApp asks the user to sign has no readable business meaning; the hardware wallet shows only a hash.

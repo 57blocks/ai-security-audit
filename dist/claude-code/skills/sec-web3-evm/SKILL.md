@@ -1,6 +1,6 @@
 ---
 name: "sec-web3-evm"
-description: "Solidity/Vyper/EVM contract security checklist: reentrancy (cross-function, read-only, token hooks, transient storage), proxies (UUPS/Transparent/Beacon/Diamond/clones, CPIMP), initialization and deployment, tx.origin and EIP-7702 delegated EOAs, ERC-4337/7579 accounts and paymasters, Permit2 and approvals, ecrecover/EIP-712/ERC-1271/6492, inline assembly and calldata parsing, Vyper, arithmetic and casts, msg.value, gas griefing, Chainlink/TWAP/slot0, ERC4626/7540 vaults, Uniswap v4 hooks and flash accounting, concentrated-liquidity math, NFTs and ERC-1155/6909, LayerZero/CCIP/Arbitrum/OP messaging, with Foundry PoC templates. Load when writing or auditing .sol / .vy / Foundry / Hardhat projects."
+description: "Solidity/Vyper/EVM contract security checklist: reentrancy (cross-function, read-only, token hooks, transient storage), proxies (UUPS/Transparent/Beacon/Diamond/clones, CPIMP), initialization and deployment, tx.origin and EIP-7702 delegated EOAs, ERC-4337/7579 accounts and paymasters, Permit2 and approvals, ecrecover/EIP-712/ERC-1271/6492, inline assembly and calldata parsing, Vyper, arithmetic and casts, msg.value, gas griefing, Chainlink/TWAP/slot0, ERC4626/7540 vaults, Uniswap v4 hooks and flash accounting, concentrated-liquidity math, NFTs and ERC-1155/6909, LayerZero/CCIP/Arbitrum/OP messaging, with Foundry PoC templates. Load when writing or auditing .sol / .vy / Foundry / Hardhat projects. In a project whose CLAUDE.md / AGENTS.md has the 57blocks-security block, a coding task reads only the items its trigger lines cite."
 user-invocable: false
 ---
 
@@ -27,7 +27,8 @@ Coding and auditing of contracts written in Solidity (and Vyper) and deployed on
 
 The 123 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
-- Writing or changing code, or `sec-check`: read the files covering what the change touches.
+- `sec-check`: read the files covering what the change touches.
+- Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
 - Full audit: sec-audit assigns item IDs to each perspective; read only those items.
 - Looking up one item: open the file named here and read from its `### EVM-NN` heading to the next `###` heading.
 

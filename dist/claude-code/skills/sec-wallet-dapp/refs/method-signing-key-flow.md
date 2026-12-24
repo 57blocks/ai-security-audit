@@ -1,6 +1,6 @@
 # Method: signing path and key lifecycle
 
-Use with [SKILL.md](../SKILL.md), lens 6. Most wallet losses come from a gap between what the user approved and what the key signed, or from a key that lives somewhere nobody listed. This lens builds two tables for the internal report appendix: the signing path table and the key lifecycle table. Perspectives 1 and 2 use them; they do not replace them.
+Use with [SKILL.md](../SKILL.md), perspective 5 (lens). Most wallet losses come from a gap between what the user approved and what the key signed, or from a key that lives somewhere nobody listed. This lens builds two tables for the internal report appendix: the signing path table and the key lifecycle table. Perspectives 1 and 2 use them; they do not replace them.
 
 ## Procedure
 1. **List signing entry points** that exist in scope: dApp `request` / injected provider (EIP-1193, EIP-6963), in-app browser bridge, deep link / universal link / payment URI, QR, WalletConnect / Reown, TON Connect, Solana Actions / Blinks, Bitcoin PSBT, agent or x402 payment request, backend co-signer / relayer / custody API. Start from the search in "Self-check workflow" step 3 and from every RPC method switch in the wallet.

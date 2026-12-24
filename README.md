@@ -120,6 +120,8 @@ AI writes most of our code now, and the security quality of that code varies. Th
 
 **On Codex** every command has been run and `sec-audit` has been benchmarked in every domain ([results](bench/results/compare-codex/README.md)). Web, AI and mobile audits score close to Claude Code, but OpenAI stops one to three review sub-agents in many runs, and the code they owned goes unreviewed (the report says so under Limitations). Smart-contract audits are mostly stopped outright; see the warning above. Cursor has not been tested yet.
 
+**Isolated environment for `sec-audit`.** An audit builds the project, installs its dependencies and runs its tests and PoCs, so code from the audited repository runs on the machine. Run audits in a virtual machine, a container or a separate user account with no access to your own credentials, wallets or other projects, especially for code you do not trust.
+
 **Scanners for `sec-audit`.** The coding-time rules and `sec-check` need no tools. `sec-audit` checks for tools before it starts:
 - A missing **required** tool stops the audit and prints the install command.
 - A missing **recommended** tool lets the audit continue with a manual fallback, noted under *Limitations* in the report.

@@ -1,5 +1,5 @@
 ---
-description: "Security knowledge pack for LLM / agents / RAG / MCP. Load when the project depends on openai, @anthropic-ai/sdk, anthropic, langchain, langgraph, llamaindex, ai (Vercel AI SDK), @modelcontextprotocol/sdk, mcp, crewai, autogen, transformers, pinecone/weaviate/qdrant/chroma/pgvector, ollama/vllm/ray/mlflow/gradio, or when code builds prompts, defines tools/function calling, implements agents, RAG, MCP servers or clients, browser/computer-use agents, agent-to-agent calls, realtime voice, model serving or fine-tuning pipelines. Covers prompt injection, tool privilege escalation, output injection, RAG isolation, delegated access, AI infrastructure, cost, and model supply chain."
+description: "Security knowledge pack for LLM / agents / RAG / MCP. Load when the project depends on openai, @anthropic-ai/sdk, anthropic, langchain, langgraph, llamaindex, ai (Vercel AI SDK), @modelcontextprotocol/sdk, mcp, crewai, autogen, transformers, pinecone/weaviate/qdrant/chroma/pgvector, ollama/vllm/ray/mlflow/gradio, or when code builds prompts, defines tools/function calling, implements agents, RAG, MCP servers or clients, browser/computer-use agents, agent-to-agent calls, realtime voice, model serving or fine-tuning pipelines. Covers prompt injection, tool privilege escalation, output injection, RAG isolation, delegated access, AI infrastructure, cost, and model supply chain. In a project whose CLAUDE.md / AGENTS.md has the 57blocks-security block, a coding task reads only the items its trigger lines cite."
 globs: "**/*prompt*.ts,**/*prompt*.tsx,**/*prompt*.js,**/*prompt*.mjs,**/*prompt*.py,**/*agent*.ts,**/*agent*.tsx,**/*agent*.js,**/*agent*.mjs,**/*agent*.py,**/*llm*.ts,**/*llm*.tsx,**/*llm*.js,**/*llm*.mjs,**/*llm*.py,**/*rag*.ts,**/*rag*.tsx,**/*rag*.js,**/*rag*.mjs,**/*rag*.py,**/*chain*.ts,**/*chain*.tsx,**/*chain*.js,**/*chain*.mjs,**/*chain*.py,**/*tool*.ts,**/*tool*.tsx,**/*tool*.js,**/*tool*.mjs,**/*tool*.py,**/*mcp*.ts,**/*mcp*.tsx,**/*mcp*.js,**/*mcp*.mjs,**/*mcp*.py,**/.mcp.json,**/mcp.json,**/.claude/**,**/.cursor/mcp.json,**/SKILL.md,**/*.j2,**/*.jinja,**/*.prompt"
 alwaysApply: false
 ---
@@ -31,7 +31,8 @@ Application code that calls large language models: chat/assistants, function cal
 
 The 77 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level.
 
-- Writing or changing code, or `sec-check`: read the files covering what the change touches.
+- `sec-check`: read the files covering what the change touches.
+- Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
 - Full audit: sec-audit assigns item IDs to each perspective; read only those items.
 - Looking up one item: open the file named here and read from its `### AI-NN` heading to the next `###` heading.
 

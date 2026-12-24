@@ -18,6 +18,6 @@ Use with [SKILL.md](../SKILL.md) and sec-core `tools.yaml`. Run the tool that ma
 - TSA: cell underflow/overflow and wrong-type reads → TON-27 (TON-47 for Tolk `lazy`/`fromSlice`); division by zero or integer overflow on user amounts → TON-25/TON-26; a crash reachable only with `--analyze-bounced-messages` → TON-09. Re-run the reported input as a sandbox test before raising it.
 
 ## What to write
-The internal report appendix "Tools": tool, version, command, status (ran / skipped / failed / not applicable + reason), raw output path, hit count, and per hit the item, the verdict (C id or dismissal reason). Name in "Limitations" every tool that did not run and what it would have covered.
+Record each tool's version, command, status (ran / skipped / failed / not applicable + reason), raw output path and hit count in the `build-artifacts` appendix (it already lists the toolchain), and each hit's item and verdict (C id or dismissal reason) in the `candidate-ledger`. Name in "Limitations" every tool that did not run and what it would have covered.
 
 Sources: nowarp/misti@2d6a5613 (`misti --help`, verified locally with Misti 0.9.0); ton-blockchain/acton@fbbc3c3e README, `docs/content/docs/commands/check.mdx`, `docs/content/docs/rules/overview.mdx`; espritoxyz/tsa@61391281 `docs/installation.md`, `docs/modes/error-detection-mode.md`.

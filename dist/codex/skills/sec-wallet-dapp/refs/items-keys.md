@@ -1,6 +1,6 @@
 # sec-wallet-dapp items: keys and mnemonics
 
-Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model and platform guarantees apply to every item here.
+Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section applies to every item here.
 
 ### WAL-01 Insufficient entropy when generating mnemonics/private keys · default P0
 - **What to look for**: `Math.random`, `Date.now()`, custom seeds/PRNGs (`seedrandom`), `keccak256` of a user passphrase used as the private key (brain wallet), truncated entropy (e.g. a 32-bit seed expanded to 256 bits), hand-written BIP39 wordlist mapping, vanity-address generators.

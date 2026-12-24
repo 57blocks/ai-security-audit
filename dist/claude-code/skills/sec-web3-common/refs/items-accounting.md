@@ -125,7 +125,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 - **False positives**: the handler rejects or refunds every delivery that did not come through the entry point (checks the sender, a pending-request record or a nonce created by step one).
 - **Fix**: put the guards in the handler that actually moves value, or require a pending record created by the entry point and consume it in the handler.
 - **Chain specifics**: TON: jetton notifications to the protocol's jetton wallet (sec-web3-ton); EVM: token hooks.
-- **Source**: bench ton-1 BCJ-5 (MeMeStore; direct jetton transfer bypasses the buy/sell guards), report linked in security/bench/expected/ton-1.md
+- **Source**: bench ton-1 BCJ-5 (MeMeStore; direct jetton transfer bypasses the buy/sell guards), report linked in bench/expected/ton-1.md
 
 ### W3-27 Caller-controlled fee/reward/parameter with no upper bound · default P2
 - **What to look for**: external functions accept `fee`, `bonus`, `slippageBps`, `referralRate` parameters; admin setters have no cap (fee can be set to 100%). Expiry/deadline only checks `>= now` with no upper bound: orders, proposals, and locks can be set to practically never expire, and funds or permissions locked in the meantime cannot be recovered.

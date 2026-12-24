@@ -1,6 +1,6 @@
 # sec-wallet-dapp items: non-EVM signing (Solana, Bitcoin, Telegram, TON, Sui, Aptos)
 
-Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model and platform guarantees apply to every item here. Login and message-signing basics for these chains are in [items-signing](items-signing.md) (WAL-21, WAL-23) and [signing-standards](signing-standards.md); this file covers transaction-level and host-level pitfalls.
+Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section applies to every item here. Login and message-signing basics for these chains are in [items-signing](items-signing.md) (WAL-21, WAL-23) and [signing-standards](signing-standards.md); this file covers transaction-level and host-level pitfalls.
 
 Severity rule: a request from a web page, Blink, Mini App or dApp is attacker-controlled input. A wallet or backend that signs it without decoding the effects is a security finding, not a UX issue.
 

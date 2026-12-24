@@ -1,6 +1,6 @@
 # Signing standards cheat sheet: what the signer checks, what the verifier verifies
 
-Use with groups B and E of [SKILL.md](../SKILL.md). Each standard lists only the "points that must be verified"; field details follow the original standard.
+Use with the signing items ([items-signing.md](items-signing.md), [items-non-evm-signing.md](items-non-evm-signing.md)) and the smart-wallet items ([items-aa-smart-wallets.md](items-aa-smart-wallets.md)). Each standard lists only the "points that must be verified"; field details follow the original standard.
 
 > Note: rewritten in the pack author's words. Checked against the primary text on 2026-11-17: EIP-5792, EIP-7702, ERC-7677, ERC-7715, ERC-7730, EntryPoint v0.8 release notes, TON Connect `spec/connect.md` and `spec/rpc.md`, Telegram Mini App validation, Solana Actions, Aptos/Sui wallet-standard types. Other entries (EIP-191/712/2612/4361/1271/6492, Permit2, SEP-10/45/53, SIWS) were not re-checked verbatim; compare constants, prefix bytes and field order with the linked standard before implementing.
 

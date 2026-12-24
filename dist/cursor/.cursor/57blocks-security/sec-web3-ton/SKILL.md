@@ -121,6 +121,7 @@ Implementation details per protocol type; chain-agnostic principles stay in the 
 
 - [refs/proto-dex-jetton-vaults.md](refs/proto-dex-jetton-vaults.md)
 - [refs/proto-liquid-staking.md](refs/proto-liquid-staking.md)
+- [refs/proto-lending-pool.md](refs/proto-lending-pool.md)
 
 ## PoC guide
 
@@ -149,9 +150,9 @@ Run the tools first: `misti --output-format json ...` for Tact, `acton check` fo
 - Can the balance of each child / escrow contract be recovered in every terminal state (success, expired, voided, bounced) (TON-42)?
 - Can users make the contract pay for them (forward_ton_amount, huge payloads, sending in loops)?
 
-**State and concurrency** (TON-23~32, 44, 55, 59)
+**State and concurrency** (TON-23~25, 27~32, 44, 55, 59)
 - Draw the full trace of each business flow, mark the "state committed" point of each hop, and ask for each hop what failure and concurrent insertion would cause.
-- Amount types (coins/uint vs int), division and rounding, cell reads and writes consistent in pairs, randomness source.
+- Cell reads and writes consistent in pairs, randomness source. Amount types, division and rounding belong to lens 7.
 
 **Upgrades, languages and standard implementations** (TON-33~39, 47~49, 51~53, 56, 58)
 - Upgrade entry authentication, delay, data migration, code source; admin wallet type (multisig?).
@@ -159,6 +160,8 @@ Run the tools first: `misti --output-format json ...` for Tact, `acton check` fo
 - Tact/FunC language pitfalls (TON-36/37); wrappers and off-chain crediting (TON-38).
 
 **Lens 6, message flow and bounce state machine** ([method-message-flow.md](refs/method-message-flow.md)). Runs as its own sub-agent next to the four perspectives above: per-contract op tables, per-flow trace tables (bounce, fee loss, duplicate, reorder, direct entry) and the pending-operation state machine. Items: TON-01, 02, 08~11, 13~19, 21~24, 40~45, 50, 55, 59, 60, plus W3-114 (reviewed by the lens only).
+
+**Lens 7, value accounting** ([method-value-accounting.md](../sec-web3-common/refs/method-value-accounting.md), TON section). Runs as its own sub-agent: one row per value write (amount source; requested, moved and recorded amounts; the fees and reserves on each side of every sufficiency check; units; rounding direction and who benefits; the quantities each cap or coverage check compares, including accrued and in-flight amounts; freshness of rates and totals), then the counterpart pairs and a counterexample with numbers for every candidate. For lending, borrowing and validator-loan pools also load [proto-lending-pool.md](refs/proto-lending-pool.md). Items: TON-26, plus W3-17~21, W3-56, W3-61, W3-63, W3-69 (reviewed by the lens only). TON-19, 21 and 41 stay with lens 6; this lens uses them for the fee columns and hands a candidate to lens 6's items when the cause is a send mode or a bounce. The audit uses six sub-agents: the four perspectives, lens 6 and lens 7.
 
 Tools run per [method-tools.md](refs/method-tools.md) (misti for Tact, `acton check` for Tolk, TSA only for P0/P1 claims). After the perspectives return and before Step 4, run [method-sandbox-properties.md](refs/method-sandbox-properties.md) on the value-moving flows (at most 30 minutes).
 

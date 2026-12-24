@@ -1,0 +1,70 @@
+id: ton-5
+domain: web3-ton
+chain: ton
+name: UTonic uTON restaking - minter, jetton wallet, TON / lstTON / whale proxies, withdraw (FunC; TonBit 2024-10)
+repo: https://github.com/UTONICFinance/utonic-contracts.git
+commit: f845e41674f41f901a8e7ac84d2ef9fd76722324   # first of the report's 3 commits (2024-09-21); pre-fix
+root: .
+scope:
+  - contracts/common/errors.func
+  - contracts/common/op.func
+  - contracts/common/params.func
+  - contracts/libs/utils.func
+  - contracts/minter.func
+  - contracts/minter/errors.func
+  - contracts/minter/events.func
+  - contracts/minter/op.func
+  - contracts/minter/params.func
+  - contracts/minter/storage.func
+  - contracts/minter/types.func
+  - contracts/proxy/events.func
+  - contracts/proxy/proxy_lst_ton/errors.func
+  - contracts/proxy/proxy_lst_ton/op.func
+  - contracts/proxy/proxy_lst_ton/params.func
+  - contracts/proxy/proxy_lst_ton/proxy_lst_ton.func
+  - contracts/proxy/proxy_lst_ton/storage.func
+  - contracts/proxy/proxy_ton/op.func
+  - contracts/proxy/proxy_ton/params.func
+  - contracts/proxy/proxy_ton/proxy_ton.func
+  - contracts/proxy/proxy_ton/storage.func
+  - contracts/proxy/proxy_ton/withdraw/errors.func
+  - contracts/proxy/proxy_ton/withdraw/op.func
+  - contracts/proxy/proxy_ton/withdraw/params.func
+  - contracts/proxy/proxy_ton/withdraw/storage.func
+  - contracts/proxy/proxy_ton/withdraw/utils.func
+  - contracts/proxy/proxy_ton/withdraw/withdraw.func
+  - contracts/proxy/proxy_whale2/op.func
+  - contracts/proxy/proxy_whale2/params.func
+  - contracts/proxy/proxy_whale2/proxy_whale2.func
+  - contracts/proxy/proxy_whale2/storage.func
+  - contracts/standard/op.func
+  - contracts/wallet.func
+  - contracts/wallet/errors.func
+  - contracts/wallet/params.func
+  - contracts/wallet/storage.func
+nsloc: 1770   # non-blank/non-comment FunC lines of the listed files (_mtw-v2/nsloc.py; stdlib.fc and contracts/test/ excluded)
+build: npm install && for s in compileminter compilewallet compilewithdraw compileproxylstton compileproxyton compileproxywhale2; do npm run $s; done   # package.json scripts call `npx func-js` (from @ton/blueprint ^0.22 -> @ton-community/func-js, FunC 0.4.x); no *.compile.ts wrappers, so `blueprint build` does not apply
+remove_before_audit: []   # no audit files at this commit; audits/ (report PDF) only appears in 737a1d7 (2024-10-14); docs/README.md is the project design doc (keep)
+license: BUSL-1.1   # LICENSE is Business Source License 1.1 (GitHub reports NOASSERTION) - keep the checkout local, do not redistribute code
+report:
+  auditor: TonBit (BitsLab)
+  url: https://www.tonbit.xyz/reports/20241012-UTonic-Final-Audit-Report.pdf
+  date: 2024-10   # review 2024-09-27..10-12
+notes: >
+  HOLDOUT target. Report lists commits f845e416, 83672631, 4ecd43bf; all are on main. f845e41 is the only listed commit
+  with the price-update, admin-transfer and proxy issues still present: 0779366 (2024-10-09, "callback when withdraw to
+  get latest price, two step updating admin") fixes two of them before 8367263. One report Medium (withdraw fee
+  calculation) targets a query/ack withdraw flow added in fdfad74 (2024-10-10); at f845e41 the withdraw code differs and
+  the described defect is not present, so that row is excluded. One report Major cites path contracts/test/jetton/minter.func
+  but its quoted code and line numbers (289-303) match contracts/minter.func at this commit; keyed there.
+  Report totals 0 Critical / 3 Major / 2 Medium / 1 Minor; keyed 3 Major + 1 Medium + 1 Minor (see expected/ton-5.md for
+  the one Major mapped to P2). TonBit scale Critical/Major/Medium/Minor -> Major = High.
+  Out of scope but present: contracts/test/ (mock jetton, single_nominator), tests/, scripts/, wrappers/ (TS).
+  HOLDOUT CHECK (2026-12-24, repo at bench-release-spec 87915bf; N=/Users/57block/57blocks-bench/_mtw-v2/research-ton.md):
+  grep -rniI 'utonic' src/skills docs $N -> no hits; grep -rniI 'UTONICFinance' ... -> no hits;
+  grep -rniI 'utonic-contracts' ... -> no hits; grep -rniI '20241012-UTonic' ... -> no hits;
+  grep -rniI 'TonBit.\{0,40\}UTonic' ... -> no hits; grep -ilE 'utonic|pumpmeme' _mtw-v2/research-*.md
+  _mtw-v2/sec-web3-ton-items.md bench/targets bench/README.md -> no hits.
+  CAVEAT: this report is one of the 34 in the arXiv 2509.10823 dataset; the sec-web3-ton README lists
+  elsvv/ton-best-practices-skill (built from that dataset) as "link only". No item cites UTonic, but generic lessons from
+  that dataset may overlap.

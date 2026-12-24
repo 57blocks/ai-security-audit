@@ -176,6 +176,7 @@ When auditing, go through each of the following five perspectives (the same line
 - Output an "entry point × sender/receiver/owner restriction" matrix: for each external entry point, what constraints apply to the caller, the recipient, and the asset owner; every empty cell is a candidate.
 
 **2. Funds flow perspective (where money comes from and goes)**
+- Fill the value-accounting table first ([method-value-accounting.md](.cursor/57blocks-security/sec-web3-common/refs/method-value-accounting.md)): one row per value write with amount source, requested/moved/recorded amounts, the fees on each side of every check, units, rounding direction and who benefits, the quantities each bound compares, and freshness; then pair each row with its counterpart. The bullets below are what to look for while filling it.
 - For every value-moving function trace from the entry point to the final transfer: requested amount vs received amount vs recorded amount vs event amount (W3-23, W3-56, W3-60).
 - Round-trip tests: can deposit→withdraw, borrow→repay, mint→redeem, stake→unstake net a profit; check rounding in every function and in both conversion directions; are shares sized from a snapshot taken before the incoming assets are counted (W3-18, W3-22, W3-115)?
 - Is every "used" flag written before the transfer (W3-25, W3-28, W3-53)?

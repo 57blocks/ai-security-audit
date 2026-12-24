@@ -195,7 +195,23 @@ def prepare(t):
             shutil.rmtree(target)
         elif target.exists():
             target.unlink()
+    share_poc_target_dir(t, root)
     return root
+
+
+def share_poc_target_dir(t, root):
+    """Soroban PoCs are often separate cargo projects under security-audit/poc/, each compiling every dependency again
+    (soroban-10: ten projects of 0.6-0.9 GB, twice, once in the checkout and once in the results copy). A cargo config in
+    security-audit/ points only cargo runs started inside it at one shared target directory outside the checkout; the
+    project's own builds, run from its root, keep their default target/ (some contracts import sibling wasm by path)."""
+    if t.get("domain") != "web3-soroban":
+        return
+    shared = WORK / ".poc-target" / t["id"]
+    shutil.rmtree(shared, ignore_errors=True)
+    for audit_dir in {root / "security-audit", WORK / t["id"] / "security-audit"}:
+        cfg = audit_dir / ".cargo" / "config.toml"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(f'[build]\ntarget-dir = "{shared}"\n')
 
 
 def clear_outputs(t):
@@ -249,7 +265,8 @@ def collect_audit_dir(t, root):
     audit_dir = next((d for d in dirs if (d / "findings.json").exists()), dirs[0] if dirs else None)
     if audit_dir:
         dest = RESULTS / t["id"]
-        shutil.copytree(audit_dir, dest, ignore=shutil.ignore_patterns("raw"))
+        # Build outputs (cargo target/, node_modules) are not results and can be gigabytes per PoC project
+        shutil.copytree(audit_dir, dest, ignore=shutil.ignore_patterns("raw", "target", "node_modules", ".cargo"))
 
 
 def codex_setup():

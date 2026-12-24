@@ -104,7 +104,7 @@ Run **at most 6 perspective subagents** per shard, and at most `--max-agents` (d
 
 Default perspectives:
 - web: per sec-web "Audit perspectives" (access control and data isolation / injection, parsing and input / authentication and sessions / business logic, funds and resources / browser and client / protocol, deployment and supply chain)
-- contracts (each chain): permissions / fund flow / oracles and prices / state and upgrades (plus perspectives added by that chain's knowledge pack; sec-web3-evm, sec-web3-soroban and sec-web3-solana each add two method lenses, sec-web3-move and sec-web3-ton one each, and they assign their items per perspective in their "Audit perspectives")
+- contracts (each chain): permissions / fund flow / oracles and prices / state and upgrades (plus perspectives added by that chain's knowledge pack; sec-web3-evm, sec-web3-soroban, sec-web3-solana and sec-web3-ton each add two method lenses, sec-web3-move one, and they assign their items per perspective in their "Audit perspectives")
 - ai-llm, mobile, wallet-dapp: per each knowledge pack (sec-wallet-dapp adds the signing-path and key-lifecycle lens; sec-mobile adds the entry-map and data-flow lens and rates every candidate by attacker start)
 
 Three tables every audit must produce (written to the report-internal appendices; a missing table means that perspective is not complete):

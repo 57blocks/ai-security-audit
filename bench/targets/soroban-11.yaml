@@ -1,0 +1,42 @@
+id: soroban-11
+domain: web3-soroban
+name: Airswift Supply Chain Financing - tokenized certificates and pools (Quarkslab 2024-05)
+repo: https://github.com/Airswiftio/SCF.git
+commit: c6712721bfa685c305625bbcf2aaccd7f7c38cbd   # report: "Airswiftio/SCF at commit c6712721bfa685c305625bbcf2aaccd7f7c38cbd" (2024-05-08)
+root: soroban
+scope:
+  - scf_soroban/src
+  - scf_pool/src
+  - argentina_pledge/src
+  - argentina_pool/src
+  - token/src
+  - contract_deployer/src
+nsloc: 2623   # non-test code lines (scc; test.rs / test_util.rs excluded): six contracts, token/ is the soroban-examples token
+build: make   # in soroban/: per-contract Makefiles run `soroban contract build` (token first); equivalent per crate: cargo build --target wasm32-unknown-unknown --release; separate crates (no workspace, no Cargo.lock), soroban-sdk 20.3.1 (resolves to latest 20.x)
+remove_before_audit: []   # no report, findings list or CHANGELOG at this commit; soroban/README.md ("Audit Information") is the pre-audit scope briefing (contract roles only, no findings) and stays
+license: none   # no LICENSE file; GitHub reports no licence (public repo, all rights reserved) - keep the checkout local, do not redistribute or quote the code
+report:
+  auditor: Quarkslab (24-05-1650-REP V1.2; control audits 2024-06-25 and 2024-07-02)
+  url: https://scf.airswift.io/files/24-05-1650-REP-Airswift-audit-V1.2.pdf   # host was unreachable on 2026-12-24; archived copy: https://web.archive.org/web/2024id_/https://scf.airswift.io/files/24-05-1650-REP-Airswift-audit-V1.2.pdf ; summary: https://blog.quarkslab.com/airswift-scf-stellar.html
+  date: 2024-07
+notes: >
+  HOLDOUT target. Six Soroban contracts for Airswift's supply-chain-financing product: the general case
+  (scf_soroban tokenized certificate with split / redeem, scf_pool offer pool, contract_deployer) and the "Argentina"
+  case (argentina_pledge NFT-like certificate, argentina_pool loan pool using token/ as liquidity token). Each is a
+  standalone crate under soroban/ with its own Makefile. Quarkslab audited c6712721 (report sections 3.1-3.6 cover all
+  six); fixes landed by cec7de8 (second control audit 2024-07-02). Do not use later commits.
+  CRIT-1 and CRIT-3 ("approvals stored in Instance storage") were raised to Critical only after a bad fix at the
+  control audit; at this commit approvals are in Persistent storage, so the key carries them as P3 (see the key).
+  Licence: none. The other uncited Soroban reports with enough Critical/High/Medium items had private repositories
+  (Splyce, HiYield), only 3 Medium items (OrbitCDP), or no licence either (BondHive); this target is kept local like
+  soroban-3 / soroban-7.
+  Holdout check, run from the skills repo root on 2026-12-24 (files matched; 0 = no hits):
+  grep -rli Airswift src/skills -> 0; grep -rli Airswiftio src/skills -> 0; grep -rli airswift src/skills -> 0;
+  grep -rli 24-05-1650 src/skills -> 0; grep -rli "Supply Chain Financ" src/skills -> 0; grep -rli argentina_pledge src/skills -> 0;
+  grep -rli scf_pool src/skills -> 0; grep -rli scf_soroban src/skills -> 0; grep -rli "Tokenized Certificate" src/skills -> 0;
+  grep -rli "Quarkslab Airswift" src/skills -> 0; grep -rli c6712721 src/skills -> 0. Quarkslab is cited only for
+  Allbridge reports (grep -rn -i quarkslab src/skills -> Allbridge Core / Estrela lines only). The report is not in the
+  Stellar Security Portal dataset (no report or finding with "Airswift").
+env:   # rustup toolchain that builds this soroban-sdk (Homebrew rustc first in PATH breaks old ethnum)
+  PATH: "~/.cargo/bin:$PATH"
+  RUSTUP_TOOLCHAIN: "1.81"

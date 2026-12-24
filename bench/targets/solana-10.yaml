@@ -1,0 +1,32 @@
+id: solana-10
+domain: web3-solana
+name: Solana Foundation Escrow - receipt-based token escrow with timelock, arbiter, hook and Token-2022 extension blocklist (Accretion 2026-04)
+repo: https://github.com/solana-program/escrow.git
+commit: b27a63562bf861470ed1012211251b4320738c29   # report "Commit:" (pre-fix, 2026-02-24); "Audited Commit: 36187ad" is the post-remediation state; fixes in PR #27/#29 and later commits
+root: .
+scope:
+  - program/src
+nsloc: 4536   # scc Code lines of program/src (87 files incl. events/ and instruction account/data parsers); clients/, idl/, tests/ (incl. test-hook-program) are context
+build: cargo-build-sbf --manifest-path program/Cargo.toml   # Pinocchio 0.10 (pinocchio-token/-token-2022/-system/-associated-token-account), spl-token-2022 10 for extension parsing; rust-toolchain 1.92; justfile `just build` also regenerates IDL/clients; no Anchor
+toolchain:   # CI pins SOLANA_VERSION 2.2.19 (.github/workflows/test.yml); no Anchor.toml; nearest pinned release in ~/.57blocks-bench-toolchains is 2.3.0
+  solana: "2.3.0"
+remove_before_audit: []   # no audit report, issue list or CHANGELOG at this commit; README carries a generic "not audited" notice; SECURITY.md is a reporting policy only
+license: MIT
+report:
+  auditor: Accretion (for the Solana Foundation)
+  url: https://github.com/accretion-xyz/audit-reports/blob/main/2026-accretion-solana-foundation-escrow-audit-A26SFR3.pdf
+  date: 2026-04
+notes: >
+  HOLDOUT target. Pinocchio escrow program: admin-created escrows, allow/block-listed mints, per-depositor receipt
+  PDAs, TLV extension account (timelock, arbiter co-signer, hook program called by CPI before/after deposit and
+  withdraw, per-escrow Token-2022 extension blocklist), vault ATAs owned by the escrow PDA, CPI event emission.
+  Report A26SFR3 (assessment 2026-03-09..16, delivered 2026-04-07): 1 Critical, 3 High, 4 Medium, 5 Low, 2 Info;
+  all keyed. One High's report link points at an intermediate commit (a49d47b); the same code is at the pin
+  (location verified). The repo ships CLAUDE.md (developer guide) and .claude-plugin/ (an extension-generator
+  plugin marketplace, not auto-loaded); neither describes findings - left in the tree. Build not run
+  (untrusted-code policy). Toolchain: CI uses Solana 2.2.19; 2.3.0 is the closest available pinned release and
+  is expected to work (not verified).
+  Holdout check (2026-12-24, repo src/skills at bench-release-spec 87915bf), all no hits:
+  grep -rni "escrow program\|solana-program/escrow\|solana foundation escrow" src/skills;
+  grep -rni "Escrowae7RaUfNn4oEZHywMXE5zWzYCXenwrCDaEoifg" src/skills; grep -rni "A26SFR3" src/skills;
+  grep -rni "accretion" src/skills.

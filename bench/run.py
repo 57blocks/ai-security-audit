@@ -189,14 +189,37 @@ def prepare(t):
         sh(f"git {NO_LFS} checkout -q FETCH_HEAD", cwd=xdest)
         sh("git remote remove origin", cwd=xdest)
     root = dest / t.get("root", ".")
+    removed = False
     for p in t.get("remove_before_audit") or []:
         target = root / p
         if target.is_dir():
             shutil.rmtree(target)
+            removed = True
         elif target.exists():
             target.unlink()
+            removed = True
+    if removed:
+        drop_removed_from_git(dest, t["commit"])
     share_poc_target_dir(t, root)
     return root
+
+
+def drop_removed_from_git(dest, commit):
+    """Files removed before the audit (earlier reports, fix notes) stay readable through `git show HEAD:<path>`
+    while the pinned commit is in the object store. Replace it with an orphan commit of the cleaned tree and
+    prune, so the audit cannot read them back. The pinned commit id is kept in the commit message."""
+    sh("git checkout -q --orphan bench-pinned", cwd=dest)
+    sh("git add -A", cwd=dest)
+    sh(f"git -c user.name=bench -c user.email=bench@localhost commit -q -m 'pinned {commit}, files listed in remove_before_audit removed'",
+       cwd=dest)
+    for b in subprocess.run(["git", "for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags"], cwd=dest,
+                            capture_output=True, text=True).stdout.split():
+        if b != "refs/heads/bench-pinned":
+            sh(f"git update-ref -d {b}", cwd=dest)
+    for f in ("FETCH_HEAD", "ORIG_HEAD"):
+        (dest / ".git" / f).unlink(missing_ok=True)
+    sh("git reflog expire --expire=now --all", cwd=dest)
+    sh("git gc -q --prune=now", cwd=dest)
 
 
 def share_poc_target_dir(t, root):

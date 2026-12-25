@@ -1,0 +1,37 @@
+id: solana-13
+domain: web3-solana
+name: Code VM (Code Inc.) - payments virtual machine with compact virtual accounts, relays, timelock and splitter programs (OtterSec 2025-02)
+repo: https://github.com/code-payments/code-vm.git
+commit: 4ee2959a461bf5d72acf545ce90b0f6b087a3345   # last commit before the audit window (2024-11-27; audit 2024-12-23..2025-01-31). The report's "c49f95d" is the post-remediation head: the fix PRs #6/#7/#11/#13/#14 are its ancestors; only one Medium (fixed in PR #18) is still present there. All keyed findings verified present at this pin.
+root: .
+scope:
+  - program/src
+  - api/src
+nsloc: 5306   # scc Code lines of program/src + api/src (63 Rust files, includes inline #[cfg(test)] unit tests in api/src/types); program/tests, idl/ (hexpat patterns, dummy Anchor IDL project) are context
+build: cargo-build-sbf --manifest-path program/Cargo.toml   # Steel 1.3, solana-program 1.18 (lock 1.18.26), spl-token 4, spl-associated-token-account 2.3, solana-include-idl build.rs compresses ../idl/code_vm.json into the ELF; idl/src is a dummy Anchor project used only to generate the IDL (not built)
+toolchain:   # Cargo.lock solana-program 1.18.26; no Anchor in the program build
+  solana: "1.18.26"
+remove_before_audit: []   # no audit report, findings list or SECURITY.md at this commit (docs/code_audit_final.pdf, SECURITY.md and security.rs were added later); README only names OtterSec with status "pre-audit phase"
+license: Apache-2.0   # Cargo.toml workspace `license` field only; no LICENSE file at the pin (an MIT LICENSE was added in 2025-04, later renamed LICENSE.md)
+report:
+  auditor: OtterSec
+  url: https://osec.io/reports/1ad84d4e-4146-8062-a39f-c979e004f0d6
+  date: 2025-02-10
+notes: >
+  HOLDOUT target. Steel (native-style) Solana program: a VM account with authority, mint and lock duration;
+  memory accounts holding packed virtual accounts (virtual timelock token accounts, durable nonces, relay
+  accounts) in a slice allocator; compression of dormant virtual accounts into a Merkle-tree storage account;
+  exec opcodes (internal/external transfer and withdraw signed by ed25519, relay transfers against a
+  relay Merkle history with recent-root buffer, conditional transfer); deposit from a per-owner ATA into the
+  omnibus vault; unlock/withdraw flows interoperating with the legacy timelock and splitter programs.
+  Report (assessment 2024-12-23..2025-01-31, published 2025-02-10): 1 Critical, 2 High, 2 Medium, 1 Low,
+  3 Info; all keyed and all present at the pin (5 scored C/H/M). Pin choice: report names c49f95d, which
+  already contains the fixes for five of six vulnerabilities, so the pre-audit head 4ee2959 is used; c49f95d
+  also adds an AirdropOp opcode not present at the pin (not part of any finding). Build not run
+  (untrusted-code policy); toolchain 1.18.26 matches the lockfile.
+  Holdout check (2026-12-25, repo src/skills at bench-release-spec 163a5d4), each `grep -rniF <p> src/skills`,
+  all 0 hits: "code-vm", "code_vm", "code vm", "codevm", "code-payments", "code payments", "Code Inc",
+  vmZ1WUq8SxjBWcaeTCvgJRZbS84R61uniFsQy5YMRTJ (program id), time2Z2SCnn3qYg3ULKVtdkh8YmZ5jFdKicnA1W2YnJ,
+  spLit2eb13Tz93if6aJM136nUWki5PVUsoEjcUjwpwW, "1ad84d4e" (report id), "OS-CDE", "CDE-ADV", "c49f95d",
+  "4ee2959", "virtual timelock", "CircularBuffer", "SliceAllocator", "omnibus". "ottersec" has 61 hits,
+  all generic auditor mentions, none tied to this project.

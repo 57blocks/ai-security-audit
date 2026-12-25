@@ -21,16 +21,16 @@ All holdout targets listed in [README.md](README.md#holdout-targets), no others.
 |---|---|---|---|
 | Web | web-9, web-10, web-11, web-12 | 47 | 35 |
 | AI / LLM | ai-5, ai-7, ai-9, ai-11 | 19 | 14 |
-| Solana | solana-6, solana-7, solana-8, solana-9 | 27 | 10 |
+| Solana | solana-13, solana-14, solana-15 | 16 | 5 |
 | EVM | evm-5, evm-6, evm-7, evm-8 | 15 | 1 |
-| Soroban | soroban-5, soroban-6, soroban-7 | 15 | 7 |
+| Soroban | soroban-9, soroban-10, soroban-11 | 23 | 14 |
 | Wallet / dApp | wallet-3, wallet-4 | 15 | 5 |
 | Mobile | mobile-6, mobile-7 | 9 | 5 |
 | Move (Sui) | sui-3, sui-4 | 7 | 3 |
-| TON | ton-3, ton-4 | 7 | 3 |
-| **Total** | **27 targets** | **161** | **83** |
+| TON | ton-5, ton-6, ton-7 | 14 | 5 |
+| **Total** | **27 targets** | **165** | **87** |
 
-Low items in an answer key are not counted anywhere. A domain is marked **small sample** when it has fewer than 4 holdout targets or fewer than 10 key items; the mark is shown next to every number for that domain.
+From 0.2.3 the Solana, Soroban and TON holdouts are replaced (their earlier holdouts were read while writing 0.2.3 rules; see README Known leakage); the other six domains keep the 0.2.2 test set. Low items in an answer key are not counted anywhere. A domain is marked **small sample** when it has fewer than 4 holdout targets or fewer than 10 key items; the mark is shown next to every number for that domain.
 
 Before a target is added to the test set, grep `src/skills` for its advisory and report IDs; a target already cited by a rule is a tuning target.
 

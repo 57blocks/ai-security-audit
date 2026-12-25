@@ -109,7 +109,7 @@ The 77 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - SOL-21 Account space and realloc · default P2 (P1 when a vault is shrunk with a refund)
 - SOL-22 Incompatible account layout upgrade · default P1
 - SOL-65 Privileged actions without freshness: durable-nonce pre-signed approvals, zero timelock · default P1 (W3-09/W3-47)
-- SOL-66 Debug, test or feature-gated instructions in the deployed build; admin fees without a hard cap · default P1
+- SOL-66 Debug, test or feature-gated instructions in the deployed build; admin fees without a hard cap · default P1 (P3 when the deployed or verifiable build has the checks)
 - SOL-67 Upgrade migration lifecycle: version marker, idempotent and resumable migration, half-migrated state blocks exits · default P1 (W3-10/W3-93)
 - SOL-77 Close and re-create: child accounts outlive the parent incarnation · default P1 (P0 when a stale child moves value or executes against the new incarnation's positions)
 

@@ -136,7 +136,7 @@ The 117 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - W3-32 Signature/permit can be front-run, causing DoS · default P2
 - W3-33 Swap without minimum output or hard-coded to 0 · default P1
 - W3-34 Missing deadline · default P2
-- W3-35 Slippage protection computed on-chain from the current price · default P1
+- W3-35 Slippage protection computed on-chain from the current price · default P1 (P2 when the loss is limited to the caller's own swap or position)
 - W3-36 Front-runnable first-come-first-served / bidding / public answers · default P2
 - W3-37 Privileged/keeper operations can be sandwiched by themselves or others · default P1
 - W3-98 Taker terms not pinned: the maker or admin changes terms before the taker lands · default P1

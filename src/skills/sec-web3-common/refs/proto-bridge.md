@@ -16,7 +16,8 @@
 4. **Initialization/upgrade errors**: an upgrade initializes the trusted root to `0x00`, letting any message pass.
 5. **Cross-chain calls hijacking privileges**: a message can call the bridge contract's own admin functions (e.g. change the keeper).
 6. **Incomplete deposit path validation**: `transferFrom` of a token at a non-contract/placeholder address silently succeeds, and a cross-chain message is emitted without funds arriving (W3-60, EVM-17).
-7. **Encoding truncation and precision**: addresses/amounts have different widths on the two ends (W3-54).
+7. **Burn or lock without a refund path**: a redeem/withdraw that burns or locks the user's tokens and only emits an event for an off-chain payout needs an on-chain way back (escrow with timeout, refund on proof of failure, admin refund with an audit trail); otherwise a payout that never happens is a permanent loss.
+8. **Encoding truncation and precision**: addresses/amounts have different widths on the two ends (W3-54).
 
 ## Real incidents (examples)
 - **Poly Network (2021)**: a cross-chain message could call the management contract; replacing the keeper public key allowed arbitrary withdrawals.

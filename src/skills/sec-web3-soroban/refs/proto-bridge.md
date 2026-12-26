@@ -17,6 +17,7 @@ Chain-agnostic principles (source verification, replay, encoding, finality, rate
 
 ## Checks
 - **Source checks**: compare both `source_chain` and `source_address` with the stored trusted remote, in the format of the messenger in use; rotating messengers must not strand in-flight messages. (W3-52; SOR-81)
+- **Replies and error callbacks**: a reply, response or error message for a pending request must be bound to the original request on every field: the network it came from and the dApp that sent the request (the reply's `to`), not only the network. An entry point that takes the relaying connection as a `sender: Address` argument must call `sender.require_auth()` before comparing it with the configured connection; otherwise anyone can name the connection and trigger error handling or rollbacks (a refund of a deposit that also completed on the other chain).
 - **Approve / execute idempotency**: mark executed before calling the application; deleting the record after execution removes replay protection; never keep replay markers only in temporary storage. (W3-53, W3-25; SOR-24)
 - **Executable return type**: `env.invoke_contract::<()>` on an application that returns a value traps; call with `Val` or `try_invoke_contract` and handle the result, or the message is stuck. (SOR-77, SOR-32)
 - **Swallowed results**: `let _ = client.try_x(..)` or `let _ = fallible(..)` on an execute path marks the message done without effect. (SOR-32)

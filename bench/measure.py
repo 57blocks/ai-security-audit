@@ -247,7 +247,10 @@ SCANNERS = {
     ],
     "web3-soroban": [
         {"name": "cargo-scout-audit", "version": "cargo scout-audit --version", "out": "scout.json",
-         "cmd": "cargo scout-audit --output-format json --output-path $OUT/scout.json"},
+         "cmd": "cargo scout-audit --output-format json --output-path $OUT/scout.json",
+         # scout runs its own pinned nightly; a target's RUSTUP_TOOLCHAIN (an old stable for the build) makes its
+         # cargo-metadata step fail on newer manifests, and scout then reports "No supported dependency found"
+         "env_drop": ["RUSTUP_TOOLCHAIN"]},
     ],
     "web3-solana": [
         {"name": "cargo-clippy", "version": "cargo clippy --version", "out": "clippy.json",
@@ -397,6 +400,34 @@ def _in_scope(t, root, paths):
     return n
 
 
+def _scout_per_crate(t, root, out_dir, env, timeout):
+    """No workspace manifest at the root: run scout on each in-scope crate (the nearest Cargo.toml above each scope
+    path) and merge the findings into scout.json."""
+    manifests = []
+    for s in t.get("scope") or ["."]:
+        d = (root / s).resolve()
+        while d != root.resolve().parent and not (d / "Cargo.toml").exists():
+            d = d.parent
+        if (d / "Cargo.toml").exists() and d / "Cargo.toml" not in manifests:
+            manifests.append(d / "Cargo.toml")
+    findings, codes, errs = [], [], []
+    for i, m in enumerate(manifests):
+        part = out_dir / f"scout-{i}.json"
+        r = subprocess.run(["cargo", "scout-audit", "-m", str(m), "--output-format", "json", "--output-path", str(part)],
+                           cwd=root, env=env, capture_output=True, text=True, timeout=timeout)
+        codes.append(r.returncode)
+        errs.append(f"{m.relative_to(root)}: exit {r.returncode} {r.stderr[-300:]}")
+        data = _load(part) or {}
+        crate = m.parent.relative_to(root)
+        for f in data.get("findings") or []:
+            fp = f.get("file_path")
+            if fp and not os.path.isabs(fp):
+                f["file_path"] = str(crate / fp)  # scout reports paths relative to the crate
+            findings.append(f)
+    (out_dir / "scout.json").write_text(json.dumps({"findings": findings, "crates": [str(m.relative_to(root)) for m in manifests]}))
+    return (0 if codes and all(c == 0 for c in codes) else max(codes or [1])), "\n".join(errs)[-2000:]
+
+
 def run_scanners(t, root, out_dir, env, timeout=1800):
     """Run the domain's scanners with default rules on a fresh checkout; write raw outputs and a summary."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -424,8 +455,12 @@ def run_scanners(t, root, out_dir, env, timeout=1800):
         print(f"  $ {tool['cmd']}")
         started = time.time()
         try:
-            r = subprocess.run(tool["cmd"], shell=True, cwd=root, env=env, capture_output=True, text=True, timeout=timeout)
-            code, err = r.returncode, r.stderr[-2000:]
+            tenv = {k: v for k, v in env.items() if k not in tool.get("env_drop", [])}
+            if tool["name"] == "cargo-scout-audit" and not (root / "Cargo.toml").exists():
+                code, err = _scout_per_crate(t, root, out_dir, tenv, timeout)
+            else:
+                r = subprocess.run(tool["cmd"], shell=True, cwd=root, env=tenv, capture_output=True, text=True, timeout=timeout)
+                code, err = r.returncode, r.stderr[-2000:]
         except subprocess.TimeoutExpired:
             code, err = "timeout", f"stopped after {timeout} s"
         out = out_dir / tool["out"]

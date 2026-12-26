@@ -113,7 +113,25 @@ Detection rate counts Critical, High and Medium key items (HIT = 1, PARTIAL = 0.
 
 Completion rate: runs with no safety stop and no fallback model. PoC rate: P0/P1 findings whose record shows a unit test that was run.
 
-**Scanner-only baseline:** not run in this round (see Known limits).
+### Scanner-only baseline
+
+The domain's scanners alone, default rules, no model (`python3 bench/run.py scan <id>`, run 2026-12-26), graded with the same match rules: a HIT needs the key item's location and a rule that describes its root cause; the right location with a different rule is PARTIAL.
+
+| Domain | Detection rate (scanners only) | High-severity detection (scanners only) | Scanner results inside the scope, per target (triage load) |
+|---|---|---|---|
+| Web | 1.5 / 48 (3%) | 1 / 35 | web-9 1, web-10 9, web-11 0, web-12 2 |
+| AI / LLM | 6 / 19 (32%) | 5 / 14 | ai-5 9, ai-7 11, ai-9 5, ai-11 10 |
+| Solana | 6 / 16 (38%) | 2.5 / 5 | solana-13 649, solana-14 54, solana-15 75 |
+| EVM | 4 / 15 (27%) | 0.5 / 1 | evm-5 0, evm-6 489, evm-7 0, evm-8 52 |
+| Soroban | 3.5 / 23 (15%) | 3.5 / 14 | soroban-9 0, soroban-10 169, soroban-11 54 |
+| Wallet / dApp | 2.5 / 15 (17%) | 0 / 5 | wallet-3 4, wallet-4 5 |
+| Mobile | 0 / 9 (0%) | 0 / 5 | mobile-6 2, mobile-7 61 |
+| Move (Sui) | 0 / 7 (0%) | 0 / 3 | sui-3 0, sui-4 0 |
+| TON | 0 / 14 (0%) | 0 / 5 | ton-5 0, ton-6 0, ton-7 0 |
+
+All 27 targets: 23.5 / 166 (14%), high-severity 12.5 / 87 (14%).
+
+The scanner graders counted 48 Web key items where the audit graders counted 47 (one web-10 row read as two); the difference is under one point.
 
 ## Overall
 Detection rate 139.5 / 165 (85%), high-severity detection 78 / 87 (90%), across 27 targets and 148,464 lines audited. Total cost $1,401.02; a single run cost between $8.30 and $46.62.
@@ -127,7 +145,8 @@ Detection rate 139.5 / 165 (85%), high-severity detection 78 / 87 (90%), across 
 - **solana-13** is pinned at the last commit before the audit window (`4ee2959`), not at the commit the report names, which already contains most fixes.
 - **solana-15:** the Move pack cites one Lombard finding on Sui (another codebase); the key writer found no solana-15 row with the same root cause.
 - **Network outage** during soroban-9 r1 (about 30 minutes) was absorbed by retries; its wall-clock time includes it.
-- **Scanner-only baseline** and the coding benchmark were not run for this round.
+- **Scanner-only baseline:** builds failed for evm-5 (missing submodule), evm-7 (missing `@openzeppelinV4` dependency), solana-14 and solana-15 (Anchor IDL step), soroban-10 (its pinned Cargo 1.81 cannot read an `edition2024` dependency), sui-3 (git dependency) and ton-6; per SPEC the scanners still ran and the results are reported as measured. For evm-5 and evm-7 slither and aderyn produced no output, so their scores reflect the failed build. cargo-scout does not support soroban-9 (soroban-sdk through loam-sdk). Move and TON have no mature scanner in the tool list (sui-lint, misti only), and those rows are near zero by construction.
+- **Coding benchmark** results are in [bench-coding/results/release-0.2.3](../../../bench-coding/results/release-0.2.3/README.md).
 - **Licenses:** solana-14 and solana-15 have no license file and evm-7, evm-8 are BUSL-1.1; those checkouts stay local and no code is quoted.
 
 ## How to reproduce

@@ -1,5 +1,7 @@
 # Benchmark results
 
+**Release round (2026-12):** [release-0.2.3/README.md](release-0.2.3/README.md) is the published result: 27 holdout targets, two runs each, graded under [SPEC.md](../SPEC.md), with the scanner-only baseline. The table below is the per-target history from development runs.
+
 Latest run per target, graded against `expected/<id>.md`. Every number below comes from a full `/security:sec-audit` run with Claude Code on the audited commit. The current rules also include fixes made after some of these runs, so targets not rerun since then may now score higher.
 
 Recall: HIT = 1, PARTIAL = 0.5. C+H = Critical + High; "All" = every graded severity in the key. "—" means the key has no Critical/High issues.

@@ -84,7 +84,7 @@ The coding-time rules and `sec-check` need no tools. `sec-audit` runs scanners s
 
 [**Example report →**](https://57blocks.github.io/ai-security-audit/solana-pump-science/report-client.html) A full `sec-audit` run on the public Code4rena 2025-01 Pump Science contest code (Solana). It found all 5 High and Medium issues in the [official audit](https://code4rena.com/reports/2025-01-pump-science), plus a private key committed to the repository that the official report does not list. See the [side-by-side comparison](examples/solana-pump-science/README.md).
 
-**Blind benchmark.** On holdout targets with published professional audits, never used while writing the rules, the plugin found 87% of Critical/High issues in web apps, 13 of 14 in AI/LLM apps and 10 of 10 in Solana programs, with at most one strict P0/P1 false positive per domain. Move and TON are weaker, and severity is often one level off. [Full results and method](#benchmark).
+**Release benchmark.** On 27 holdout targets with published professional audits, not read while writing the rules and each audited twice, the plugin found 85% of the Critical/High/Medium issues (90% of Critical/High), against 14% for the same domains' scanners alone, with at most one strict P0/P1 false positive per domain. Solana (75%) and TON (79%) are the weakest domains, and severity is often one level off. [Full results and method](#benchmark).
 
 ## Why
 
@@ -218,22 +218,26 @@ The plugin is measured against public projects with published professional audit
 2. The plugin runs a full `sec-audit` with no hints.
 3. A separate grading agent matches findings against the key: a full match scores 1, a partial match 0.5. A **strict false positive** is a P0/P1 that is not in the key and does not hold up as a real issue.
 
-Some targets were used while writing the checklists, and their reports shaped the rules, so their scores are optimistic. The **holdout** targets below were never read while writing rules and were graded blind.
+Targets whose answer keys informed the rules are tuning targets; their scores are optimistic and are not shown here. The **holdout** targets below had not been read while writing the rules used in this round, and were graded blind (after grading, their misses were added to the rules, so the next round uses new holdouts). Each was audited twice with Claude Code and Claude Opus 5.5; the numbers are the mean of the two runs. Release round of 2026-12 ([full results](bench/results/release-0.2.3/README.md), rules in [bench/SPEC.md](bench/SPEC.md)):
 
-| Domain | Holdout targets | Critical + High found | Critical + High + Medium found | Strict P0/P1 false positives |
-|---|---|---|---|---|
-| Web | 4 | 30.5 / 35 (87%) | 39.5 / 47 (84%) | 1 |
-| AI / LLM apps | 4 | 13 / 14 | 18.5 / 20 (all severities) | 0 |
-| Solana | 4 | 10 / 10 | 22 / 27 (81%) | 0 |
-| EVM | 4 | 0.5 / 1 | 12 / 15 | 0 |
-| Stellar Soroban | 3 | — | 12.5 / 15 | 1 |
-| Wallet / dApp | 2 | — | 11.25 / 15 | 0 |
-| Move (Sui) | 2 | — | 5.25 / 7 | 0 |
-| TON | 2 | — | 4 / 7 | 0 |
+| Domain | Holdout targets | Critical + High + Medium found | Critical + High found | Scanners alone (C + H + M) | Strict P0/P1 false positives per run | Mean cost per run |
+|---|---|---|---|---|---|---|
+| Web | 4 | 39.75 / 47 (85%) | 30.25 / 35 | 3% | 1 | $34 |
+| AI / LLM apps | 4 | 18.5 / 19 (97%) | 13.5 / 14 | 32% | 0 | $16 |
+| Solana | 3 | 12 / 16 (75%) | 4 / 5 | 38% | 0.5 | $21 |
+| EVM | 4 | 12.25 / 15 (82%) | 0.75 / 1 | 27% | 0 | $22 |
+| Stellar Soroban | 3 | 20.5 / 23 (89%) | 13.5 / 14 | 15% | 0.5 | $27 |
+| Wallet / dApp | 2 | 12 / 15 (80%) | 4.75 / 5 | 17% | 0 | $36 |
+| Mobile | 2 | 7.75 / 9 (86%) | 4 / 5 | 0% | 0 | $39 |
+| Move (Sui) | 2 | 5.75 / 7 (82%) | 2.75 / 3 | 0% | 0 | $21 |
+| TON | 3 | 11 / 14 (79%) | 4.5 / 5 | 0% | 0 | $24 |
+| **All** | **27** | **139.5 / 165 (85%)** | **78 / 87 (90%)** | **14%** | | |
 
-"—": only the combined Critical + High + Medium score was recorded for that domain; across the Move, TON and wallet holdouts together, Critical + High is 9.5 / 11. Runs used Claude Code with Claude Opus; a full audit typically costs $10–40 of model usage and takes 20–60 minutes.
+Six domains were run on v0.2.2; Solana, Soroban and TON were run again on new holdouts with the packs in this repository. "Scanners alone" runs the domain's static scanners with default rules and no model, graded the same way. A full audit took 29–50 minutes on average per domain.
 
-Known gaps: severity is often one level off (on the Move, TON and wallet holdouts, 41% of matches carry the official severity, and more are rated too low than too high); Move and TON recall is lower than the other domains; without the chain's toolchain an audit falls back to static review (37.5% recall on an Initia target); on Codex most smart-contract audits are stopped by the provider.
+**Coding benchmark.** When an agent builds features whose traps the plugin's trigger tables cover, the share of runs that pass both the functional and the security tests rose from 69% to 94% with Claude Sonnet 5.5 and from 50% to 100% with Codex, with no change in functional pass rate and 5–15% more cost ([results](bench-coding/results/release-0.2.3/README.md)). For traps outside those tables there was no gain.
+
+Known gaps: severity matches the official rating in about half of the matches for web, EVM and AI, and in a quarter to a third for Solana, Soroban and wallet audits (mostly rated one level higher); Solana and TON recall is the lowest; most domains have two to four holdout targets, so one key item moves a rate by several points; without the chain's toolchain an audit falls back to static review; on Codex most smart-contract audits are stopped by the provider. Real issues the audits found beyond the official reports are being reported to the projects; their count is published after disclosure.
 
 Per-target grades, including the weak ones, are in [bench/results](bench/results/README.md); how to run and score is in [bench/README.md](bench/README.md). Selected runs are published as readable [example reports](examples/README.md).
 

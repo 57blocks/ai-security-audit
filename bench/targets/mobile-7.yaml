@@ -15,7 +15,7 @@ scope:
   - app/components/document/
   - app/utils/
 loc: 39000
-build: none (static review only)   # RN app; npm install + native builds not needed
+build: npm install --ignore-scripts --engine-strict=false   # package.json wants Node 18/20; RN app: node_modules are needed for the Gradle lint of android/ (scanner baseline); the audit itself is a static review
 remove_before_audit: []            # CHANGELOG.md and fastlane/metadata/changelog only point to external docs; SECURITY.md is a generic policy; tests at this tag predate the fixes
 license: Apache-2.0
 report:

@@ -1,7 +1,7 @@
 ---
 name: sec-web3-solana
 description: >-
-  Security checklist for Solana programs (Anchor / native solana-program / pinocchio). Triggers when the repo has Anchor.toml, or Cargo.toml depends on anchor-lang / solana-program / pinocchio, or when writing/auditing programs/**/*.rs: signer/owner/discriminator checks, PDA, CPI, account closing and re-initialization, sysvars and instruction introspection, arithmetic, SPL Token / Token-2022 extensions, Token-2022 policy, zero-copy and unsafe casts, durable-nonce governance, events consumed off-chain, sponsored fee payers, compressed state, native stake, oracles, upgrade authority, plus protocol pages (launchpad, LST/stake pool, Token-2022 integration, multisig/executor, compression).
+  Security checklist for Solana programs (Anchor / native solana-program / pinocchio). Triggers when the repo has Anchor.toml, or Cargo.toml depends on anchor-lang / solana-program / pinocchio, or when writing/auditing programs/**/*.rs: signer/owner/discriminator checks, PDA, CPI, account closing and re-initialization, sysvars and instruction introspection, arithmetic, SPL Token / Token-2022 extensions, Token-2022 policy, zero-copy and unsafe casts, durable-nonce governance, events consumed off-chain, sponsored fee payers, compressed state, native stake, oracles, upgrade authority, plus protocol pages (launchpad, LST/stake pool, Token-2022 integration, multisig/executor, compression). In a project whose CLAUDE.md / AGENTS.md has the 57blocks-security block, a coding task reads only the items its trigger lines cite.
 globs: ["**/Anchor.toml", "**/programs/**/*.rs"]
 user-invocable: false
 ---
@@ -70,7 +70,8 @@ Writing and auditing on-chain programs that run on the SVM (Rust -> sBPF): Ancho
 
 The 77 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
-- Writing or changing code, or `sec-check`: read the files covering what the change touches.
+- `sec-check`: read the files covering what the change touches.
+- Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
 - Full audit: sec-audit assigns item IDs to each perspective (see "Audit perspectives"); read only those items.
 - Looking up one item: open the file named here and read from its `### SOL-NN` heading to the next `###` heading.
 
@@ -108,7 +109,7 @@ The 77 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - SOL-21 Account space and realloc · default P2 (P1 when a vault is shrunk with a refund)
 - SOL-22 Incompatible account layout upgrade · default P1
 - SOL-65 Privileged actions without freshness: durable-nonce pre-signed approvals, zero timelock · default P1 (W3-09/W3-47)
-- SOL-66 Debug, test or feature-gated instructions in the deployed build; admin fees without a hard cap · default P1
+- SOL-66 Debug, test or feature-gated instructions in the deployed build; admin fees without a hard cap · default P1 (P3 when the deployed or verifiable build has the checks)
 - SOL-67 Upgrade migration lifecycle: version marker, idempotent and resumable migration, half-migrated state blocks exits · default P1 (W3-10/W3-93)
 - SOL-77 Close and re-create: child accounts outlive the parent incarnation · default P1 (P0 when a stale child moves value or executes against the new incarnation's positions)
 
@@ -185,14 +186,7 @@ Solana implementation details per protocol type. Chain-agnostic principles stay 
 
 ## PoC guide
 
-Full templates in [refs/poc-guide.md](refs/poc-guide.md). Key points:
-
-1. Prefer **LiteSVM** (Rust, in-process, the default template of Anchor 1.0 `anchor init`); use `anchor test` when real network behavior is needed (Surfpool by default since 1.0); use Mollusk for precise single-instruction tests; `solana-program-test` still works but is slow. `solana-bankrun` is deprecated; on the Node side use the `litesvm` npm package.
-2. **Build `Instruction` directly**; do not use the Anchor TS client's automatic account resolution - it fills in the correct PDA / ATA for you and hides SOL-03/12/33.
-3. Forge accounts with `svm.set_account(addr, Account { owner: attacker_program or crate::ID, data: forged, .. })` to directly reproduce owner / type cosplay / forged token accounts.
-4. Malicious callee programs (SOL-23/24/26): write a minimal native program, compile it to `.so`, and load it with `add_program_from_file`.
-5. Time and oracles: `svm.set_sysvar::<Clock>(..)` / `warp_to_slot`; to forge a `PriceUpdateV2`, use `set_account` to write an account owned by the Pyth receiver.
-6. Assert **impact** (attacker balance increases, victim balance decreases, authority replaced), not just that the transaction succeeded; after the fix, change the same test to assert failure and keep it as a regression test.
+Full templates, harness by finding type and evidence levels: [refs/poc-guide.md](refs/poc-guide.md). Build `Instruction`s by hand (Anchor TS account resolution hides SOL-03/12/33) and assert impact, not success.
 
 ## Audit perspectives
 
@@ -201,17 +195,17 @@ A full Solana audit runs the perspectives of sec-web3-common with the Solana ite
 | Perspective | Solana items added |
 |---|---|
 | 1. Permissions (sec-web3-common) | SOL-16, SOL-17, SOL-19, SOL-47, SOL-65, SOL-66, SOL-72, SOL-76 |
-| 2. Funds flow (sec-web3-common) | SOL-20, SOL-21, SOL-31~40, SOL-43, SOL-51~57, SOL-64, SOL-69 |
-| 3. Oracle and price (sec-web3-common) | SOL-41, SOL-42, SOL-44, SOL-68, SOL-74 |
+| 2. Funds flow (sec-web3-common; runs [method-value-accounting.md](../sec-web3-common/refs/method-value-accounting.md), Solana section) | SOL-20, SOL-21, SOL-31~40, SOL-51~57, SOL-64, SOL-69 |
+| 3. Oracle and price (sec-web3-common) | SOL-41, SOL-42, SOL-43, SOL-44, SOL-68, SOL-74 |
 | 4. State and upgrade (sec-web3-common) | SOL-18, SOL-22, SOL-45, SOL-46, SOL-48, SOL-62, SOL-63, SOL-67, SOL-70, SOL-71, SOL-73, SOL-77 |
 | 6. Account graph (lens; includes sec-web3-common perspective 5) | SOL-01~14, SOL-49, SOL-50, SOL-58~61, plus W3-107 |
 | 7. CPI and privilege flow (lens) | SOL-15, SOL-23~30, SOL-75, plus W3-100 |
 
-The W3 items named for a lens are reviewed by that lens only: leave them out of the sec-web3-common perspective lists for this audit, so no item is assigned twice. When a protocol page below is loaded, its patterns go to the perspective whose code they concern.
+The W3 items named for a lens are reviewed by that lens only: leave them out of the sec-web3-common perspective lists for this audit, so no item is assigned twice. When a protocol page above is loaded, its patterns go to the perspective whose code they concern.
 
-**Lens 6, account graph** ([method-account-graph.md](refs/method-account-graph.md)). For every instruction, one row per account: source, wrapper type, owner, type, signer, writable, constraints and the root the constraint chain ends at (seeds with a signer or pinned key, a fixed address, a signer). A chain with no root, a role whose own invariant is unchecked, an address trusted because its owner was checked once, and a constraint one sibling instruction lacks are candidates. Output the instruction × account matrix and the sibling diff.
+**Lens 6, account graph** ([method-account-graph.md](refs/method-account-graph.md)): instruction × account matrix with the root of every constraint chain, plus the sibling diff.
 
-**Lens 7, CPI and privilege flow** ([method-cpi-privilege.md](refs/method-cpi-privilege.md)). For every CPI: target and where its ID comes from, accounts passed with signer and writable flags, PDA signer seeds, who controls the callee, what is reloaded and re-checked afterwards, how the value moved is measured, and what an attacker can make fail. Output the CPI table.
+**Lens 7, CPI and privilege flow** ([method-cpi-privilege.md](refs/method-cpi-privilege.md)): the CPI table.
 
 Both outputs go into the sec-audit appendices (authorization matrix; funds/accounting write table). Seams between lenses (an unrooted account that reaches a CPI signer, a callback that changes an account the account graph assumed fixed) go to the Step 3b wildcard hunt.
 

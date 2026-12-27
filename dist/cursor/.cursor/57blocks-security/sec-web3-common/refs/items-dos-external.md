@@ -38,10 +38,11 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 ### W3-41 External dependency failure freezes critical paths · default P1
 - **What to look for**: withdrawal/repayment/liquidation depends on successful calls to oracles, external protocols, or blacklistable tokens; a price failure in one market blocks liquidation in all markets.
   - Out of scope ≠ not read: for out-of-scope dependencies called by in-scope paths (staking modules, DEXs, bridges, vaults, token contracts), read their assert/abort conditions, limits, caps, pause switches, and "once per block/per account" restrictions; they are revert sources for the in-scope paths. Typical: the protocol uses one shared proxy account (StakePool, vault object) to call downstream on behalf of all users, and the downstream allows only one call per caller per block (reentrancy lock keyed by block height) → the second user's deposit in the same block reverts; the downstream has a per-transaction/daily cap and the protocol batches several users' amounts into one submission → exceeding the cap fails the whole batch.
+  - Flows that depend on an account of an external program at a fixed address (a multisig spending limit, a vault config, a registry entry): check whether governance, an admin or the protocol itself can remove and re-create it with different seeds or keys, silently breaking every path that derives the old address.
 - **How to confirm**: mock the external dependency to revert and check whether users can still retrieve their principal; for each out-of-scope function called, list its failure conditions and determine which in-scope inputs/timings trigger them.
 - **False positives**: there is an emergency withdrawal path that does not depend on that external component.
 - **Fix**: isolate with `try/catch`; minimize dependencies on the withdrawal path; handle failures per market independently.
-- **Source**: pashov/skills@eacfc09b solidity-auditor/economic-security-agent (break dependencies); bench aptos-2 M-01
+- **Source**: pashov/skills@eacfc09b solidity-auditor/economic-security-agent (break dependencies); bench aptos-2 M-01; bench solana-12 (0.2.3 validation)
 
 ### W3-42 Strict equality assertions on balances/state · default P2
 - **What to look for**: `require(balance == expected)`, `require(totalSupply == 0)` used for state transitions.

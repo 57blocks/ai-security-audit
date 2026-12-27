@@ -16,7 +16,8 @@
 4. **Sale/refund logic locking funds**: wrong refund counters or withdrawal conditions leave contract funds permanently unwithdrawable.
 5. **Royalty/fee calculation**: derived from `msg.value` instead of the order price, or `msg.value` reused in batch purchases (EVM-31).
 6. **Callback reentrancy and price manipulation in NFT lending**: reentry via `onERC721Received` around liquidations/borrows.
-7. **`transferFrom` to a contract that cannot receive NFTs** locks them permanently; `approve`/`setApprovalForAll` phishing (frontend level).
+7. **Approvals and references that cannot be undone or are not checked**: a per-token approval that can only be overwritten (no revoke, the setter always stores `Some(operator)`) leaves a stale operator; listings, offers and pledges that store an external contract address and token id without checking that the contract is an accepted collection and the id exists accept fakes.
+8. **`transferFrom` to a contract that cannot receive NFTs** locks them permanently; `approve`/`setApprovalForAll` phishing (frontend level).
 
 ## Real incidents (examples)
 - **HypeBears and others (2022)**: reentrancy in the `_safeMint` callback bypassed the per-address mint cap.

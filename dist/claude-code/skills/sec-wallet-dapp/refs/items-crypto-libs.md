@@ -1,6 +1,6 @@
 # sec-wallet-dapp items: key services, MPC/TSS and cryptographic libraries
 
-Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model and platform guarantees apply to every item here.
+Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section applies to every item here.
 
 These items cover code that creates, splits, recovers or uses keys: embedded/social-login wallets, MPC/TSS libraries and their callers, passkey wallets, signing primitives and HD derivation. Rules for this file: a key-extraction path for a malicious co-signer, peer or remote caller is P0/P1 even when it needs protocol participation; a "never do X" sentence in the README or docs does not lower the level when the API lets callers do X (rate the API, mark the docs as a spec defect).
 

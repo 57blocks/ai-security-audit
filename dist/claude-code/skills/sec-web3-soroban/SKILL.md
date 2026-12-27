@@ -1,6 +1,6 @@
 ---
 name: "sec-web3-soroban"
-description: "Security checklist for Stellar Soroban smart contracts (Rust + soroban-sdk). Triggers when Cargo.toml depends on soroban-sdk, or when writing/auditing Soroban contracts under contracts/: require_auth and the auth tree (signed entries, implicit invoker auth, sub-invocations), __check_auth custom accounts and smart wallets (rules, policies, passkeys, delegated signers), constructors, upgrades and executable references, factories and salts, Instance/Persistent/Temporary storage and TTL, i128/I256 and fixed-point math, ledger time, resource and footprint limits, cross-contract calls, SEP-41/SAC tokens and the classic asset layer (issuer flags, clawback, muxed addresses), Reflector/SEP-40 oracles, BN254/BLS12-381/Poseidon and ZK verifiers, plus Soroban protocol pages (lending, AMM, oracle, vault, bridge, smart wallet, governance, RWA)."
+description: "Security checklist for Stellar Soroban smart contracts (Rust + soroban-sdk). Triggers when Cargo.toml depends on soroban-sdk, or when writing/auditing Soroban contracts under contracts/: require_auth and the auth tree (signed entries, implicit invoker auth, sub-invocations), __check_auth custom accounts and smart wallets (rules, policies, passkeys, delegated signers), constructors, upgrades and executable references, factories and salts, Instance/Persistent/Temporary storage and TTL, i128/I256 and fixed-point math, ledger time, resource and footprint limits, cross-contract calls, SEP-41/SAC tokens and the classic asset layer (issuer flags, clawback, muxed addresses), Reflector/SEP-40 oracles, BN254/BLS12-381/Poseidon and ZK verifiers, plus Soroban protocol pages (lending, AMM, oracle, vault, bridge, smart wallet, governance, RWA). In a project whose CLAUDE.md / AGENTS.md has the 57blocks-security block, a coding task reads only the items its trigger lines cite."
 user-invocable: false
 ---
 
@@ -50,7 +50,8 @@ Owner-only actions are not noise: return each one as a candidate, one per power;
 
 The 89 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
-- Writing or changing code, or `sec-check`: read the files covering what the change touches.
+- `sec-check`: read the files covering what the change touches.
+- Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
 - Full audit: sec-audit assigns item IDs to each perspective (see "Audit perspectives"); read only those items.
 - Looking up one item: open the file named here and read from its `### SOR-NN` heading to the next `###` heading.
 
@@ -179,21 +180,7 @@ Soroban implementation details per protocol type. Chain-agnostic principles stay
 
 ## PoC guide (soroban-sdk testutils)
 
-Full templates in [refs/poc-guide.md](refs/poc-guide.md). Key points:
-
-1. In `src/test.rs` (`#![cfg(test)]`) use `Env::default()` + `env.register(Contract, (args,))` + the generated `ContractClient`. `Env::default()` applies the network's CPU/memory limits (SDK 25+), so CPU and memory DoS PoCs reproduce directly. **Footprints are not enforced in unit tests**: footprint and restore-list attacks (SOR-76) are argued from code and `env.cost_estimate().resources()`, or shown on a local network.
-2. **`mock_all_auths()` hides authorization bugs**: it allows any `require_auth` on any address. Rules:
-   - To prove "authorization is missing": **do not mock any authorization**; call `try_xxx` as the attacker, and if it returns `Ok` the vulnerability is confirmed.
-   - To prove "the authorized party is correct": **immediately** after the call, assert that `env.auths()` (keeps only the most recent call) equals the expected `(Address, AuthorizedInvocation)` tree.
-   - Exact authorization: `env.mock_auths(&[MockAuth { .. }])` approves only the specified call (enforcing mode, so non-root matching is exercised: SOR-49 can be shown by calling the signed function from an `Evil` contract).
-   - Real signatures: `env.set_auths(&[SorobanAuthorizationEntry])` with entries signed in the test, for custom accounts (SOR-58..63) and cross-account replay (SOR-55).
-   - Needing `mock_all_auths_allowing_non_root_auth()` to make it pass -> check SOR-03.
-3. Time/TTL: `env.ledger().set_sequence_number(..)` / `set_timestamp(..)` (they move independently, so same-timestamp ledgers can be tested, SOR-73); read TTL with `env.as_contract(&id, || env.storage().persistent().get_ttl(&key))`.
-4. Tokens: `env.register_stellar_asset_contract_v2(issuer)` gives a real SAC, so clawback / `set_authorized` / issuer balance (`i64::MAX`) can be tested.
-5. Malicious external contracts: define a same-interface `#[contract] struct Evil` in tests and `env.register(Evil, ())`; a custom account `Evil` whose `__check_auth` calls other contracts shows SOR-50.
-6. Resources: read consumption with `env.cost_estimate().resources()`; assert that inputs exceeding the limits fail.
-7. Assert **impact** (balance changes, admin replaced), not just "the call succeeded". P0/P1 reports attach the test function name and `cargo test <name>` output. After the fix the exploit test fails and a `test_fixed_*` test (same steps, asserting the failure or an unprofitable outcome) passes.
-8. Build with the toolchain the project pins (`rust-toolchain.toml`); from SDK 28 build contracts with `stellar contract build` (stellar-cli 25.2+), because plain `cargo build --target wasm32v1-none` stops with an error.
+Full templates in [refs/poc-guide.md](refs/poc-guide.md). `mock_all_auths()` hides authorization bugs: prove a missing auth with no mocking, prove the right party with `env.auths()` right after the call, and use `mock_auths` / `set_auths` for exact or real signatures (poc-guide §2, §8). Footprints are not enforced in unit tests (SOR-76). Assert impact, not success.
 
 ## Audit perspectives
 
@@ -202,19 +189,19 @@ A full Soroban audit runs the perspectives of sec-web3-common with the Soroban i
 | Perspective | Soroban items added |
 |---|---|
 | 1. Permissions (sec-web3-common) | SOR-11, SOR-15, SOR-16, SOR-17, SOR-64, SOR-65, SOR-66, SOR-67, SOR-68, SOR-89 |
-| 2. Funds flow (sec-web3-common) | SOR-29, SOR-36, SOR-39, SOR-40, SOR-41, SOR-42, SOR-43, SOR-56, SOR-57, SOR-78, SOR-79, SOR-80, SOR-81, SOR-88 |
-| 3. Oracle and price (sec-web3-common) | SOR-44, SOR-45, SOR-73, SOR-82 |
+| 2. Funds flow (sec-web3-common; runs [method-value-accounting.md](../sec-web3-common/refs/method-value-accounting.md), Soroban section) | SOR-27, SOR-28, SOR-29, SOR-30, SOR-36, SOR-39, SOR-40, SOR-41, SOR-42, SOR-57, SOR-74, SOR-78, SOR-79, SOR-80, SOR-81, SOR-88 |
+| 3. Oracle and price (sec-web3-common) | SOR-43, SOR-44, SOR-45, SOR-73, SOR-82 |
 | 4. State and upgrade (sec-web3-common) | SOR-12, SOR-13, SOR-14, SOR-31, SOR-32, SOR-33, SOR-34, SOR-35, SOR-37, SOR-38, SOR-46, SOR-47, SOR-48, SOR-75, SOR-76, SOR-77, SOR-83, SOR-84, SOR-85, SOR-86, SOR-87 |
-| 6. Authorization tree (lens; includes sec-web3-common perspective 5) | SOR-01..10, SOR-49..55, SOR-58..63, plus W3-02, W3-24, W3-66, W3-86 |
-| 7. Storage lifecycle and precision (lens) | SOR-18..28, SOR-30, SOR-69..72, SOR-74, plus W3-17~21, W3-69, W3-92, W3-95 |
+| 6. Authorization tree (lens; includes sec-web3-common perspective 5) | SOR-01..10, SOR-49..56, SOR-58..63, plus W3-02, W3-66, W3-86 |
+| 7. Storage lifecycle (lens) | SOR-18..26, SOR-69..72, plus W3-95 |
 
-The W3 items named for a lens are reviewed by that lens only: leave them out of the sec-web3-common perspective lists for this audit, so no item is assigned twice.
+The W3 items named for a lens are reviewed by that lens only: leave them out of the sec-web3-common perspective lists for this audit, so no item is assigned twice. Perspective 2 fills the value-accounting table for every value write; the precision items (W3-17~21, W3-69, W3-92) stay with it.
 
-**Lens 6, authorization tree** ([method-auth-tree.md](refs/method-auth-tree.md)). For every entry function build the table: `Address` arguments × whose authority is consumed × which address is authenticated (argument or storage) × `require_auth` / `require_auth_for_args` and the bound arguments × downstream calls that need someone's auth (token transfers, sub-invocations, `authorize_as_current_contract` entries) × implicit authorization (direct invoker, transaction source account). Compare guards across functions of the same privilege level and across sibling functions (deposit/withdraw, set/remove, submit/flash). For custom accounts add: what `signature_payload` covers, every field of the signature argument that is not covered, every context type, the signer and policy lifecycle. Output the auth table and the sibling-function diff.
+**Lens 6, authorization tree** ([method-auth-tree.md](refs/method-auth-tree.md)): the auth table and the sibling-function diff, including custom accounts.
 
-**Lens 7, storage lifecycle and precision** ([method-storage-lifecycle.md](refs/method-storage-lifecycle.md)). For every storage key: type (instance/persistent/temporary), who writes it, growth (fixed, per user, unbounded), TTL policy, what happens when it is archived or expires, which keys must live and die together, and every place a copy is loaded, changed and written back. Then the arithmetic: units and decimals of each amount, rounding direction of each division, i128 sign handling, wide-int and fixed-point helpers, ledger time and sequence use. Output the storage table, the rounding table and boundary counterexamples.
+**Lens 7, storage lifecycle** ([method-storage-lifecycle.md](refs/method-storage-lifecycle.md)): the storage table. Arithmetic is perspective 2's value-accounting table; hand it any stored rate or total whose TTL or refresh path is stale.
 
-Both outputs go into the funds/accounting write table appendix. Seams between lenses (an auth gap with an economic payoff, a TTL desync that breaks an invariant, a cross-contract call that fails a shared loop) are given to the Step 3b wildcard hunt.
+Lens 6's auth table goes into the authorization matrix appendix, lens 7's storage table into the funds/accounting write table appendix. Seams between lenses (an auth gap with an economic payoff, a TTL desync that breaks an invariant, a cross-contract call that fails a shared loop) are given to the Step 3b wildcard hunt.
 
 After the perspectives return and before Step 4, run [method-invariant-fuzz.md](refs/method-invariant-fuzz.md) on the value-moving contracts (at most 30 minutes). In live mode, contracts are checked against a ledger snapshot per [method-snapshot-fork.md](refs/method-snapshot-fork.md), including the deployed WASM hash.
 

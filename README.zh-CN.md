@@ -84,7 +84,7 @@ sh ~/ai-security-audit/scripts/install-cursor.sh /path/to/your/project
 
 [**示例报告 →**](https://57blocks.github.io/ai-security-audit/solana-pump-science/report-client.html) 对公开的 Code4rena 2025-01 Pump Science 竞赛代码（Solana）完整跑了一次 `sec-audit`：[官方审计](https://code4rena.com/reports/2025-01-pump-science)中的 5 个 High/Medium 问题全部找到，另外还发现了一个提交进仓库的私钥，官方报告里没有这一条。见[逐条对照](examples/solana-pump-science/README.md)。
 
-**盲测结果。** 在有公开专业审计报告、且编写规则时从未用过的盲测目标上，Web 应用的 Critical/High 找到 87%，AI/LLM 应用 13/14，Solana 程序 10/10，每个领域的严格 P0/P1 误报最多 1 条。Move 和 TON 偏弱，严重度也经常差一级。[完整结果和测试方法](#基准测试)。
+**发版基准测试。** 在 27 个有公开专业审计报告、编写规则时未读过其答案、每个审计两次的盲测目标上，插件找到了 85% 的 Critical/High/Medium 问题（Critical/High 为 90%），同领域的扫描器单独使用只能找到 14%；每个领域的严格 P0/P1 误报最多 1 条。Solana（75%）和 TON（79%）是最弱的两个领域，严重度也经常差一级。[完整结果和测试方法](#基准测试)。
 
 ## 为什么需要它
 
@@ -119,6 +119,8 @@ sh ~/ai-security-audit/scripts/install-cursor.sh /path/to/your/project
 **AI 编码助手：** Claude Code、Codex 或 Cursor。Claude Code 和 Codex 用子 agent 并行审计各个视角；Cursor 依次执行。
 
 **Codex 上**所有命令都实际跑过，`sec-audit` 在各领域都做过基准测试（见[结果](bench/results/compare-codex/README.md)）。web、AI、移动端的审计成绩接近 Claude Code，但很多次运行会有 1~3 个审查子 agent 被 OpenAI 拦截，它们负责的代码就没有被审到（报告会在“局限”里写明）。智能合约审计大多直接被拦，见开头的警告。Cursor 尚未测试。
+
+**在隔离环境里运行 `sec-audit`。** 审计会构建项目、安装依赖、运行它的测试和 PoC，被审计仓库里的代码会在本机执行。请在虚拟机、容器或单独的系统账户里运行，不要让它访问你自己的凭据、钱包和其他项目，审计不受信任的代码时尤其如此。
 
 **`sec-audit` 用到的扫描工具。** 编码时规则和 `sec-check` 不需要任何工具。`sec-audit` 开始前会检查工具：
 - **必需**工具缺失：停止审计，并给出安装命令。
@@ -216,24 +218,28 @@ Web 问题参照 OWASP Risk Rating Methodology，合约问题参照 Immunefi Vul
 2. 插件在没有任何提示的情况下跑一次完整的 `sec-audit`。
 3. 由另一个独立的评分 agent 逐条对照：完全命中记 1 分，部分命中记 0.5 分。**严格误报**指标准答案里没有、复核后也不成立的 P0/P1。
 
-一部分目标在编写检查清单时用过，它们的报告影响了规则，得分会偏高。下表的**盲测（holdout）**目标在编写规则时从未被读过，评分也是盲评。
+答案影响过规则的目标属于调优目标，得分偏高，这里不列出。下表的**盲测（holdout）**目标在编写本轮所用规则时没有读过其答案，评分也是盲评（评分后，漏掉的问题已补进规则，下一轮会换新的盲测目标）。每个目标用 Claude Code + Claude Opus 5.5 审计两次，数字取两次平均。2026-12 发版轮（[完整结果](bench/results/release-0.2.3/README.md)，规则见 [bench/SPEC.md](bench/SPEC.md)）：
 
-| 领域 | 盲测目标数 | Critical + High 命中 | Critical + High + Medium 命中 | 严格 P0/P1 误报 |
-|---|---|---|---|---|
-| Web | 4 | 30.5 / 35（87%） | 39.5 / 47（84%） | 1 |
-| AI / LLM 应用 | 4 | 13 / 14 | 18.5 / 20（全部严重度） | 0 |
-| Solana | 4 | 10 / 10 | 22 / 27（81%） | 0 |
-| EVM | 4 | 0.5 / 1 | 12 / 15 | 0 |
-| Stellar Soroban | 3 | — | 12.5 / 15 | 1 |
-| 钱包 / DApp | 2 | — | 11.25 / 15 | 0 |
-| Move（Sui） | 2 | — | 5.25 / 7 | 0 |
-| TON | 2 | — | 4 / 7 | 0 |
+| 领域 | 盲测目标数 | Critical + High + Medium 命中 | Critical + High 命中 | 仅扫描器（C + H + M） | 每轮严格 P0/P1 误报 | 平均每次费用 |
+|---|---|---|---|---|---|---|
+| Web | 4 | 39.75 / 47 (85%) | 30.25 / 35 | 3% | 1 | $34 |
+| AI / LLM 应用 | 4 | 18.5 / 19 (97%) | 13.5 / 14 | 32% | 0 | $16 |
+| Solana | 3 | 12 / 16 (75%) | 4 / 5 | 38% | 0.5 | $21 |
+| EVM | 4 | 12.25 / 15 (82%) | 0.75 / 1 | 27% | 0 | $22 |
+| Stellar Soroban | 3 | 20.5 / 23 (89%) | 13.5 / 14 | 15% | 0.5 | $27 |
+| 钱包 / dApp | 2 | 12 / 15 (80%) | 4.75 / 5 | 17% | 0 | $36 |
+| 移动端 | 2 | 7.75 / 9 (86%) | 4 / 5 | 0% | 0 | $39 |
+| Move (Sui) | 2 | 5.75 / 7 (82%) | 2.75 / 3 | 0% | 0 | $21 |
+| TON | 3 | 11 / 14 (79%) | 4.5 / 5 | 0% | 0 | $24 |
+| **合计** | **27** | **139.5 / 165 (85%)** | **78 / 87 (90%)** | **14%** | | |
 
-"—"表示该领域只记录了 Critical + High + Medium 的合计分；Move、TON、钱包三个领域的盲测合计，Critical + High 为 9.5 / 11。测试使用 Claude Code + Claude Opus，一次完整审计通常花费 10–40 美元的模型用量，耗时 20–60 分钟。
+其中 6 个领域用 v0.2.2 测试；Solana、Soroban、TON 用本仓库的知识包在新的盲测目标上重新测试。"仅扫描器"指只用该领域的静态扫描器、默认规则、不用模型，按同样规则评分。各领域一次完整审计平均耗时 29–50 分钟。
 
-已知不足：严重度经常差一级（Move、TON、钱包的盲测中只有 41% 与官方评级一致，评低的多于评高的）；Move 和 TON 的召回率低于其他领域；缺少对应链的工具链时只能静态审查（一个 Initia 目标召回率为 37.5%）；在 Codex 上，大部分智能合约审计会被服务方拦截。
+**编码基准测试。** 让 agent 开发功能、而陷阱在插件触发表覆盖范围内时，功能和安全测试同时通过的比例：Claude Sonnet 5.5 从 69% 提高到 94%，Codex 从 50% 提高到 100%，功能通过率不变，成本多 5–15%（[结果](bench-coding/results/release-0.2.3/README.md)）。陷阱不在触发表内时没有提升。
 
-每个目标的评分明细（包括表现差的）见 [bench/results](bench/results/README.md)，运行和计分方法见 [bench/README.md](bench/README.md)。部分运行结果整理成了可直接阅读的[示例报告](examples/README.md)。
+已知不足：Web、EVM、AI 审计中约一半的命中与官方评级一致，Solana、Soroban、钱包只有四分之一到三分之一（多数评高一级）；Solana 和 TON 的召回率最低；多数领域只有 2–4 个盲测目标，一个答案项就会让比例变动好几个百分点；缺少对应链的工具链时只能静态审查；在 Codex 上，大部分智能合约审计会被服务方拦截。审计在官方报告之外发现的真实问题正在向各项目报告，披露完成后再公布数量。
+
+各目标的逐项评分（包括表现差的）见 [bench/results](bench/results/README.md)；运行和评分方法见 [bench/README.md](bench/README.md)。部分运行结果整理成了可阅读的[示例报告](examples/README.md)。
 
 ## 目录结构
 

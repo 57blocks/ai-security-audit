@@ -1,5 +1,5 @@
 ---
-description: "Mobile security pack (Flutter, React Native/Expo, iOS Swift, Android Kotlin, Capacitor/Cordova). Load when writing or reviewing storage and logs, Keychain/Keystore, biometrics, TLS and pinning, exported components and Intents, deep links, WebView bridges, push, in-app purchases, Firebase rules, OTA updates, release signing, privacy SDKs. OWASP MASVS v2; mandatory for wallet/financial apps."
+description: "Mobile security pack (Flutter, React Native/Expo, iOS Swift, Android Kotlin, Capacitor/Cordova). Load when writing or reviewing storage and logs, Keychain/Keystore, biometrics, TLS and pinning, exported components and Intents, deep links, WebView bridges, push, in-app purchases, Firebase rules, OTA updates, release signing, privacy SDKs. OWASP MASVS v2; mandatory for wallet/financial apps. In a project whose CLAUDE.md / AGENTS.md has the 57blocks-security block, a coding task reads only the items its trigger lines cite."
 globs: "**/pubspec.yaml,**/AndroidManifest.xml,**/*.xcodeproj/**,**/Info.plist,**/*.swift,**/*.kt,**/app.json,**/metro.config.js"
 alwaysApply: false
 ---
@@ -13,7 +13,7 @@ Client code, manifests and build configuration of native iOS / Android and cross
 - Severity definitions: [severity.md](.cursor/57blocks-security/sec-core/severity.md). **Private key / funds issues are at least P1**; defense-in-depth items (root detection, obfuscation, integrity attestation) default to P2/P3 and may be raised one level for wallet/payment apps with a stated reason.
 - Backend issues are not repeated here: trusting client identity [WEB-01/02](.cursor/57blocks-security/sec-web/SKILL.md), JWT and token lifecycle WEB-08–11, OAuth WEB-14, hardcoded secrets WEB-42, crypto misuse and disabled TLS verification WEB-46/47, dependencies WEB-55, PII in logs WEB-56.
 - Wallet keys and signing: [sec-wallet-dapp](.cursor/57blocks-security/sec-wallet-dapp/SKILL.md) WAL-01 (entropy), WAL-02/03 (key storage), WAL-05 (in-memory residency), WAL-06 (log reporting), WAL-07 (clipboard), WAL-08 (screenshots/keyboard), WAL-09 (backup export), WAL-14 (embedded wallet message boundary), WAL-15–27 (signing display). This pack covers **platform mechanisms** only; WAL items are authoritative for wallet semantics.
-- Framework specifics (mandatory when writing for that stack):
+- Framework specifics (read the matching one when reviewing code for that stack):
   [Flutter](.cursor/57blocks-security/sec-mobile/refs/flutter.md) · [React Native / Expo](.cursor/57blocks-security/sec-mobile/refs/react-native-expo.md) · [iOS / Swift](.cursor/57blocks-security/sec-mobile/refs/ios-swift.md) · [Android / Kotlin](.cursor/57blocks-security/sec-mobile/refs/android-kotlin.md)
 
 ## Hard defaults when writing code (AI-generated code must follow these)
@@ -56,7 +56,8 @@ Before rating any mobile finding, name the attacker's **starting point** and wri
 
 The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
-- Writing or changing code, or `sec-check`: read the files covering what the change touches.
+- `sec-check`: read the files covering what the change touches.
+- Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
 - Full audit: sec-audit assigns item IDs to each perspective (see "Audit perspectives"); read only those items.
 - Looking up one item: open the file named here and read from its `### MOB-NN` heading to the next `###` heading.
 

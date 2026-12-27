@@ -1,5 +1,5 @@
 ---
-description: "Chain-agnostic smart contract security checklist: access control, upgrades/initialization, oracle and price manipulation, precision and rounding, accounting invariants, signature replay, MEV/slippage, DoS, external calls, centralization and keys, pausing, events, cross-chain messages, token compatibility. Load when writing or auditing contracts on any chain (EVM/Solana/Move/Soroban/TON) or reviewing DeFi designs; for EVM details see sec-web3-evm."
+description: "Chain-agnostic smart contract security checklist: access control, upgrades/initialization, oracle and price manipulation, precision and rounding, accounting invariants, signature replay, MEV/slippage, DoS, external calls, centralization and keys, pausing, events, cross-chain messages, token compatibility. Load when writing or auditing contracts on any chain (EVM/Solana/Move/Soroban/TON) or reviewing DeFi designs; for EVM details see sec-web3-evm. In a project whose CLAUDE.md / AGENTS.md has the 57blocks-security block, a coding task reads only the items its trigger lines cite."
 alwaysApply: false
 ---
 
@@ -9,7 +9,7 @@ alwaysApply: false
 Chain-agnostic issues in the **design, coding, and audit** phases of any on-chain program that holds or moves assets (EVM, Solana, Move, Soroban, TON, etc.). Example code is written in Solidity; the concepts hold on every chain.
 
 ## Read first
-- Severity definitions: [severity.md](.cursor/57blocks-security/sec-core/severity.md) (contracts follow Immunefi v2.3: direct theft or permanent freezing of funds = P0).
+- Severity definitions: [severity.md](.cursor/57blocks-security/sec-core/severity.md).
 - Load per chain as well: `sec-web3-evm` (Solidity/EVM), `sec-web3-solana`, `sec-web3-soroban`, etc. (where they exist).
 - Load `refs/proto-*.md` per protocol type (see "Protocol types" at the end).
 
@@ -27,7 +27,8 @@ Chain-agnostic issues in the **design, coding, and audit** phases of any on-chai
 
 The 117 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
-- Writing or changing code, or `sec-check`: read the files covering what the change touches.
+- `sec-check`: read the files covering what the change touches.
+- Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
 - Full audit: sec-audit assigns item IDs to each perspective; read only those items.
 - Looking up one item: open the file named here and read from its `### W3-NN` heading to the next `###` heading.
 
@@ -133,7 +134,7 @@ The 117 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - W3-32 Signature/permit can be front-run, causing DoS · default P2
 - W3-33 Swap without minimum output or hard-coded to 0 · default P1
 - W3-34 Missing deadline · default P2
-- W3-35 Slippage protection computed on-chain from the current price · default P1
+- W3-35 Slippage protection computed on-chain from the current price · default P1 (P2 when the loss is limited to the caller's own swap or position)
 - W3-36 Front-runnable first-come-first-served / bidding / public answers · default P2
 - W3-37 Privileged/keeper operations can be sandwiched by themselves or others · default P1
 - W3-98 Taker terms not pinned: the maker or admin changes terms before the taker lands · default P1
@@ -165,17 +166,18 @@ The 117 items live in `refs/items-*.md`, so a task reads only the part it needs.
 ---
 
 ## Audit perspectives
-When auditing, go through each of the following five perspectives (the same line of code exposes different issues from different perspectives). Every finding must give `file:line` + exploit path + concrete numbers. Without a PoC, follow the severity.md evidence rule: a fully traced path keeps its level as `needs-verification`; a finding whose exploit path cannot be written drops to P2.
+When auditing, go through each of the following five perspectives. Every finding must give `file:line` + exploit path + concrete numbers. Without a PoC, apply the severity.md evidence rule.
 
 **1. Permissions perspective (who can do it)**
 - Draw the permission graph: all roles, modifiers, inline checks, who grants whom (W3-01~06); for every grant, find the revoke path, check that access reads the member's value rather than key presence, and that no-op updates leave role counters unchanged (W3-117).
 - List all write paths per **storage variable** and find the weakest guard (W3-02).
-- List every path where "one signature can harm users" and its delay (W3-09, W3-46~48). Read each against the stated trust model from the threat model before rating it (severity.md funds rules).
+- List every path where "one signature can harm users" and its delay (W3-46~48; upgrade delay itself, W3-09, is perspective 4's). Read each against the stated trust model from the threat model before rating it (severity.md funds rules).
 - Migration and deprecation: is every old version disabled and every old approval revoked (W3-93)?
 - Confused deputy: which approvals/assets does this contract hold? Who can make it call on their behalf (W3-06, W3-45)?
-- Output an "entry point × sender/receiver/owner restriction" matrix: for each external entry point, what constraints apply to the caller, the recipient, and the asset owner; every empty cell is a candidate.
+- Output an "entry point × sender/receiver/owner restriction" matrix: for each external entry point, what constraints apply to the caller, the recipient, and the asset owner; every empty cell is a candidate (in sec-audit this is the authorization matrix, Step 3 table 1, not a second table).
 
 **2. Funds flow perspective (where money comes from and goes)**
+- Fill the value-accounting table first ([method-value-accounting.md](.cursor/57blocks-security/sec-web3-common/refs/method-value-accounting.md)): one row per value write with amount source, requested/moved/recorded amounts, the fees on each side of every check, units, rounding direction and who benefits, the quantities each bound compares, and freshness; then pair each row with its counterpart. The bullets below are what to look for while filling it.
 - For every value-moving function trace from the entry point to the final transfer: requested amount vs received amount vs recorded amount vs event amount (W3-23, W3-56, W3-60).
 - Round-trip tests: can deposit→withdraw, borrow→repay, mint→redeem, stake→unstake net a profit; check rounding in every function and in both conversion directions; are shares sized from a snapshot taken before the incoming assets are counted (W3-18, W3-22, W3-115)?
 - Is every "used" flag written before the transfer (W3-25, W3-28, W3-53)?
@@ -190,7 +192,7 @@ When auditing, go through each of the following five perspectives (the same line
 
 **3. Oracle and price perspective (can the price lie)**
 - Trace the price path: source → validation → normalization → valuation → health/shares (W3-11~16).
-- Which pool the price/quote comes from: is the pool unique, does the pool selector accept caller-supplied pools (W3-68); is scaling consistent on both sides of the invariant check (W3-69)?
+- Which pool the price/quote comes from: is the pool unique, does the pool selector accept caller-supplied pools (W3-68); is scaling consistent on both sides of the invariant check (W3-69 is judged in perspective 2's value-accounting table: hand a mismatch off to it)?
 - Ask: can "borrow → manipulate → profit → repay" happen in one transaction? What does multi-block manipulation cost?
 - Are paired functions symmetric: asymmetries such as spot on deposit and TWAP on withdrawal get arbitraged (pashov trust-gap seam 2).
 - Do all internal swaps, and every mint/redeem whose ratio depends on mutable state, have an externally supplied minOut and deadline; can the maker or admin change terms between the taker's read and the fill (W3-33~37, W3-98)?
@@ -209,9 +211,6 @@ When auditing, go through each of the following five perspectives (the same line
 **5. Sibling-function diff table (horizontal comparison)**
 - Build a diff table for each group of variant functions: single/batch, single-asset/cross-price, buy/sell, deposit/mint, withdraw/redeem, twap/x_twap, last_price/x_last_price, add/remove/has. Compare column by column: precondition checks, timestamp/index selection, charged quantity, rounding direction, events, cleanup actions; list every difference as a candidate and give a conclusion (intentional design / bug).
 - For each design assumption (account uniqueness, fixed PDA, "role X will only ever be account Y", no duplicates in collections), mark whether "the code enforces it"; any unenforced one is a candidate (W3-66).
-- Source: bench solana-2 H-2, sui-1 M-01, soroban-1 M-05.
-
-**Self-check process**: first restate, Feynman-style, what each function does in "business language" → ask "why" three levels deep for each assumption → reason backwards about "how to make it not behave as intended" (adapted from pashov solidity-auditor senior-auditor-sop).
 
 ## Protocol types
 First determine the protocol type from code signals (multiple allowed, rank primary/secondary by number of signals), then load the corresponding page:

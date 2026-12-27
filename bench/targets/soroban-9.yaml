@@ -1,0 +1,36 @@
+id: soroban-9
+domain: web3-soroban
+name: EquitX xAsset CDP + orchestrator (Runtime Verification 2025-11)
+repo: https://github.com/zachfedor/equitx-project.git
+commit: f0e45e772fa25037ba7a688bc57fa81f7eda4a3b   # report: "equitx-project repository, commit f0e45e7, branch main" (2025-09-12)
+root: .
+scope:
+  - contracts/xasset/src
+  - contracts/xasset-orchestrator/src
+  - contracts/data-feed/src
+nsloc: 2093   # non-test code lines (scc, test.rs excluded): xasset 1683, xasset-orchestrator 209, data-feed 201
+build: cargo build --target wasm32v1-none --release -p data-feed && cargo build --target wasm32v1-none --release -p xasset && cargo build --target wasm32v1-none --release -p orchestrator   # order matters: xasset contractimports target/.../data_feed.wasm and the orchestrator imports xasset.wasm; upstream uses stellar-scaffold build; soroban-sdk 22.0.5 via loam-sdk 0.6.16 (Cargo.lock); rust-toolchain.toml pins 1.89.0 + wasm32v1-none
+remove_before_audit: []   # no audit PDF, findings list, advisory or CHANGELOG in the tree at this commit (checked: grep -i audit / runtime verification / vulnerab over the repo)
+license: Apache-2.0   # LICENSE at repo root
+report:
+  auditor: Runtime Verification
+  url: https://github.com/runtimeverification/publications/blob/main/reports/smart-contracts/EquitX_audit_report.pdf
+  date: 2025-11
+notes: >
+  HOLDOUT target. Monorepo (Astro frontend, server/, supabase/) with a Cargo workspace of three Soroban contracts under
+  contracts/: xasset (SEP-41 token + CDP + stability pool + interest), xasset-orchestrator (deployer/registry of xAsset
+  instances) and data-feed (SEP-40 test fixture the report put in scope for its first weeks). Contracts are written with
+  the Loam SDK (loam-sdk 0.6.16, loam-subcontract-core/-ft; admin via the Core(Admin) subcontract), soroban-sdk 22.0.5.
+  Runtime Verification audited commit f0e45e7; during the engagement the client refactored away from Loam (diligence
+  commits f79a130 and cb172a6), and fixes landed later on main (091d3aa, 285ebfe, f79a130, a8ef097, ...). Do not use
+  main or any commit after f0e45e7. Report findings that only exist in the refactored code are not keyed.
+  Holdout check, run from the skills repo root on 2026-12-24 (all counts are files matched; 0 = no hits):
+  grep -rli EquitX src/skills -> 0; grep -rli equitx src/skills -> 0; grep -rli xasset src/skills -> 0;
+  grep -rli xAsset src/skills -> 0; grep -rli zachfedor src/skills -> 0; grep -rli f0e45e7 src/skills -> 0;
+  grep -rli EquitX_audit_report src/skills -> 0; grep -rli "Runtime Verification EquitX" src/skills -> 0;
+  grep -rli "RV EquitX" src/skills -> 0; grep -rli Loam src/skills -> 0. The report is Stellar Security Portal report 55
+  (findings 617-633); grep -rnoE "(Portal|finding|findings)[^.;)]{0,20}\b(61[7-9]|62[0-9]|63[0-3])\b" src/skills -> no hits.
+  Not listed in src/skills/sec-web3-soroban/README.md upstream/report sources.
+env:   # rustup toolchain that builds this soroban-sdk (Homebrew rustc first in PATH breaks old ethnum)
+  PATH: "~/.cargo/bin:$PATH"
+  RUSTUP_TOOLCHAIN: "1.89.0"

@@ -1,6 +1,6 @@
 # Move, TON and wallet packs baseline: per-target grades
 
-sec-web3-move (MOV-01..52), sec-web3-ton (TON-01..43), sec-wallet-dapp (WAL-01..55) and sec-web3-common (W3-01..97) at 3b94066, 2026-11-16/17. Holdouts ran twice each and were graded blind by a separate agent that reported numbers only; tuning targets ran once. Grading follows `bench/README.md`; severity delta = plugin P − expected P (positive = under-rated). Several runs first stopped on the bench account's session limit and were rerun; those attempts are not counted.
+sec-web3-move (MOV-01..52), sec-web3-ton (TON-01..43), sec-wallet-dapp (WAL-01..55) and sec-web3-common (W3-01..97) at c5424d3, 2026-11-16/17. Holdouts ran twice each and were graded blind by a separate agent that reported numbers only; tuning targets ran once. Grading follows `bench/README.md`; severity delta = plugin P − expected P (positive = under-rated). Several runs first stopped on the bench account's session limit and were rerun; those attempts are not counted.
 
 ## Holdouts (two runs each)
 

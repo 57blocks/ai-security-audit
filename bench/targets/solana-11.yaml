@@ -1,0 +1,37 @@
+id: solana-11
+domain: web3-solana
+name: Swig smart wallet (Anagram) - role/action-based Solana smart wallet with sessions, sub-accounts and sign_v1 instruction execution (Accretion 2025-07)
+repo: https://github.com/anagrambuild/swig-wallet.git
+commit: 1887d298e1b8e29bbd19be26de4c352c242fec6b   # 2025-05-21, mid-audit; most report links point here. Report "Commit:" 1197991 (2025-05-14) predates the sub-account/session code several findings cite; "Audited Commit" 4677ca6 is post-fix
+root: .
+scope:
+  - program/src
+  - state-x/src
+  - instructions/src
+  - assertions/src
+nsloc: 5860   # scc Code: program/src + state-x/src 5320, instructions/src 368, assertions/src 171; no-padding/ (proc macro), interface/, rust-sdk/, cli*/ and swig-app/ are context
+build: cargo build-sbf --manifest-path program/Cargo.toml   # Pinocchio 0.8.1 (pinocchio-system 0.2, pinocchio-token 0.2), solana-program/-sdk 2.2 for tests; rust-toolchain 1.84.0; no Anchor
+toolchain:   # CI pins SOLANA_VERSION 2.1.0 (.github/workflows/build-and-test.yml); crates are solana 2.2.x; nearest pinned release in ~/.57blocks-bench-toolchains is 2.3.0
+  solana: "2.3.0"
+remove_before_audit: []   # no audit report, issue list or CHANGELOG at this commit; README only says "currently undergoing audit"
+license: AGPL-3.0   # .github/LICENSE (GNU AGPL v3); GitHub reports no SPDX id because the file is not at the root - keep the checkout local
+report:
+  auditor: Accretion (for Anagram)
+  url: https://github.com/accretion-xyz/audit-reports/blob/main/2025-accretion-anagram-swig-audit-A25ANA2.pdf
+  date: 2025-07
+notes: >
+  HOLDOUT target. Pinocchio smart wallet: a Swig account holds roles (Ed25519 / Secp256k1 and session variants),
+  each with a packed list of actions (All, ManageAuthority, SolLimit/recurring, TokenLimit/recurring, Program
+  scope, Stake, SubAccount). sign_v1 authenticates a role, CPIs compacted instructions signed by the Swig PDA,
+  then checks account end states against the role's limits; sub-accounts have their own sign/withdraw/toggle.
+  Report A25ANA2 (2025-05-16..07-02): 4 Critical, 3 High, 4 Medium, 6 Low, 7 Info. The audit followed a moving
+  codebase: issue links cite 1887d29 (most), f8b39eb, e70dc6a and ef748f3. The pin is 1887d29; every keyed
+  location was re-checked there (the code cited at f8b39eb/ef748f3 is unchanged in substance at the pin).
+  Key holds Critical/High/Medium and Low rows; Info rows are not itemised. Same auditor and similar smart-wallet
+  design/helper crates (no-padding, assertions) as solana-8 LazorKit; different project and code base.
+  Build not run (untrusted-code policy). Toolchain: CI uses 2.1.0; 2.3.0 is the closest available pinned
+  release and is expected to work (not verified).
+  Holdout check (2026-12-24, repo src/skills at bench-release-spec 59eabfa), all no hits:
+  grep -rniw "swig" src/skills; grep -rniE "swig-wallet|anagram|swig smart|swig wallet|onswig" src/skills;
+  grep -rni "swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB" src/skills; grep -rni "A25ANA2" src/skills;
+  grep -rni "accretion" src/skills.

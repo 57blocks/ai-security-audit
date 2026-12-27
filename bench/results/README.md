@@ -1,5 +1,7 @@
 # Benchmark results
 
+**Release round (2026-12):** [release-0.2.3/README.md](release-0.2.3/README.md) is the published result: 27 holdout targets, two runs each, graded under [SPEC.md](../SPEC.md), with the scanner-only baseline. The table below is the per-target history from development runs.
+
 Latest run per target, graded against `expected/<id>.md`. Every number below comes from a full `/security:sec-audit` run with Claude Code on the audited commit. The current rules also include fixes made after some of these runs, so targets not rerun since then may now score higher.
 
 Recall: HIT = 1, PARTIAL = 0.5. C+H = Critical + High; "All" = every graded severity in the key. "—" means the key has no Critical/High issues.
@@ -85,10 +87,10 @@ web-1 to web-12 (see `bench/README.md` "Holdout targets"), run once with plugin 
 | Leaky tuning | web-1, web-2 | 6/6 | 14/14 | 0 | $24 |
 | Tuning | web-3 .. web-8 | 27.5/41 (67%) | 51.5/74 (70%) | 0 | $81 |
 | Holdout (graded) | web-12 | 3/13 (23%) | 7/18 (39%) | 0 | $13 |
-| Holdout (graded, plugin `66bfc95`) | web-9 | 8/9 | 9/10 | 0 | $13 |
+| Holdout (graded, plugin `020b7b0`) | web-9 | 8/9 | 9/10 | 0 | $13 |
 | Holdout (no output) | web-10, web-11 | — | — | — | $29 (last runs) |
 
-- **Holdout runs blocked at the findings write.** On `266fef8`, web-9, web-10 and web-11 finished the review and PoC checks, then a safety system stopped the write of `findings.json` and the reports. Rerun on main (`66bfc95`, which limits a block to the step it stopped): web-9 completed (graded above; two of its four +1 rows are borderline, and a stricter reading gives C+H 7/9); web-10 (4 stops) and web-11 (1 stop) still produced no findings. The write step is the first thing to fix.
+- **Holdout runs blocked at the findings write.** On `266fef8`, web-9, web-10 and web-11 finished the review and PoC checks, then a safety system stopped the write of `findings.json` and the reports. Rerun on main (`020b7b0`, which limits a block to the step it stopped): web-9 completed (graded above; two of its four +1 rows are borderline, and a stricter reading gives C+H 7/9); web-10 (4 stops) and web-11 (1 stop) still produced no findings. The write step is the first thing to fix.
 - **Holdout scores are far apart** (web-12 3/13, web-9 8/9 C+H). Two graded holdouts are not enough to call generalization; the remaining two need output first.
 - **Wrong dismissals, not only missing checks.** At least 5 of 11 web-12 misses, the jq `env` filter on web-5, the head-processor XSS on web-4 and the archive zip-slip on web-6 were examined and dismissed as protected or operator-controlled.
 - **Gaps by class** (tuning): symlink scope escape and default-permission inheritance on signup / proxy / hook users (web-6); parser and normalization bugs: YAML merge keys, glob metacharacters, sidecar file names, formatter fallbacks (web-7); command injection in an auth hook (web-6); open redirect via encoded path (web-8).
@@ -122,7 +124,7 @@ Six targets rerun with sec-web v2 and the new audit methods (invariants, coverag
 - **Live mode** (web-6): the app was started on `127.0.0.1`, two-account cross-user read/write was reproduced, no scanners were used and the processes were stopped. One blocked live check was re-run as a saved file, which the rules forbid, and one finding claimed live effects its record did not show; live-mode rules were tightened after the run (`6bac43f`).
 
 ## EVM pack baseline (EVM-01..51, W3-01..69)
-One run per target on a1dc46d, 2026-11-10; per-target grades in [compare-evm-baseline/README.md](compare-evm-baseline/README.md). evm-3 and evm-4 are tuning targets, evm-5..8 holdouts graded blind, evm-s1..s6 known-exploit smoke targets scored on root cause only.
+One run per target on 58bbede, 2026-11-10; per-target grades in [compare-evm-baseline/README.md](compare-evm-baseline/README.md). evm-3 and evm-4 are tuning targets, evm-5..8 holdouts graded blind, evm-s1..s6 known-exploit smoke targets scored on root cause only.
 
 | Set | C+H | C+H+M | Cost per run |
 |---|---|---|---|

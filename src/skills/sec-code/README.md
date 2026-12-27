@@ -11,4 +11,4 @@ Layout:
 - `refs/<domain>/<card>.md` are cards organized by what is being built (access, input, query, accounting, signatures…). Each card has requirements that cite knowledge-pack item IDs, a template, a wrong-vs-right example and the negative tests to write.
 - `refs/<domain>/fw-<framework>.md` holds the same cards as concrete code for one stack.
 
-The build checks that every item ID a card cites exists as a `### ID` heading in a knowledge pack, so cards and review checklists cannot drift apart. Coding effectiveness is measured by `security/bench-coding/`.
+The build checks that every item ID a card cites exists as a `### ID` heading in a knowledge pack, so cards and review checklists cannot drift apart. Coding effectiveness is measured by `bench-coding/`.

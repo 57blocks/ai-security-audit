@@ -1,6 +1,6 @@
 # sec-wallet-dapp items: account abstraction and smart wallets
 
-Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model and platform guarantees apply to every item here.
+Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section applies to every item here.
 
 ### WAL-52 ERC-4337 account and paymaster validation · default P0
 - **What to look for**: `validateUserOp` does not restrict `msg.sender == entryPoint`; signature check does not cover `userOpHash` (including entryPoint and chainId); reverts on signature failure instead of returning `SIG_VALIDATION_FAILED` (breaks simulation/bundling); `execute` callable by anyone; paymaster `validatePaymasterUserOp` does not check the fields covered by the sponsorship signature or `validUntil`; accounting errors in `postOp`.

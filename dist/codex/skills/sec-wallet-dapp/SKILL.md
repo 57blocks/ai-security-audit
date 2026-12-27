@@ -1,6 +1,6 @@
 ---
 name: "sec-wallet-dapp"
-description: "Security knowledge pack for wallets / DApp frontends / Web3 backends. Load when the project depends on wagmi, viem, ethers, web3.js, @solana/web3.js, @solana/wallet-adapter, @stellar/stellar-sdk, stellar-wallets-kit, freighter, @mysten/dapp-kit, @aptos-labs/wallet-adapter, @tonconnect, WalletConnect, bip39, hdkey, or when code handles mnemonics/private keys, signing and approvals, SIWE login, relayers/paymasters, deposit crediting and withdrawals, or account abstraction."
+description: "Security knowledge pack for wallets / DApp frontends / Web3 backends. Load when the project depends on wagmi, viem, ethers, web3.js, @solana/web3.js, @solana/wallet-adapter, @stellar/stellar-sdk, stellar-wallets-kit, freighter, @mysten/dapp-kit, @aptos-labs/wallet-adapter, @tonconnect, WalletConnect, bip39, hdkey, or when code handles mnemonics/private keys, signing and approvals, SIWE login, relayers/paymasters, deposit crediting and withdrawals, or account abstraction. In a project whose CLAUDE.md / AGENTS.md has the 57blocks-security block, a coding task reads only the items its trigger lines cite."
 ---
 
 # sec-wallet-dapp: wallets, signing, DApp frontends and Web3 backends
@@ -30,7 +30,8 @@ Coding and auditing of wallet apps (browser extensions, mobile, web/embedded wal
 
 The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
-- Writing or changing code, or `sec-check`: read the files covering what the change touches.
+- `sec-check`: read the files covering what the change touches.
+- Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
 - Full audit: sec-audit assigns item IDs to each perspective (see "Audit perspectives"); read only those items.
 - Looking up one item: open the file named here and read from its `### WAL-NN` heading to the next `###` heading.
 

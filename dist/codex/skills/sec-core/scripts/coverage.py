@@ -51,7 +51,9 @@ report
   lines each owner marked read outside its own groups (outsideOwnedLines): the other
   perspectives trace into a group, they do not read it again. Returns without "owns"
   (Step 3b, backfill) are not counted; when no return has it, ownership is reported as
-  not recorded.
+  not recorded. "secondRead": [<read group ids>] names groups a perspective read in full
+  on purpose as their second reader; those lines are not counted as outside its own groups,
+  and the report lists the second readers per group.
   A backfill sub-agent's return also carries "round": <n> (1 or 2); firstPassPct is the
   share of audited lines read in full by returns without one, and backfillOnlyLines the
   lines that only backfill returns read in full.
@@ -670,6 +672,7 @@ def cmd_report(a):
     # When focused, only the key shards' groups have owners and count toward file coverage
     full_groups = {g["id"] for s in inv["shards"] for g in s.get("readGroups") or [] if g.get("fullRead", True)}
     owners, outside, recorded = {g: [] for g in set(group_of.values()) if g and g in full_groups}, {}, False
+    second_readers = {}
     for path, r in returns:
         agent = r.get("agent") or os.path.splitext(os.path.basename(path))[0]
         backfill_return = bool(r.get("round")) or r.get("shard") == "backfill"
@@ -680,9 +683,15 @@ def cmd_report(a):
                 if g not in group_of.values():
                     fail(f"{path}: owns {g}, which is not a read group in inventory.json")
                 owners.setdefault(g, []).append(agent)
+            # A deliberate second full reading of a high-risk group (sec-audit Step 3, "Second reading")
+            second = set(r.get("secondRead") or []) - owns
+            for g in second:
+                if g not in group_of.values():
+                    fail(f"{path}: secondRead {g}, which is not a read group in inventory.json")
+                second_readers.setdefault(g, []).append(agent)
             extra = sum(units.get(k, known[k]["lines"] if k in known else 0)
                         for k, st in (r.get("files") or {}).items()
-                        if st == "read" and group_of.get(k) and group_of.get(k) not in owns)
+                        if st == "read" and group_of.get(k) and group_of.get(k) not in owns | second)
             if extra:
                 outside[agent] = extra
         for fp, st in (r.get("files") or {}).items():
@@ -814,6 +823,7 @@ def cmd_report(a):
         "ownership": {"recorded": recorded,
                       "unowned": sorted(g for g, a in owners.items() if not a) if recorded else [],
                       "shared": {g: a for g, a in sorted(owners.items()) if len(a) > 1},
+                      "secondRead": {g: a for g, a in sorted(second_readers.items())},
                       "outsideOwnedLines": outside},
         "fileTable": [{"path": p, "lines": known[p]["lines"], "shard": known[p].get("shard"),
                        "status": status[p], "by": sorted(set(by[p]))} for p in sorted(known)],
@@ -867,6 +877,8 @@ def cmd_report(a):
         if own["shared"]:
             print("warning: read groups with more than one owner: "
                   + "; ".join(f"{g} ({', '.join(a)})" for g, a in own["shared"].items()))
+        if own.get("secondRead"):
+            print("second reading: " + "; ".join(f"{g} ({', '.join(a)})" for g, a in own["secondRead"].items()))
         if outside:
             print(f"warning: owners re-read {sum(outside.values())} lines outside their own groups: "
                   + ", ".join(f"{a} {n}" for a, n in sorted(outside.items(), key=lambda x: -x[1])))

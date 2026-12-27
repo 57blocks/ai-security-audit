@@ -5,7 +5,7 @@ Static review plus unit-test PoCs cannot settle some questions: does the deploye
 ## When it runs
 - Only when the user asks for it: `sec-audit --live`, or "run it live" / "verify against a running instance". Never start it on your own.
 - Only against an instance you start yourself on this machine, bound to `127.0.0.1`/`localhost` (docker compose with ports published on `127.0.0.1`, or the project's dev server). Never against a staging, production or third-party URL, even if the user supplies one: say that live mode is local only.
-- Starting the app runs the project's install and build scripts. The bench and the plugin README already require running audits in an isolated environment; say so before starting.
+- Starting the app runs the project's install and build scripts. Audits must run in an isolated environment (a virtual machine, container or separate account); say so before starting.
 
 EVM contracts: live mode means a local fork, never a transaction to a real network; follow sec-web3-evm [method-fork.md](../../sec-web3-evm/refs/method-fork.md) instead of the setup and checks below. Soroban contracts: live mode means a test `Env` loaded from a ledger snapshot, never a transaction to a real network; follow sec-web3-soroban [method-snapshot-fork.md](../../sec-web3-soroban/refs/method-snapshot-fork.md) instead of the setup and checks below (no app is started). The recording, blocks and teardown rules below still apply. Other chains have no live-mode recipe yet: verify with the pack's local tests and say under "Limitations" that live mode was not run.
 
@@ -36,7 +36,7 @@ Not allowed in live mode: scanners and fuzzers (nmap, sqlmap, ffuf, nuclei, Burp
 - When the app cannot be started (missing services, licensed components), say so under "Limitations" and fall back to static verification.
 
 ## Blocks
-A live check that a safety system stops is handled like any other blocked step in sec-audit Step 5: do not run it again in another form (as a saved file, split into parts, reworded or encoded). Mark that finding's live verification as not done, keep its static verification and `pocKind` from Step 4, and name the check under "Limitations" and in the final reply. Other live checks carry on as planned.
+A live check that a safety system stops is handled like any other blocked step in sec-audit "Safety stops": do not run it again in another form (as a saved file, split into parts, reworded or encoded). Mark that finding's live verification as not done, keep its static verification and `pocKind` from Step 4, and name the check under "Limitations" and in the final reply. Other live checks carry on as planned.
 
 ## Teardown
 Stop the containers or processes you started, remove the canary files, and leave the working tree as it was apart from `security-audit/`. Record what you stopped and removed in the "Live environment" appendix.

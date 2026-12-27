@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- Value-accounting method for contract audits (`sec-web3-common/refs/method-value-accounting.md`): one row per value write with amount source, fees in each check, units, rounding, bounds, freshness and counterparts, plus Solana, Soroban and TON specifics. Used by perspective 2 in Solana and Soroban and as TON lens 7.
+- sec-audit: downgrade tags in `severityRationale` (`[SEV-…]`), dismissal categories, a dismissal-and-downgrade review by a fresh sub-agent, `--finalize` to rebuild `findings.json` and the reports from finding files, and a second reading of the one or two groups with the most value writes in contract audits.
+- `check_report.py` rejects downgrades without a tag and dismissals without a category.
+- New and extended checklist reasoning from benchmark misses: identity re-checks after executed instructions (SOL-26), packed instruction-argument structs (SOL-59), wrapped size arithmetic (SOL-31), shorter rewrites of serialized lists (SOL-21), init-time parameters reset by close and re-init (SOL-77), signer stripping per authority type and admin signers that can only act through the program they call back into (SOL-24), variant branches (W3-86), threshold 0 before the signer set is installed (W3-05), unbounded swap price limits (W3-35), re-keyed external accounts (W3-41), bridge refund paths, Soroban reply binding and `require_auth` on a passed-in sender, NFT approvals and offer references, TON notification handlers (TON-59) and forward fees (TON-17), cap ranges, owed balances, per-asset conservation and shortfall branches in value accounting.
+- TON lending-pool protocol page (`sec-web3-ton/refs/proto-lending-pool.md`).
+- Release benchmark: specification (`bench/SPEC.md`), lines-audited measurement, scanner-only baseline (`run.py scan`), pinned chain toolchains per target, new holdouts (solana-13..15, soroban-9..11, ton-5..7), the release-round results (`bench/results/release-0.2.3/`) and the coding benchmark release table (`bench-coding/results/release-0.2.3/`).
+
+### Changed
+- Skills simplified for the current model after a prompt audit; item ownership between perspectives cleaned up; pack descriptions name the plugin.
+- False-positive rules: a guard missing on one path counts only when that path gains the attacker something (W3-86, SOL-24); feature-gated checks are P3 when the deployed build has them (SOL-66); a trigger that rests on an uncomputed fee or threshold is P2 `needs-verification`; "no exploit today" does not apply to undeployed builds.
+- W3-35 has a P2 variant when the loss is limited to the caller's own swap.
+- Benchmark grading: P0/P1 findings that match Low/Info key rows or acknowledged issues are neither real issues beyond the key nor false positives.
+
+### Fixed
+- Benchmark runner: files listed in `remove_before_audit` are also removed from the checkout's git history, so an audit cannot read them back with `git show`; Soroban PoCs share one cargo target directory; `findings.json` is assembled when a run ends with finding files only.
+- Scanner baseline: cargo-scout runs without the target's `RUSTUP_TOOLCHAIN` and per crate when there is no workspace manifest; android-lint is skipped when no Android SDK is installed.
+
+### Removed
+- A client name that appeared in an example in `sharding.md` and `render_report.py` (also removed from the repository history).
+
 ## [0.2.2] - 2026-12-10
 
 ### Added
@@ -84,8 +105,8 @@ First tagged version.
 [Unreleased]: https://github.com/57blocks/ai-security-audit/compare/v0.2.1...HEAD
 [0.2.2]: https://github.com/57blocks/ai-security-audit/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/57blocks/ai-security-audit/compare/v0.2.0...v0.2.1
-[0.2.0]: https://github.com/57blocks/ai-security-audit/compare/c039973...v0.2.0
-[0.1.5]: https://github.com/57blocks/ai-security-audit/compare/v0.1.4...c039973
+[0.2.0]: https://github.com/57blocks/ai-security-audit/compare/499db74...v0.2.0
+[0.1.5]: https://github.com/57blocks/ai-security-audit/compare/v0.1.4...499db74
 [0.1.4]: https://github.com/57blocks/ai-security-audit/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/57blocks/ai-security-audit/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/57blocks/ai-security-audit/compare/v0.1.1...v0.1.2

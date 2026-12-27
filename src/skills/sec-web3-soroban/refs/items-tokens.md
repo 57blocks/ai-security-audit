@@ -21,7 +21,7 @@ Part of [sec-web3-soroban](../SKILL.md). Its "Read first" section, attacker mode
   - `AUTH_REQUIRED` / `AUTH_REVOCABLE` freezing (`set_authorized(false)`); `authorized` defaults to true unless the issuer has `AUTH_REQUIRED`;
   - G-accounts need a trustline to receive, the trustline limit can be lower than the amount, and balances are capped at i64; transferring to the issuer burns, transferring out from the issuer mints; native XLM is also a SAC (with no admin);
   - balances of G-addresses change through classic operations the contract never sees (DEX offers, path payments, claimable balances, liquidity-pool deposits, clawback), and `balance()` is not the spendable amount (SOR-78);
-  - the issuer is the first SAC admin. "Master key weight 0" does not lock an issuer that still has other signers meeting its thresholds, and an issuer locked before `set_admin` hands the SAC to a contract leaves the admin stuck on the locked issuer forever (SOR-79);
+  - issuer residual powers and SAC admin handover order: SOR-79;
   - a supply cap checked against a local `TotalSupply` counter while minting through the SAC admin, so the counter is never updated (OZ stellar-contracts v0.7.0 audit M-02).
 - **How to confirm**: in tests, after `env.register_stellar_asset_contract_v2(issuer)`, call `clawback` and `set_authorized(false)` on the contract's balance and observe the protocol's solvency and availability; inspect the issuer's flags and signers on chain (`stellar` CLI or Horizon `/accounts/<issuer>`).
 - **False positives**: the asset allowlist contains only assets without clawback or freeze flags, the issuer is verifiably locked, and this is documented.

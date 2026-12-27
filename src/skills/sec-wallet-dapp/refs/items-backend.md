@@ -1,6 +1,6 @@
 # sec-wallet-dapp items: backend, relayer, indexer, deposits and withdrawals
 
-Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model and platform guarantees apply to every item here.
+Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section applies to every item here.
 
 ### WAL-42 Relayer signs arbitrary transactions on behalf of users · default P0
 - **What to look for**: a meta-tx/gasless relayer accepts arbitrary `to`/`data`/`value`; user signatures not verified or verified only in the frontend; the relayer address holds contract roles or assets and can be used as a confused deputy; ERC-2771 forwarder not restricted.

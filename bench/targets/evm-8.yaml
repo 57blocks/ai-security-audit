@@ -8,7 +8,7 @@ scope:
   - contracts/DistributionCreator.sol
   - contracts/Distributor.sol
 nsloc: 604   # contest README scope table (DistributionCreator 333, Distributor 271)
-build: bun install && forge build   # deps come from node_modules (OpenZeppelin 4.9, forge-std via package.json); `npm install` also works; no git submodules
+build: npm install && forge build   # deps come from node_modules (OpenZeppelin 4.9, forge-std via package.json); `bun install` also works; no git submodules
 remove_before_audit: [4naly3er-report.md, slither.db.json]   # automated-finding outputs (4naly3er report, slither triage DB). Do NOT use main: it adds V12 AI-findings (2025_11_merkl_v12.md, answer leak) and discord-export/
 license: BUSL-1.1   # LICENSE is Business Source License 1.1; in-scope sources carry SPDX BUSL-1.1
 report:

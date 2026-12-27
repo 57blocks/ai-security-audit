@@ -144,7 +144,7 @@ misti contracts/ --output-format json -O security-audit/raw/misti/   # Tact proj
 misti contracts/ -A                                                      # enable all detectors (including optional ones)
 ```
 
-Map each HIGH/CRITICAL result to the SKILL.md item marked "Misti detector: xxx", and write those with funds impact up as sandbox PoCs as above.
+Map each HIGH/CRITICAL result to the item marked "Misti detector: xxx" in `refs/items-*.md`, and write those with funds impact up as sandbox PoCs as above.
 
 ## 8. Report attachments
 

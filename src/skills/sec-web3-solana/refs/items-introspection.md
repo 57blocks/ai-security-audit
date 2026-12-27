@@ -15,7 +15,7 @@ Part of [sec-web3-solana](../SKILL.md). Its "Read first" section, attacker model
 - **How to confirm**: build an Ed25519 instruction verifying the attacker's own (pubkey, msg), but make the program read the victim's pubkey / a different message.
 - **False positives**: uses an audited library that fully parses the offsets and compares byte by byte.
 - **Fix**: require `num_signatures == 1`; every offset's instruction index must point at the verifying instruction itself, using that precompile's own layout: Ed25519 and secp256r1 use `u16` indexes where `u16::MAX` means "this instruction"; secp256k1 uses `u8` indexes with no sentinel, so compare them with the precompile instruction's absolute index; extract pubkey / message via the offsets and compare byte by byte with the expected values; validate that instruction's `program_id` is the expected precompile (`ed25519_program`, `secp256k1_program` or `secp256r1_program`), and locate it with a relative index (SOL-28).
-- **Also check**: signed price/quote payloads verified this way (SOL-74); the same binding requirement (every verified byte is the byte the program reads) applies to the secp256k1 and secp256r1 precompiles, each with its own offsets layout.
+- **Also check**: signed price/quote payloads verified this way (SOL-74).
 - **Source**: Solana Docs "Ed25519 Program" (offsets struct); Zellic 2025-01 Pyth Lazer audit (Critical: wrong signature/public-key/payload offset checks let an attacker forge a trusted signer's price); Rain, 2026-08-28, about $1.1M: unchecked Ed25519 instruction offsets allowed signature forgery (Verichains analysis)
 
 ### SOL-30 Off-chain signatures without domain separation and replay protection · default P0 (W3-28/29/30)

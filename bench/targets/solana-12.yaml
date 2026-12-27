@@ -1,0 +1,36 @@
+id: solana-12
+domain: web3-solana
+name: MetaDAO programs - futarchy DAO + AMM, v0.7 launchpad, bid wall, price-based performance package (Accretion 2026-03)
+repo: https://github.com/metaDAOproject/programs.git   # metaDAOproject/futarchy redirects here
+commit: d05c432f9b67221267b0b3fd009cfd0227b4605b   # report "Commit:" for all five items (pre-fix, 2026-01-18); "Audited Commit" 25abdad / 3a0da4e are post-remediation
+root: .
+scope:
+  - programs/futarchy/src
+  - programs/v07_launchpad/src
+  - programs/bid_wall/src
+  - programs/price_based_performance_package/src
+nsloc: 7457   # scc Code: futarchy 4007, v07_launchpad 1916, bid_wall 671, price_based_performance_package 863. conditional_vault (975, also in the report) is left out to stay under 8k - it is context and its one Medium is not keyed
+build: anchor build   # Anchor 0.29.0 (anchor-lang/anchor-spl 0.29, event-cpi, init-if-needed), squads-multisig-program v4 (git rev 6d5235d) with cpi feature; Anchor.toml [toolchain] solana_version 1.17.34 (CI anchor-test uses 1.17.31); no rust-toolchain file
+toolchain:   # Anchor.toml [toolchain]; NOT available in ~/.57blocks-bench-toolchains (only 2.3.0 and 3.1.10) - install 1.17.34 and an anchor 0.29.0 shim before running
+  solana: "1.17.34"
+  anchor: "0.29.0"
+remove_before_audit: [audits/]   # holds three earlier Accretion PDFs (A25MET1 launchpad, A25MET2 squads treasury, A25MET3 price-based token lock - its findings concern the same performance-package program)
+license: BUSL-1.1   # Business Source License 1.1 - keep the checkout local, do not redistribute or quote code
+report:
+  auditor: Accretion (full audit for MetaDAO)
+  url: https://github.com/accretion-xyz/audit-reports/blob/main/2026-accretion-metadao-metadao-full-audit-audit-A26MET1.pdf
+  date: 2026-03
+notes: >
+  HOLDOUT target. Anchor 0.29 multi-program protocol: futarchy (DAO, built-in spot/conditional AMM with LP
+  positions, proposals with staking, optimistic proposals and Squads v4 multisig/spending-limit CPIs),
+  v07_launchpad (raise, complete into DAO + Meteora DAMM v2 liquidity, refunds), bid_wall (NAV-based buyback),
+  price_based_performance_package (TWAP-gated token unlocks with change requests). Report A26MET1 (dated
+  2026-03-06): 1 Critical, 14 Medium, 20 Low, 12 Info. Key holds the Critical and the 13 Mediums whose code is
+  in scope; Lows/Info are not itemised (C+M already 14). Other programs (conditional_vault, launchpad,
+  v06_launchpad, damm_v2_cpi), sdk/, scripts/, tests/ and docs/ are context. The tree also has .cursor/rules (a
+  project overview, no findings) and a security.txt in conditional_vault naming earlier auditors - left in.
+  Build not run (untrusted-code policy). Needs Solana 1.17.x + Anchor 0.29.0, which are not in the pinned
+  toolchain directory; the runner must not switch global avm/agave state to get them.
+  Holdout check (2026-12-24, repo src/skills at bench-release-spec 59eabfa), all no hits:
+  grep -rni "metadao\|meta-dao\|futarchy\|autocrat\|bid.wall\|performance.package\|metaDAOproject" src/skills;
+  grep -rni "A26MET1\|A25MET1\|A25MET2\|A25MET3" src/skills; grep -rni "accretion" src/skills.

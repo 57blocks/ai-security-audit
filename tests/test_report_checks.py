@@ -58,6 +58,42 @@ class CheckReport(unittest.TestCase):
         self.out = r.stdout + r.stderr
         return [x for x in r.stdout.splitlines() if x.startswith(f"ERROR [{kind}]")]
 
+    def test_downgrade_needs_a_severity_tag(self):
+        # W3-18 is a P1 item: a P2 or P3 needs the severity.md rule that lowers it
+        self.doc["findings"][0].update(category="W3-18", severity="P2", severityRationale="only a small amount")
+        self.assertEqual(len(self.errors("severity")), 1)
+        self.doc["findings"][0]["severityRationale"] = "[SEV-high-vs-medium] only fees are misallocated"
+        self.assertEqual(self.errors("severity"), [])
+        self.doc["findings"][0]["severityRationale"] = "[SEV-made-up] whatever"
+        self.assertTrue(any("unknown downgrade tag" in e for e in self.errors("severity")))
+
+    def test_no_exploit_today_lowers_one_level_only(self):
+        self.doc["findings"][0].update(category="W3-18", severity="P3", severityRationale="[SEV-no-exploit-today] the SDK never passes it")
+        errs = self.errors("severity")
+        self.assertTrue(any("alone" in e for e in errs), errs)
+        self.assertTrue(any("[SEV-no-impact]" in e for e in errs), errs)
+        self.doc["findings"][0]["severityRationale"] = "[SEV-no-exploit-today] [SEV-no-impact] no fund impact: display value only"
+        self.assertEqual(self.errors("severity"), [])
+
+    def test_default_level_and_unknown_items_are_not_checked(self):
+        self.doc["findings"][0].update(category="W3-18", severity="P1")
+        self.doc["findings"][1].update(category="NEW", severity="P3")
+        self.assertEqual(self.errors("severity"), [])
+
+    def test_dismissal_needs_a_category(self):
+        self.doc["dismissed"] = [{"summary": "s", "reason": "guarded at a.ts:3"}]
+        self.assertEqual(len(self.errors("dismissal")), 1)
+        self.doc["dismissed"][0]["category"] = "already-protected"
+        self.assertEqual(self.errors("dismissal"), [])
+
+    def test_malformed_dismissals_are_reported_not_skipped(self):
+        self.doc["dismissed"] = 1
+        self.assertEqual(len(self.errors("dismissal")), 1)
+        self.doc["dismissed"] = {"claim": "c", "reason": "r", "category": "by-design"}
+        self.assertEqual(len(self.errors("dismissal")), 1)
+        self.doc["dismissed"] = ["guarded at a.ts:3", {"claim": "c", "reason": "r", "category": "by-design"}]
+        self.assertEqual(len(self.errors("dismissal")), 1)
+
     def ledger(self, *rows):
         self.write("ledger.md", "| C id | Outcome | Sources | Candidate |\n|---|---|---|---|\n"
                    + "".join(f"| C-{i} | {o} | {s} | a || b |\n" for i, (o, s) in enumerate(rows, 1)))

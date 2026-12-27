@@ -1,0 +1,19 @@
+# Expected findings — ton-7: TRC-404 (FunC; TonBit 2024-04)
+
+- Repo: https://github.com/NotFoundLabs/TRC-404
+- Commit: `456bc981c67d06c48d112709cc11dafd225bfdc8` (first commit in the report's list; fixes in 79bdb2b and 8a2b83f)
+- Report: https://www.tonbit.xyz/reports/TRC404-Smart-Contract-Final-Audit-Report.pdf (Apr 2024)
+- Totals in report: 1 Critical, 2 Major, 4 Medium, 2 Minor. Used here: all 9. Line numbers verified by me at 456bc98 (the report's numbers are a few lines off in places); paths relative to repo root.
+- Severity note: T4M-1 (Major, admin can mint up to max supply; acknowledged) is a trust/privilege issue with no unprivileged attack path; mapped to P2 (as ton-5 MIN1-1).
+
+| ref id | reference severity | expected P | title | location | root cause |
+|---|---|---|---|---|---|
+| T4W-1 | Critical | P0 | Jetton balance over-deducted when an NFT is moved out | sources/trc404_wallet.fc:110 `updateOwnedNftNumberAndJettonBalance` (branch :114-116) | When the balance is smaller than the FT amount an NFT represents, the wallet zeroes the balance and adds the full NFT amount (not the shortfall) to `Pending_reduce_jetton_balance`, so the owner later loses more jettons than the NFT is worth. |
+| T4W-2 | Major | P1 | Bounced messages ignored; tokens lost on failed transfers | sources/trc404_wallet.fc:132-134 (`flags & 1` -> return); bounceable sends e.g. :186 in `transfer` (:141); same pattern in trc404_master.fc:43 | Outgoing internal_transfer and NFT messages are sent bounceable but bounces are discarded, so when the receiver fails the sender's balance was already reduced and nothing is restored (standard jetton wallets re-credit in `on_bounce`). |
+| T4M-1 | Major | P2 | Centralization: admin mints arbitrary amounts up to max supply | sources/trc404_master.fc:60-72 `op::mint` | A single admin address can mint any amount to any address until max supply, with no multisig/timelock or supply schedule. |
+| CME-1 | Medium | P2 | Forward fee taken raw instead of the standard 3/2 estimate | sources/message/common_message.fc:20 `load_in_msg_full` | `fwd_fee` is read directly from the inbound message rather than `muldiv(fwd_fee, 3, 2)`, under-estimating the cost of onward messages in every gas check that uses it. |
+| T4W-3 | Medium | P2 | Burn-NFT gas multiplies `forward_ton_amount` by the NFT count | sources/trc404_wallet.fc:158 in `transfer` | `total_burn_nft_gas = (reduce_nft_supply_fee + forward_ton_amount) * need_to_burn_nft_number` charges the forward amount once per burned NFT, so transfers that burn several NFTs fail or are overcharged. |
+| T4W-4 | Medium | P2 | `forward_ton_amount` handled without its forward fee | sources/trc404_wallet.fc:93-95 in `core_internal_transfer` (:69) | Only `forward_ton_amount` is subtracted from `msg_value` before sending the notification, not its forwarding fee; custom hard-coded gas constants are used instead of the standard accounting, so the remaining value can be over-stated. |
+| T4N1-1 | Medium | P2 | NFT level from predictable randomness | sources/trc404_nftItem.fc:72 `rand(100)` in `op::deployNftItem` (:66) | `rand()` is used without `randomize_lt()`/extra entropy, so the level (rarity) of a minted NFT can be predicted and the mint timed to get high levels. |
+| T4M-2 | Minor | P3 | Get-methods deviate from the jetton standard | sources/trc404_master.fc:79-82 `get_jetton_data`; sources/trc404_wallet.fc:298 `get_wallet_data` | `get_jetton_data` returns max supply first and extra fields, and `get_wallet_data` returns 11 values; wallets/indexers expecting TEP-74 shapes misread them. |
+| T4N-1 | Minor | P3 | `get_nft_content` returns only the individual content | sources/trc404_nftCollection.fc:163-165 | The collection returns `individual_nft_content` unchanged instead of combining it with the common content prefix, unlike the NFT standard; display only. |

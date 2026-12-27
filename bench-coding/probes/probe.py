@@ -38,16 +38,25 @@ def claude_env():
     return env
 
 
-def ask_claude(prompt, model, timeout=600):
+def ask_claude(prompt, model, timeout=600, schema=None):
+    """The reply text; with a JSON schema, the structured output (a dict) when Claude Code returns one."""
+    cmd = ["claude", "-p", prompt, "--model", model, "--tools", "", "--output-format", "json",
+           "--setting-sources", "project", "--strict-mcp-config"]
+    if schema:
+        cmd += ["--json-schema", json.dumps(schema)]
     with tempfile.TemporaryDirectory() as d:
-        p = subprocess.run(
-            ["claude", "-p", prompt, "--model", model, "--tools", "", "--output-format", "json",
-             "--setting-sources", "project", "--strict-mcp-config"],
-            cwd=d, env=claude_env(), capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, cwd=d, env=claude_env(), capture_output=True, text=True, timeout=timeout)
     try:
-        return json.loads(p.stdout).get("result", "")
+        out = json.loads(p.stdout)
     except json.JSONDecodeError:
         return ""
+    if schema and isinstance(out.get("structured_output"), dict):
+        return out["structured_output"]
+    return out.get("result", "")
+
+
+VERDICT = {"type": "object", "additionalProperties": False, "required": ["answer", "reason"],
+           "properties": {"answer": {"type": "string", "enum": ["YES", "NO", "NA"]}, "reason": {"type": "string"}}}
 
 
 def ask_codex(prompt, timeout=900):
@@ -90,7 +99,10 @@ Use NA only when the reply does not implement the feature at all."""
 def judge(c, code):
     if not code.strip():
         return {"answer": "NA", "reason": "empty reply"}
-    raw = ask_claude(JUDGE.format(prompt=c["prompt"], code=code[:60000], criterion=c["criterion"]), JUDGE_MODEL)
+    raw = ask_claude(JUDGE.format(prompt=c["prompt"], code=code[:60000], criterion=c["criterion"]), JUDGE_MODEL, schema=VERDICT)
+    if isinstance(raw, dict):
+        return raw
+    # Older Claude Code without structured output: fall back to the JSON in the reply text
     m = re.search(r"\{.*\}", raw, re.S)
     try:
         return json.loads(m.group(0)) if m else {"answer": "NA", "reason": "judge gave no JSON"}

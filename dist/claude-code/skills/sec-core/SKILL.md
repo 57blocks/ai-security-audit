@@ -1,6 +1,6 @@
 ---
 name: "sec-core"
-description: "57blocks security baseline. Load first for any task that writes, modifies or reviews code: lists the forbidden patterns, the P0–P3 severity scale, which security knowledge pack to load per code type, and the security self-check required before delivery."
+description: "57blocks security baseline: the forbidden patterns, the P0–P3 severity scale, which security knowledge pack to load per code type, and the security self-check required before delivery. Load before reviewing code for security (sec-check, sec-audit), and before writing code in a project whose CLAUDE.md / AGENTS.md has no 57blocks-security block; where the block exists, it already covers coding tasks."
 user-invocable: false
 ---
 
@@ -18,7 +18,7 @@ You are writing code for an outsourcing client. A P0/P1 vulnerability in a deliv
 7. In contracts: use a spot price as an oracle, omit slippage/deadline, or leave initialize or upgrade functions callable by anyone.
 
 ## Severity
-P0 Critical / P1 High / P2 Medium / P3 Low. Definitions in [severity.md](severity.md). **P0 and P1 must be fixed before delivery.**
+P0 Critical / P1 High / P2 Medium / P3 Low. Definitions in [severity.md](severity.md). **P0 and P1 must be fixed before delivery** unless a person accepts the risk in writing (severity.md).
 
 ## Load knowledge packs by code type
 When writing or changing code, follow the 57blocks trigger table for the code's domain (written by `sec-init`; its lines point to `sec-code` cards for detail).

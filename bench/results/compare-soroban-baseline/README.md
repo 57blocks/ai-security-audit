@@ -1,6 +1,6 @@
 # Soroban pack baseline: per-target grades
 
-sec-web3-soroban v1 (SOR-01..48) + sec-web3-common (W3-01..94) at 1885933, one run per target, 2026-11-11/12. Grading follows `bench/README.md`. Severity delta = plugin P − expected P (positive = under-rated). Holdout and smoke targets were graded by a separate agent that reported numbers only, so their keys did not reach the person writing items. Soroban recall is judged on C+H+M.
+sec-web3-soroban v1 (SOR-01..48) + sec-web3-common (W3-01..94) at 6153314, one run per target, 2026-11-11/12. Grading follows `bench/README.md`. Severity delta = plugin P − expected P (positive = under-rated). Holdout and smoke targets were graded by a separate agent that reported numbers only, so their keys did not reach the person writing items. Soroban recall is judged on C+H+M.
 
 Targets with an old soroban-sdk ran with the rustup toolchain set in their `env:` (Rust 1.81 for sdk 20/22, 1.89.0 for sdk 23/25).
 

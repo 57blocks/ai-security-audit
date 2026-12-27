@@ -1,6 +1,6 @@
 # sec-mobile v2 vs baseline (Claude Code)
 
-Baseline: main @ c039973 (`base-r1`). v2: feat/sec-mobile-v2 @ aaec0da (snapshot `plugin-v2`). One run per target; mobile-6 v2 is the clean second run (`v2-r2`), because the first v2 run lost three confirmed records to a safety stop at the write step (with them counted it scored the same). Holdouts are graded blind by a separate agent; their per-row details stay outside the repo (`~/57blocks-bench/_mobile-v2/grades/`). Tuning targets were graded by the lead against the keys.
+Baseline: main @ 499db74 (`base-r1`). v2: feat/sec-mobile-v2 @ aaec0da (snapshot `plugin-v2`). One run per target; mobile-6 v2 is the clean second run (`v2-r2`), because the first v2 run lost three confirmed records to a safety stop at the write step (with them counted it scored the same). Holdouts are graded blind by a separate agent; their per-row details stay outside the repo (`~/57blocks-bench/_mobile-v2/grades/`). Tuning targets were graded by the lead against the keys.
 
 ## Holdouts (mobile-6 Firefox for iOS, mobile-7 Mattermost Mobile)
 

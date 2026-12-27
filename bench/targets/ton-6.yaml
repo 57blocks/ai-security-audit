@@ -1,0 +1,39 @@
+id: ton-6
+domain: web3-ton
+chain: ton
+name: PumpMeme bonding-curve token launchpad - pump core, wrapped jetton, DeDust pool creation (Tact; TonBit 2024-11)
+repo: https://github.com/pumpmeme/ton-contract.git
+commit: 352439ef57e3429722cdd0f61cd47cd8dc7a17e1   # "initial repo" (2024-11-08); first of the report's commits, pre-fix
+root: .
+scope:
+  - contracts/pump_core.tact
+  - contracts/pump_messages.tact
+  - contracts/pump_errors.tact
+  - contracts/jetton.tact
+  - contracts/jetton_default_wallet.tact
+  - contracts/jetton_messages.tact
+  - contracts/token.tact
+  - contracts/imports/gas.fc
+  - contracts/imports/utils.fc
+nsloc: 1295   # non-blank/non-comment lines (_mtw-v2/nsloc.py): pump_core.tact 667 of them; stdlib.fc excluded
+build: npm install && npx blueprint build --all   # @ton/blueprint ^0.22 (bundled @tact-lang/compiler 1.x, Tact mid-2024) via wrappers/*.compile.ts; no tact.config.json; Node >= 18
+remove_before_audit: []   # no audit files, changelog or issue lists at this commit (.env.examples holds placeholders only)
+license: none   # no LICENSE file; GitHub reports no licence - keep the checkout local, do not redistribute
+report:
+  auditor: TonBit (BitsLab)
+  url: https://www.tonbit.xyz/reports/20241115-PumpMeme-Final-Audit-Report.pdf
+  date: 2024-11   # review 2024-11-14..11-15
+notes: >
+  HOLDOUT target. Report lists commits 352439ef, 1c7d698f, 2885e951 (all on main, the whole repo history is 4 commits).
+  1c7d698 (2024-11-14) fixes every finding and names them in its commit message ("POC1 fixed ... PER1 fixed"); do not use
+  it or later commits. Every keyed issue was checked in code at 352439e. Report totals 0 Critical / 1 Major / 2 Medium /
+  3 Minor; all 6 keyed (Minors as P3). TonBit scale Critical/Major/Medium/Minor -> Major = High (P1).
+  Small key (3 C+H+M items) and a single-file core; same product class as ton-1 (meme launchpad) but a different
+  project, team and codebase.
+  Tact version: blueprint ^0.22 resolves @tact-lang/compiler ~1.4/1.5; if a newer compiler is pulled in and fails on
+  syntax, pin @tact-lang/compiler 1.5.x. misti may need the same pin.
+  HOLDOUT CHECK (2026-12-24, repo at bench-release-spec 59eabfa; N=/Users/57block/57blocks-bench/_mtw-v2/research-ton.md):
+  grep -rniI 'pumpmeme' src/skills docs $N -> no hits; grep -rniI 'pump meme' ... -> no hits;
+  grep -rniI 'pumpmeme/ton-contract' ... -> no hits; grep -rniI '20241115-PumpMeme' ... -> no hits;
+  grep -rniI 'TonBit.\{0,40\}PumpMeme' ... -> no hits; grep -ilE 'utonic|pumpmeme' _mtw-v2/research-*.md
+  _mtw-v2/sec-web3-ton-items.md bench/targets bench/README.md -> no hits. Not in the arXiv 2509.10823 report dataset.

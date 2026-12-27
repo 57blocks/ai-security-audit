@@ -1,0 +1,38 @@
+id: solana-15
+domain: web3-solana
+name: Lombard Liquid Bitcoin (LBTC) Solana program - bridged BTC SPL token with validator-signed mint payloads, mint-with-fee, redeem/unstake requests (Ackee 2025-03)
+repo: https://github.com/lombard-finance/sol-svm-contracts.git
+commit: 9171ae4f4b6506595e03fd3db9ff443067c79463   # report Revision 1.0 "audit was performed on the commit 9171ae4" (footnote [1] full hash); pre-fix. Rev 1.1 fix review at ca1ccb2; Rev 2.0 (Bascule addition) at c96dc36, where the Rev 1.0 findings are already fixed - so 9171ae4 holds the most C/H/M unfixed
+root: .
+scope:
+  - programs/lbtc/src
+nsloc: 1822   # scc Code lines of programs/lbtc/src (29 Rust files); tests/ (TypeScript) and migrations/ are context
+build: anchor build   # Anchor 0.30.1 (anchor-lang/anchor-spl 0.30.1), solana-program 1.18.10 (Cargo.lock 1.18.26), solana_ed25519_verify 0.1.1 from crates.io; Anchor.toml [toolchain] empty; CI anchor-test uses solana-cli 1.18.10 + anchor 0.30.1; no rust-toolchain file at the pin
+toolchain:   # Cargo.lock solana-program 1.18.26 and CI 1.18.10 -> 1.18.26 from ~/.57blocks-bench-toolchains; anchor 0.30.1 as pinned
+  solana: "1.18.26"
+  anchor: "0.30.1"
+remove_before_audit: []   # no audit report, issue list, CHANGELOG, README or SECURITY.md at this commit
+license: none   # no LICENSE file at the pin - keep the checkout local, do not redistribute or quote code
+report:
+  auditor: Ackee Blockchain Security (for Lombard Finance)
+  url: https://github.com/Ackee-Blockchain/public-audit-reports/blob/master/2025/ackee-blockchain-liquid-bitcoin-lombard-finance-report.pdf
+  date: 2025-03-18   # Rev 1.0; Rev 1.1 2025-03-24, Rev 2.0 2025-03-28, Rev 2.1 2025-04-04
+notes: >
+  HOLDOUT target. Anchor program for LBTC (bridged BTC as an SPL / Token-2022 token): singleton config PDA with
+  admin, operator, treasury and minter/claimer/pauser role lists; consortium validator set with weights and
+  threshold installed via metadata/payload accounts and rotated by validator signatures; mint payloads posted to
+  hash-seeded PDAs, signatures posted against them, then mint_from_payload (permissionless) or mint_with_fee
+  (claimer, recipient-signed fee approval); redeem burns LBTC with a commission and emits an unstake request for
+  off-chain BTC payout; privileged mint/burn; pause; optional Bascule deposit check.
+  Key (Revision 1.0, all present at the pin): 0 Critical, 1 High, 4 Medium, 1 Low, 9 Warning, 2 Info (Warning
+  and Info are P3, not scored); C+H+M = 5. One Medium is acknowledged (design), kept as published.
+  Excluded: 2 Medium, 2 Warning, 1 Info from Revision 2.0 - they concern code added after the pin (a second
+  program and its CPI integration), so they are not present at 9171ae4; the commit that has them already has
+  the Revision 1.0 fixes. Build not run (untrusted-code policy); no submodules, no git dependencies.
+  Holdout check (2026-12-25, src/skills at bench-release-spec 9e4349b), grep -rniF over src/skills:
+  "lombard" -> 1 hit (src/skills/sec-web3-move/refs/items-accounts-signatures.md cites a Lombard Sui finding
+  from a different codebase/auditor; it does not share a root cause with any key item);
+  "sol-svm-contracts", "lombard-finance", "liquid bitcoin", "LBTC", program id
+  "5WFmz89q5RzSezsDQNCWoCJTEdYgne5u26kJPCyWvCEx", "9171ae4", "ca1ccb2", "c96dc36", "bascule", "lbtc_config",
+  "weight_threshold" -> no hits; "ackee" -> 12 hits, none for this report (grep for liquid/lombard/lbtc among
+  them: none).

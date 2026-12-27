@@ -6,7 +6,7 @@ description: >-
   frontend rendering, file uploads and media processing, outbound URL requests, GraphQL/gRPC/WebSocket/message queues,
   payments and orders, caches and proxies, secrets, CI workflows and deployment config (Docker/Terraform/cloud storage).
   Covers IDOR, injection, parser differentials, XSS, CSRF, CORS, SSRF, deserialization, request smuggling, cache
-  poisoning, race conditions, amount tampering, and legacy Java/PHP/.NET/Rails framework sinks.
+  poisoning, race conditions, amount tampering, and legacy Java/PHP/.NET/Rails framework sinks. In a project whose CLAUDE.md / AGENTS.md has the 57blocks-security block, a coding task reads only the items its trigger lines cite.
 globs: ["**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte}", "**/*.py", "**/*.java", "**/*.kt", "**/*.jsp", "**/*.go", "**/*.php", "**/*.blade.php", "**/*.twig", "**/*.rb", "**/*.erb", "**/*.cs", "**/*.cshtml", "**/*.razor", "**/*.graphql", "**/*.proto", "**/*.tf", "**/Dockerfile", "**/docker-compose*.yml", "**/.env*", "**/next.config.*", "**/application*.{yml,yaml,properties}", "**/appsettings*.json", "**/web.xml", "**/settings*.py", "**/*nginx*.conf", "**/.github/workflows/*.yml"]
 user-invocable: false
 ---
@@ -19,7 +19,7 @@ Any web server, API, BFF, SSR/frontend code, plus the deployment and cloud confi
 ## Read first
 - `sec-core` (baseline rules and P0–P3 definitions).
 - For LLM/Agent code also load `sec-ai-llm`; for wallet signing/DApp frontends also load `sec-wallet-dapp`.
-- Framework pitfalls (must read when writing code for that framework):
+- Framework pitfalls (read the matching one when reviewing code for that framework):
   [Node/Express/NestJS/Fastify](refs/node-express-nestjs.md) ·
   [Next.js/React](refs/nextjs-react.md) ·
   [Django/FastAPI/Flask](refs/python-django-fastapi.md) ·
@@ -43,7 +43,8 @@ Any web server, API, BFF, SSR/frontend code, plus the deployment and cloud confi
 
 The 131 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
-- Writing or changing code, or `sec-check`: read the files covering what the change touches.
+- `sec-check`: read the files covering what the change touches.
+- Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
 - Full audit: sec-audit assigns item IDs to each perspective; read only those items.
 - Looking up one item: open the file named here and read from its `### WEB-NN` heading to the next `###` heading.
 
@@ -203,7 +204,7 @@ Run these in order against **this diff**, looking at only the relevant changes a
 1. **List entry points**: List the routes, controllers, server actions, GraphQL resolvers, webhooks, scheduled jobs and message consumers the diff adds or changes. For each entry point, write down "who can call it (anonymous/user/admin/internal)".
 2. **Authentication**: Does every entry point go through authentication middleware? Are public ones intentionally public? Does identity come from signature-verified credentials (WEB-01, 08, 09)?
 3. **Authorization**: Does every query that accesses data by ID/tenant have the owner/tenant condition in its `WHERE` (WEB-02, 03, 06)? Do admin functions have role checks (WEB-05)? Do ownership/sharing field changes and update/delete have checks independent of view (WEB-60)? Are the guards on new actions consistent with the other actions on the same resource (including inherited destroy/partial_update)?
-4. **Input → sink**: For every request field, trace where it finally ends up, including error and 404 responses that echo it: SQL/ORM raw, shell, template, HTML, URL request, file path, deserialization, `eval`, redirect, logs. Any hit → check against the items in groups C/D/F.
+4. **Input → sink**: For every request field, trace where it finally ends up, including error and 404 responses that echo it: SQL/ORM raw, shell, template, HTML, URL request, file path, deserialization, `eval`, redirect, logs. Any hit → check against the items in [items-injection.md](refs/items-injection.md), [items-client.md](refs/items-client.md) and [items-files.md](refs/items-files.md).
 5. **Writing models**: Are DB writes done through a DTO/schema allowlist (WEB-04)? Do responses return only the needed fields (WEB-07)?
 6. **Parsing and normalization**: Where the diff compares, matches or deduplicates user-controlled names, paths, URLs, emails or keys, is it done after normalization, with the same parser the consumer uses, and with a `/` boundary on prefixes (WEB-99–103)? Do guards run on the same path, method and value the handler uses (WEB-102, 129)?
 7. **Lifecycle and derived copies**: Does the change add a cache, search index, feed, export, share link, import or background job? Does it carry the same owner/tenant/visibility condition and follow delete, suspend and permission changes (WEB-83, 86–90)?

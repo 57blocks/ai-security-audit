@@ -20,6 +20,8 @@ scope:
   - program-libs/ctoken-types/src/state/ctoken/zero_copy.rs
 nsloc: 3353   # non-blank, non-comment; the report scope (compressed-token program, registry, account-checks, array-map, compressible, ctoken-types, hasher, zero-copy) is >15k
 build: cargo build-sbf --manifest-path programs/compressed-token/program/Cargo.toml   # Pinocchio 0.9 entrypoint with anchor-lang =0.31.1 types, solana-program 2.3; rust-toolchain 1.90.0; full workspace also needs the light system/account-compression programs and the Go prover for tests
+toolchain:   # no pin in the repo; 1.18's platform tools cannot read the v4 Cargo.lock; run.py puts these first in PATH without switching global state
+  solana: "3.1.10"
 remove_before_audit: [audits/, js/compressed-token/CHANGELOG.md, js/stateless.js/CHANGELOG.md]   # audits/ = earlier V1/zero-copy/pinocchio reports; JS changelogs
 license: GPL-3.0   # LICENSE at this commit is GPL v3 (the repo is Apache-2.0 today)
 report:

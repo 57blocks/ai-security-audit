@@ -8,6 +8,8 @@ scope:
   - program/src
 nsloc: 1986   # non-blank, non-comment; no-padding/ and assertions/ helper crates (~360) are context
 build: cargo build-sbf --manifest-path program/Cargo.toml   # Pinocchio 0.9 (pinocchio-system/-pubkey 0.3), solana-sdk 2.1 for tests; rust-toolchain 1.89.0; no Anchor
+toolchain:   # no pin in the repo; 1.18's platform tools cannot read the v4 Cargo.lock; run.py puts these first in PATH without switching global state
+  solana: "3.1.10"
 remove_before_audit: []   # at this commit there is no audits/, issues.md or Report.md (all added later); README has a generic "audited logic" bullet only
 license: MIT
 report:

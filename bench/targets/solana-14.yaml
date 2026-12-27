@@ -1,0 +1,41 @@
+id: solana-14
+domain: web3-solana
+name: DeGate Solana LP Handler - LP zap/router into a concentrated-liquidity AMM (Adevar Labs 2026-03)
+repo: https://github.com/degatedev/solana_lp_handler.git
+commit: 17ea3eac2fb57ea79f69ffb9aad01627aa530134   # report "Before-Fix Review Commit Hash" (2026-03-02); "After-Fix Review Commit Hash" c09ed65b8b1ed572c0d743d69a15064134cc8fc1; every finding location in the report cites 17ea3eac
+root: .
+scope:
+  - programs/lp_handler/src
+nsloc: 3017   # scc Code lines of programs/lp_handler/src (14 Rust files); programs/ incl. Cargo.toml is 3040; tests/, scripts/, migrations/ are context
+build: anchor build   # Anchor 0.31.1 (Anchor.toml anchor_version), rust-toolchain 1.89.0; depends on raydium-amm-v3 by git (raydium-io/raydium-clmm, locked to d4ec101 in Cargo.lock) with cpi feature
+toolchain:   # Anchor.toml pins anchor 0.31.1; Solana crates 2.3.0 in Cargo.lock
+  solana: "2.3.0"
+  anchor: "0.31.1"
+remove_before_audit:
+  - audit/2026-02-06_report.pdf                       # earlier (Feb 2026) audit report
+  - audit/2026-02-06_fix.md                           # remediation notes for that audit (Chinese)
+  - audit/2026-02-06_fix_EN.md                        # remediation notes (English); lists open/acknowledged items overlapping this report
+  - audit/DeGate_LP_Handler_Audit_Requirements_CN.md  # audit-requirements brief
+  - audit/DeGate_LP_Handler_Audit_Requirements_EN.md
+license: none   # no LICENSE file in the repository
+report:
+  auditor: Adevar Labs
+  url: https://github.com/AdevarLabs/audit-reports/blob/main/reports/2026-03-20_DeGate_Solana_LP_Handler_audit_report.pdf
+  date: 2026-03-20
+notes: >
+  HOLDOUT target. Anchor program wrapping Raydium CLMM liquidity flows (swap_and_deposit opens a position after an
+  optional ratio swap, increase_liquidity, decrease_liquidity with optional convert-to-target-mint swap and integrator
+  fee), guarded by a "secure_entrypoint" wrapper that snapshots accounts on entry and reconciles on exit, plus an
+  admin SecurityConfig PDA holding pool and fee-owner whitelists. Only USDC-paired pools intended.
+  Report (Adevar Labs, after-fix version 2026-03-20): 0 Critical, 1 High, 5 Medium, 4 Low, 7 Enhancement (Info);
+  all keyed, none excluded. Scored C+H = 1, C+H+M = 6.
+  The whole audit/ directory (earlier audit report, its fix notes and the audit-requirements brief) is removed before
+  the run: the fix notes discuss acknowledged items that overlap this report. Source files keep inline comments that
+  name fixes from that earlier audit (LPH-0xx tags in security/mod.rs, decrease_liquidity.rs, security_config.rs);
+  they describe earlier, already-fixed issues and are left as code. README (Chinese) documents intended behaviour and
+  is left. The repo commits a .env (wallet path, RPC URL, whitelist values): secret scanners may flag it; it is not in
+  scope. Build not run (untrusted-code policy); needs network access to fetch the raydium-clmm git dependency.
+  Holdout check (2026-12-25, repo src/skills at bench-release-spec 9e4349b), grep -rniF over src/skills, all 0 hits:
+  "degate", "solana_lp_handler", "lp_handler", "lp handler", "3jz7Mwbqk5RoQRbVSKdeNCLYwbmLgE3tARweHNZNTQQ9" (program
+  ID), "DnhxA7ufxEUfR3BM2UuXWf7DK6v25JQ7CxQ6r6sJswNs" (earlier program ID), "adevar", "LPH-", "17ea3eac", "c09ed65b",
+  "SecurityProgramLamportsLeaked", "prepare_zap_plan". Report finding IDs (H01, M01..) are generic and not grep-able.

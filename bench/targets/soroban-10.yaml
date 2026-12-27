@@ -1,0 +1,56 @@
+id: soroban-10
+domain: web3-soroban
+name: ICON xCall Soroban + Balanced Soroban dApps (Coinspect 2024-10)
+repo: https://github.com/balancednetwork/balanced-soroban-contracts.git
+commit: bc20b05d7f94f926dea2c338cc0661e0befa37eb   # report scope: "balanced-soroban-contracts at commit bc20b05d7f94f926dea2c338cc0661e0befa37eb" (2024-09-23)
+root: .
+scope:
+  - contracts/asset_manager/src
+  - contracts/xcall_manager/src
+  - contracts/balanced_doller/src
+  - libs/soroban-rlp/src
+  - xcall-multi/contracts/soroban/contracts/xcall/src
+  - xcall-multi/contracts/soroban/contracts/centralized-connection/src
+  - xcall-multi/contracts/soroban/libs
+nsloc: 4138   # non-test code lines (scc; tests/, test/ and test*.rs excluded): Balanced 1946 (asset_manager 456, xcall_manager 315, balanced_doller 465, soroban-rlp 710) + xCall 2192 (xcall 1332, centralized-connection 353, soroban-xcall-lib 208, soroban-rlp 299); mock-dapp-multi (328) is context only
+build: cargo build --target wasm32-unknown-unknown --release   # Balanced workspace at the root, soroban-sdk "21.6.0" (no Cargo.lock; contractimports the prebuilt wasm/xcall.wasm); xCall: cd xcall-multi/contracts/soroban && cargo build --target wasm32-unknown-unknown --release (nested workspace, Cargo.lock pins soroban-sdk 20.5.0; xcall-multi's rust-toolchain.toml pins 1.78.0, overridden by env)
+remove_before_audit:   # other-chain implementations of xcall-multi (not in the Soroban audit scope; removed to keep the tree Soroban-only) and its 2023 CHANGELOG (no Soroban findings, removed as a precaution)
+  - xcall-multi/contracts/cosmwasm-vm
+  - xcall-multi/contracts/evm
+  - xcall-multi/contracts/javascore
+  - xcall-multi/contracts/solana
+  - xcall-multi/contracts/sui
+  - xcall-multi/CHANGELOG.md
+license: Apache-2.0   # both repositories (LICENSE + NOTICE at each root)
+report:
+  auditor: Coinspect
+  url: https://github.com/balancednetwork/balanced-soroban-contracts/blob/main/Coinspect%20-%20Smart%20Contract%20Audit%20-%20ICON%20Foundation%20-%20xCall%20Soroban%20-%20Fix%20Review%20-%20v241106.pdf
+  date: 2024-11   # report version v241106 (engagement Sept-Oct 2024, fix review Nov 2024)
+notes: >
+  HOLDOUT target. Coinspect audited two repositories together: icon-project/xcall-multi at abf40ee (xCall core contract
+  and the centralized connection, contracts/soroban) and balancednetwork/balanced-soroban-contracts at bc20b05 (the
+  Balanced dApps that use xCall: asset_manager, xcall_manager, balanced_doller, plus the soroban-rlp lib). The Balanced
+  repo is the main checkout; xcall-multi is cloned beside it into ./xcall-multi via extra_checkouts so both are under
+  the audit root, and its non-Soroban chain folders are removed. Key locations use these root-relative paths. Some
+  line numbers printed in the report are a few lines off this tree (e.g. white_list_actions); the key uses the actual
+  lines at the pinned commits. Do not use main of balanced-soroban-contracts: it adds the Coinspect PDF at the repo root
+  and the fix commits (72f8619, a07bcd7); xcall-multi main has the fix commits (e76f07b, de9a293).
+  The Balanced workspace uses soroban-sdk "21.6.0" without a lockfile; the xCall nested workspace locks 20.5.0. Both
+  predate the reference-types change, so build with Rust 1.81 and wasm32-unknown-unknown.
+  Holdout check, run from the skills repo root on 2026-12-24 (files matched; 0 = no hits):
+  grep -rli xCall src/skills -> 0; grep -rli xcall src/skills -> 0; grep -rli xcall-multi src/skills -> 0;
+  grep -rli balanced-soroban src/skills -> 0; grep -rli Balanced src/skills -> 0; grep -rli "ICON Foundation" src/skills -> 0;
+  grep -rli icon-project src/skills -> 0; grep -rli XCL-0 src/skills -> 0; grep -rli bnUSD src/skills -> 0;
+  grep -rli asset_manager src/skills -> 0; grep -rli xcall_manager src/skills -> 0; grep -rli abf40ee src/skills -> 0;
+  grep -rli bc20b05 src/skills -> 0; grep -rli Coinspect src/skills -> 1 file (sec-web3-common/refs/items-access-upgrade.md,
+  a learn-evm-attacks TempleDao citation, not this report or project). The report is Stellar Security Portal report 11
+  (findings 57-72); grep -rnoE "(Portal|finding|findings)[^.;)]{0,20}\b(5[7-9]|6[0-9]|7[0-2])\b" src/skills -> 2 lines,
+  both unrelated (MOV-61, EVM-64), no citation of these findings. The later SODAX/ICON Hashlock report (portal 82) is a
+  different report; its only numeric match (944) is the README's "944 findings" count, and "SODAX" has 0 hits.
+env:   # rustup toolchain that builds this soroban-sdk (Homebrew rustc first in PATH breaks old ethnum)
+  PATH: "~/.cargo/bin:$PATH"
+  RUSTUP_TOOLCHAIN: "1.81"
+extra_checkouts:   # the xCall core repository audited in the same engagement
+  - repo: https://github.com/icon-project/xcall-multi.git
+    commit: abf40ee78b66f2867ea4d3e964e24fcdc6dbbf4b   # report scope: "xcall-multi at commit abf40ee78b66f2867ea4d3e964e24fcdc6dbbf4b" (2024-09-26)
+    path: xcall-multi

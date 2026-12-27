@@ -7,6 +7,8 @@ Usage (from the skills repo root):
   python3 bench/run.py run [id ...]     # prepare + run sec-audit with Claude Code (BENCH_AGENT=codex: with Codex)
   python3 bench/run.py status           # show the run results of each target
   python3 bench/run.py record [id ...]  # (re)write the harness run record into the outputs of finished runs
+  python3 bench/run.py loc [id ...]     # prepare + count lines audited with scc (bench/SPEC.md) into <results>/<id>.loc.json
+  python3 bench/run.py scan [id ...]    # prepare + scanner-only baseline into <results>/<id>.scan/ and <id>.scan.json
 
 Concurrency: BENCH_JOBS=3 python3 bench/run.py run   (default 1, one at a time)
 
@@ -20,9 +22,12 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import measure
 
 try:
     import yaml
@@ -72,7 +77,62 @@ def target_env(t, base):
     def sub(v):
         v = os.path.expanduser(str(v))
         return re.sub(r"\$(\w+)|\$\{(\w+)\}", lambda m: base.get(m.group(1) or m.group(2), m.group(0)), v)
-    return {k: sub(v) for k, v in (t.get("env") or {}).items()}
+    env = {k: sub(v) for k, v in (t.get("env") or {}).items()}
+    # rustup's cargo first, so a project's rust-toolchain.toml and `cargo +toolchain` (cargo build-sbf, scout) work
+    # when Homebrew's cargo is also on PATH
+    front = []
+    rustup_bin = Path.home() / ".cargo" / "bin"
+    if (rustup_bin / "rustup").exists():
+        front.append(str(rustup_bin))
+    # acton's installer puts it in ~/.acton/bin without touching PATH
+    if (Path.home() / ".acton" / "bin" / "acton").exists():
+        front.append(str(Path.home() / ".acton" / "bin"))
+    front = toolchain_path(t) + front
+    if front:
+        path = env.get("PATH", base.get("PATH", ""))
+        env["PATH"] = ":".join(front + [p for p in path.split(":") if p not in front])
+    return env
+
+
+# Pinned Solana releases live in a bench-owned directory: `agave-install init` (also run by anchor on a version
+# mismatch) switches the global release and garbage-collects other releases under its own directory
+SOLANA_RELEASES = Path(os.path.expanduser(os.environ.get("BENCH_TOOLCHAINS") or "~/.57blocks-bench-toolchains")) / "solana"
+AVM_BIN = Path.home() / ".avm" / "bin"
+
+
+class ToolchainMissing(Exception):
+    pass
+
+
+def toolchain_path(t):
+    """PATH entries for a target's pinned chain toolchain (toolchain: in the target file), without switching any global state.
+
+    solana: <version> puts that release's bin directory (solana, cargo-build-sbf) first; it must be unpacked under
+    ~/.57blocks-bench-toolchains/solana/<version>/solana-release (the agave release tarball, not agave-install). anchor: <version> adds a per-target shim directory
+    whose `anchor` is avm's anchor-<version> binary, so neither `avm use` nor `agave-install init` is needed.
+    """
+    tc = t.get("toolchain") or {}
+    front = []
+    if tc.get("anchor"):
+        binary = AVM_BIN / f"anchor-{tc['anchor']}"
+        if not binary.exists():
+            raise ToolchainMissing(f"{t['id']}: anchor {tc['anchor']} not installed (avm install {tc['anchor']})")
+        shim = WORK / ".toolchains" / f"anchor-{tc['anchor']}"
+        shim.mkdir(parents=True, exist_ok=True)
+        link = shim / "anchor"
+        if not link.is_symlink() or link.resolve() != binary.resolve():
+            # Parallel runs may set up the same shim: create under a unique name and rename into place
+            tmp = shim / f".anchor-{os.getpid()}-{threading.get_ident()}"
+            tmp.unlink(missing_ok=True)
+            tmp.symlink_to(binary)
+            os.replace(tmp, link)
+        front.append(str(shim))
+    if tc.get("solana"):
+        release = SOLANA_RELEASES / str(tc["solana"]) / "solana-release" / "bin"
+        if not (release / "solana").exists():
+            raise ToolchainMissing(f"{t['id']}: Solana {tc['solana']} not unpacked under {release.parent}")
+        front.append(str(release))
+    return front
 
 
 def load_targets(ids):
@@ -113,9 +173,11 @@ def check_tools(targets):
     return ok
 
 
-def prepare(t):
-    """Shallow-clone the audited commit without later history, and delete files that would leak the answers."""
-    dest = WORK / t["id"]
+def prepare(t, name=None):
+    """Shallow-clone the audited commit without later history, and delete files that would leak the answers.
+    name: checkout directory under WORK (default the target id); `loc` and `scan` use their own so they never
+    delete the checkout of an audit that is still running."""
+    dest = WORK / (name or t["id"])
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
@@ -137,13 +199,53 @@ def prepare(t):
         sh(f"git {NO_LFS} checkout -q FETCH_HEAD", cwd=xdest)
         sh("git remote remove origin", cwd=xdest)
     root = dest / t.get("root", ".")
+    removed = False
     for p in t.get("remove_before_audit") or []:
         target = root / p
         if target.is_dir():
             shutil.rmtree(target)
+            removed = True
         elif target.exists():
             target.unlink()
+            removed = True
+    if removed:
+        drop_removed_from_git(dest, t["commit"])
+    if name is None:
+        share_poc_target_dir(t, root)
     return root
+
+
+def drop_removed_from_git(dest, commit):
+    """Files removed before the audit (earlier reports, fix notes) stay readable through `git show HEAD:<path>`
+    while the pinned commit is in the object store. Replace it with an orphan commit of the cleaned tree and
+    prune, so the audit cannot read them back. The pinned commit id is kept in the commit message."""
+    sh("git checkout -q --orphan bench-pinned", cwd=dest)
+    sh("git add -A", cwd=dest)
+    sh(f"git -c user.name=bench -c user.email=bench@localhost commit -q -m 'pinned {commit}, files listed in remove_before_audit removed'",
+       cwd=dest)
+    for b in subprocess.run(["git", "for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags"], cwd=dest,
+                            capture_output=True, text=True).stdout.split():
+        if b != "refs/heads/bench-pinned":
+            sh(f"git update-ref -d {b}", cwd=dest)
+    for f in ("FETCH_HEAD", "ORIG_HEAD"):
+        (dest / ".git" / f).unlink(missing_ok=True)
+    sh("git reflog expire --expire=now --all", cwd=dest)
+    sh("git gc -q --prune=now", cwd=dest)
+
+
+def share_poc_target_dir(t, root):
+    """Soroban PoCs are often separate cargo projects under security-audit/poc/, each compiling every dependency again
+    (soroban-10: ten projects of 0.6-0.9 GB, twice, once in the checkout and once in the results copy). A cargo config in
+    security-audit/ points only cargo runs started inside it at one shared target directory outside the checkout; the
+    project's own builds, run from its root, keep their default target/ (some contracts import sibling wasm by path)."""
+    if t.get("domain") != "web3-soroban":
+        return
+    shared = WORK / ".poc-target" / t["id"]
+    shutil.rmtree(shared, ignore_errors=True)
+    for audit_dir in {root / "security-audit", WORK / t["id"] / "security-audit"}:
+        cfg = audit_dir / ".cargo" / "config.toml"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(f'[build]\ntarget-dir = "{shared}"\n')
 
 
 def clear_outputs(t):
@@ -194,10 +296,31 @@ def collect_audit_dir(t, root):
     # For a subdirectory root the agent may write security-audit/ at the repository top level instead,
     # and scanner output may sit in the other one, so prefer the directory holding the results
     dirs = [d for d in (root / "security-audit", WORK / t["id"] / "security-audit") if d.exists()]
-    audit_dir = next((d for d in dirs if (d / "findings.json").exists()), dirs[0] if dirs else None)
+    # A directory holding only the runner's .cargo/config.toml (shared Soroban PoC target) is not results
+    dirs = [d for d in dirs if any(x.name != ".cargo" for x in d.iterdir())]
+    audit_dir = (next((d for d in dirs if (d / "findings.json").exists()), None)
+                 or next((d for d in dirs if list((d / "findings").glob("C-*.json"))), None)
+                 or (dirs[0] if dirs else None))
     if audit_dir:
         dest = RESULTS / t["id"]
-        shutil.copytree(audit_dir, dest, ignore=shutil.ignore_patterns("raw"))
+        # Build outputs (cargo target/, node_modules) are not results and can be gigabytes per PoC project
+        shutil.copytree(audit_dir, dest, ignore=shutil.ignore_patterns("raw", "target", "node_modules", ".cargo"))
+        assemble_if_missing(dest)
+
+
+def assemble_if_missing(dest):
+    """A run that stopped before Step 5 leaves finding files but no findings.json (web-12 r2, 0.2.2 release round).
+    Assemble the results copy so it can be graded like the others, and mark that the runner did it."""
+    parts = dest / "findings"
+    if (dest / "findings.json").exists() or not (parts / "_meta.json").exists() or not list(parts.glob("C-*.json")):
+        return
+    script = PLUGIN_DIR / "skills" / "sec-core" / "scripts" / "assemble_findings.py"
+    r = subprocess.run([sys.executable, str(script), str(dest)], capture_output=True, text=True)
+    ok = r.returncode == 0 and (dest / "findings.json").exists()
+    (dest / "assembled-by-runner.txt").write_text(
+        "findings.json was assembled by bench/run.py from the finding files the audit left; the audit itself stopped before Step 5.\n"
+        if ok else f"assemble_findings.py failed:\n{r.stdout}\n{r.stderr}\n")
+    print(f"  {dest.name}: {'assembled findings.json from the finding files' if ok else 'could not assemble findings.json'}")
 
 
 def codex_setup():
@@ -607,7 +730,7 @@ def status(targets):
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in {"check", "prepare", "run", "status", "record"}:
+    if len(sys.argv) < 2 or sys.argv[1] not in {"check", "prepare", "run", "status", "record", "loc", "scan"}:
         sys.exit(__doc__)
     cmd, ids = sys.argv[1], sys.argv[2:]
     targets = load_targets(ids)
@@ -622,8 +745,13 @@ def main():
                   f"stops {rec['safetyStops']} · models {len(rec['models'])} · sub-agents {rec['subagents']['completed']}/{rec['subagents']['spawned']}"
                   + (" · written into reports" if record_text(rec) else " · nothing to disclose")))
         return
-    if not PLUGIN_DIR.exists():
+    if cmd in ("loc", "scan") and not shutil.which("scc"):
+        sys.exit("scc required for lines audited: brew install scc")
+    if cmd in ("run", "prepare") and not PLUGIN_DIR.exists():
         sys.exit("Run npm run build first")
+    if cmd == "scan":
+        print("Note: scan runs each target's build command (npm install, cargo, forge ...) on this machine only when "
+              "BENCH_SCAN_BUILD=1; set it only in a VM, container or account without access to your credentials.")
     if cmd == "run":
         print("Note: the audit agent runs with Bash inside third-party repositories and may execute their build and install scripts. "
               "Run the benchmark in a VM, container or a user account without access to your credentials (see bench/README.md).")
@@ -634,14 +762,44 @@ def main():
                   "(set BENCH_CLAUDE_CONFIG_DIR to bill another account)")
     def one(t):
         print(f"\n== {t['id']} · {t['name']} @ {t['commit'][:8]}")
+        try:
+            # Before anything is deleted: a missing pinned toolchain must not cost the previous results
+            toolchain_path(t)
+        except ToolchainMissing as e:
+            print(f"  {e}; not run")
+            return
         if cmd == "run":
             clear_outputs(t)
         try:
-            root = prepare(t)
+            root = prepare(t, f"{t['id']}.measure" if cmd in ("loc", "scan") else None)
         except subprocess.CalledProcessError as e:
             # Remove the half-prepared checkout so a failed fetch (e.g. network loss) is not mistaken for a target
             shutil.rmtree(WORK / t["id"], ignore_errors=True)
             print(f"  {t['id']} prepare failed (check network access and the commit), not run: {e}")
+            return
+        if cmd == "run" and shutil.which("scc") and not (RESULTS / f"{t['id']}.loc.json").exists():
+            # Lines audited are counted on the fresh checkout, before the audit adds PoC files
+            measure.measure_loc(t, root, RESULTS / f"{t['id']}.loc.json")
+        if cmd == "loc":
+            rec = measure.measure_loc(t, root, RESULTS / f"{t['id']}.loc.json")
+            print(f"  {t['id']} {rec['linesAudited']} lines in {rec['files']} files, main language {rec['mainLanguage']}"
+                  + (f" · scope paths missing: {', '.join(rec['scopeMissing'])}" if rec["scopeMissing"] else ""))
+            return
+        if cmd == "scan":
+            shutil.rmtree(RESULTS / f"{t['id']}.scan", ignore_errors=True)
+            env = dict(os.environ)
+            env.update(target_env(t, env))
+            rec = measure.run_scanners(t, root, RESULTS / f"{t['id']}.scan", env)
+            for x in rec["tools"]:
+                if x.get("build"):
+                    print(f"  {t['id']} {x['name']} (build): exit {x['exit']} · {x['seconds']} s")
+                    continue
+                n = "unknown format" if x["results"] is None else f"{x['results']} results" + (
+                    f" ({x['resultsInScope']} in scope)" if x["resultsInScope"] is not None else "")
+                gaps = f" · not analysed: {', '.join(x['notAnalysed'])}" if x.get("notAnalysed") else ""
+                print(f"  {t['id']} {x['name']}: exit {x['exit']} · {x['seconds']} s · {n}{gaps}")
+            for x in rec["skipped"]:
+                print(f"  {t['id']} {x['name']}: skipped ({x['reason']})")
             return
         if cmd == "run":
             run_audit(t, root)

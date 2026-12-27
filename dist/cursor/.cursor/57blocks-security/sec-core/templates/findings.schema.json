@@ -202,11 +202,16 @@
       "description": "Suspected issues and scanner false positives dismissed after review, with reasons",
       "items": {
         "type": "object",
-        "required": ["summary", "reason"],
+        "required": ["summary", "reason", "category"],
         "properties": {
           "summary": { "type": "string" },
           "location": { "type": "string" },
-          "reason": { "type": "string" }
+          "reason": { "type": "string" },
+          "category": {
+            "type": "string",
+            "enum": ["already-protected", "trusted-role", "unreachable", "not-realistic", "defense-in-depth", "by-design", "false-positive", "duplicate", "out-of-scope"],
+            "description": "Kind of reason (sec-audit Step 4); unreachable, not-realistic and defense-in-depth always go to the dismissal review"
+          }
         }
       }
     }

@@ -60,13 +60,14 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 - **Fix**: `require(block.timestamp <= deadline)`, with `deadline` supplied by the user.
 - **Source**: ECC@b38be6a7 skills/defi-amm-security
 
-### W3-35 Slippage protection computed on-chain from the current price · default P1
+### W3-35 Slippage protection computed on-chain from the current price · default P1 (P2 when the loss is limited to the caller's own swap or position)
 - **What to look for**: `minOut = getAmountsOut(amountIn) * 99 / 100` computed in the same transaction — the protection fails once the price is manipulated.
+- **Also check**: swaps a program performs for the user (zaps, rebalances, auto-compounding) through a concentrated-liquidity pool with the price limit set to 0 or to the pool's min/max sqrt price are unbounded: a large or manipulated swap crosses the range the code assumed. After such a swap, re-check the precondition the code relied on (still out of range, still the expected side) before depositing or computing liquidity at the new price.
 - **Also check**: A user's trigger or limit must not be overwritten with an execution-time value before the slippage bound is applied; a stop-loss replaced by the current net value lets the bound reach zero once the position is underwater (marginfi v2 Ackee M6, https://github.com/mrgnlabs/marginfi-v2/blob/main/audits/June_03_2026_ackee_fullAudit.pdf).
 - **How to confirm**: dump into the pool first, then trigger; minOut drops along with it.
 - **False positives**: minOut is computed from an independent oracle price with a deviation cap.
 - **Fix**: minOut comes from an off-chain quote, or from oracle price × (1 − max slippage).
-- **Source**: pashov/skills@eacfc09b solidity-auditor/periphery-agent (divergence-check dead code)
+- **Source**: pashov/skills@eacfc09b solidity-auditor/periphery-agent (divergence-check dead code); bench solana-14 (release round 2026-12)
 
 ### W3-36 Front-runnable first-come-first-served / bidding / public answers · default P2
 - **What to look for**: the first to submit the correct answer wins a reward; auction bids are public and can be front-run; `claim` works for anyone holding the receipt; pool creation/name registration can be sniped.

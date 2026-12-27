@@ -17,7 +17,10 @@ scope:
   - programs/dynamic-bonding-curve/src/state/config.rs
   - programs/dynamic-bonding-curve/src/utils/token.rs
 nsloc: 3610   # non-blank, non-comment; the report's 39-file 0.2.2 list is ~7450 and the whole program ~11700
-build: anchor build   # anchor-lang/anchor-spl 1.0.2, solana crates 3.x; rust-toolchain 1.94.0
+build: anchor build --ignore-keys   # anchor 1.0 checks declared program IDs against local keypairs; anchor-lang/anchor-spl 1.0.2, solana crates 3.x; rust-toolchain 1.94.0
+toolchain:   # Anchor.toml [toolchain]; run.py puts these first in PATH without switching global state
+  solana: "3.1.10"
+  anchor: "1.0.2"
 remove_before_audit: [CHANGELOG.md]   # lists earlier releases' Fixed/Security entries and describes the 0.2.2 change set
 license: "Meteora Non-commercial Licence (license.md)"   # not open source - keep the checkout local, do not redistribute or publish code excerpts
 report:

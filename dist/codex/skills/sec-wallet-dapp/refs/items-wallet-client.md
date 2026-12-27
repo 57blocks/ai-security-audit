@@ -1,6 +1,6 @@
 # sec-wallet-dapp items: the wallet client itself
 
-Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section, attacker model and platform guarantees apply to every item here.
+Part of [sec-wallet-dapp](../SKILL.md). Its "Read first" section applies to every item here.
 
 These items audit the wallet app (extension, mobile, desktop, in-app browser), not a dApp that talks to it. Severity rule for this file: a flaw that lets a remote web page, a link, another app or another extension obtain keys, signatures, accounts or transaction approval is a P0/P1 security finding, never "UX" or "requires user error". Visiting a malicious site or tapping a link is an ordinary action (CVSS `UI:P`), so it does not lower the level.
 

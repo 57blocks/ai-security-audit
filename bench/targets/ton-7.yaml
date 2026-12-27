@@ -1,0 +1,47 @@
+id: ton-7
+domain: web3-ton
+chain: ton
+name: TRC-404 hybrid jetton/NFT token - master, wallet, NFT collection and item (FunC; TonBit 2024-04)
+repo: https://github.com/NotFoundLabs/TRC-404.git
+commit: 456bc981c67d06c48d112709cc11dafd225bfdc8   # first of the report's 3 commits (2024-04-16); pre-fix
+root: .
+scope:
+  - sources/trc404_master.fc
+  - sources/trc404_wallet.fc
+  - sources/trc404_nftCollection.fc
+  - sources/trc404_nftItem.fc
+  - sources/init/nftItem_init.fc
+  - sources/init/wallet_init.fc
+  - sources/message/common_message.fc
+  - sources/message/master_message.fc
+  - sources/message/nftCollection_message.fc
+  - sources/message/nftItem_message.fc
+  - sources/message/wallet_message.fc
+  - sources/utils/chain.fc
+  - sources/utils/const.fc
+  - sources/utils/sendMessage.fc
+nsloc: 971   # non-blank/non-comment FunC lines of the listed files (_mtw-v2/nsloc.py; sources/utils/stdlib.fc excluded)
+build: npm install && mkdir -p build && for c in trc404_master trc404_wallet trc404_nftCollection trc404_nftItem; do npx func-js sources/$c.fc --boc build/$c.boc; done   # @ton-community/func-js ^0.6.3 (FunC 0.4.x); the package.json "build" script needs ts-node and dotenv, which are not declared, so call func-js directly; not blueprint
+remove_before_audit: []   # no audit files or fix lists at this commit. The root PDFs/xlsx ("Analysis of ... race conditions", interaction diagrams) and 0404-trc-404-standard.md are the project's own pre-audit design docs (keep)
+license: MIT   # package.json "MIT"; LICENSE is MIT text copied from TON Foundation token-contract (GitHub reports NOASSERTION)
+report:
+  auditor: TonBit (BitsLab)
+  url: https://www.tonbit.xyz/reports/TRC404-Smart-Contract-Final-Audit-Report.pdf
+  date: 2024-04   # review 2024-04-23..04-28
+notes: >
+  HOLDOUT target. Report lists commits 456bc981, 79bdb2b2, 8a2b83f4 (all on main). 79bdb2b (2024-04-25) is the fix commit
+  ("fix some issues according TonBit's feedback ...") and its message names fixed items; 8a2b83f fixes more. Use 456bc98
+  only. Every keyed issue was checked in code at 456bc98; the report's line numbers drift by a few lines in places (keyed
+  at this commit's lines). Report totals 1 Critical / 2 Major / 4 Medium / 2 Minor; all 9 keyed. TonBit scale
+  Critical/Major/Medium/Minor -> Major = High. One Major (admin mint centralization, acknowledged) mapped to P2, as in ton-5.
+  Out of scope: ton_scripts/ (TS deploy scripts and jest tests), metadata/.
+  HOLDOUT CHECK (2026-12-24, repo at bench-release-spec 59eabfa; N=/Users/57block/57blocks-bench/_mtw-v2/research-ton.md):
+  grep -rniI 'trc.\?404' src/skills docs $N -> no hits; grep -rniI 'NotFoundLabs' ... -> no hits;
+  grep -rniI 'TRC404-Smart-Contract' ... -> no hits; grep -rniI 'TonBit.\{0,40\}TRC' ... -> no hits;
+  grep -rniI 'TRS404' src/skills docs $N -> 1 hit, research-ton.md:19 only: the notes' summary of the third-party skill
+  elsvv/ton-best-practices-skill lists "TRS404" among its case studies. That skill is "link only" in the sec-web3-ton
+  README and no item cites it or this report; accepted by the coordinator (2026-12-24) with this caveat.
+  grep -ilE 'trc.?404|trs404|notfoundlabs' _mtw-v2/research-*.md _mtw-v2/sec-web3-ton-items.md bench/targets
+  bench/README.md -> only research-ton.md (the same line).
+  CAVEAT: this report is one of the 34 in the arXiv 2509.10823 dataset that the elsvv skill was built from (same caveat
+  as ton-5); generic lessons from that dataset may overlap.

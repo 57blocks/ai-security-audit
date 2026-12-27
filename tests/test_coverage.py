@@ -22,10 +22,6 @@ class ConfigKinds(unittest.TestCase):
             self.assertIsNotNone(C.config_kind(name, name.split("/")[-1]), p)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SecondReading(unittest.TestCase):
     """A perspective that reads a high-risk group in full on purpose names it in secondRead: it is recorded as
     the group's second reader, not counted as an owner re-reading outside its own group."""
@@ -57,3 +53,7 @@ class SecondReading(unittest.TestCase):
         self.assertEqual(own["secondRead"], {"S1-R1": ["S1-state"]})
         self.assertEqual(own["outsideOwnedLines"], {"S1-access": 400})
         self.assertIn("second reading: S1-R1 (S1-state)", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

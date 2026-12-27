@@ -86,6 +86,14 @@ class CheckReport(unittest.TestCase):
         self.doc["dismissed"][0]["category"] = "already-protected"
         self.assertEqual(self.errors("dismissal"), [])
 
+    def test_malformed_dismissals_are_reported_not_skipped(self):
+        self.doc["dismissed"] = 1
+        self.assertEqual(len(self.errors("dismissal")), 1)
+        self.doc["dismissed"] = {"claim": "c", "reason": "r", "category": "by-design"}
+        self.assertEqual(len(self.errors("dismissal")), 1)
+        self.doc["dismissed"] = ["guarded at a.ts:3", {"claim": "c", "reason": "r", "category": "by-design"}]
+        self.assertEqual(len(self.errors("dismissal")), 1)
+
     def ledger(self, *rows):
         self.write("ledger.md", "| C id | Outcome | Sources | Candidate |\n|---|---|---|---|\n"
                    + "".join(f"| C-{i} | {o} | {s} | a || b |\n" for i, (o, s) in enumerate(rows, 1)))

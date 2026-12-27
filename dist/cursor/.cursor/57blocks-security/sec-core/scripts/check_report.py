@@ -283,8 +283,14 @@ def severity_errors(findings, defaults):
 def dismissal_errors(doc):
     """Every dismissal names its kind, so the dismissal review can take the weak kinds whatever their level."""
     out = []
-    for i, d in enumerate(doc.get("dismissed") or [], 1):
+    dismissed = doc.get("dismissed")
+    if dismissed is None:
+        return out
+    if not isinstance(dismissed, list):
+        return [("findings.json dismissed", f"must be a list of objects, got {type(dismissed).__name__}")]
+    for i, d in enumerate(dismissed, 1):
         if not isinstance(d, dict):
+            out.append((f"findings.json dismissed[{i}]", f"must be an object with claim, reason and category, got {type(d).__name__}"))
             continue
         cat = d.get("category")
         if cat not in DISMISS_CATEGORIES:

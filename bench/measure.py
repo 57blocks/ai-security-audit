@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -106,8 +107,8 @@ def _count_extra(path, line_c, open_c, close_c):
                 if line.startswith(close_c, i):
                     depth -= 1
                     i += len(close_c)
-                elif line.startswith(open_c, i):
-                    # FunC block comments nest; C-style ones do not, but nesting never occurs in valid C-style code
+                elif open_c == "{-" and line.startswith(open_c, i):
+                    # FunC block comments nest; C-style ones (Move, Tact, Tolk) do not: `/* a/*.move */` is one comment
                     depth += 1
                     i += len(open_c)
                 else:
@@ -400,15 +401,30 @@ def _in_scope(t, root, paths):
     return n
 
 
+def _run_with_timeout(cmd, cwd, env, timeout):
+    """Run a shell command in its own process group and kill the whole group on timeout: build tools (cargo, gradle)
+    leave grandchildren that keep the output pipes open, so killing only the shell would block forever."""
+    p = subprocess.Popen(cmd, shell=True, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                         text=True, start_new_session=True)
+    try:
+        _, err = p.communicate(timeout=timeout)
+        return p.returncode, (err or "")[-2000:]
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+        return "timeout", f"stopped after {timeout} s"
+
+
 def _scout_per_crate(t, root, out_dir, env, timeout):
     """No workspace manifest at the root: run scout on each in-scope crate (the nearest Cargo.toml above each scope
     path) and merge the findings into scout.json."""
     manifests = []
     for s in t.get("scope") or ["."]:
         d = (root / s).resolve()
-        while d != root.resolve().parent and not (d / "Cargo.toml").exists():
+        top = root.resolve()
+        while d != top and d.is_relative_to(top) and not (d / "Cargo.toml").exists():
             d = d.parent
-        if (d / "Cargo.toml").exists() and d / "Cargo.toml" not in manifests:
+        if d.is_relative_to(top) and (d / "Cargo.toml").exists() and d / "Cargo.toml" not in manifests:
             manifests.append(d / "Cargo.toml")
     findings, codes, errs = [], [], []
     for i, m in enumerate(manifests):
@@ -436,6 +452,10 @@ def run_scanners(t, root, out_dir, env, timeout=1800):
     # Build the project first with the target's own build command, as the audit does: slither, aderyn and
     # cargo-based scanners need compiled code and installed dependencies
     build = str(t.get("build") or "none")
+    if not build.startswith("none") and os.environ.get("BENCH_SCAN_BUILD") != "1":
+        # Third-party build and install scripts run with this user's rights: opt in explicitly (see run.py scan)
+        skipped.append({"name": "project-build", "reason": "BENCH_SCAN_BUILD not set (third-party build not run)"})
+        build = "none"
     steps = [] if build.startswith("none") else [{"name": "project-build", "version": "true", "out": "project-build.log",
                                                     "build": True, "cmd": f"({build}) > $OUT/project-build.log 2>&1"}]
     for tool in steps + SCANNERS["all"] + SCANNERS.get(t["domain"], []):
@@ -459,8 +479,7 @@ def run_scanners(t, root, out_dir, env, timeout=1800):
             if tool["name"] == "cargo-scout-audit" and not (root / "Cargo.toml").exists():
                 code, err = _scout_per_crate(t, root, out_dir, tenv, timeout)
             else:
-                r = subprocess.run(tool["cmd"], shell=True, cwd=root, env=tenv, capture_output=True, text=True, timeout=timeout)
-                code, err = r.returncode, r.stderr[-2000:]
+                code, err = _run_with_timeout(tool["cmd"], root, tenv, timeout)
         except subprocess.TimeoutExpired:
             code, err = "timeout", f"stopped after {timeout} s"
         out = out_dir / tool["out"]

@@ -22,6 +22,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -99,6 +100,10 @@ SOLANA_RELEASES = Path(os.path.expanduser(os.environ.get("BENCH_TOOLCHAINS") or 
 AVM_BIN = Path.home() / ".avm" / "bin"
 
 
+class ToolchainMissing(Exception):
+    pass
+
+
 def toolchain_path(t):
     """PATH entries for a target's pinned chain toolchain (toolchain: in the target file), without switching any global state.
 
@@ -111,18 +116,21 @@ def toolchain_path(t):
     if tc.get("anchor"):
         binary = AVM_BIN / f"anchor-{tc['anchor']}"
         if not binary.exists():
-            sys.exit(f"{t['id']}: anchor {tc['anchor']} not installed (avm install {tc['anchor']})")
+            raise ToolchainMissing(f"{t['id']}: anchor {tc['anchor']} not installed (avm install {tc['anchor']})")
         shim = WORK / ".toolchains" / f"anchor-{tc['anchor']}"
         shim.mkdir(parents=True, exist_ok=True)
         link = shim / "anchor"
         if not link.is_symlink() or link.resolve() != binary.resolve():
-            link.unlink(missing_ok=True)
-            link.symlink_to(binary)
+            # Parallel runs may set up the same shim: create under a unique name and rename into place
+            tmp = shim / f".anchor-{os.getpid()}-{threading.get_ident()}"
+            tmp.unlink(missing_ok=True)
+            tmp.symlink_to(binary)
+            os.replace(tmp, link)
         front.append(str(shim))
     if tc.get("solana"):
         release = SOLANA_RELEASES / str(tc["solana"]) / "solana-release" / "bin"
         if not (release / "solana").exists():
-            sys.exit(f"{t['id']}: Solana {tc['solana']} not unpacked under {release.parent}")
+            raise ToolchainMissing(f"{t['id']}: Solana {tc['solana']} not unpacked under {release.parent}")
         front.append(str(release))
     return front
 
@@ -165,9 +173,11 @@ def check_tools(targets):
     return ok
 
 
-def prepare(t):
-    """Shallow-clone the audited commit without later history, and delete files that would leak the answers."""
-    dest = WORK / t["id"]
+def prepare(t, name=None):
+    """Shallow-clone the audited commit without later history, and delete files that would leak the answers.
+    name: checkout directory under WORK (default the target id); `loc` and `scan` use their own so they never
+    delete the checkout of an audit that is still running."""
+    dest = WORK / (name or t["id"])
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
@@ -200,7 +210,8 @@ def prepare(t):
             removed = True
     if removed:
         drop_removed_from_git(dest, t["commit"])
-    share_poc_target_dir(t, root)
+    if name is None:
+        share_poc_target_dir(t, root)
     return root
 
 
@@ -285,7 +296,11 @@ def collect_audit_dir(t, root):
     # For a subdirectory root the agent may write security-audit/ at the repository top level instead,
     # and scanner output may sit in the other one, so prefer the directory holding the results
     dirs = [d for d in (root / "security-audit", WORK / t["id"] / "security-audit") if d.exists()]
-    audit_dir = next((d for d in dirs if (d / "findings.json").exists()), dirs[0] if dirs else None)
+    # A directory holding only the runner's .cargo/config.toml (shared Soroban PoC target) is not results
+    dirs = [d for d in dirs if any(x.name != ".cargo" for x in d.iterdir())]
+    audit_dir = (next((d for d in dirs if (d / "findings.json").exists()), None)
+                 or next((d for d in dirs if list((d / "findings").glob("C-*.json"))), None)
+                 or (dirs[0] if dirs else None))
     if audit_dir:
         dest = RESULTS / t["id"]
         # Build outputs (cargo target/, node_modules) are not results and can be gigabytes per PoC project
@@ -734,6 +749,9 @@ def main():
         sys.exit("scc required for lines audited: brew install scc")
     if cmd in ("run", "prepare") and not PLUGIN_DIR.exists():
         sys.exit("Run npm run build first")
+    if cmd == "scan":
+        print("Note: scan runs each target's build command (npm install, cargo, forge ...) on this machine only when "
+              "BENCH_SCAN_BUILD=1; set it only in a VM, container or account without access to your credentials.")
     if cmd == "run":
         print("Note: the audit agent runs with Bash inside third-party repositories and may execute their build and install scripts. "
               "Run the benchmark in a VM, container or a user account without access to your credentials (see bench/README.md).")
@@ -744,10 +762,16 @@ def main():
                   "(set BENCH_CLAUDE_CONFIG_DIR to bill another account)")
     def one(t):
         print(f"\n== {t['id']} · {t['name']} @ {t['commit'][:8]}")
+        try:
+            # Before anything is deleted: a missing pinned toolchain must not cost the previous results
+            toolchain_path(t)
+        except ToolchainMissing as e:
+            print(f"  {e}; not run")
+            return
         if cmd == "run":
             clear_outputs(t)
         try:
-            root = prepare(t)
+            root = prepare(t, f"{t['id']}.measure" if cmd in ("loc", "scan") else None)
         except subprocess.CalledProcessError as e:
             # Remove the half-prepared checkout so a failed fetch (e.g. network loss) is not mistaken for a target
             shutil.rmtree(WORK / t["id"], ignore_errors=True)

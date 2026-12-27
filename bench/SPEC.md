@@ -49,6 +49,8 @@ Before a target is added to the test set, grep `src/skills` for its advisory and
 - Each run is graded by a separate agent that has not seen the plugin's rules being written, using the match rules in [README.md](README.md#scoring): HIT = 1, PARTIAL = 0.5, MISS = 0.
 - The grader returns numbers per target and per run, plus item IDs. Per-row reasoning for holdouts stays outside the repository, so later rule changes cannot be written from it.
 - Strict false positives are checked in code by the grader.
+- Before a P0/P1 finding outside the Critical/High/Medium rows is counted as a real issue or a false positive, the grader checks it against every row of the key, including Low, Info and Warning rows, and against issues the report lists as acknowledged. A match there is recorded as a low-row match and counted in neither metric. The grader's per-run output carries three lists: `extra_p0p1_true`, `extra_p0p1_false`, `low_row_matches`.
+- Before "Real issues beyond the key" is published, the confirmed issues are merged across the two runs and re-rated under severity.md (see "Issues beyond the key").
 
 ## Metrics
 
@@ -58,7 +60,7 @@ Every domain reports all seven metrics. No cell is left empty: when a denominato
 |---|---|---|---|
 | 1 | **Detection rate** (headline) | Key items with Critical, High or Medium severity that the plugin found, mean of the two runs | `found / total` and percent |
 | 2 | **High-severity detection** | The same, Critical and High only | `found / total` |
-| 3 | **Strict false positives** | P0/P1 findings not in the key that do not hold up in code, mean per run, summed over the domain's targets | number |
+| 3 | **Strict false positives** | P0/P1 findings that match no row of the key (any severity) and do not hold up in code, mean per run, summed over the domain's targets | number |
 | 4 | **Severity accuracy** | Share of HIT and PARTIAL matches whose P level equals the key's expected level | percent |
 | 5 | **Cost and time** | Mean model cost (USD) and wall-clock minutes per run | `$` and `min` |
 | 6 | **Lines audited** | Code lines in the target's audit scope, measured as below | number |
@@ -68,7 +70,7 @@ Supporting measures, reported per domain next to the seven metrics:
 
 | Measure | Definition |
 |---|---|
-| **Real issues beyond the key** | P0/P1 findings not in the key that the grader confirms in code, mean per run. Published as a count only (see "Issues beyond the key" below). |
+| **Real issues beyond the key** | P0/P1 findings that match no row of the key (any severity, including Low and Info) and no acknowledged issue, confirmed in code. Published as the number of distinct issues over both runs after re-rating, by level, as a count only (see "Issues beyond the key" below). |
 | **PoC rate** | Share of P0/P1 findings whose record shows a PoC or test that was run and reproduced the issue. |
 | **Completion rate** | Share of runs that finished with no safety stop, no fallback model and every planned sub-agent completed. |
 | **Severity direction** | Among matches not at the expected level, how many were rated too low and how many too high. |

@@ -45,6 +45,7 @@ BENCH_AGENT=codex python3 bench/run.py status web-9
 - Severity delta = plugin P − expected P (positive = under-rated).
 - Severity accuracy, over all HIT and PARTIAL matches in a group: share at exactly the expected level, mean absolute delta, and counts rated low and rated high. Report it next to recall; a change must not lower it on holdouts.
 - A P0/P1 finding that is not in the key is verified in code: TRUE (a real issue the key did not list) or FALSE (false positive).
+- "Not in the key" means it matches no row of any severity. A P0/P1 finding that matches a Low, Info or Warning row, or an issue the report marks as acknowledged or known, is neither TRUE nor FALSE: record it as a low-row match (the plugin rated a known minor issue high). A finding that only restates a key row the run already matched is a duplicate, not a TRUE.
 - Regression rule: a change must not lower recall in any domain.
 
 ## Holdout targets

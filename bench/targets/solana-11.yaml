@@ -31,7 +31,7 @@ notes: >
   design/helper crates (no-padding, assertions) as solana-8 LazorKit; different project and code base.
   Build not run (untrusted-code policy). Toolchain: CI uses 2.1.0; 2.3.0 is the closest available pinned
   release and is expected to work (not verified).
-  Holdout check (2026-12-24, repo src/skills at bench-release-spec 87915bf), all no hits:
+  Holdout check (2026-12-24, repo src/skills at bench-release-spec 59eabfa), all no hits:
   grep -rniw "swig" src/skills; grep -rniE "swig-wallet|anagram|swig smart|swig wallet|onswig" src/skills;
   grep -rni "swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB" src/skills; grep -rni "A25ANA2" src/skills;
   grep -rni "accretion" src/skills.

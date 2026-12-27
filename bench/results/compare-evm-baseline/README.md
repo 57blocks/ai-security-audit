@@ -1,6 +1,6 @@
 # EVM pack baseline: per-target grades
 
-sec-web3-evm v1 (EVM-01..51) + sec-web3-common (W3-01..69) at a1dc46d, one run per target, 2026-11-10. Grading follows `bench/README.md`. Severity delta = plugin P − expected P (positive = under-rated). Holdout and smoke targets were graded by a separate agent that reported numbers only, so their keys did not reach the person writing items. EVM recall is judged on C+H+M (the holdouts have one High in total).
+sec-web3-evm v1 (EVM-01..51) + sec-web3-common (W3-01..69) at 58bbede, one run per target, 2026-11-10. Grading follows `bench/README.md`. Severity delta = plugin P − expected P (positive = under-rated). Holdout and smoke targets were graded by a separate agent that reported numbers only, so their keys did not reach the person writing items. EVM recall is judged on C+H+M (the holdouts have one High in total).
 
 | Target | Time | Cost | P0/P1/P2/P3 | C+H | C+H+M | Mean delta (hits) | Non-key P0/P1 |
 |---|---|---|---|---|---|---|---|

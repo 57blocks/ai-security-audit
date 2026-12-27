@@ -29,7 +29,7 @@ notes: >
   Excluded: 2 Medium, 2 Warning, 1 Info from Revision 2.0 - they concern code added after the pin (a second
   program and its CPI integration), so they are not present at 9171ae4; the commit that has them already has
   the Revision 1.0 fixes. Build not run (untrusted-code policy); no submodules, no git dependencies.
-  Holdout check (2026-12-25, src/skills at bench-release-spec 163a5d4), grep -rniF over src/skills:
+  Holdout check (2026-12-25, src/skills at bench-release-spec 9e4349b), grep -rniF over src/skills:
   "lombard" -> 1 hit (src/skills/sec-web3-move/refs/items-accounts-signatures.md cites a Lombard Sui finding
   from a different codebase/auditor; it does not share a root cause with any key item);
   "sol-svm-contracts", "lombard-finance", "liquid bitcoin", "LBTC", program id

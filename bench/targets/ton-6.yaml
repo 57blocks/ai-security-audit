@@ -32,7 +32,7 @@ notes: >
   project, team and codebase.
   Tact version: blueprint ^0.22 resolves @tact-lang/compiler ~1.4/1.5; if a newer compiler is pulled in and fails on
   syntax, pin @tact-lang/compiler 1.5.x. misti may need the same pin.
-  HOLDOUT CHECK (2026-12-24, repo at bench-release-spec 87915bf; N=/Users/57block/57blocks-bench/_mtw-v2/research-ton.md):
+  HOLDOUT CHECK (2026-12-24, repo at bench-release-spec 59eabfa; N=/Users/57block/57blocks-bench/_mtw-v2/research-ton.md):
   grep -rniI 'pumpmeme' src/skills docs $N -> no hits; grep -rniI 'pump meme' ... -> no hits;
   grep -rniI 'pumpmeme/ton-contract' ... -> no hits; grep -rniI '20241115-PumpMeme' ... -> no hits;
   grep -rniI 'TonBit.\{0,40\}PumpMeme' ... -> no hits; grep -ilE 'utonic|pumpmeme' _mtw-v2/research-*.md

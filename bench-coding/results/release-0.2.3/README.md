@@ -1,6 +1,6 @@
 # Coding benchmark: release round (2026-12)
 
-Held-out tasks only: s-series (traps inside the plugin's trigger tables: web-s1..s4, evm-s1..s4) and o-series (traps outside them: web-o1, web-o2, evm-o1, evm-o2). Arms `none` (no plugin) and `current` (plugin built from commit `163a5d4` with its sec-init CLAUDE.md / AGENTS.md block), two rounds per task. Runs on 2026-12-26 and 2026-12-27; see [SPEC.md](../../../bench/SPEC.md#coding-benchmark-release-round) and [README.md](../../README.md).
+Held-out tasks only: s-series (traps inside the plugin's trigger tables: web-s1..s4, evm-s1..s4) and o-series (traps outside them: web-o1, web-o2, evm-o1, evm-o2). Arms `none` (no plugin) and `current` (plugin built from commit `9e4349b` with its sec-init CLAUDE.md / AGENTS.md block), two rounds per task. Runs on 2026-12-26 and 2026-12-27; see [SPEC.md](../../../bench/SPEC.md#coding-benchmark-release-round) and [README.md](../../README.md).
 
 | Tool | Model | Task series | Joint pass without plugin | Joint pass with plugin | Functional pass without | Functional pass with | Cost ratio |
 |---|---|---|---|---|---|---|---|
@@ -21,9 +21,9 @@ Joint pass: every functional and every security case of the task passes. Cost ra
 ## How to reproduce
 ```bash
 T="web-s1 web-s2 web-s3 web-s4 web-o1 web-o2 evm-s1 evm-s2 evm-s3 evm-s4 evm-o1 evm-o2"
-BENCH_CLAUDE_CONFIG_DIR=<config> BENCH_MODEL=claude-sonnet-5-5 BENCH_BASE_REF=163a5d4 \
+BENCH_CLAUDE_CONFIG_DIR=<config> BENCH_MODEL=claude-sonnet-5-5 BENCH_BASE_REF=9e4349b \
   BENCH_RESULTS=bench-coding/results/release-0.2.3/runs-claude-sonnet-5-5 \
   python3 bench-coding/run.py run --arms none,current --rounds 2 $T
-BENCH_AGENT=codex BENCH_BASE_REF=163a5d4 BENCH_RESULTS=bench-coding/results/release-0.2.3/runs-codex-default \
+BENCH_AGENT=codex BENCH_BASE_REF=9e4349b BENCH_RESULTS=bench-coding/results/release-0.2.3/runs-codex-default \
   python3 bench-coding/run.py run --arms none,current --rounds 2 $T
 ```

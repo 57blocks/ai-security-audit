@@ -35,7 +35,7 @@ notes: >
   at this commit's lines). Report totals 1 Critical / 2 Major / 4 Medium / 2 Minor; all 9 keyed. TonBit scale
   Critical/Major/Medium/Minor -> Major = High. One Major (admin mint centralization, acknowledged) mapped to P2, as in ton-5.
   Out of scope: ton_scripts/ (TS deploy scripts and jest tests), metadata/.
-  HOLDOUT CHECK (2026-12-24, repo at bench-release-spec 87915bf; N=/Users/57block/57blocks-bench/_mtw-v2/research-ton.md):
+  HOLDOUT CHECK (2026-12-24, repo at bench-release-spec 59eabfa; N=/Users/57block/57blocks-bench/_mtw-v2/research-ton.md):
   grep -rniI 'trc.\?404' src/skills docs $N -> no hits; grep -rniI 'NotFoundLabs' ... -> no hits;
   grep -rniI 'TRC404-Smart-Contract' ... -> no hits; grep -rniI 'TonBit.\{0,40\}TRC' ... -> no hits;
   grep -rniI 'TRS404' src/skills docs $N -> 1 hit, research-ton.md:19 only: the notes' summary of the third-party skill

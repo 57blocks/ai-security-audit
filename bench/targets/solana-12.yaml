@@ -31,6 +31,6 @@ notes: >
   project overview, no findings) and a security.txt in conditional_vault naming earlier auditors - left in.
   Build not run (untrusted-code policy). Needs Solana 1.17.x + Anchor 0.29.0, which are not in the pinned
   toolchain directory; the runner must not switch global avm/agave state to get them.
-  Holdout check (2026-12-24, repo src/skills at bench-release-spec 87915bf), all no hits:
+  Holdout check (2026-12-24, repo src/skills at bench-release-spec 59eabfa), all no hits:
   grep -rni "metadao\|meta-dao\|futarchy\|autocrat\|bid.wall\|performance.package\|metaDAOproject" src/skills;
   grep -rni "A26MET1\|A25MET1\|A25MET2\|A25MET3" src/skills; grep -rni "accretion" src/skills.

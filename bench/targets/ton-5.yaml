@@ -60,7 +60,7 @@ notes: >
   Report totals 0 Critical / 3 Major / 2 Medium / 1 Minor; keyed 3 Major + 1 Medium + 1 Minor (see expected/ton-5.md for
   the one Major mapped to P2). TonBit scale Critical/Major/Medium/Minor -> Major = High.
   Out of scope but present: contracts/test/ (mock jetton, single_nominator), tests/, scripts/, wrappers/ (TS).
-  HOLDOUT CHECK (2026-12-24, repo at bench-release-spec 87915bf; N=/Users/57block/57blocks-bench/_mtw-v2/research-ton.md):
+  HOLDOUT CHECK (2026-12-24, repo at bench-release-spec 59eabfa; N=/Users/57block/57blocks-bench/_mtw-v2/research-ton.md):
   grep -rniI 'utonic' src/skills docs $N -> no hits; grep -rniI 'UTONICFinance' ... -> no hits;
   grep -rniI 'utonic-contracts' ... -> no hits; grep -rniI '20241012-UTonic' ... -> no hits;
   grep -rniI 'TonBit.\{0,40\}UTonic' ... -> no hits; grep -ilE 'utonic|pumpmeme' _mtw-v2/research-*.md

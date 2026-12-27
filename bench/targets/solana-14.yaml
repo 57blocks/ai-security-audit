@@ -35,7 +35,7 @@ notes: >
   they describe earlier, already-fixed issues and are left as code. README (Chinese) documents intended behaviour and
   is left. The repo commits a .env (wallet path, RPC URL, whitelist values): secret scanners may flag it; it is not in
   scope. Build not run (untrusted-code policy); needs network access to fetch the raydium-clmm git dependency.
-  Holdout check (2026-12-25, repo src/skills at bench-release-spec 163a5d4), grep -rniF over src/skills, all 0 hits:
+  Holdout check (2026-12-25, repo src/skills at bench-release-spec 9e4349b), grep -rniF over src/skills, all 0 hits:
   "degate", "solana_lp_handler", "lp_handler", "lp handler", "3jz7Mwbqk5RoQRbVSKdeNCLYwbmLgE3tARweHNZNTQQ9" (program
   ID), "DnhxA7ufxEUfR3BM2UuXWf7DK6v25JQ7CxQ6r6sJswNs" (earlier program ID), "adevar", "LPH-", "17ea3eac", "c09ed65b",
   "SecurityProgramLamportsLeaked", "prepare_zap_plan". Report finding IDs (H01, M01..) are generic and not grep-able.

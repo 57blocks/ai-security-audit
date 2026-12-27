@@ -29,7 +29,7 @@ notes: >
   already contains the fixes for five of six vulnerabilities, so the pre-audit head 4ee2959 is used; c49f95d
   also adds an AirdropOp opcode not present at the pin (not part of any finding). Build not run
   (untrusted-code policy); toolchain 1.18.26 matches the lockfile.
-  Holdout check (2026-12-25, repo src/skills at bench-release-spec 163a5d4), each `grep -rniF <p> src/skills`,
+  Holdout check (2026-12-25, repo src/skills at bench-release-spec 9e4349b), each `grep -rniF <p> src/skills`,
   all 0 hits: "code-vm", "code_vm", "code vm", "codevm", "code-payments", "code payments", "Code Inc",
   vmZ1WUq8SxjBWcaeTCvgJRZbS84R61uniFsQy5YMRTJ (program id), time2Z2SCnn3qYg3ULKVtdkh8YmZ5jFdKicnA1W2YnJ,
   spLit2eb13Tz93if6aJM136nUWki5PVUsoEjcUjwpwW, "1ad84d4e" (report id), "OS-CDE", "CDE-ADV", "c49f95d",

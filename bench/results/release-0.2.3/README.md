@@ -1,7 +1,7 @@
 # Release round: security plugin, Solana/Soroban/TON update (2026-12)
 
 ## Header
-- **Plugin:** six domains (Web, AI / LLM, EVM, Wallet / dApp, Mobile, Move) were run on tag `v0.2.2` (commit `831c0e7`), 2026-12-18 to 2026-12-24. Solana, Soroban and TON were run again on the updated packs at commit `163a5d4` (snapshot from `4793296`, whose plugin files are identical), 2026-12-25 to 2026-12-26, on new holdout targets. The plugin manifest still reads 0.2.2.
+- **Plugin:** six domains (Web, AI / LLM, EVM, Wallet / dApp, Mobile, Move) were run on tag `v0.2.2` (commit `eb34bb1`), 2026-12-18 to 2026-12-24. Solana, Soroban and TON were run again on the updated packs at commit `9e4349b` (snapshot from `b8c0dc6`, whose plugin files are identical), 2026-12-25 to 2026-12-26, on new holdout targets. The plugin manifest still reads 0.2.2.
 - **Model:** Claude Opus 5.5 (`claude-opus-5-5`) in Claude Code, with Claude Opus 4.8 as the fallback model after a safety stop.
 - **Runs:** every holdout target twice, graded under [SPEC.md](../../SPEC.md) by separate grader agents.
 - **Total model cost of the counted runs:** $1,401.02 (54 runs). Discarded runs (spend-limit stops, launch errors) are not included.
@@ -140,7 +140,7 @@ Detection rate 139.5 / 165 (85%), high-severity detection 78 / 87 (90%), across 
 - **Two plugin states in one round.** Six domains are measured on v0.2.2, the three chains on the later packs. The chains' numbers are not comparable with the v0.2.2 release numbers for those chains, which were measured on other targets (solana-6..9, soroban-5..7, ton-3/4, now tuning targets; see [bench/README.md](../../README.md#known-leakage)).
 - **Small samples.** Seven of nine domains are marked small sample. Solana has 16 key items, TON 14; one item moves those rates by 3 to 7 points, and the run spread reaches 20 points (Solana) and 36 points (TON, ton-7).
 - **Severity accuracy is low for Solana (23%) and Soroban (28%)**, mostly rated higher than the key (Soroban 18 high, 13 low).
-- **Removed files readable through git (fixed in `4793296`).** Before that commit, files listed in `remove_before_audit` were deleted from the working tree but stayed in the pinned commit. In two counted runs the audit read one back with `git show HEAD:<file>`: web-12 r1 read `CHANGELOG.md` (lists earlier advisories that are already fixed and not in the key) and evm-5 r2 read `4naly3er-report.md` (an automated-findings report). Transcripts for web-10, sui-3 and sui-4 were not retained, so those runs cannot be checked. The three-chain runs used the fixed runner.
+- **Removed files readable through git (fixed in `b8c0dc6`).** Before that commit, files listed in `remove_before_audit` were deleted from the working tree but stayed in the pinned commit. In two counted runs the audit read one back with `git show HEAD:<file>`: web-12 r1 read `CHANGELOG.md` (lists earlier advisories that are already fixed and not in the key) and evm-5 r2 read `4naly3er-report.md` (an automated-findings report). Transcripts for web-10, sui-3 and sui-4 were not retained, so those runs cannot be checked. The three-chain runs used the fixed runner.
 - **evm-5:** the submodule `lib/redstone-oracles-monorepo` pin no longer exists upstream, so `RedstoneNAVFeed.sol` cannot be compiled at the pin; no key row depends on it.
 - **solana-13** is pinned at the last commit before the audit window (`4ee2959`), not at the commit the report names, which already contains most fixes.
 - **solana-15:** the Move pack cites one Lombard finding on Sui (another codebase); the key writer found no solana-15 row with the same root cause.
@@ -151,7 +151,7 @@ Detection rate 139.5 / 165 (85%), high-severity detection 78 / 87 (90%), across 
 
 ## How to reproduce
 ```bash
-# plugin snapshot: v0.2.2 for the six domains, commit 163a5d4 for Solana/Soroban/TON
+# plugin snapshot: v0.2.2 for the six domains, commit 9e4349b for Solana/Soroban/TON
 BENCH_PLUGIN_DIR=<snapshot> BENCH_RESULTS=bench/results/<round>/r1 BENCH_JOBS=2 \
   python3 bench/run.py run <target> [<target>]      # repeat with r2
 BENCH_RESULTS=bench/results/<round>/r1 python3 bench/run.py status <target>

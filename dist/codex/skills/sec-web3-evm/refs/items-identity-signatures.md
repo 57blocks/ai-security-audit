@@ -13,6 +13,7 @@ Part of [sec-web3-evm](../SKILL.md). Its "Read first" section and hard defaults 
 
 ### EVM-14 ERC-2771 meta-transactions + Multicall address spoofing · default P0
 - **What to look for**: the contract inherits both `ERC2771Context` and `Multicall` (delegatecall to itself); `_msgSender()` takes the address from the end of calldata, so an attacker can append an arbitrary address to multicall subcalls; some code uses `msg.sender` and some uses `_msgSender()`.
+- **Also check**: any self-`delegatecall` batching (custom `multicall`, `batch`, `aggregate`), not only OZ `Multicall`: through the batch a relayed request wraps subcalls that carry any appended address, and the OZ ≥ 4.9.4 / 5.0.1 fix covers only OZ's own `Multicall`, so custom batching must re-append `_msgSender()` to each subcall or reject forwarder calls (OpenZeppelin disclosure, https://www.openzeppelin.com/news/arbitrary-address-spoofing-vulnerability-erc2771context-multicall-public-disclosure). The same forgery works for any check of the form `msg.sender == trustedContract` plus identity read from appended calldata whenever untrusted code runs by delegatecall in the trusted contract's context (FastLane Atlas Spearbit 5.1.2, https://cdn.cantina.xyz/reports/Fastlane-Spearbit-Security-Review-April-2024.pdf).
 - **How to confirm**: issue a multicall through the trusted forwarder with the victim's address appended to the end of subcall calldata.
 - **False positives**: Multicall in OZ ≥ 4.9.4 / 5.0.1 already handles the context suffix.
 - **Fix**: upgrade OZ; use `_msgSender()` consistently across the contract; do not inherit `ERC2771Context` if meta-transactions are not needed.
@@ -44,6 +45,7 @@ Part of [sec-web3-evm](../SKILL.md). Its "Read first" section and hard defaults 
 
 ### EVM-23 EIP-712 encoding errors · default P2 (P0 when signature fields can be substituted)
 - **What to look for**: typehash string inconsistent with the struct fields (including spaces/wrong type names); `string`/`bytes` not `keccak256`-ed; arrays not `keccak256(abi.encodePacked(arr))`-ed; nested structs not hashed and sub-type definitions not appended to the typehash; hand-built domain without chainId.
+- **Also check**: a cached domain separator must be rebuilt when the name or version used in it can change, not only when `block.chainid` changes (Connext Spearbit 5.2.1, https://cdn.cantina.xyz/reports/ConnextNxtp-Spearbit-Security-Review.pdf).
 - **How to confirm**: generate a signature with ethers `signTypedData` and verify it in Foundry, comparing against `vm.signTypedData`/`cast` results.
 - **False positives**: uses OZ `EIP712._hashTypedDataV4` and has round-trip tests.
 - **Fix**:

@@ -28,4 +28,4 @@
 - **Platypus USP (2023)**: `emergencyWithdraw` checked collateral but not debt; the attacker borrowed and then retrieved the collateral.
 
 ## Audit first
-1. Mint path: which collateral is accepted → how it is valued → whether the ratio can change. 2. Redemption order and capacity. 3. Whether liquidation stays profitable under stress. 4. Who can change parameters and how fast they take effect. 5. At a 10% depeg, whether the mechanism pulls back or amplifies.
+1. Mint path: which collateral is accepted → how it is valued → whether the ratio can change. 2. Redemption order and capacity. 3. Whether liquidation stays profitable under stress. 4. Who can change parameters and how fast they take effect. 5. At a 10% depeg, whether the mechanism pulls back or amplifies. 6. Whether redemption can hit an under-collateralized vault and let it escape liquidation, and whether stability-pool deposits can enter just before a liquidation and leave right after (W3-73).

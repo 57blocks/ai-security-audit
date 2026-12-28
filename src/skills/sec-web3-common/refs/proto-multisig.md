@@ -10,6 +10,7 @@
 - Each order/proposal seqno (or nonce) is used once and cannot be reused or rolled back.
 - The balance held in a child contract (order) can be recovered in every terminal state (executed, expired, cancelled, message bounced) and is never stuck forever.
 - Expiry has an upper bound (W3-27); after a parameter change, old orders either become invalid or are handled by an explicit rule.
+- The threshold has a setter and is not fixed at 1 after deployment (the bound `1 <= threshold <= n` passes, yet any one signer controls everything); approval compares approve weight with reject weight, or a rejection that reaches the threshold blocks execution, not only `approved > threshold` (MoveBit Mugen Games MUL-01, MUL-12, https://github.com/movebit/Sampled-Audit-Reports/tree/main/reports).
 
 ## Main attack patterns
 1. **Missing threshold lower bound**: a parameter change validates other fields but misses `threshold`; once `threshold = 0` (or `> signers`) is accepted, no order can ever execute and the wallet is bricked; in "approvals >= threshold" implementations, 0 means no signatures are needed. The same applies when removing signers drops the count below the threshold. Default P1: the parameter change itself requires quorum, but signers cannot foresee the consequence and there is no recovery path (W3-05 multisig/threshold variant; bench ton-2 TOB-1).

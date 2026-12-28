@@ -4,6 +4,7 @@ Part of [sec-web3-solana](../SKILL.md). Its "Read first" section, attacker model
 
 ### SOL-41 Incomplete Pyth price validation · default P1 (P0 when any price account is accepted)
 - **What to look for**: in the Pyth pull model, `PriceUpdateV2` accounts can be submitted by anyone (any feed, signed prices from any historical moment): `feed_id` not validated (passing BONK's price account as SOL); freshness not validated (`get_price_unchecked`); accepting `VerificationLevel::Partial`; ignoring the `conf` confidence interval; mishandling the `exponent`; price <= 0. With the old push model, `status == Trading` not checked.
+- **Also check**: freshness must be measured from the source `publish_time`, not from when the update was posted or relayed (`posted_slot`, the account's last write): anyone can post an old signed price, so it looks fresh (Mango v4 OtterSec v0.24.3 OS-MNG-ADV-01, https://raw.githubusercontent.com/blockworks-foundation/mango-v4/HEAD/audits/Audit_OtterSec_Mango_v0.24.3.pdf). Feed ids stored at registration: SOL-42.
 - **How to confirm**: submit a price update account for another feed or an old time.
 - **False positives**: display only.
 - **Fix**:
@@ -17,6 +18,7 @@ Part of [sec-web3-solana](../SKILL.md). Its "Read first" section, attacker model
 
 ### SOL-42 Other oracles / custom price sources not validated · default P1 (W3-11/12/16)
 - **What to look for**: Switchboard feed without validation of owner and feed key, slot-based staleness, minimum sample count/standard deviation; using AMM pool account reserves (Raydium/Orca/Whirlpool `sqrt_price`) for valuation; the price account key passed in by the user instead of stored in config.
+- **Also check**: price ids or feed keys stored at registration (strategy, reserve or market creation) must be checked to map to the asset they price (the pool's token A and B mints, the reserve mint); a wrong mapping prices one asset with another's feed (Kamino Liquidity Sec3 C-2, https://github.com/sec3-service/reports/blob/master/reports/sec3_kamino_report.pdf). The same applies to Pyth `feed_id` values in config (SOL-41).
 - **How to confirm**: price with a stale feed / someone else's feed / a pool manipulated in the same transaction.
 - **False positives**: multiple sources + deviation circuit breaker.
 - **Fix**: store the feed key in config and use `address = cfg.oracle`; validate owner, staleness (slot), variance; do not use spot pool prices.

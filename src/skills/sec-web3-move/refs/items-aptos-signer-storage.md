@@ -35,6 +35,7 @@ Part of [sec-web3-move](../SKILL.md). Its "Read first" section, attacker model a
 
 ### MOV-14 [Aptos] Global storage read/written at a caller-supplied address · default P0
 - **What to look for**: `addr` in `borrow_global_mut<Position>(user_addr)` or `move_from<T>(addr)` comes from a parameter instead of `signer::address_of(s)`; delete/modify functions take a resource by value without verifying its origin.
+- **Also check**: records kept inside a shared `Table`/`SmartTable`/`vector` and looked up by a caller-supplied id (orders, trades, requests, stakes): `cancel`, `revoke`, `claim` and `unstake` must assert `record.owner == signer::address_of(s)` (or the sender) and debit that record. Move's abort on underflow protects only a subtraction from the caller's own record; checking against a pool-level total, or against a zero-balance record left by stake and unstake, lets any amount through (Thala v1 farming hack 2024-11, Halborn post-mortem, https://www.halborn.com/blog/post/explained-the-thala-hack-november-2024; Franklin Templeton Aptos Trail of Bits TOB-FT-APTOS-3, https://github.com/trailofbits/publications/blob/master/reviews/2024-10-franklintempleton-aptos-securityreview.pdf).
 - **How to confirm**: can you modify/extract someone else's resource by calling with their address?
 - **False positives**: operations that only increase the other party's balance (deposit on behalf).
 - **Fix**: `let pos = borrow_global_mut<Position>(signer::address_of(user));`

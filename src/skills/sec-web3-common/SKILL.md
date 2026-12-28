@@ -27,7 +27,7 @@ Chain-agnostic issues in the **design, coding, and audit** phases of any on-chai
 
 ## Checklist
 
-The 117 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 119 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - `sec-check`: read the files covering what the change touches.
 - Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
@@ -72,6 +72,8 @@ The 117 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - W3-22 First-depositor share inflation (empty pool/empty vault) · default P1
 - W3-23 Accounting derived from `balanceOf(this)` · default P1
 - W3-115 Shares or price computed from state that already includes the caller's deposit · default P1
+- W3-118 Income and reserve buckets mixed in one balance · default P1 (P0 when the mix lets a depositor withdraw protocol or other users' value)
+- W3-119 Slashing paths that can be blocked, escaped, over-applied or double-booked · default P1 (P0 when the slashed party can make slashing impossible while keeping the stake)
 - W3-24 Coupled state not updated together (missing reward/debt checkpoint) · default P1
 - W3-25 Double claims / receipts usable more than once · default P0
 - W3-26 Self-transfer / from == to doubles the balance · default P0
@@ -190,7 +192,7 @@ When auditing, go through each of the following five perspectives. Every finding
 - Multi-step and multi-item inputs: per-leg tokens, record overwrites, duplicates in arrays, caps enforced on every writer, boundary cases; is the end leg of a two-leg operation bound to the start leg's record; do fixed-size tables insert as well as update; does removal keep the remaining entries intact; do the steps of one flow read shared totals from the same snapshot (W3-83~87, W3-92, W3-106, W3-107, W3-109, W3-110)?
 - Same record, two copies: when two arguments or roles can name the same record (in == out, filler == user, from == to), does each copy get written back so one overwrites the other; is every running total accumulated, not overwritten, and every quota reduced after use; can the protocol's own address be passed as the user or recipient (W3-95~97)?
 - Batches, reads and side doors: can a per-call limit be beaten by repeating the call in one transaction (W3-111); does any read, quote or refresh function write state (W3-112); can value end up where nothing can withdraw it (W3-113); can the assets of a multi-step flow arrive by a direct transfer that skips the entry point's guards (W3-114)?
-- For every fee-rate/share/exchange-rate input, list all write points and pair the inbound side with the outbound side to confirm the basis is consistent (gross/net, fee-rate snapshot, charged quantity vs delivered quantity) (W3-24, W3-62, W3-63).
+- For every fee-rate/share/exchange-rate input, list all write points and pair the inbound side with the outbound side to confirm the basis is consistent (gross/net, fee-rate snapshot, charged quantity vs delivered quantity) (W3-24, W3-62, W3-63). Where one balance holds several claims (supplier cash, reserves, protocol and flash-loan fees), check that each inflow and outflow moves exactly its own bucket's counter (W3-118).
 
 **3. Oracle and price perspective (can the price lie)**
 - Trace the price path: source → validation → normalization → valuation → health/shares (W3-11~16).
@@ -208,6 +210,7 @@ When auditing, go through each of the following five perspectives. Every finding
 - Are users trapped during pause/resume; does withdrawal still work when external dependencies fail (W3-41, W3-49)?
 - Lending and terminal states: liquidation math at extreme prices, health on full debt, settlement before every status change; is every accumulator accrued before kill/migrate/pause and still claimable after; can a parent be closed while children reference it (W3-73~75, W3-104, W3-105)?
 - Clocks owned by users: can a third party reset someone's cooldown, lock or vesting clock with dust (W3-103)?
+- Slashing: can the slashed party exit before a pending slash lands or make `slash()` revert, can shared stake be slashed past its size, and is each loss booked once (W3-119)?
 - Governance and epochs: snapshots, timing checks, delegation bookkeeping, proposal mechanics, epoch catch-up (W3-76~79, W3-94).
 
 **5. Sibling-function diff table (horizontal comparison)**

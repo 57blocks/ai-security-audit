@@ -25,7 +25,7 @@ Coding and auditing of contracts written in Solidity (and Vyper) and deployed on
 
 ## Checklist
 
-The 123 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 124 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - `sec-check`: read the files covering what the change touches.
 - Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
@@ -123,6 +123,7 @@ The 123 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - EVM-86 Assembly call/create results and return data not handled · default P1
 - EVM-87 `sstore` to a computed slot from user input · default P0
 - EVM-88 Low-level call encoding mismatches (`encodeWithSignature`/`encodeWithSelector`) · default P2 (P1 when the mismatch silently hits a fallback that succeeds)
+- EVM-124 Early exit or early delete skips the code that was meant to run next · default P1 (P0 when the skipped code is an authorization, a hook post-check or a burn)
 - EVM-89 Vyper `@nonreentrant` key and version semantics · default P1
 - EVM-90 Vyper `raw_call`/`send` failure semantics and default return handling · default P1
 - EVM-91 Vyper arithmetic and builtin semantics differ from Solidity · default P2
@@ -188,7 +189,7 @@ A full EVM audit runs the five perspectives of sec-web3-common with the EVM item
 | 3. Oracle and price (sec-web3-common) | EVM-26, EVM-40, EVM-41, EVM-42, EVM-43, EVM-44, EVM-45, EVM-53, EVM-110, EVM-111, EVM-113, EVM-119 | — |
 | 4. State and upgrade (sec-web3-common) | EVM-08, EVM-10, EVM-11, EVM-12, EVM-27, EVM-36, EVM-37, EVM-38, EVM-39, EVM-48, EVM-49, EVM-50, EVM-59, EVM-62, EVM-67, EVM-76, EVM-79, EVM-89, EVM-90, EVM-92, EVM-93, EVM-94, EVM-95, EVM-97, EVM-98, EVM-99, EVM-123 | — |
 | 6. Guard consistency and asymmetry (lens; includes sec-web3-common perspective 5) | EVM-52, EVM-55, EVM-56, EVM-117, plus W3-02, W3-24, W3-66, W3-86 | [method-guard-consistency.md](.cursor/57blocks-security/sec-web3-evm/refs/method-guard-consistency.md), [method-asymmetry.md](.cursor/57blocks-security/sec-web3-evm/refs/method-asymmetry.md) |
-| 7. Precision, boundaries and low-level code (lens) | EVM-28, EVM-29, EVM-30, EVM-82, EVM-83, EVM-84, EVM-85, EVM-86, EVM-87, EVM-88, EVM-91, EVM-112, plus W3-17~21, W3-69, W3-92 | [method-precision-boundary.md](.cursor/57blocks-security/sec-web3-evm/refs/method-precision-boundary.md) |
+| 7. Precision, boundaries and low-level code (lens) | EVM-28, EVM-29, EVM-30, EVM-82, EVM-83, EVM-84, EVM-85, EVM-86, EVM-87, EVM-88, EVM-91, EVM-112, EVM-124, plus W3-17~21, W3-69, W3-92 | [method-precision-boundary.md](.cursor/57blocks-security/sec-web3-evm/refs/method-precision-boundary.md) |
 
 The W3 items named for a lens are reviewed by that lens only: leave them out of the sec-web3-common perspective lists for this audit, so no item is assigned twice.
 

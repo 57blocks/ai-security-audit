@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-28
+
 ### Added
 - Value-accounting method for contract audits (`sec-web3-common/refs/method-value-accounting.md`): one row per value write with amount source, fees in each check, units, rounding, bounds, freshness and counterparts, plus Solana, Soroban and TON specifics. Used by perspective 2 in Solana and Soroban and as TON lens 7.
 - sec-audit: downgrade tags in `severityRationale` (`[SEV-…]`), dismissal categories, a dismissal-and-downgrade review by a fresh sub-agent, `--finalize` to rebuild `findings.json` and the reports from finding files, and a second reading of the one or two groups with the most value writes in contract audits.
@@ -13,7 +15,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Release benchmark: specification (`bench/SPEC.md`), lines-audited measurement, scanner-only baseline (`run.py scan`), pinned chain toolchains per target, new holdouts (solana-13..15, soroban-9..11, ton-5..7), the release-round results (`bench/results/release-0.2.3/`) and the coding benchmark release table (`bench-coding/results/release-0.2.3/`).
 
 ### Changed
-- sec-audit writes one report, `report.md` / `report.html`, in place of the client and internal reports: every P0/P1 in full, as detailed as findings.json (with proof, fix diff, severity rationale and CVSS; `check_report.py` rejects P0/P1 wording that cuts detail), each field under its own heading with an indented body, its text cut into paragraphs, labelled lines and lists, each P2 in one short paragraph (`brief` in report-text.json), each P3 as one table row. The audit's working records (scanner triage, dismissed candidates, threat model, review appendices, per-finding item and severity rationale) move to `audit-trail/appendices.md`. `check_report.py` applies its audit-internals check to the whole report; `--client-report`, `client.detail` and `client.share` are gone. report-text.json takes a flat shape with a `trail` object; the older `client` / `internal` shape is still read. A report on ton-6 went from 1,490 lines (internal) to 549.
+- sec-audit writes one report, `report.md` / `report.html`, in place of the client and internal reports: every P0/P1 in full, as detailed as findings.json (with proof, fix diff, severity rationale and CVSS; `check_report.py` rejects P0/P1 wording that cuts detail), each field under its own heading with an indented body, its text cut into paragraphs, labelled lines and lists, each P2 in one short paragraph (`brief` in report-text.json), each P3 as one table row. The audit's working records (scanner triage, dismissed candidates, threat model, review appendices, per-finding item and severity rationale) move to `audit-trail/appendices.md`. `check_report.py` applies its audit-internals check to the whole report; `--client-report`, `client.detail` and `client.share` are gone. report-text.json takes a flat shape with a `trail` object; the older `client` / `internal` shape is still read. On three release-round audits the report is 26–41% of the old internal report's words (ton-6: 20,764 → 8,584).
 - Skills simplified for the current model after a prompt audit; item ownership between perspectives cleaned up; pack descriptions name the plugin.
 - False-positive rules: a guard missing on one path counts only when that path gains the attacker something (W3-86, SOL-24); feature-gated checks are P3 when the deployed build has them (SOL-66); a trigger that rests on an uncomputed fee or threshold is P2 `needs-verification`; "no exploit today" does not apply to undeployed builds.
 - W3-35 has a P2 variant when the loss is limited to the caller's own swap.
@@ -104,7 +106,8 @@ First tagged version.
 - `sec-audit` file and entry-point coverage in both reports, and sharding for scopes above 15,000 lines.
 - Audit benchmark (`bench/`) against public projects with published professional audits.
 
-[Unreleased]: https://github.com/57blocks/ai-security-audit/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/57blocks/ai-security-audit/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/57blocks/ai-security-audit/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/57blocks/ai-security-audit/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/57blocks/ai-security-audit/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/57blocks/ai-security-audit/compare/499db74...v0.2.0

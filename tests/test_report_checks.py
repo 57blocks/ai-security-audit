@@ -286,7 +286,7 @@ class RenderReport(unittest.TestCase):
         md, _ = self.render(doc, text)
         high = self.section(md, "4. ")
         self.assertIn(LONG.strip()[-60:], high)
-        self.assertIn("Why this severity** — Needs a failed transfer", high)
+        self.assertIn("#### Why this severity\n\nNeeds a failed transfer", high)
         self.assertNotIn("SEV-", md)
         text["findings"]["SEC-001"]["description"] = "The vault credits deposits early."
         md, _ = self.render(doc, text)
@@ -295,6 +295,29 @@ class RenderReport(unittest.TestCase):
         text["findings"]["SEC-001"]["description"] = LONG.replace("Anyone", "Any user")
         self.render(doc, text)
         self.assertNotIn("ERROR [detail]", run("check_report.py", self.d).stdout)
+
+    def test_critical_and_high_fields_are_laid_out(self):
+        f = {"id": "SEC-001", "title": "T", "severity": "P0",
+             "description": "(a) Rule broken: one launch per token. (b) The check reads only `wMap` (a.ts:5). (c) Every launch reaches it.",
+             "exploit": "Preconditions: token A launched. 1) Send Launch with A's content. 2) Buy A's real token. Result: 776M taken for 9 TON.",
+             "poc": "Test x.spec.ts. Success criterion: real tokens leave. Result: passed.",
+             "recommendation": "Track every address:\n- in one set\n- checked at launch", "fixDiff": "+ set"}
+        doc, text = audit([f], {"SEC-001": {"category": "Token identity"}})
+        md, _ = self.render(doc, text)
+        high = self.section(md, "4. ")
+        self.assertIn("#### Description\n\n- **Rule broken:** one launch per token.\n- The check reads only `wMap` (a.ts:5).\n- Every launch reaches it.", high)
+        self.assertIn("**Preconditions:** token A launched.\n\n1. Send Launch with A's content.\n2. Buy A's real token.\n\n**Result:** 776M taken for 9 TON.", high)
+        self.assertIn("**Success criterion:** real tokens leave.", high)
+        self.assertIn("Track every address:\n\n- in one set\n- checked at launch\n\n```diff\n+ set\n```", high)
+        with open(os.path.join(self.d, "report.html")) as fh:
+            page = fh.read()
+        self.assertIn('<div class="field"><h4>Exploit scenario</h4><div class="body">', page)
+        self.assertIn("<ol><li>Send Launch", page)
+        self.assertNotIn("ERROR [internal]", run("check_report.py", self.d).stdout)
+        f["description"] = "(a) Rule: one launch per token. (b) Three writers break it. First, reuse of a real content. Second, reuse of a content. (c) Done."
+        self.render(doc, text)
+        with open(os.path.join(self.d, "report.html")) as fh:
+            self.assertIn("<li><p>Three writers break it.</p><ol><li>reuse of a real content.</li><li>reuse of a content.</li></ol></li>", fh.read())
 
     def test_medium_brief_falls_back_to_the_opening_sentences(self):
         doc, text = audit([{"id": "SEC-001", "title": "Fee", "severity": "P2", "description": LONG}], {"SEC-001": {"category": "Fees"}})

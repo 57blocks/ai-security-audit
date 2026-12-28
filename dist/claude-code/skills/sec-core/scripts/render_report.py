@@ -224,6 +224,138 @@ def html_inline(text):
     return "".join(out).replace("\n", "<br>")
 
 
+# ---------- long finding text cut into paragraphs, labelled lines and lists ----------
+LETTER = re.compile(r"(?:^|(?<=\s))[(（]([a-h])[)）]\s*")
+STEP = re.compile(r"(?:^|(?<=\s))(\d{1,2})[.)）](?=\s)")
+SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9`(\"'])|(?<=[。！？])")
+LABEL = re.compile(r"^((?:[A-Z][\w/-]*)(?: [\w/-]+){0,3}|[\u4e00-\u9fff]{2,8})(\s*[(（][^)）]{0,80}[)）])?\s*[:：]\s*")
+LIST_LINE = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
+
+
+def bold_label(t):
+    """"Preconditions: …" → "**Preconditions:** …", so a labelled line reads as one."""
+    m = LABEL.match(t)
+    if not m or "`" in m.group(0) or "**" in t[:m.end()] or not t[m.end():].strip():
+        return t
+    return f"**{m.group(0).strip()}** {t[m.end():]}"
+
+
+ORDINAL = re.compile(r"(?:^|(?<=\s))(First|Second|Third|Fourth|Fifth|Sixth|第一|第二|第三|第四|第五|第六)[,，:：]\s*")
+ORDINALS = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth"]
+ORDINALS_ZH = ["第一", "第二", "第三", "第四", "第五", "第六"]
+
+
+def item(text, size=420):
+    """One list item: a string when short; else blocks, with a First/Second/Third run as a nested list."""
+    text = text.strip()
+    marks, want = [], 0
+    for m in ORDINAL.finditer(text):
+        if want < 6 and m.group(1) in (ORDINALS[want], ORDINALS_ZH[want]):
+            marks.append(m)
+            want += 1
+    if len(marks) >= 2:
+        head = text[:marks[0].start()].strip()
+        subs = [text[m.end():(marks[i + 1].start() if i + 1 < len(marks) else len(text))].strip() for i, m in enumerate(marks)]
+        return (paragraphs(head, size) if head else []) + [("ol", [bold_label(x) for x in subs])]
+    if len(text) <= size:
+        return bold_label(text)
+    return paragraphs(text, size)
+
+
+def sequence(rx, text, first):
+    """Matches of `rx` that number items in order from `first` (a, b, c… or 1, 2, 3…); [] below two."""
+    out, want = [], first
+    for m in rx.finditer(text):
+        if m.group(1) == want:
+            out.append(m)
+            want = chr(ord(want) + 1) if want.isalpha() else str(int(want) + 1)
+    return out if len(out) >= 2 else []
+
+
+def paragraphs(text, size=420):
+    """Sentences grouped into paragraphs of about `size` characters; a labelled sentence starts its own."""
+    out, cur = [], ""
+    for sent in (x.strip() for x in SENTENCE.split(text) if x.strip()):
+        if cur and (LABEL.match(sent) or len(cur) + len(sent) > size):
+            out.append(cur)
+            cur = ""
+        cur = (cur + " " + sent).strip()
+    if cur:
+        out.append(cur)
+    return [("p", bold_label(p)) for p in out]
+
+
+def structure(text):
+    """Blocks for one field: the auditor's own line breaks and list lines when the text has them, else lists from
+    inline (a) (b) (c) or 1) 2) 3) sequences, and paragraphs of a few sentences with labels in bold."""
+    text = str(text).strip()
+    if "\n" in text:
+        blocks = []
+        for chunk in re.split(r"\n\s*\n", text):
+            # runs of list lines become a list; the lines between them, paragraphs
+            run, is_list = [], None
+            for line in [l for l in chunk.splitlines() if l.strip()] + [None]:
+                kind = None if line is None else bool(LIST_LINE.match(line))
+                if run and (line is None or kind != is_list):
+                    if is_list:
+                        blocks.append(("ol" if re.match(r"^\s*\d", run[0]) else "ul",
+                                       [bold_label(LIST_LINE.sub("", l).strip()) for l in run]))
+                    else:
+                        blocks += paragraphs(" ".join(l.strip() for l in run))
+                    run = []
+                if line is not None:
+                    run.append(line)
+                    is_list = kind
+        return blocks
+    text = " ".join(text.split())
+    for rx, first, kind in ((LETTER, "a", "ul"), (STEP, "1", "ol")):
+        marks = sequence(rx, text, first)
+        if not marks:
+            continue
+        blocks = paragraphs(text[:marks[0].start()]) if text[:marks[0].start()].strip() else []
+        items = [text[m.end():(marks[i + 1].start() if i + 1 < len(marks) else len(text))].strip()
+                 for i, m in enumerate(marks)]
+        # Labelled sentences after the last item ("Result: …") are not part of it
+        last = SENTENCE.split(items[-1])
+        tail = next((i for i, x in enumerate(last) if i and LABEL.match(x.strip())), None)
+        if tail is not None:
+            items[-1] = " ".join(last[:tail]).strip()
+            rest = " ".join(last[tail:])
+        else:
+            rest = ""
+        blocks.append((kind, [item(x) for x in items if x]))
+        return blocks + (structure(rest) if rest else [])
+    return paragraphs(text)
+
+
+def md_list(part, indent=""):
+    lines = []
+    for i, x in enumerate(part[1], 1):
+        mark = f"{i}. " if part[0] == "ol" else "- "
+        pad = indent + " " * len(mark)
+        if isinstance(x, str):
+            lines.append(indent + mark + md_inline(x))
+            continue
+        first = True
+        for b in x:
+            if b[0] == "p":
+                lines.append((indent + mark if first else "\n" + pad) + md_inline(b[1]))
+            else:
+                lines.append(("" if not first else indent + mark + "\n") + md_list(b, pad))
+            first = False
+    return "\n".join(lines)
+
+
+def html_list(part):
+    items = []
+    for x in part[1]:
+        if isinstance(x, str):
+            items.append(f"<li>{html_inline(x)}</li>")
+        else:
+            items.append("<li>" + "".join(f"<p>{html_inline(b[1])}</p>" if b[0] == "p" else html_list(b) for b in x) + "</li>")
+    return f"<{part[0]}>" + "".join(items) + f"</{part[0]}>"
+
+
 # ---------- a small document model with two writers ----------
 class Doc:
     def __init__(self):
@@ -253,6 +385,15 @@ class Doc:
     def field(self, label, text):
         if text and str(text).strip():
             self.blocks.append(("field", label, str(text).strip()))
+
+    def section(self, label, text, code=None, lang="diff"):
+        """A field of a Critical or High finding: its label as a heading over an indented body, with the text cut
+        into paragraphs, labelled lines and lists (structure())."""
+        parts = structure(text) if text and str(text).strip() else []
+        if code and str(code).strip():
+            parts.append(("code", str(code).rstrip("\n"), lang))
+        if parts:
+            self.blocks.append(("section", label, parts))
 
     def open(self, cls):
         self.blocks.append(("open", cls))
@@ -299,6 +440,16 @@ class Doc:
                 out.append(f"{fence}{b[2]}\n{b[1]}\n{fence}")
             elif kind == "field":
                 out.append(f"**{md_plain(b[1])}** — " + md_inline(b[2]).replace("\n", "  \n"))
+            elif kind == "section":
+                out.append(f"#### {md_plain(b[1])}")
+                for part in b[2]:
+                    if part[0] == "p":
+                        out.append(md_inline(part[1]))
+                    elif part[0] in ("ol", "ul"):
+                        out.append(md_list(part))
+                    elif part[0] == "code":
+                        fence = "````" if "```" in part[1] else "```"
+                        out.append(f"{fence}{part[2]}\n{part[1]}\n{fence}")
         return "\n\n".join(out) + "\n"
 
     def html(self):
@@ -325,6 +476,17 @@ class Doc:
                 out.append(f"<pre><code{lang}>{html.escape(b[1])}</code></pre>")
             elif kind == "field":
                 out.append(f"<p><strong>{html.escape(b[1])}</strong> — {html_inline(b[2])}</p>")
+            elif kind == "section":
+                body = []
+                for part in b[2]:
+                    if part[0] == "p":
+                        body.append(f"<p>{html_inline(part[1])}</p>")
+                    elif part[0] in ("ol", "ul"):
+                        body.append(html_list(part))
+                    elif part[0] == "code":
+                        lang = f' class="language-{html.escape(part[2])}"' if part[2] else ""
+                        body.append(f"<pre><code{lang}>{html.escape(part[1])}</code></pre>")
+                out.append(f'<div class="field"><h4>{html.escape(b[1])}</h4><div class="body">{"".join(body)}</div></div>')
             elif kind == "open":
                 out.append(f'<section class="{b[1]}">')
             elif kind == "close":
@@ -519,15 +681,14 @@ def report(L, doc, rt, findings):
         d.h(3, f"{f['id']} — {word(f, 'title') or f['title']}", f["id"])
         d.table(L["f_cols"], [[sev_cell(L, f["severity"]), proof(L, f), L["status"].get(f.get("status", "open"), f.get("status")),
                                word(f, "category") or "", f"`{locs[0]}`" if locs else ""]])
-        d.field(L["f_desc"], word(f, "description") or f.get("description"))
+        d.section(L["f_desc"], word(f, "description") or f.get("description"))
         if len(locs) > 1:
-            d.field(L["f_other"], ", ".join(f"`{x}`" for x in locs[1:]))
-        d.field(L["f_impact"], word(f, "impact") or f.get("impact"))
-        d.field(L["f_exploit"], word(f, "exploit") or f.get("exploit"))
-        d.field(L["f_poc"], word(f, "poc") or f.get("poc"))
-        d.field(L["f_rec"], word(f, "recommendation") or f.get("recommendation"))
-        d.code(f.get("fixDiff", ""), "diff")
-        d.field(L["f_why"], SEV_TAGS.sub(" ", str(word(f, "severityRationale") or f.get("severityRationale") or "")).strip())
+            d.section(L["f_other"], "\n".join(f"- `{x}`" for x in locs[1:]))
+        d.section(L["f_impact"], word(f, "impact") or f.get("impact"))
+        d.section(L["f_exploit"], word(f, "exploit") or f.get("exploit"))
+        d.section(L["f_poc"], word(f, "poc") or f.get("poc"))
+        d.section(L["f_rec"], word(f, "recommendation") or f.get("recommendation"), f.get("fixDiff"))
+        d.section(L["f_why"], SEV_TAGS.sub(" ", str(word(f, "severityRationale") or f.get("severityRationale") or "")).strip())
         d.field(L["i_cvss"], f"`{f['cvss']}`" if f.get("cvss") else "")
         d.field(L["f_res"], resolution(L, f) + ((" " + L["f_notreval"]) if f.get("notRevalidated") else ""))
         d.close()

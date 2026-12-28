@@ -36,7 +36,16 @@
   .note { color:var(--muted); border-left:3px solid var(--line); padding-left:12px; }
   table.hardening td:nth-child(3) { word-break:break-all; }
   .disclaimer { color:var(--muted); font-size:13px; border-top:1px solid var(--line); margin-top:48px; padding-top:16px; }
-  @media print { main { padding:0; } .finding { break-inside:avoid; } }
+  .field { margin:14px 0 0; }
+  .field h4 { margin:0 0 6px; font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); }
+  .field .body { margin-left:4px; padding-left:14px; border-left:2px solid var(--line); }
+  .field .body p { margin:0 0 8px; }
+  .field .body ol, .field .body ul { margin:4px 0 10px; padding-left:22px; }
+  .field .body li { margin:0 0 6px; }
+  .field .body li > p { margin:0 0 6px; }
+  .field .body li > ol, .field .body li > ul { margin:2px 0 8px; }
+  .field .body pre { margin:8px 0 4px; }
+  @media print { main { padding:0; } .finding.p2 { break-inside:avoid; } .field h4, .finding h3 { break-after:avoid; } }
 </style>
 </head>
 <body>

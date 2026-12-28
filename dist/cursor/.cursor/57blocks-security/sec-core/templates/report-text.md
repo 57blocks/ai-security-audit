@@ -12,6 +12,8 @@ The report is rendered, not written by hand. [render_report.py](../scripts/rende
 
 The full record of every finding stays in `findings.json`; `sec-fix` works from it.
 
+**Layout of a Critical or High finding.** Each field (description, impact, exploit scenario, proof, recommendation, why this severity) gets its own small heading over an indented body. The script cuts the text: line breaks and lines starting `- ` or `1.` are kept as paragraphs and lists; in text without line breaks, an inline `(a) … (b) …` run becomes a bulleted list, `1) … 2) …` a numbered list, `First, … Second, …` inside an item a nested list, and a sentence opening with a short label (`Preconditions:`, `Result:`, `前提：`) a paragraph with the label in bold; long text is split into paragraphs of a few sentences. Write P0/P1 text in findings.json with that in mind: a step list for the exploit, a labelled line for preconditions and result.
+
 You write only the words below, in the project language (sec-core "Output language"). Text fields are plain text: the script escapes them for Markdown and HTML, so `<id>`, `|` and `*` print as written. Inside text, use `` `code` `` for paths, identifiers and values and `**bold**` sparingly; nothing else (no headings, tables, lists or HTML in a text field: use blocks). A blank line starts a new paragraph.
 
 ```json

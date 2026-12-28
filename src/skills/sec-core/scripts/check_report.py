@@ -311,6 +311,21 @@ def scope_section(lines):
     return "\n".join(lines[start:end])
 
 
+def prose_lines(lines):
+    """(line number, line) outside fenced code blocks: a fix diff or PoC output is code, which no wording in
+    report-text.json can change, so the wording checks skip it."""
+    fence = None
+    for n, line in enumerate(lines, 1):
+        m = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
+        if fence is None and m:
+            fence = m.group(1)
+        elif fence is not None:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
+                fence = None
+        else:
+            yield n, line
+
+
 def table_cells(line):
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
@@ -401,6 +416,8 @@ def main():
             continue
         for k in DETAIL_FIELDS:
             new, old = c.get(k), f.get(k)
+            if isinstance(old, str):  # weigh only what the reader gets: tags, item ids and labels are dropped on purpose
+                old = re.sub(r"[(（](?:[a-h]|I\d+)[)）]", " ", ITEM_ID.sub(" ", SEV_TAG.sub(" ", old)))
             if isinstance(new, str) and isinstance(old, str) and weight(new) < 0.7 * weight(old):
                 err("detail", f"report-text.json findings.{fid}.{k}",
                     f"{weight(new)} against {weight(old)} in findings.json; a P0/P1 is given in full: reword the "
@@ -450,6 +467,7 @@ def main():
         for n, line in enumerate(lines, 1):
             for ref in sorted(set(SEC_ID.findall(line)) - set(by_id)):
                 err("ids", f"{name}:{n}", f"cites {ref}, which is not a finding")
+        for n, line in prose_lines(lines):
             # The audit trail may show C ids in table rows (the candidate ledger, where a
             # dismissed candidate has no SEC id) and beside a SEC id; prose must cite SEC ids
             if name == "report.md" or not (SEC_ID.search(line) or line.lstrip().startswith("|")):
@@ -463,7 +481,7 @@ def main():
             if f.get("status") != "false-positive" and f.get("id") not in text:
                 err("ids", name, f"{f['id']} ({f.get('severity')}) does not appear in the report")
         loc_col = None
-        for n, line in enumerate(report_lines, 1):
+        for n, line in prose_lines(report_lines):
             for m in ITEM_ID.finditer(line):
                 err("internal", f"{name}:{n}", f"checklist item id {m.group(0)}; give the category in words")
             for rx, why in INTERNAL:

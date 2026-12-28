@@ -109,9 +109,11 @@ def text_parts(text):
     obj = lambda x: x if isinstance(x, dict) else {}  # noqa: E731  (a wrong shape is check_report's to report)
     text = obj(text)
     old_c, old_i = obj(text.get("client")), obj(text.get("internal"))
-    rep = {k: v for k, v in text.items() if k not in ("client", "internal", "trail", "language")}
+    rep = {k: v for k, v in text.items() if k not in ("client", "internal", "trail")}
     for k, v in old_c.items():
         rep.setdefault(k, v)
+    if old_c.get("language"):  # the older shape's client report language
+        rep["language"] = old_c["language"]
     for k in ("verdict", "verify"):
         if k in old_i:
             rep.setdefault(k, old_i[k])

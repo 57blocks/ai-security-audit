@@ -319,6 +319,46 @@ class RenderReport(unittest.TestCase):
         with open(os.path.join(self.d, "report.html")) as fh:
             self.assertIn("<li><p>Three writers break it.</p><ol><li>reuse of a real content.</li><li>reuse of a content.</li></ol></li>", fh.read())
 
+    def test_prose_is_not_taken_for_lists_or_labels(self):
+        f = {"id": "SEC-001", "title": "T", "severity": "P1",
+             "description": "The admin sets the fee to 1. Then the user sets it to 2. Then call `swap`. Option (a) is cheap; option (b) is safer.",
+             "impact": "See https://example.com/x for the spec. At 10:00 UTC the keeper runs.",
+             "poc": "Run: forge test --mt testExploit\n[PASS] testExploit() (gas: 1234)\nLogs:\n  attacker balance after: 100",
+             "exploit": "Preconditions: a pool exists.\nThe attacker deposits.\nThe attacker withdraws twice.",
+             "fixDiff": "- uint out = f(a) * g(b);\n+ uint out = safe(f(a)) * g(b); // C-1"}
+        doc, text = audit([f], {"SEC-001": {"category": "Fees"}})
+        md, _ = self.render(doc, text)
+        high = self.section(md, "4. ")
+        self.assertIn("The admin sets the fee to 1. Then the user sets it to 2. Then call `swap`. Option (a) is cheap; option (b) is safer.", high)
+        self.assertIn("See https://example.com/x for the spec. At 10:00 UTC the keeper runs.", high)
+        self.assertIn("```\nRun: forge test --mt testExploit\n[PASS] testExploit() (gas: 1234)\nLogs:\n  attacker balance after: 100\n```", high)
+        self.assertIn("**Preconditions:** a pool exists.  \nThe attacker deposits.  \nThe attacker withdraws twice.", high)
+        out = run("check_report.py", self.d).stdout
+        # only the prose sentence with "(a) … (b)" is flagged, not the fix diff's f(a) * g(b) or its C-1
+        self.assertEqual(len([x for x in out.splitlines() if x.startswith("ERROR [internal]")]), 1, out)
+        self.assertNotIn("temporary id C-1", out)
+
+    def test_carried_over_findings_say_so_at_every_level(self):
+        doc, text = audit([{"id": "SEC-001", "title": "M", "severity": "P2", "notRevalidated": True},
+                           {"id": "SEC-002", "title": "L", "severity": "P3", "notRevalidated": True}], {"SEC-001": {"category": "Fees"}})
+        md, trail = self.render(doc, text)
+        self.assertIn("not re-checked", self.section(md, "5. "))
+        self.assertIn("Open (carried over, not re-checked)", self.section(md, "6. "))
+        self.assertEqual(trail.count("carried over, not re-checked"), 2)
+
+    def test_dropped_tags_do_not_count_as_lost_detail(self):
+        f = {"id": "SEC-001", "title": "T", "severity": "P1", "severityRationale": "[SEV-trust-model] [SEV-web-privileged-role] Admin only; WEB-12 applies."}
+        doc, text = audit([f], {"SEC-001": {"category": "Access", "severityRationale": "Only an administrator can trigger it."}})
+        self.render(doc, text)
+        self.assertNotIn("ERROR [detail]", run("check_report.py", self.d).stdout)
+
+    def test_older_client_language_is_kept(self):
+        doc, _ = audit([])
+        doc["project"]["language"] = "zh"
+        md, trail = self.render(doc, {"client": {"language": "en", "summary": "S."}})
+        self.assertIn("# Security Audit Report", md)
+        self.assertIn("# 审计过程记录", trail)
+
     def test_medium_brief_falls_back_to_the_opening_sentences(self):
         doc, text = audit([{"id": "SEC-001", "title": "Fee", "severity": "P2", "description": LONG}], {"SEC-001": {"category": "Fees"}})
         medium = self.section(self.render(doc, text)[0], "5. ")

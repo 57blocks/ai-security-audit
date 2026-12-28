@@ -66,6 +66,7 @@ L10N = {
         "f_desc": "Description", "f_other": "Other locations", "f_impact": "Impact", "f_exploit": "Exploit scenario",
         "f_poc": "Proof", "f_rec": "Recommendation", "f_res": "Resolution", "f_why": "Why this severity",
         "f_notreval": "Carried over from the previous audit; its files were not read in full this time, so it was not re-checked.",
+        "notreval_short": "carried over, not re-checked",
         "m_intro": "Each Medium finding in brief: where it is, what goes wrong, and the fix.",
         "m_fix": "Fix",
         "h_cols": ["ID", "Title", "Location", "Recommendation", "Status"],
@@ -131,6 +132,7 @@ L10N = {
         "f_desc": "描述", "f_other": "其他位置", "f_impact": "影响", "f_exploit": "利用场景",
         "f_poc": "验证", "f_rec": "修复建议", "f_res": "处理情况", "f_why": "定级理由",
         "f_notreval": "沿用上次审计的记录；本次未逐行通读其所在文件，未重新核查。",
+        "notreval_short": "沿用上次记录，未重新核查",
         "m_intro": "每个中危问题简要说明：位置、问题和修复方法。",
         "m_fix": "修复",
         "h_cols": ["ID", "标题", "位置", "建议", "状态"],
@@ -225,11 +227,16 @@ def html_inline(text):
 
 
 # ---------- long finding text cut into paragraphs, labelled lines and lists ----------
-LETTER = re.compile(r"(?:^|(?<=\s))[(（]([a-h])[)）]\s*")
-STEP = re.compile(r"(?:^|(?<=\s))(\d{1,2})[.)）](?=\s)")
+# A list marker opens the text or follows a sentence end, colon or semicolon: "set the fee to 1. Then …" and
+# "option (a) is cheap" are prose, not lists
+MARK_START = r"(?:^|(?<=[.!?:;。！？：；]\s)|(?<=[。！？：；]))"
+LETTER = re.compile(MARK_START + r"[(（]([a-h])[)）]\s*")
+STEP = re.compile(MARK_START + r"(\d{1,2})[.)）](?=\s)")
 SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9`(\"'])|(?<=[。！？])")
-LABEL = re.compile(r"^((?:[A-Z][\w/-]*)(?: [\w/-]+){0,3}|[\u4e00-\u9fff]{2,8})(\s*[(（][^)）]{0,80}[)）])?\s*[:：]\s*")
+LABEL = re.compile(r"^((?:[A-Z][\w/-]*)(?: [\w/-]+){0,3}|[\u4e00-\u9fff]{2,8})(\s*[(（][^)）]{0,80}[)）])?\s*(?::(?=\s)|：)\s*")
 LIST_LINE = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
+# A chunk that is code or tool output, kept as it is: a diff, indented lines, a shell prompt, test-runner lines
+CODE_LINE = re.compile(r"^(?:\s{2,}\S|\t|[+@]|diff |\$ |> |\[(?:PASS|FAIL|OK|ERROR)\])")
 
 
 def bold_label(t):
@@ -292,7 +299,11 @@ def structure(text):
     if "\n" in text:
         blocks = []
         for chunk in re.split(r"\n\s*\n", text):
-            # runs of list lines become a list; the lines between them, paragraphs
+            raw = [l.rstrip() for l in chunk.splitlines() if l.strip()]
+            if len(raw) > 1 and any(CODE_LINE.match(l) for l in raw):
+                blocks.append(("code", "\n".join(raw), "diff" if all(re.match(r"^[-+ @]|^diff ", l) for l in raw) else ""))
+                continue
+            # runs of list lines become a list; the lines between them keep their breaks
             run, is_list = [], None
             for line in [l for l in chunk.splitlines() if l.strip()] + [None]:
                 kind = None if line is None else bool(LIST_LINE.match(line))
@@ -300,8 +311,10 @@ def structure(text):
                     if is_list:
                         blocks.append(("ol" if re.match(r"^\s*\d", run[0]) else "ul",
                                        [bold_label(LIST_LINE.sub("", l).strip()) for l in run]))
+                    elif len(run) == 1:
+                        blocks += paragraphs(run[0].strip())
                     else:
-                        blocks += paragraphs(" ".join(l.strip() for l in run))
+                        blocks.append(("p", "\n".join(bold_label(l.strip()) for l in run)))
                     run = []
                 if line is not None:
                     run.append(line)
@@ -444,7 +457,7 @@ class Doc:
                 out.append(f"#### {md_plain(b[1])}")
                 for part in b[2]:
                     if part[0] == "p":
-                        out.append(md_inline(part[1]))
+                        out.append(md_inline(part[1]).replace("\n", "  \n"))
                     elif part[0] in ("ol", "ul"):
                         out.append(md_list(part))
                     elif part[0] == "code":
@@ -711,6 +724,8 @@ def report(L, doc, rt, findings):
         d.field(L["m_fix"], word(f, "recommendation") or brief(f.get("recommendation"), 240))
         if f.get("status") in ("fixed", "accepted-risk"):
             d.field(L["f_res"], resolution(L, f))
+        if f.get("notRevalidated"):
+            d.p(L["f_notreval"])
         d.close()
     if not medium:
         d.p(L["none"])
@@ -721,7 +736,9 @@ def report(L, doc, rt, findings):
     d.table(L["h_cols"], [[f["id"], word(f, "title") or f["title"],
                            f"`{f['location'][0]}`" if f.get("location") else "",
                            word(f, "recommendation") or brief(f.get("recommendation"), 200),
-                           L["status"].get(f.get("status", "open"), f.get("status"))] for f in low], "hardening") if low else d.p(L["none"])
+                           L["status"].get(f.get("status", "open"), f.get("status"))
+                           + (L["paren"].format(x=L["notreval_short"]) if f.get("notRevalidated") else "")]
+                          for f in low], "hardening") if low else d.p(L["none"])
     cent = rt.get("centralization") or []
     if cent:
         d.h(3, L["h_central"])
@@ -807,7 +824,8 @@ def trail(L, doc, rt, tt, findings):
     d.h(2, L["t_records"])
     for f in findings:
         meta = [f.get("category", ""), f.get("cwe", ""), f"{L['i_conf']} {f.get('confidence', '?')}",
-                f"{L['i_source']} {f.get('source', '?')}"] + ([f"{L['i_pockind']} {f['pocKind']}"] if f.get("pocKind") else [])
+                f"{L['i_source']} {f.get('source', '?')}"] + ([f"{L['i_pockind']} {f['pocKind']}"] if f.get("pocKind") else []) \
+            + ([L["notreval_short"]] if f.get("notRevalidated") else [])
         d.h(3, f"{f['id']} [{f['severity']}] {f['title']}")
         d.field(L["i_meta"], " · ".join(x for x in meta if x))
         d.field(L["i_rationale"], f.get("severityRationale"))
@@ -824,8 +842,11 @@ def main():
     doc = load(os.path.join(root, "findings.json"))
     text = load(os.path.join(root, "report-text.json"))
     rt, tt = text_parts(text)
-    lang = (doc.get("project") or {}).get("language") or text.get("language") or "en"
-    L = L10N.get(lang, L10N["en"])
+    project_lang = (doc.get("project") or {}).get("language") or (text.get("language") if isinstance(text, dict) else None) or "en"
+    # The report may be asked for in another language (report-text "language", or "client.language" in the older
+    # shape); the audit trail stays in the project language
+    lang = rt.get("language") or project_lang
+    L, LT = L10N.get(lang, L10N["en"]), L10N.get(project_lang, L10N["en"])
     findings = sorted(doc.get("findings") or [], key=sort_key)
     ids = {f.get("id") for f in findings}
 
@@ -856,7 +877,7 @@ def main():
         fh.write(page(template, lang if lang != "zh" else "zh-CN", L["title"].format(name=name), d.html()))
     os.makedirs(os.path.join(root, "audit-trail"), exist_ok=True)
     with open(os.path.join(root, TRAIL), "w") as fh:
-        fh.write(strip_tags(trail(L, doc, rt, tt, findings).markdown()))
+        fh.write(strip_tags(trail(LT, doc, rt, tt, findings).markdown()))
     # Reports from before the single report would sit next to the new one and be taken for it
     for old in ("report-client.md", "report-client.html", "report-internal.md", "report-internal.html"):
         if os.path.exists(os.path.join(root, old)):

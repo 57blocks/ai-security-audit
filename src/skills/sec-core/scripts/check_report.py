@@ -234,7 +234,7 @@ DETAIL_FIELDS = ("description", "impact", "exploit", "poc", "recommendation", "s
 SEV_TAGS = {"SEV-item-variant", "SEV-exploitability", "SEV-trust-model", "SEV-no-exploit-today", "SEV-high-vs-medium",
             "SEV-griefing", "SEV-liveness", "SEV-cvss-ceiling", "SEV-web-idor", "SEV-web-local-tool",
             "SEV-web-privileged-role", "SEV-web-needs-secret", "SEV-web-nondefault-config", "SEV-p2-no-victim",
-            "SEV-no-impact", "SEV-unwritable-path"}
+            "SEV-no-impact", "SEV-unwritable-path", "SEV-deploy-race"}
 P3_TAGS = {"SEV-no-impact", "SEV-trust-model", "SEV-p2-no-victim"}
 DISMISS_CATEGORIES = ("already-protected", "trusted-role", "unreachable", "not-realistic", "defense-in-depth",
                       "by-design", "false-positive", "duplicate", "out-of-scope")

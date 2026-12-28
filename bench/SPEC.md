@@ -61,7 +61,7 @@ Every domain reports all seven metrics. No cell is left empty: when a denominato
 | 1 | **Detection rate** (headline) | Key items with Critical, High or Medium severity that the plugin found, mean of the two runs | `found / total` and percent |
 | 2 | **High-severity detection** | The same, Critical and High only | `found / total` |
 | 3 | **Strict false positives** | P0/P1 findings that match no row of the key (any severity) and do not hold up in code, mean per run, summed over the domain's targets | number |
-| 4 | **Severity accuracy** | Share of HIT and PARTIAL matches whose P level equals the key's expected level | percent |
+| 4 | **Severity accuracy** | Share of HIT and PARTIAL matches whose P level equals the key's expected level (a key High from a scale with no Critical level matches P0 or P1; README "Scoring") | percent |
 | 5 | **Cost and time** | Mean model cost (USD) and wall-clock minutes per run | `$` and `min` |
 | 6 | **Lines audited** | Code lines in the target's audit scope, measured as below | number |
 | 7 | **Cost per 1,000 lines** | Mean cost per run divided by lines audited, times 1,000 | `$` |

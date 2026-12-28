@@ -43,6 +43,7 @@ BENCH_AGENT=codex python3 bench/run.py status web-9
 - Match every reference issue against the run's `findings.json`: HIT = 1, PARTIAL (right location, incomplete root cause) = 0.5, MISS = 0.
 - Recall is reported for Critical+High and for Critical+High+Medium.
 - Severity delta = plugin P − expected P (positive = under-rated).
+- Expected P follows the report's own scale. When that scale has no Critical level (Code4rena, Sherlock, CodeHawks and Cantina competitions, where High is the top level), a key High is P0 or P1: a P0 or P1 finding matches it at the exact level. Reports with a Critical level map Critical → P0, High → P1. The key file says which scale applies. (From 2026-12-28; earlier rounds used High → P1 for every report.)
 - Severity accuracy, over all HIT and PARTIAL matches in a group: share at exactly the expected level, mean absolute delta, and counts rated low and rated high. Report it next to recall; a change must not lower it on holdouts.
 - A P0/P1 finding that is not in the key is verified in code: TRUE (a real issue the key did not list) or FALSE (false positive).
 - "Not in the key" means it matches no row of any severity. A P0/P1 finding that matches a Low, Info or Warning row, or an issue the report marks as acknowledged or known, is neither TRUE nor FALSE: record it as a low-row match (the plugin rated a known minor issue high). A finding that only restates a key row the run already matched is a duplicate, not a TRUE.

@@ -64,6 +64,8 @@ class CheckReport(unittest.TestCase):
         self.assertEqual(len(self.errors("severity")), 1)
         self.doc["findings"][0]["severityRationale"] = "[SEV-high-vs-medium] only fees are misallocated"
         self.assertEqual(self.errors("severity"), [])
+        self.doc["findings"][0]["severityRationale"] = "[SEV-deploy-race] the team's own initialize fails visibly"
+        self.assertEqual(self.errors("severity"), [])
         self.doc["findings"][0]["severityRationale"] = "[SEV-made-up] whatever"
         self.assertTrue(any("unknown downgrade tag" in e for e in self.errors("severity")))
 

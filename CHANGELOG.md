@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 - Checklist reasoning from four public audits the plugin under-detected (SukukFi, Crestal Network, Wikimedia OATHAuth, Realms): fulfilled-but-unclaimed redemptions that move later losses onto remaining holders (W3-70), phase and allowlist gates on every entry point (W3-86), ids derived from hashed fields that collide (W3-68), self-registration into a list other users trust (W3-01), mandatory decryption and owner binding for encryption at rest (WEB-47), OTP guesses checked against many factors and limits kept in caches that fail open (WEB-16), disabling 2FA within a reauthentication window (WEB-76), WebAuthn credential key strength (WEB-78), versioned account loaders (SOL-04) and transfer fees applied on the path actually taken (SOL-36).
 
+### Changed
+- Severity calibration against benchmark over-rating (13 High findings rated P0, 25 Medium findings rated P1 across the 0.2.3 release round and the example runs): griefing where the attacker gains nothing is P2 by default, P1 only for unrecoverable freezes of others' principal, blocked time-windowed flows or long protocol-wide outages; racing a deployment or initialization is P2 when the team's own setup call fails or the takeover is visible before users arrive (`[SEV-deploy-race]`); web3 fund loss that needs a victim action beyond the product's normal approvals is at most P1; W3-35 rates a sandwich of a user's own swap P2 and pooled or protocol-owned swaps P1.
+- Benchmark grading follows the report's scale: where the scale has no Critical level (Code4rena, Sherlock, CodeHawks, Cantina competitions), a key High matches a P0 or P1 finding.
+
 ## [0.2.3] - 2026-12-28
 
 ### Added

@@ -252,11 +252,28 @@ ORDINALS = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth"]
 ORDINALS_ZH = ["第一", "第二", "第三", "第四", "第五", "第六"]
 
 
+def masked(text):
+    """The text with the inside of each inline `code` span blanked out (same length), so list markers, sentence ends
+    and ordinals are looked for in prose only; positions found in it index the original text."""
+    return re.sub(r"`[^`\n]*`", lambda m: "`" + "\x01" * (len(m.group(0)) - 2) + "`", text)
+
+
+def sentences(text):
+    """The sentences of a text, split outside inline code."""
+    cuts = [m.end() for m in SENTENCE.finditer(masked(text))]
+    return [text[a:b] for a, b in zip([0] + cuts, cuts + [len(text)])]
+
+
+def fence_for(body):
+    """A Markdown fence longer than any backtick run in the body."""
+    return "`" * max(3, max((len(r) for r in re.findall(r"`+", body)), default=0) + 1)
+
+
 def item(text, size=420):
     """One list item: a string when short; else blocks, with a First/Second/Third run as a nested list."""
     text = text.strip()
     marks, want = [], 0
-    for m in ORDINAL.finditer(text):
+    for m in ORDINAL.finditer(masked(text)):
         if want < 6 and m.group(1) in (ORDINALS[want], ORDINALS_ZH[want]):
             marks.append(m)
             want += 1
@@ -272,7 +289,7 @@ def item(text, size=420):
 def sequence(rx, text, first):
     """Matches of `rx` that number items in order from `first` (a, b, c… or 1, 2, 3…); [] below two."""
     out, want = [], first
-    for m in rx.finditer(text):
+    for m in rx.finditer(masked(text)):
         if m.group(1) == want:
             out.append(m)
             want = chr(ord(want) + 1) if want.isalpha() else str(int(want) + 1)
@@ -282,7 +299,7 @@ def sequence(rx, text, first):
 def paragraphs(text, size=420):
     """Sentences grouped into paragraphs of about `size` characters; a labelled sentence starts its own."""
     out, cur = [], ""
-    for sent in (x.strip() for x in SENTENCE.split(text) if x.strip()):
+    for sent in (x.strip() for x in sentences(text) if x.strip()):
         if cur and (LABEL.match(sent) or len(cur) + len(sent) > size):
             out.append(cur)
             cur = ""
@@ -367,7 +384,7 @@ def structure(text):
         items = [text[m.end():(marks[i + 1].start() if i + 1 < len(marks) else len(text))].strip()
                  for i, m in enumerate(marks)]
         # Labelled sentences after the last item ("Result: …") are not part of it
-        last = SENTENCE.split(items[-1])
+        last = sentences(items[-1])
         tail = next((i for i, x in enumerate(last) if i and LABEL.match(x.strip())), None)
         if tail is not None:
             items[-1] = " ".join(last[:tail]).strip()
@@ -487,7 +504,7 @@ class Doc:
                     lines.append("| " + " | ".join(md_inline(c, True) for c in cells[:len(cols)]) + " |")
                 out.append("\n".join(lines))
             elif kind == "code":
-                fence = "````" if "```" in b[1] else "```"
+                fence = fence_for(b[1])
                 out.append(f"{fence}{b[2]}\n{b[1]}\n{fence}")
             elif kind == "field":
                 out.append(f"**{md_plain(b[1])}** — " + md_inline(b[2]).replace("\n", "  \n"))
@@ -499,7 +516,7 @@ class Doc:
                     elif part[0] in ("ol", "ul"):
                         out.append(md_list(part))
                     elif part[0] == "code":
-                        fence = "````" if "```" in part[1] else "```"
+                        fence = fence_for(part[1])
                         out.append(f"{fence}{part[2]}\n{part[1]}\n{fence}")
         return "\n\n".join(out) + "\n"
 
@@ -865,11 +882,13 @@ def trail(L, doc, rt, tt, findings):
     for f in findings:
         meta = [f.get("category", ""), f.get("cwe", ""), f"{L['i_conf']} {f.get('confidence', '?')}",
                 f"{L['i_source']} {f.get('source', '?')}"] + ([f"{L['i_pockind']} {f['pocKind']}"] if f.get("pocKind") else []) \
-            + ([L["notreval_short"]] if f.get("notRevalidated") else [])
+            + ([L["notreval_short"]] if f.get("notRevalidated") else []) \
+            + ([L["status"].get(f["status"], f["status"])] if f.get("status") not in (None, "open") else [])
         d.h(3, f"{f['id']} [{f['severity']}] {f['title']}")
         d.field(L["i_meta"], " · ".join(x for x in meta if x))
         d.field(L["i_rationale"], f.get("severityRationale"))
         d.field(L["i_cvss"], f"`{f['cvss']}`" if f.get("cvss") else "")
+        d.field(L["f_res"], f.get("verification") if f.get("status") == "false-positive" else "")
     return d
 
 
@@ -882,7 +901,10 @@ def main():
     doc = load(os.path.join(root, "findings.json"))
     text = load(os.path.join(root, "report-text.json"))
     rt, tt = text_parts(text)
-    project_lang = (doc.get("project") or {}).get("language") or (text.get("language") if isinstance(text, dict) else None) or "en"
+    # A top-level "language" was the project-language fallback in the older shape; in the current one it sets the
+    # report's language only
+    legacy = isinstance(text, dict) and ("client" in text or "internal" in text)
+    project_lang = (doc.get("project") or {}).get("language") or (text.get("language") if legacy else None) or "en"
     # The report may be asked for in another language (report-text "language", or "client.language" in the older
     # shape); the audit trail stays in the project language
     # Only a language with labels is used, for the labels and the HTML lang attribute alike

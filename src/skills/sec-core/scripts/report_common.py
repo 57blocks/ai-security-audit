@@ -109,7 +109,8 @@ def text_parts(text):
     obj = lambda x: x if isinstance(x, dict) else {}  # noqa: E731  (a wrong shape is check_report's to report)
     text = obj(text)
     old_c, old_i = obj(text.get("client")), obj(text.get("internal"))
-    rep = {k: v for k, v in text.items() if k not in ("client", "internal", "trail")}
+    legacy = "client" in text or "internal" in text  # there a top-level "language" was the project's, not the report's
+    rep = {k: v for k, v in text.items() if k not in ("client", "internal", "trail") and not (legacy and k == "language")}
     for k, v in old_c.items():
         rep.setdefault(k, v)
     if old_c.get("language"):  # the older shape's client report language

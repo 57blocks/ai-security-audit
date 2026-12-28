@@ -401,6 +401,35 @@ class RenderReport(unittest.TestCase):
             fh.write(md.replace("### SEC-002", "### Removed"))
         self.assertIn("SEC-002 (P2) has no section", run("check_report.py", self.d).stdout)
 
+    def test_inline_code_and_long_fences_are_kept(self):
+        f = {"id": "SEC-001", "title": "T", "severity": "P1",
+             "description": "The state is `Stage: 1) Ready; 2) Done` and never changes. It is read by `a. B`.",
+             "poc": "`````\nout\n````\nmore\n`````", "fixDiff": "+ a\n````\n+ b"}
+        doc, text = audit([f], {"SEC-001": {"category": "State"}})
+        high = self.section(self.render(doc, text)[0], "4. ")
+        self.assertIn("The state is `Stage: 1) Ready; 2) Done` and never changes. It is read by `a. B`.", high)
+        self.assertIn("`````\nout\n````\nmore\n`````", high)
+        self.assertIn("`````diff\n+ a\n````\n+ b\n`````", high)
+
+    def test_low_rows_count_only_in_the_low_table(self):
+        doc, text = audit([{"id": "SEC-001", "title": "L", "severity": "P3", "recommendation": "Fix."}])
+        text["invariantTests"] = [{"table": {"columns": ["ID", "Property"], "rows": [["SEC-001", "holds"]]}}]
+        md, _ = self.render(doc, text)
+        path = os.path.join(self.d, "report.md")
+        with open(path, "w") as fh:
+            fh.write(md.replace("| SEC-001 | L |", "| x | L |"))
+        self.assertIn("SEC-001 (P3) has no row in the Low table", run("check_report.py", self.d).stdout)
+
+    def test_trail_shows_false_positives_and_language_scope(self):
+        doc, text = audit([{"id": "SEC-001", "title": "T", "severity": "P2", "status": "false-positive", "verification": "Guarded at a.ts:3."}])
+        del doc["project"]["language"]
+        text["language"] = "zh"
+        md, trail = self.render(doc, text)
+        self.assertIn("# 安全审计报告", md)
+        self.assertIn("# Audit trail", trail)
+        self.assertIn("False positive", trail)
+        self.assertIn("Guarded at a.ts:3.", trail)
+
     def test_medium_brief_falls_back_to_the_opening_sentences(self):
         doc, text = audit([{"id": "SEC-001", "title": "Fee", "severity": "P2", "description": LONG}], {"SEC-001": {"category": "Fees"}})
         medium = self.section(self.render(doc, text)[0], "5. ")

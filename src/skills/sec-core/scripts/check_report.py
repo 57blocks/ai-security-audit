@@ -479,13 +479,15 @@ def main():
         text = "\n".join(report_lines)
         # Each finding has its entry: a section heading for P0-P2, a row of the Low table for P3 (a mere mention,
         # in the fix-first list or another finding's text, is not one)
-        headed, rows = set(), set()
+        headed, rows, section = set(), set(), ""
         for _, line in prose_lines(report_lines):
+            if line.startswith("## "):
+                section = line
             m = re.match(r"^###\s+(SEC-\d+)\b", line)
             if m:
                 headed.add(m.group(1))
             m = re.match(r"^\|\s*(SEC-\d+)\s*\|", line)
-            if m:
+            if m and re.match(r"^##\s*6\b", section):  # the Low table, not a row of another table
                 rows.add(m.group(1))
         for f in findings:  # false positives are left out of the report
             if f.get("status") == "false-positive":

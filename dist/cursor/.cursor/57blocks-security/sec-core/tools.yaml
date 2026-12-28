@@ -147,7 +147,12 @@ web3-solana:
     install:
       macos: git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"
       linux: git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"
-    run: radar -p $( [ -d programs ] && echo programs || echo . ) -o security-audit/raw/radar.json --fail-on none
+    # radar starts four long-lived containers (api, celery worker, rabbitmq, postgres) on first use; stop them again
+    # when they were not running before this run, whatever radar's exit status
+    run: >-
+      ( radar_was_up=$(docker ps -q --filter name='^radar-api$');
+      radar -p $( [ -d programs ] && echo programs || echo . ) -o security-audit/raw/radar.json --fail-on none; radar_rc=$?;
+      [ -z "$radar_was_up" ] && docker compose -f "$HOME/.radar/docker-compose.yml" stop >/dev/null 2>&1; exit $radar_rc )
     note: >-
       Recommended (requires Docker running); GPL-3.0, invoked only as an external tool. The image is multi-arch (linux/amd64 + linux/arm64)
       and runs natively on Apple Silicon. Do not use `radar --update`: on arm machines it forces the amd64 image (emulated via Rosetta, slower);

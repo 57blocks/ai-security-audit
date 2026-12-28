@@ -1,0 +1,50 @@
+id: web-14
+domain: web
+name: LitmusChaos ChaosCenter control plane (Go auth server + GraphQL server, install manifests)
+repo: https://github.com/litmuschaos/litmus.git
+commit: c82f7ac9e0154a92b74b5aabd6e5867ba87feada   # report names no commit; master 2024-05-06, parent of the first fix merge 0e84171 (PR #4618); all cited fix PRs merged later; all keyed rows verified present. Preferred over tag 3.6.1 (496ac7fd, 2024-04-24) as closer to the end of the Apr-May 2024 test window
+root: .
+scope:
+  - chaoscenter/authentication            # Go auth server (REST + gRPC); *_test.go, api/mocks, *.pb.go not counted
+  - chaoscenter/graphql/server/server.go
+  - chaoscenter/graphql/server/go.mod
+  - chaoscenter/graphql/server/pkg/gitops
+  - chaoscenter/graphql/server/pkg/authorization
+  - chaoscenter/graphql/server/pkg/grpc
+  - chaoscenter/graphql/server/utils
+  - chaoscenter/manifests/litmus-cluster-scope.yaml
+  - chaoscenter/manifests/litmus-namespaced-scope.yaml
+  - chaoscenter/manifests/litmus-without-resources.yaml
+loc: 8456   # scc: Go 6383 code lines (57 files, excl *_test.go, mocks, *.pb.go, testdata; 7862 total lines) + YAML 2073 (3 install manifests)
+build: none (static review only)   # would be `go build ./...` in chaoscenter/authentication and chaoscenter/graphql/server; running needs MongoDB + Kubernetes; not needed
+toolchain:
+  go: "1.20"   # go.mod of both modules; not built
+remove_before_audit:
+  - SECURITY.md                              # generic vulnerability-reporting policy (no report content)
+  - .github/ISSUE_TEMPLATE/security-issue.md # generic security issue template
+license: Apache-2.0   # LICENSE at repo root
+report:
+  type: pentest
+  auditor: 7ASecurity (for OSTIF, funded by CNCF)
+  url: https://7asecurity.com/reports/pentest-report-litmuschaos.pdf
+  date: 2024   # tested April-May 2024; OSTIF announcement 2024-08-27
+notes: >
+  HOLDOUT target, also planned as a public website example (like examples/solana-pump-science).
+  LitmusChaos is a CNCF chaos-engineering platform. ChaosCenter is its control plane: a Go auth server
+  (users, projects/members/invitations, API tokens, JWT sessions, Dex OAuth; Gin REST + gRPC used by the GraphQL
+  server to validate tokens and project roles) and a Go GraphQL server (experiments, infrastructures, GitOps
+  sync with user-supplied git repos, ChaosHub, probes), backed by MongoDB and deployed with the Kubernetes
+  install manifests. Scope is the auth server, the GraphQL server's entry point, authorization, gRPC client,
+  GitOps and utils packages, and the three install manifests; the React web UI and other GraphQL packages
+  (graph resolvers, probe, chaoshub, chaos_* handlers), subscriber, event-tracker and upgrade-agents are out.
+  Key = 1 Critical, 3 High, 3 Medium, 3 Low, 3 Info (report total 1 C / 3 H / 4 M / 5 L / 3 I). Excluded: one
+  Medium in the React web UI (outside scope), one Low about credentials in old git history (not in the tree at
+  the pin), one Low about Dockerfile base images (outside scoped paths). The report also tested a live staging
+  deployment; every keyed row maps to code or shipped manifests in this repo. One Info row points outside the
+  scoped paths (unscored).
+  Holdout citation check (2026-12-28, `grep -rniF <s> src/skills`): litmus, LitmusChaos, litmuschaos/litmus,
+  chaoscenter, ChaosCenter, LIT-01, c82f7ac, 496ac7f, litmus-portal@123, pentest-report-litmuschaos, OSTIF,
+  get_project_members, invite_users, enableGitOps -> 0 hits each. "7ASecurity" -> 11 lines, all citing other
+  7ASecurity reports (Stork, Ouinet/Ceno, minivpn, K-9 Mail, Bridgefy, ...), none naming LitmusChaos.
+  Runner must fetch exactly the pinned commit (later commits carry the fixes, with PR titles describing them).
+  No submodules; Go modules are public.

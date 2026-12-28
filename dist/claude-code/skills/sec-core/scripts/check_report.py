@@ -22,6 +22,9 @@ with file and line:
   appendix   report-text.json lacks an audit-trail appendix the audit must produce (by
              kind, templates/report-text.md), names an unknown kind, or has one with
              neither blocks nor a notApplicable reason
+  detail     report wording of a P0/P1 field (description, impact, exploit, poc,
+             recommendation, severityRationale) much shorter than the findings.json
+             text it replaces: P0/P1 are given in full, reworded but not cut
   proof      a P0/P1 marked confirmed without a passing PoC test or live check
              (pocKind unit-test or live), or with an empty poc field
   ledger     ledger.md is missing, a candidate a sub-agent's coverage return lists is in no
@@ -227,6 +230,7 @@ def ledger_errors(root, doc, filed):
 
 
 SEV_TAG = re.compile(r"\[(SEV-[a-z0-9-]+)\]")
+DETAIL_FIELDS = ("description", "impact", "exploit", "poc", "recommendation", "severityRationale")
 SEV_TAGS = {"SEV-item-variant", "SEV-exploitability", "SEV-trust-model", "SEV-no-exploit-today", "SEV-high-vs-medium",
             "SEV-griefing", "SEV-liveness", "SEV-cvss-ceiling", "SEV-web-idor", "SEV-web-local-tool",
             "SEV-web-privileged-role", "SEV-web-needs-secret", "SEV-web-nondefault-config", "SEV-p2-no-victim",
@@ -390,6 +394,17 @@ def main():
             shaped(raw_text.get(k), dict, f"report-text.json {k}", err)
     report_words, trail_words = text_parts(raw_text)
     report_wording = shaped(report_words.get("findings"), dict, "report-text.json findings", err)
+    # P0/P1 are given in full: wording may replace audit-internal phrasing, not drop detail
+    for fid, c in report_wording.items():
+        f = by_id.get(fid)
+        if not isinstance(c, dict) or not f or f.get("severity") not in ("P0", "P1") or f.get("status") == "false-positive":
+            continue
+        for k in DETAIL_FIELDS:
+            new, old = c.get(k), f.get(k)
+            if isinstance(new, str) and isinstance(old, str) and weight(new) < 0.7 * weight(old):
+                err("detail", f"report-text.json findings.{fid}.{k}",
+                    f"{weight(new)} against {weight(old)} in findings.json; a P0/P1 is given in full: reword the "
+                    "internal phrasing and keep every detail (entry points, conditions, amounts, steps), or leave the field out")
     # The sub-agents' own names (S2-access-control, fresh-eyes), from their coverage returns
     agent_names = set()
     for rp in glob.glob(os.path.join(root, "coverage", "returns", "*.json")):

@@ -6,7 +6,7 @@ The report is rendered, not written by hand. [render_report.py](../scripts/rende
 
 | Level | In the report |
 |---|---|
-| P0 / P1 | a full section: severity, proof, status, category, location; description, impact, exploit scenario, proof, recommendation, the fix diff from `fixDiff`, resolution |
+| P0 / P1 | a full section, as detailed as findings.json: severity, proof, status, category, every location; description, impact, exploit scenario, proof, recommendation, the fix diff from `fixDiff`, why this severity, CVSS, resolution |
 | P2 | one short paragraph: title, location, category, status; what goes wrong in one or two sentences (`brief`); the fix in one sentence |
 | P3 | one table row: title, location, one-sentence recommendation, status |
 
@@ -51,7 +51,7 @@ The report goes to whoever fixes the code, inside or outside the team, so it is 
 - `verify`: for each P0/P1 at `needs-verification`, the one fact to confirm (a library's behaviour, a deployment setting). Shown in the report above the Critical and High findings, and in the tickets.
 - `findings`: one entry per finding.
   - `category` (required for every P0–P2): the kind of issue in a few plain words: Access control, Authentication, Payments and refunds, Data exposure, Injection, Denial of service, Concurrency, Deployment configuration, Dependencies. Never the checklist item id.
-  - P0/P1: `description`, the finding's description as plain prose. Keep the broken rule, every entry point and the trigger condition; drop the (a)/(b)/(c) labels and invariant tags. Omitted → the findings.json text is used. `title`, `impact`, `exploit`, `poc`, `recommendation` (optional): the reader's wording when the findings.json text is too internal. `exploit` is a step description, never a ready-to-use payload. Each finding's location table shows only its first location, so put the most useful one first in `location`.
+  - P0/P1 are given **in full**: the report shows the findings.json `description`, `impact`, `exploit`, `poc`, `recommendation` and `severityRationale` (without its `[SEV-…]` tags) as they are. Give a field here only to replace audit-internal phrasing (checklist ids, (a)/(b)/(c) labels, invariant tags, sub-agent names) with plain prose, and keep every detail: each entry point, condition, amount, step and code reference. Never shorten it: check_report.py rejects a P0/P1 field here that is much shorter than the findings.json text. `title` (optional) likewise. `exploit` is a step description, never a ready-to-use payload. Each finding's location table shows only its first location, so put the most useful one first in `location`; the others follow under the description.
   - P2: `brief`, one or two sentences: what goes wrong and when. Omitted → the opening sentences of the description, cut at about 360 characters, which rarely reads well; write it. `recommendation`: the fix in one sentence (omitted → the opening of the findings.json recommendation).
   - P3: `recommendation` in one sentence and optionally `title`.
   - When the text cites another finding, cite it by SEC id and check the cited title is the one meant.

@@ -279,6 +279,23 @@ class RenderReport(unittest.TestCase):
         r = run("check_report.py", self.d)
         self.assertEqual([x for x in r.stdout.splitlines() if x.startswith(("ERROR [ids]", "ERROR [internal]"))], [], r.stdout)
 
+    def test_critical_and_high_keep_their_detail(self):
+        f = {"id": "SEC-001", "title": "Deposit credited twice", "severity": "P1", "description": LONG, "impact": "Funds lost.",
+             "severityRationale": "[SEV-high-vs-medium] Needs a failed transfer, which any user can cause."}
+        doc, text = audit([f], {"SEC-001": {"category": "Accounting"}})
+        md, _ = self.render(doc, text)
+        high = self.section(md, "4. ")
+        self.assertIn(LONG.strip()[-60:], high)
+        self.assertIn("Why this severity** — Needs a failed transfer", high)
+        self.assertNotIn("SEV-", md)
+        text["findings"]["SEC-001"]["description"] = "The vault credits deposits early."
+        md, _ = self.render(doc, text)
+        r = run("check_report.py", self.d)
+        self.assertIn("ERROR [detail] report-text.json findings.SEC-001.description", r.stdout)
+        text["findings"]["SEC-001"]["description"] = LONG.replace("Anyone", "Any user")
+        self.render(doc, text)
+        self.assertNotIn("ERROR [detail]", run("check_report.py", self.d).stdout)
+
     def test_medium_brief_falls_back_to_the_opening_sentences(self):
         doc, text = audit([{"id": "SEC-001", "title": "Fee", "severity": "P2", "description": LONG}], {"SEC-001": {"category": "Fees"}})
         medium = self.section(self.render(doc, text)[0], "5. ")

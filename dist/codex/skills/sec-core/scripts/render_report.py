@@ -64,7 +64,7 @@ L10N = {
         "lim_none": "None.",
         "f_cols": ["Severity", "Verification", "Status", "Category", "Location"],
         "f_desc": "Description", "f_other": "Other locations", "f_impact": "Impact", "f_exploit": "Exploit scenario",
-        "f_poc": "Proof", "f_rec": "Recommendation", "f_res": "Resolution",
+        "f_poc": "Proof", "f_rec": "Recommendation", "f_res": "Resolution", "f_why": "Why this severity",
         "f_notreval": "Carried over from the previous audit; its files were not read in full this time, so it was not re-checked.",
         "m_intro": "Each Medium finding in brief: where it is, what goes wrong, and the fix.",
         "m_fix": "Fix",
@@ -129,7 +129,7 @@ L10N = {
         "lim_none": "无。",
         "f_cols": ["级别", "验证", "状态", "类别", "位置"],
         "f_desc": "描述", "f_other": "其他位置", "f_impact": "影响", "f_exploit": "利用场景",
-        "f_poc": "验证", "f_rec": "修复建议", "f_res": "处理情况",
+        "f_poc": "验证", "f_rec": "修复建议", "f_res": "处理情况", "f_why": "定级理由",
         "f_notreval": "沿用上次审计的记录；本次未逐行通读其所在文件，未重新核查。",
         "m_intro": "每个中危问题简要说明：位置、问题和修复方法。",
         "m_fix": "修复",
@@ -434,6 +434,7 @@ def coverage_line(L, doc):
         left=files.get("total", 0) - files.get("read", 0))
 
 
+SEV_TAGS = re.compile(r"\s*\[SEV-[a-z0-9-]+\]\s*")  # severity.md downgrade tags: for the checker, not the reader
 SENT_END = re.compile(r"[.!?](?=\s+[A-Z0-9`*(\"'])|[。！？]")
 
 
@@ -526,6 +527,8 @@ def report(L, doc, rt, findings):
         d.field(L["f_poc"], word(f, "poc") or f.get("poc"))
         d.field(L["f_rec"], word(f, "recommendation") or f.get("recommendation"))
         d.code(f.get("fixDiff", ""), "diff")
+        d.field(L["f_why"], SEV_TAGS.sub(" ", str(word(f, "severityRationale") or f.get("severityRationale") or "")).strip())
+        d.field(L["i_cvss"], f"`{f['cvss']}`" if f.get("cvss") else "")
         d.field(L["f_res"], resolution(L, f) + ((" " + L["f_notreval"]) if f.get("notRevalidated") else ""))
         d.close()
     if not high:

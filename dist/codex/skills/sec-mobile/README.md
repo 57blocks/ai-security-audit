@@ -12,13 +12,14 @@ Mobile security knowledge pack covering Flutter, React Native / Expo, native iOS
 - Anti-reversing MASVS-RESILIENCE (defense in depth): root/jailbreak, obfuscation, anti-tampering, Play Integrity / App Attest (MOB-48–51)
 - Privacy MASVS-PRIVACY: permissions, tracking and privacy manifests, device identifiers and PII (MOB-52–54)
 - Local services, nearby peers and hybrid UI: unauthenticated loopback/LAN servers and proxies, P2P discovery and peer TLS, untrusted content rendered as HTML in WebView-based app UI (MOB-55–57)
-- v2 additions (MOB-58–84), all item bodies now in `refs/items-*.md` with an index in SKILL.md:
+- v2 additions (MOB-58–88), all item bodies now in `refs/items-*.md` with an index in SKILL.md:
   - Storage, crypto, auth: log sinks via interpolation and API side effects (`canOpenURL`), data scope across profiles and Direct Boot, unauthenticated/fail-open encryption framing, social-login token verification and account linking, account recovery and re-enrollment, logout/deletion revocation (MOB-58–63)
   - Push payloads and forged notification extras (MOB-64)
   - Android/iOS platform: IPC deserialization, class/route injection, URI grant leaks, account and credential providers, accessibility and secondary displays, App Intents/Spotlight/Handoff, iOS unarchiver/predicate/format sinks, links handed to system URL handlers, deep links bypassing the app lock, credentials attached by loose origin matching (MOB-65–74)
   - WebView permission/popup callbacks, Capacitor/Cordova/Ionic configuration, framework bridge methods (MOB-75–77)
   - Release artifact and signing defects (with an optional artifact check), SDKs collecting before consent or reading photos/clipboard, review/demo bypasses (MOB-78–80)
   - In-app purchase and entitlement verification, client-authoritative business logic, BaaS rules and keys, scanned/nearby input (MOB-81–84)
+  - Native parsers of remote content, proxy/anonymity routing leaks, E2E key distribution and sender identity, displayed link or origin spoofing (MOB-85–88)
 - Framework specifics: `refs/flutter.md` (15 items), `refs/react-native-expo.md` (16 items), `refs/ios-swift.md` (15 items), `refs/android-kotlin.md` (19 items)
 
 **Not covered**

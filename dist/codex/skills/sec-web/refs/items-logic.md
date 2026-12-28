@@ -6,7 +6,7 @@ Part of [sec-web](../SKILL.md). Its "Read first" section and general principles 
 
 
 ### WEB-48 Trusting client-supplied amounts, prices and quantities · default P0
-- **What to look for**: Order endpoints accept `price`/`total`/`discount`/`currency` and use them directly for charging; quantities can be negative/zero/fractional/huge; stacked coupons not validated; shipping and tax computed in the frontend; Stripe `amount` taken from the request body.
+- **What to look for**: Order endpoints accept `price`/`total`/`discount`/`currency` and use them directly for charging; quantities can be negative/zero/fractional/huge; stacked coupons not validated; shipping and tax computed in the frontend; Stripe `amount` taken from the request body; stock, clearance or per-customer limits checked per cart line, so the same product added as several lines passes (aggregate per product before checking; Shopware GHSA-8r6h-m72v-38fg).
 - **How to confirm**: Change to `price: 0.01`, `quantity: -5`, or switch `currency` to a smaller currency.
 - **False positives**: The server re-fetches prices by product ID and recomputes the total; client values are only used for display comparison.
 - **Fix**:
@@ -15,7 +15,7 @@ Part of [sec-web](../SKILL.md). Its "Read first" section and general principles 
   const product = await db.product.findUniqueOrThrow({ where: { id: body.productId } });
   const amount = product.priceCents * qty;                // computed on the server
   ```
-- **Source**: OWASP API Security Top 10 2023 API6; CWE-602, CWE-20; cloudflare/security-audit-skill@c1c8a8c1 ATTACK-CLASSES.md "Business logic"
+- **Source**: OWASP API Security Top 10 2023 API6; CWE-602, CWE-20; cloudflare/security-audit-skill@c1c8a8c1 ATTACK-CLASSES.md "Business logic"; GHSA-8r6h-m72v-38fg (Shopware)
 
 ### WEB-49 Race conditions and non-atomic multi-step writes · default P0 (for balances/inventory/coupons/withdrawals; P1 for account/token state; P2 for other partial writes)
 - **What to look for**: `if (user.balance >= amt) { user.balance -= amt; save() }`; coupons `if (!coupon.used) { apply; coupon.used = true }`; purchase limits, lotteries, referral rewards, withdrawals, point redemption; in-memory locks in a distributed deployment.
@@ -80,7 +80,7 @@ Part of [sec-web](../SKILL.md). Its "Read first" section and general principles 
 
 
 ### WEB-93 Fail-open on errors, missing config or dependency outage · default P1 (P0 when it bypasses authentication)
-- **What to look for**: `catch` blocks in auth/permission/validation/payment code that return allow, call `next()`, or fall through (`except: pass`, `catch (e) { log(e) }` then continue, Go `if err != nil { log; }` without return); auth objects tested for truthiness (`if (req.auth)`, `if (session)`) when an error object can populate them — require `session?.user?.id`; token parsers that throw on malformed input and leave the request unauthenticated-but-continuing; missing secret/env var disabling verification (`if (!WEBHOOK_SECRET) return next()`); signature or decryption failure falling back to another decoder, key or format; rate limiter/captcha/feature-flag/policy service unreachable → allow; firewalls/filters that skip internal sub-requests or forwards to user-chosen paths (`failure_forward`, `RequestDispatcher.forward`); programmatic login (`$security->login($user)`, `login(request, user)`) skipping the user checker that blocks banned/unverified accounts; custom auth modules whose exceptions are not treated as failure. Install-state checks: WEB-61.
+- **What to look for**: `catch` blocks in auth/permission/validation/payment code that return allow, call `next()`, or fall through (`except: pass`, `catch (e) { log(e) }` then continue, Go `if err != nil { log; }` without return); auth objects tested for truthiness (`if (req.auth)`, `if (session)`) when an error object can populate them — require `session?.user?.id`; token parsers that throw on malformed input and leave the request unauthenticated-but-continuing; missing secret/env var disabling verification (`if (!WEBHOOK_SECRET) return next()`); signature or decryption failure falling back to another decoder, key or format; rate limiter/captcha/feature-flag/policy service unreachable → allow; firewalls/filters that skip internal sub-requests or forwards to user-chosen paths (`failure_forward`, `RequestDispatcher.forward`); programmatic login (`$security->login($user)`, `login(request, user)`) skipping the user checker that blocks banned/unverified accounts; custom auth modules whose exceptions are not treated as failure. Install-state checks: WEB-61. A null principal, empty key or empty rule operand that passes the check: WEB-133.
 - **How to confirm**: In a local instance, unset the secret, stop the dependency (Redis, policy service), send a malformed token or cookie, and call the protected endpoint with no or invalid credentials; it must deny. Grep `catch`/`except`/`rescue` inside middleware and guards.
 - **False positives**: The error path returns 401/403/500 and stops the request; fallback is explicitly to a stricter mode.
 - **Fix**: Default-deny: initialize `allowed = false`, return early on any error, refuse to start when security config is missing, and never fall back to a weaker verifier.

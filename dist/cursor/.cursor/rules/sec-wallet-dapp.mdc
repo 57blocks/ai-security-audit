@@ -28,7 +28,7 @@ Coding and auditing of wallet apps (browser extensions, mobile, web/embedded wal
 
 ## Checklist
 
-The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 88 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - `sec-check`: read the files covering what the change touches.
 - Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
@@ -50,6 +50,7 @@ The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - WAL-12 Test private keys or default mnemonics committed or used on mainnet · default P0 (when funds or production use are involved)
 - WAL-13 Private key/signing key in frontend environment variables · default P0
 - WAL-14 Message boundary of extension / embedded wallets · default P0
+- WAL-88 Key material overwritten, regenerated or left behind · default P1 (P0 when funds become unrecoverable from the user's backup on a normal path)
 
 **[refs/items-wallet-client.md](.cursor/57blocks-security/sec-wallet-dapp/refs/items-wallet-client.md)**
 - WAL-56 Release channel and build pipeline integrity · default P1 (P0 when publish credentials are reachable from untrusted refs such as forks or `pull_request_target`)
@@ -59,6 +60,7 @@ The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - WAL-60 Extension vault and UI hardening (cached secrets, framed popup, MV3 session state) · default P1 (P0 when decrypted keys or the mnemonic are readable by content scripts or a web page, or persist to disk in plaintext)
 - WAL-61 Attacker-controlled token, NFT, chain and asset metadata accepted by the wallet · default P1 (P0 when metadata executes script in the wallet context; P2 when it only affects non-signing display)
 - WAL-62 Hardware-wallet integration in software wallets and dApps · default P2 (P1 when receive addresses are never verified on the device or a flow requires blind signing)
+- WAL-87 Wallet plugin / Snap platform: permissions not bound to (origin, plugin), integrity checked on parsed data, blocklist not enforced · default P1 (P0 when a plugin or site gains another origin's permissions or the internal origin)
 
 **[refs/items-crypto-libs.md](.cursor/57blocks-security/sec-wallet-dapp/refs/items-crypto-libs.md)**
 - WAL-63 Embedded / social-login wallet key-share services · default P1 (P0 when a share is released without a valid credential of the victim: unchecked OAuth `aud`/redirect, or iframe export accepted from any origin)
@@ -87,6 +89,7 @@ The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - WAL-78 Batch calls shown incompletely (EIP-5792 `wallet_sendCalls`, 7702 and 4337 batches) · default P1 (P0 when the wallet shows only the first call or only a net summary)
 - WAL-79 Clear-signing metadata trusted without binding (ERC-7730 descriptors, selector databases, token labels) · default P1
 - WAL-80 Simulation result trusted as the final outcome (evasion, check-then-use) · default P1
+- WAL-85 Approval prompt renders requester-controlled text, markup and display flags · default P1 (P0 when a request parameter can hide or replace the signed payload)
 
 **[refs/items-non-evm-signing.md](.cursor/57blocks-security/sec-wallet-dapp/refs/items-non-evm-signing.md)**
 - WAL-70 Solana: account, token and delegate authority changes not decoded or flagged · default P1 (P0 when the wallet signs with no instruction-level display, or a backend signs client-supplied instructions)
@@ -130,6 +133,7 @@ The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - WAL-50 Backend uses manipulable or stale prices · default P1
 - WAL-51 Signing service / custody API lacks authorization and policy · default P0
 - WAL-84 Custody / multisig change requests show the result, not the diff; registry entries renamable · default P1
+- WAL-86 Bridge / custody / validator signer set: threshold within one failure domain, delegations never revoked · default P1 (P0 when one organisation, host or credential can reach the threshold)
 
 **[refs/items-aa-smart-wallets.md](.cursor/57blocks-security/sec-wallet-dapp/refs/items-aa-smart-wallets.md)**
 - WAL-52 ERC-4337 account and paymaster validation · default P0
@@ -160,17 +164,17 @@ For a full audit, make one pass per perspective (can be split across sub-agents 
 ### 1. Key lifecycle
 - List every key (user mnemonic, derived accounts, service hot wallet, relayer, paymaster signer, SIWE/JWT signing key, session keys, deployer) and where it lives.
 - For each key answer: entropy source, storage at rest, memory residency, who can trigger signing, whether logs/telemetry could leak it, backup and export, rotation and leak response, balance cap.
-- Items: WAL-01–14, WAL-51, WAL-53, WAL-60, WAL-63–69, WAL-83; W3-48.
+- Items: WAL-01–14, WAL-51, WAL-53, WAL-60, WAL-63–69, WAL-83, WAL-86, WAL-88; W3-48.
 
 ### 2. Signing and authorization display
 - Enumerate all signature types (transactions, EIP-191, EIP-712, Permit/Permit2, SIWE/SIWS, SEP-10/45/53, ton_proof, 7702 authorization, UserOp) and check each against [signing-standards](.cursor/57blocks-security/sec-wallet-dapp/refs/signing-standards.md): "what the signer sees / what the verifier verifies".
 - Check the replay surface: nonce source and consumption, domain, chain, expiry, address comparison, contract wallet support.
-- Items: WAL-15–27, WAL-52, WAL-54, WAL-55, WAL-70–82, WAL-84.
+- Items: WAL-15–27, WAL-52, WAL-54, WAL-55, WAL-70–82, WAL-84, WAL-85.
 
 ### 3. Frontend and supply chain
 - Start from "can an attacker change what the user signs": XSS, third-party scripts, dependency poisoning, CDN, DNS/hosting accounts, URL parameters, routing APIs, RPC responses, address display.
 - Check CSP, SRI, lockfiles, `postinstall`, integrity monitoring of the live bundle, 2FA on domain and deployment accounts (list out-of-repo items as needs-verification).
-- Items: WAL-28–41, WAL-56–59, WAL-61, WAL-62; WEB-29–33, WEB-55.
+- Items: WAL-28–41, WAL-56–59, WAL-61, WAL-62, WAL-87; WEB-29–33, WEB-55, WEB-130.
 
 ### 4. Funds in and out
 - Crediting: asset allowlist, transaction success, confirmation depth/finality, reorg rollback, memo/tag matching, webhook signature verification, re-check against your own node, periodic reconciliation.
@@ -181,7 +185,7 @@ For a full audit, make one pass per perspective (can be split across sub-agents 
 ### 5. Signing path and key lifecycle (lens)
 - Follow [method-signing-key-flow.md](.cursor/57blocks-security/sec-wallet-dapp/refs/method-signing-key-flow.md): the signing path table (input → decoding → what is shown and from which source → what is signed → where it goes) and the key lifecycle table. Rows marked "signed but not shown", "shown but requester-supplied" or "decided after confirm" are candidates.
 - Run the pack's semgrep rules and the lockfile and install-script checks once in Step 2 per [method-static-rules.md](.cursor/57blocks-security/sec-wallet-dapp/refs/method-static-rules.md); every hit is a lead.
-- Items: WAL-15–21, WAL-56–61, WAL-63–83 (signing and key handling seen end to end; the perspectives above still own their items).
+- Items: WAL-15–21, WAL-56–61, WAL-63–83, WAL-85, WAL-87, WAL-88 (signing and key handling seen end to end; the perspectives above still own their items).
 
 ---
 

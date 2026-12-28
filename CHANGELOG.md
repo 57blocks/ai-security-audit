@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-28
+
 ### Added
 - Value-accounting method for contract audits (`sec-web3-common/refs/method-value-accounting.md`): one row per value write with amount source, fees in each check, units, rounding, bounds, freshness and counterparts, plus Solana, Soroban and TON specifics. Used by perspective 2 in Solana and Soroban and as TON lens 7.
 - sec-audit: downgrade tags in `severityRationale` (`[SEV-…]`), dismissal categories, a dismissal-and-downgrade review by a fresh sub-agent, `--finalize` to rebuild `findings.json` and the reports from finding files, and a second reading of the one or two groups with the most value writes in contract audits.
@@ -104,7 +106,8 @@ First tagged version.
 - `sec-audit` file and entry-point coverage in both reports, and sharding for scopes above 15,000 lines.
 - Audit benchmark (`bench/`) against public projects with published professional audits.
 
-[Unreleased]: https://github.com/57blocks/ai-security-audit/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/57blocks/ai-security-audit/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/57blocks/ai-security-audit/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/57blocks/ai-security-audit/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/57blocks/ai-security-audit/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/57blocks/ai-security-audit/compare/499db74...v0.2.0

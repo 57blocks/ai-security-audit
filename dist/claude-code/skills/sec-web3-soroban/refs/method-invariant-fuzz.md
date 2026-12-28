@@ -15,4 +15,4 @@ Use with [SKILL.md](../SKILL.md) and the threat-model invariants from sec-audit 
 4. **Shrink and reproduce**: turn each violation's minimal sequence into a `test_repro_*` unit test with the same ledger moves. The repro is the PoC.
 
 ## What to write
-The internal report appendix "Invariants and fuzzing": each property, its tag, the operations, cases or run time, the result (held / violated → C id) and tool versions. The client report lists the SHOULD-HOLD properties that held, with run counts, never "proven".
+The audit-trail appendix "Invariants and fuzzing": each property, its tag, the operations, cases or run time, the result (held / violated → C id) and tool versions. The client report lists the SHOULD-HOLD properties that held, with run counts, never "proven".

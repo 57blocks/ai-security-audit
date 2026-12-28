@@ -191,7 +191,7 @@ The index in "Checklist" says which file holds each item. When the target holds 
 - Items: AI-17, AI-42–51, AI-56, AI-59, AI-60, AI-66, AI-68, AI-72, AI-74, AI-77.
 
 ### Mandatory appendix tables (AI apps)
-When auditing an AI application, write both tables to the report-internal appendices; a missing table means the audit is not complete. Every row ends as a finding or a dismissed entry with a reason, as in sec-audit Step 3.
+When auditing an AI application, write both tables to the audit-trail appendices; a missing table means the audit is not complete. Every row ends as a finding or a dismissed entry with a reason, as in sec-audit Step 3.
 
 1. **Agent capability matrix**: one row per tool/action (including MCP tools, code nodes, callback routes that connect or spawn). Columns: side effect (read / write / outbound / exec / funds); executing identity and credential; confirmation (none / model-asked / UI) and whether it is bound to execution (AI-11); injection sources reachable in the same context; trigger (user / zero-click / scheduled / webhook); lethal-trifecta verdict: private data + untrusted content + outbound channel all present → candidate finding.
 

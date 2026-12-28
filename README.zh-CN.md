@@ -174,7 +174,7 @@ sh ~/ai-security-audit/scripts/install-cursor.sh /path/to/your/project
 |---|---|---|
 | `/security:sec-init [language=zh]` | 每个项目一次；项目新增领域或要切换语言时再调用 | 项目的常驻安全规则及输出语言（默认英文） |
 | `/security:sec-check` | 提交或发 PR 前 | 当前改动的 P0–P3 列表和修复建议（只读） |
-| `/security:sec-audit [路径…]` | 交付前、里程碑结束时 | `security-audit/findings.json`、`report-internal.md` / `.html`、`report-client.md` / `.html`（由脚本根据 `report-text.json` 渲染）；两份报告都写文件和入口覆盖率。范围超过 15,000 行时自动分片（`--max-shards`、`--max-agents`、`--coverage-threshold`） |
+| `/security:sec-audit [路径…]` | 交付前、里程碑结束时 | `security-audit/findings.json`、一份报告 `report.md` / `.html`（P0/P1 完整说明，P2 简要说明，P3 每条一行；由脚本根据 `report-text.json` 渲染），审计过程记录在 `audit-trail/`；报告写明文件和入口覆盖率。范围超过 15,000 行时自动分片（`--max-shards`、`--max-agents`、`--coverage-threshold`） |
 | `/security:sec-fix SEC-001` | 审计之后 | 修复、验证，并更新报告状态 |
 | `/security:sec-fix SEC-002 accept "理由" by <姓名>` | 交付前无法修复的 P0/P1 | 记录风险接受，并列入客户版报告 |
 | `/security:sec-harden [路径…]` | 交付前、外部审计前、基础设施变更后 | `security-audit/hardening/hardening.json`、`report-internal.html`、`report-client.html`；仓库看不出的事项会逐条提问；未落实的条目会关联到 `sec-audit` 的发现 |

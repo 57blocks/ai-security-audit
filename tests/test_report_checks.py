@@ -130,7 +130,7 @@ class CheckReport(unittest.TestCase):
     def test_nothing_secret_is_printed(self):
         for t in ("DB_PASSWORD=Summer2024x see SEC-002", "password: Summer2024x, SEC-002", "--password Summer2024x SEC-002", 'password = (a) "Summer2024x" (b) SEC-002'):
             self.doc["findings"][0]["impact"] = t
-            self.write("report-client.md", "## 2 Scope\n" + t + "\n")
+            self.write("report.md", "## 2 Scope\n" + t + "\n")
             self.errors("x")
             self.assertNotIn("Summer2024x", self.out, t)
 
@@ -163,7 +163,7 @@ class CheckReport(unittest.TestCase):
         self.assertIn("no usable", self.errors("ledger")[0])
 
     def test_malformed_files_are_errors_not_tracebacks(self):
-        self.write("report-client.md", "## 2 Scope\n")
+        self.write("report.md", "## 2 Scope\n")
         good = self.doc
         for bad in ([], None, {"findings": None}, {"findings": {}}, {"findings": ["x"]}, {"findings": [{"title": "t"}]},
                     {"findings": [{"id": "SEC-001", "title": None}, {"id": "SEC-002", "title": "t", "impact": "SEC-001"}]}, {**good, "tools": {"a": 1}}, {**good, "tools": ["a"]},
@@ -175,12 +175,13 @@ class CheckReport(unittest.TestCase):
         self.assertEqual(self.errors("scope"), [])
         self.doc = good
         for bad in ([], None, {"client": []}, {"client": {"findings": []}}, {"client": {"share": [["x"]]}}, {"client": {"share": {}}}, {"internal": {"appendices": {}}},
-                    {"internal": {"appendices": ["x"]}}, {"internal": {"appendices": [{"kind": ["x"]}]}}):
+                    {"internal": {"appendices": ["x"]}}, {"internal": {"appendices": [{"kind": ["x"]}]}}, {"trail": []}, {"findings": []},
+                    {"trail": {"appendices": {}}}, {"trail": {"appendices": [None]}}, {"findings": {"SEC-001": "x"}}):
             self.write("report-text.json", bad)
             self.errors("x")
         self.write("coverage/returns/x.json", [1])
         self.assertIn("not an object", self.errors("ledger")[0])
-        for name in ("coverage/returns/x.json", "ledger.md", "report-client.md", "report-text.json"):
+        for name in ("coverage/returns/x.json", "ledger.md", "report.md", "report-text.json"):
             with open(os.path.join(self.d, name), "wb") as f:
                 f.write(b'{"a": "\xff\xfe\x80"}')
             self.errors("x")
@@ -207,6 +208,261 @@ class CheckReport(unittest.TestCase):
         self.write("report-text.json", {"client": {"findings": {"SEC-001": {"description": f'password = "{RAND}"'}}}})
         self.assertIn("report-text.json", self.errors("secret")[0])
         self.assertNotIn(RAND, self.out)
+
+
+LONG = ("The vault credits the deposit before the transfer settles, so a failed transfer leaves the credit in place. "
+        "Anyone can repeat it until the vault is empty. The check in `deposit` reads the balance after the credit. "
+        "It also skips the fee. ") * 3
+
+
+def audit(findings, words=None, **extra):
+    doc = {"project": {"name": "Demo", "language": "en"}, "scope": {"paths": ["src"], "commit": "abc", "date": "2026-12-28"},
+           "tools": [], "findings": findings, **extra}
+    return doc, {"summary": "One vault was assessed.", "systemOverview": "A vault.", "findings": words or {}}
+
+
+class RenderReport(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.d = t.name
+
+    def render(self, doc, text, old=()):
+        for name, x in (("findings.json", doc), ("report-text.json", text)):
+            with open(os.path.join(self.d, name), "w") as f:
+                json.dump(x, f)
+        for name in old:
+            open(os.path.join(self.d, name), "w").close()
+        r = run("render_report.py", self.d)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(os.path.join(self.d, "report.md")) as f:
+            md = f.read()
+        with open(os.path.join(self.d, "audit-trail", "appendices.md")) as f:
+            trail = f.read()
+        return md, trail
+
+    def section(self, md, head):
+        part = md.split(f"## {head}", 1)[1]
+        return part.split("\n## ", 1)[0]
+
+    def test_one_report_sized_by_level(self):
+        doc, text = audit([
+            {"id": "SEC-001", "title": "Deposit credited twice", "severity": "P1", "category": "W3-18", "location": ["src/v.rs:10"],
+             "description": LONG, "impact": "Funds lost.", "exploit": "Deposit, fail, repeat.", "recommendation": "Settle first.",
+             "fixDiff": "- a\n+ b", "poc": "tests/poc.rs passes", "pocKind": "unit-test", "confidence": "confirmed",
+             "severityRationale": "default"},
+            {"id": "SEC-002", "title": "Fee skipped", "severity": "P2", "category": "W3-40", "location": ["src/v.rs:30", "src/w.rs:4"],
+             "description": LONG, "recommendation": "Charge the fee. Also log it. And add a test for every path through the fee code."},
+            {"id": "SEC-003", "title": "No event", "severity": "P3", "location": ["src/v.rs:50"], "recommendation": "Emit an event."},
+            {"id": "SEC-004", "title": "Not real", "severity": "P2", "status": "false-positive"},
+        ], {"SEC-001": {"category": "Accounting"}, "SEC-002": {"category": "Fees", "brief": "Deposits skip the fee."},
+            "SEC-004": {"category": "Fees"}})
+        doc["dismissed"] = [{"summary": "Reentrancy in withdraw", "reason": "guarded", "category": "already-protected"}]
+        md, trail = self.render(doc, text, old=("report-client.md", "report-internal.html"))
+        # older reports stay as they were (a summary client report may limit what a client sees) and are named
+        self.assertTrue(os.path.exists(os.path.join(self.d, "report-client.md")))
+        self.assertIn("left in place", run("render_report.py", self.d).stdout)
+        self.assertTrue(os.path.exists(os.path.join(self.d, "report.html")))
+        high = self.section(md, "4. ")
+        for x in ("SEC-001", "Funds lost.", "Deposit, fail, repeat.", "tests/poc.rs passes", "+ b", LONG.strip()[:200]):
+            self.assertIn(x, high)
+        medium = self.section(md, "5. ")
+        self.assertIn("Deposits skip the fee.", medium)
+        self.assertNotIn("credits the deposit", medium)
+        self.assertIn("`src/v.rs:30` · Fees · Open", medium)
+        self.assertIn("Charge the fee. Also log it.", medium)
+        self.assertIn("| SEC-003 | No event | `src/v.rs:50` | Emit an event. | Open |", self.section(md, "6. "))
+        self.assertNotIn("SEC-004", md)
+        self.assertNotIn("W3-18", md)
+        self.assertNotIn("Reentrancy in withdraw", md)
+        for x in ("Reentrancy in withdraw", "W3-18", "SEC-004", "Finding records"):
+            self.assertIn(x, trail)
+        r = run("check_report.py", self.d)
+        self.assertEqual([x for x in r.stdout.splitlines() if x.startswith(("ERROR [ids]", "ERROR [internal]"))], [], r.stdout)
+
+    def test_critical_and_high_keep_their_detail(self):
+        f = {"id": "SEC-001", "title": "Deposit credited twice", "severity": "P1", "description": LONG, "impact": "Funds lost.",
+             "severityRationale": "[SEV-high-vs-medium] Needs a failed transfer, which any user can cause."}
+        doc, text = audit([f], {"SEC-001": {"category": "Accounting"}})
+        md, _ = self.render(doc, text)
+        high = self.section(md, "4. ")
+        self.assertIn(LONG.strip()[-60:], high)
+        self.assertIn("#### Why this severity\n\nNeeds a failed transfer", high)
+        self.assertNotIn("SEV-", md)
+        text["findings"]["SEC-001"]["description"] = "The vault credits deposits early."
+        md, _ = self.render(doc, text)
+        r = run("check_report.py", self.d)
+        self.assertIn("ERROR [detail] report-text.json findings.SEC-001.description", r.stdout)
+        text["findings"]["SEC-001"]["description"] = LONG.replace("Anyone", "Any user")
+        self.render(doc, text)
+        self.assertNotIn("ERROR [detail]", run("check_report.py", self.d).stdout)
+
+    def test_critical_and_high_fields_are_laid_out(self):
+        f = {"id": "SEC-001", "title": "T", "severity": "P0",
+             "description": "(a) Rule broken: one launch per token. (b) The check reads only `wMap` (a.ts:5). (c) Every launch reaches it.",
+             "exploit": "Preconditions: token A launched. 1) Send Launch with A's content. 2) Buy A's real token. Result: 776M taken for 9 TON.",
+             "poc": "Test x.spec.ts. Success criterion: real tokens leave. Result: passed.",
+             "recommendation": "Track every address:\n- in one set\n- checked at launch", "fixDiff": "+ set"}
+        doc, text = audit([f], {"SEC-001": {"category": "Token identity"}})
+        md, _ = self.render(doc, text)
+        high = self.section(md, "4. ")
+        self.assertIn("#### Description\n\n- **Rule broken:** one launch per token.\n- The check reads only `wMap` (a.ts:5).\n- Every launch reaches it.", high)
+        self.assertIn("**Preconditions:** token A launched.\n\n1. Send Launch with A's content.\n2. Buy A's real token.\n\n**Result:** 776M taken for 9 TON.", high)
+        self.assertIn("**Success criterion:** real tokens leave.", high)
+        self.assertIn("Track every address:\n\n- in one set\n- checked at launch\n\n```diff\n+ set\n```", high)
+        with open(os.path.join(self.d, "report.html")) as fh:
+            page = fh.read()
+        self.assertIn('<div class="field"><h4>Exploit scenario</h4><div class="body">', page)
+        self.assertIn("<ol><li>Send Launch", page)
+        self.assertNotIn("ERROR [internal]", run("check_report.py", self.d).stdout)
+        f["description"] = "(a) Rule: one launch per token. (b) Three writers break it. First, reuse of a real content. Second, reuse of a content. (c) Done."
+        self.render(doc, text)
+        with open(os.path.join(self.d, "report.html")) as fh:
+            self.assertIn("<li><p>Three writers break it.</p><ol><li>reuse of a real content.</li><li>reuse of a content.</li></ol></li>", fh.read())
+
+    def test_prose_is_not_taken_for_lists_or_labels(self):
+        f = {"id": "SEC-001", "title": "T", "severity": "P1",
+             "description": "The admin sets the fee to 1. Then the user sets it to 2. Then call `swap`. Option (a) is cheap; option (b) is safer.",
+             "impact": "See https://example.com/x for the spec. At 10:00 UTC the keeper runs.",
+             "poc": "Run: forge test --mt testExploit\n[PASS] testExploit() (gas: 1234)\nLogs:\n  attacker balance after: 100",
+             "exploit": "Preconditions: a pool exists.\nThe attacker deposits.\nThe attacker withdraws twice.",
+             "fixDiff": "- uint out = f(a) * g(b);\n+ uint out = safe(f(a)) * g(b); // C-1"}
+        doc, text = audit([f], {"SEC-001": {"category": "Fees"}})
+        md, _ = self.render(doc, text)
+        high = self.section(md, "4. ")
+        self.assertIn("The admin sets the fee to 1. Then the user sets it to 2. Then call `swap`. Option (a) is cheap; option (b) is safer.", high)
+        self.assertIn("See https://example.com/x for the spec. At 10:00 UTC the keeper runs.", high)
+        self.assertIn("```\nRun: forge test --mt testExploit\n[PASS] testExploit() (gas: 1234)\nLogs:\n  attacker balance after: 100\n```", high)
+        self.assertIn("**Preconditions:** a pool exists.  \nThe attacker deposits.  \nThe attacker withdraws twice.", high)
+        out = run("check_report.py", self.d).stdout
+        # only the prose sentence with "(a) … (b)" is flagged, not the fix diff's f(a) * g(b) or its C-1
+        self.assertEqual(len([x for x in out.splitlines() if x.startswith("ERROR [internal]")]), 1, out)
+        self.assertNotIn("temporary id C-1", out)
+
+    def test_carried_over_findings_say_so_at_every_level(self):
+        doc, text = audit([{"id": "SEC-001", "title": "M", "severity": "P2", "notRevalidated": True},
+                           {"id": "SEC-002", "title": "L", "severity": "P3", "notRevalidated": True}], {"SEC-001": {"category": "Fees"}})
+        md, trail = self.render(doc, text)
+        self.assertIn("not re-checked", self.section(md, "5. "))
+        self.assertIn("Open (carried over, not re-checked)", self.section(md, "6. "))
+        self.assertEqual(trail.count("carried over, not re-checked"), 2)
+
+    def test_dropped_tags_do_not_count_as_lost_detail(self):
+        f = {"id": "SEC-001", "title": "T", "severity": "P1", "severityRationale": "[SEV-trust-model] [SEV-web-privileged-role] Admin only; WEB-12 applies."}
+        doc, text = audit([f], {"SEC-001": {"category": "Access", "severityRationale": "Only an administrator can trigger it."}})
+        self.render(doc, text)
+        self.assertNotIn("ERROR [detail]", run("check_report.py", self.d).stdout)
+
+    def test_older_client_language_is_kept(self):
+        doc, _ = audit([])
+        doc["project"]["language"] = "zh"
+        md, trail = self.render(doc, {"client": {"language": "en", "summary": "S."}})
+        self.assertIn("# Security Audit Report", md)
+        self.assertIn("# 审计过程记录", trail)
+
+    def test_mixed_lines_fences_and_inline_code(self):
+        f = {"id": "SEC-001", "title": "T", "severity": "P1",
+             "description": "Steps:\n- deposit\n  then wait one block\n- withdraw\nThe vault pays twice.",
+             "poc": "```solidity\nfunction t() {\n\n  x();\n}\n```",
+             "impact": "Set the header to `a  b` and the proxy  forwards it."}
+        doc, text = audit([f], {"SEC-001": {"category": "Accounting"}})
+        high = self.section(self.render(doc, text)[0], "4. ")
+        self.assertIn("Steps:\n\n- deposit then wait one block\n- withdraw\n\nThe vault pays twice.", high)
+        self.assertIn("```solidity\nfunction t() {\n\n  x();\n}\n```", high)
+        self.assertIn("`a  b` and the proxy forwards it.", high)
+
+    def test_open_finding_shows_the_last_fix_attempt_and_language_is_checked(self):
+        doc, text = audit([{"id": "SEC-001", "title": "T", "severity": "P2", "verification": "Re-test still fails on `withdraw`."}],
+                          {"SEC-001": {"category": "Fees"}})
+        text["language"] = 'en"><script>'
+        md, _ = self.render(doc, text)
+        self.assertIn("Open. Last fix attempt: Re-test still fails", md)
+        with open(os.path.join(self.d, "report.html")) as fh:
+            self.assertIn('<html lang="en">', fh.read())
+
+    def test_category_must_be_words(self):
+        for bad in (None, 3, " ", "NEW", "WEB-12"):
+            doc, text = audit([{"id": "SEC-001", "title": "T", "severity": "P2"}], {"SEC-001": {"category": bad}})
+            for name, x in (("findings.json", doc), ("report-text.json", text)):
+                with open(os.path.join(self.d, name), "w") as fh:
+                    json.dump(x, fh)
+            r = run("render_report.py", self.d)
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertNotIn("Traceback", r.stderr)
+
+    def test_a_mention_is_not_an_entry(self):
+        doc, text = audit([{"id": "SEC-001", "title": "T", "severity": "P1", "description": "See SEC-002."},
+                           {"id": "SEC-002", "title": "U", "severity": "P2"}], {"SEC-001": {"category": "A"}, "SEC-002": {"category": "B"}})
+        self.render(doc, text)
+        path = os.path.join(self.d, "report.md")
+        with open(path) as fh:
+            md = fh.read()
+        with open(path, "w") as fh:
+            fh.write(md.replace("### SEC-002", "### Removed"))
+        self.assertIn("SEC-002 (P2) has no section", run("check_report.py", self.d).stdout)
+
+    def test_inline_code_and_long_fences_are_kept(self):
+        f = {"id": "SEC-001", "title": "T", "severity": "P1",
+             "description": "The state is `Stage: 1) Ready; 2) Done` and never changes. It is read by `a. B`.",
+             "poc": "`````\nout\n````\nmore\n`````", "fixDiff": "+ a\n````\n+ b"}
+        doc, text = audit([f], {"SEC-001": {"category": "State"}})
+        high = self.section(self.render(doc, text)[0], "4. ")
+        self.assertIn("The state is `Stage: 1) Ready; 2) Done` and never changes. It is read by `a. B`.", high)
+        self.assertIn("`````\nout\n````\nmore\n`````", high)
+        self.assertIn("`````diff\n+ a\n````\n+ b\n`````", high)
+
+    def test_low_rows_count_only_in_the_low_table(self):
+        doc, text = audit([{"id": "SEC-001", "title": "L", "severity": "P3", "recommendation": "Fix."}])
+        text["invariantTests"] = [{"table": {"columns": ["ID", "Property"], "rows": [["SEC-001", "holds"]]}}]
+        md, _ = self.render(doc, text)
+        path = os.path.join(self.d, "report.md")
+        with open(path, "w") as fh:
+            fh.write(md.replace("| SEC-001 | L |", "| x | L |"))
+        self.assertIn("SEC-001 (P3) has no row in the Low table", run("check_report.py", self.d).stdout)
+
+    def test_trail_shows_false_positives_and_language_scope(self):
+        doc, text = audit([{"id": "SEC-001", "title": "T", "severity": "P2", "status": "false-positive", "verification": "Guarded at a.ts:3."}])
+        del doc["project"]["language"]
+        text["language"] = "zh"
+        md, trail = self.render(doc, text)
+        self.assertIn("# 安全审计报告", md)
+        self.assertIn("# Audit trail", trail)
+        self.assertIn("False positive", trail)
+        self.assertIn("Guarded at a.ts:3.", trail)
+
+    def test_medium_brief_falls_back_to_the_opening_sentences(self):
+        doc, text = audit([{"id": "SEC-001", "title": "Fee", "severity": "P2", "description": LONG}], {"SEC-001": {"category": "Fees"}})
+        medium = self.section(self.render(doc, text)[0], "5. ")
+        self.assertIn("The vault credits the deposit before the transfer settles", medium)
+        self.assertLess(len(medium), len(LONG))
+
+    def test_audit_internals_in_a_medium_are_caught(self):
+        doc, text = audit([{"id": "SEC-001", "title": "Fee", "severity": "P2", "description": "Per WEB-12 the fee is skipped."}],
+                          {"SEC-001": {"category": "Fees"}})
+        self.render(doc, text)
+        r = run("check_report.py", self.d)
+        self.assertIn("checklist item id WEB-12", r.stdout)
+
+    def test_category_is_required_down_to_medium(self):
+        doc, text = audit([{"id": "SEC-001", "title": "Fee", "severity": "P2"}, {"id": "SEC-002", "title": "Event", "severity": "P3"}])
+        for name in (("findings.json", doc), ("report-text.json", text)):
+            with open(os.path.join(self.d, name[0]), "w") as f:
+                json.dump(name[1], f)
+        r = run("render_report.py", self.d)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("SEC-001", r.stdout)
+        self.assertNotIn("SEC-002", r.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.d, "report.md")))
+
+    def test_report_text_from_before_the_single_report(self):
+        doc, _ = audit([{"id": "SEC-001", "title": "Fee", "severity": "P1", "confidence": "needs-verification"}])
+        old = {"client": {"summary": "Old summary.", "findings": {"SEC-001": {"category": "Fees", "description": "Plain words."}}},
+               "internal": {"verify": {"SEC-001": "Check the token decimals."},
+                            "appendices": [{"kind": "authz-matrix", "title": "Authorization matrix", "notApplicable": "no routes"}]}}
+        md, trail = self.render(doc, old)
+        for x in ("Old summary.", "Plain words.", "Check the token decimals."):
+            self.assertIn(x, md)
+        self.assertIn("Authorization matrix", trail)
 
 
 if __name__ == "__main__":

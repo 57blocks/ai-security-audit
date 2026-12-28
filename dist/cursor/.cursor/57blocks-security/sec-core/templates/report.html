@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Page shell for both reports. render_report.py fills {{LANG}}, {{TITLE}} and {{BODY}}; do not fill it by hand.
+<!-- Page shell for the report. render_report.py fills the LANG, TITLE and BODY placeholders; do not fill it by hand.
      Use the browser's "Print -> Save as PDF" to get a PDF. -->
 <html lang="{{LANG}}">
 <head>
@@ -22,7 +22,7 @@
   th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
   th { color:var(--muted); font-weight:600; }
   code { font:13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background:#f3f4f6; padding:1px 4px; border-radius:3px; }
-  .sev { display:inline-block; padding:1px 8px; border-radius:10px; color:#fff; font-size:12px; font-weight:600; }
+  .sev { display:inline-block; padding:1px 8px; border-radius:10px; color:#fff; font-size:12px; font-weight:600; white-space:nowrap; }
   .sev.p0 { background:var(--p0); } .sev.p1 { background:var(--p1); }
   .sev.p2 { background:var(--p2); } .sev.p3 { background:var(--p3); }
   .finding { border:1px solid var(--line); border-left-width:4px; border-radius:8px; padding:4px 16px 12px; margin:16px 0; }
@@ -35,8 +35,17 @@
   td code, li code, p code { word-break:break-word; }
   .note { color:var(--muted); border-left:3px solid var(--line); padding-left:12px; }
   table.hardening td:nth-child(3) { word-break:break-all; }
-  .disclaimer { color:var(--muted); font-size:13px; border-top:1px solid var(--line); margin-top:48px; padding-top:16px; }
-  @media print { main { padding:0; } .finding { break-inside:avoid; } }
+  .disclaimer { color:var(--muted); font-size:13px; }  /* under its own h2, which draws the rule */
+  .field { margin:14px 0 0; }
+  .field h4 { margin:0 0 6px; font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); }
+  .field .body { margin-left:4px; padding-left:14px; border-left:2px solid var(--line); }
+  .field .body p { margin:0 0 8px; }
+  .field .body ol, .field .body ul { margin:4px 0 10px; padding-left:22px; }
+  .field .body li { margin:0 0 6px; }
+  .field .body li > p { margin:0 0 6px; }
+  .field .body li > ol, .field .body li > ul { margin:2px 0 8px; }
+  .field .body pre { margin:8px 0 4px; }
+  @media print { main { padding:0; } .finding.p2 { break-inside:avoid; } .field h4, .finding h3 { break-after:avoid; } }
 </style>
 </head>
 <body>

@@ -11,4 +11,4 @@ Use with [SKILL.md](../SKILL.md), lens 6. A contract states its own rules throug
 6. **Checkpoints**: for each accumulator (reward index, interest index, fee growth, TWAP cumulative), list every write to the balances it multiplies. Each such write must settle the accumulator first (W3-24); a write that resets the user's snapshot without settling is a candidate (bench evm-3).
 
 ## What to write
-Put the matrix in the internal report appendix next to the funds/accounting write table: variable, writers, guards per writer, lifted rules, gaps and their outcome (SEC-xxx or dismissed with the reason).
+Put the matrix in the audit-trail appendix next to the funds/accounting write table: variable, writers, guards per writer, lifted rules, gaps and their outcome (SEC-xxx or dismissed with the reason).

@@ -14,6 +14,6 @@ Use with [SKILL.md](../SKILL.md) and the threat-model invariants from sec-audit 
 5. **Reproduce**: turn each violation into a `test_repro_*` test with the concrete values and sender order (from the seed's replay or the PRNG iteration index). The repro is the PoC ([poc-guide.md](poc-guide.md)).
 
 ## What to write
-The internal report appendix "Invariants and fuzzing": each property, its tag, operations and senders, iterations or seed, the result (held / violated → C id) and tool versions. The client report lists the SHOULD-HOLD properties that held, with iteration counts, never "proven"; claims that need a proof go to [method-prover.md](method-prover.md).
+The audit-trail appendix "Invariants and fuzzing": each property, its tag, operations and senders, iterations or seed, the result (held / violated → C id) and tool versions. The client report lists the SHOULD-HOLD properties that held, with iteration counts, never "proven"; claims that need a proof go to [method-prover.md](method-prover.md).
 
 Sources: `sui move test --help` and a local `#[random_test]` run (sui 1.79.0), `sui::test_scenario`, `sui::clock`, `sui::coin` in MystenLabs/sui@46f1856 (sui-framework); `aptos move test --help` (aptos 9.5.1), `aptos_framework::timestamp` in aptos-labs/aptos-core@a314375; rewritten.

@@ -12,7 +12,7 @@ EVM contracts: live mode means a local fork, never a transaction to a real netwo
 ## Setup
 1. Find the documented way to run the app (README, `docker-compose.yml`, `Makefile`, `package.json` scripts, `manage.py runserver`). Prefer a compose file with its own database. Use the project's example env file; generate local secrets; never use real credentials found in the repo.
 2. Seed two tenants with two ordinary users each (A1, A2 in tenant A; B1 in tenant B), plus one admin if the app needs one to bootstrap. Use the app's own signup or seed command, not direct database writes, so the normal defaults apply.
-3. Record the exact start command, versions and seeded accounts in the internal report appendix ("Live environment").
+3. Record the exact start command, versions and seeded accounts in the audit-trail appendix ("Live environment").
 
 ## Allowed checks (harmless effect only)
 | Class | How to confirm live |

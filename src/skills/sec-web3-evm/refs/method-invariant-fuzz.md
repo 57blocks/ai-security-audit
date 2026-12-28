@@ -16,5 +16,5 @@ Use with [SKILL.md](../SKILL.md) and the threat-model invariants from sec-audit 
 5. **Shrink and reproduce**: for each violation, turn the shrunk call sequence into a `test_repro_*` unit test under `test/poc/`, replaying `vm.warp`/`vm.roll` as in the trace. The repro is the PoC for the finding.
 
 ## What to write
-- The internal report appendix "Invariants and fuzzing": each property, its tag, the handler functions, runs and depth, the result (held / violated → C id), and the tool versions.
-- The client report lists the SHOULD-HOLD properties that held, with run counts, so the client can keep them in CI. It never says a property "is proven": fuzzing only failed to find a counterexample.
+- The audit-trail appendix "Invariants and fuzzing": each property, its tag, the handler functions, runs and depth, the result (held / violated → C id), and the tool versions.
+- The report lists the SHOULD-HOLD properties that held, with run counts, so the client can keep them in CI. It never says a property "is proven": fuzzing only failed to find a counterexample.

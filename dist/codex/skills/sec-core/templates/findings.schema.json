@@ -167,7 +167,7 @@
           "impact": { "type": "string" },
           "poc": { "type": "string", "description": "PoC test file path or steps" },
           "recommendation": { "type": "string" },
-          "fixDiff": { "type": "string", "description": "Minimal diff of the suggested fix (shown only in the internal report)" },
+          "fixDiff": { "type": "string", "description": "Minimal diff of the suggested fix (shown under the P0/P1 findings of the report)" },
           "source": { "enum": ["scanner", "manual-review", "scanner+review"] },
           "scannerRule": { "type": "string" },
           "cvss": { "type": "string", "pattern": "^CVSS:4\\.0/", "description": "CVSS 4.0 base vector; required for P0/P1 (sec-core severity.md)" },

@@ -32,4 +32,4 @@ Every trace through a check or a state change is tried against these inputs and 
 - the other door: another API version, another transport, another role, another tenant, the admin panel, the importer, the background job
 
 ## 4. Lifecycle walk
-Pick one protected object (a document, an order, an account) and follow it: create → share → cache, index, feed, export, backup → import or restore → change owner or permissions → suspend, delete → restore. At each step ask whether the owner, tenant and visibility conditions are still applied, and whether a copy survives the change. Write the walk into the internal report appendix.
+Pick one protected object (a document, an order, an account) and follow it: create → share → cache, index, feed, export, backup → import or restore → change owner or permissions → suspend, delete → restore. At each step ask whether the owner, tenant and visibility conditions are still applied, and whether a copy survives the change. Write the walk into the audit-trail appendix.

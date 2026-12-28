@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""Render the client and internal audit reports, as Markdown and HTML, from data.
+"""Render the audit report, as Markdown and HTML, and the audit trail, from data.
 
 Usage: python3 render_report.py [security-audit-dir]
 
 Inputs:
   <dir>/findings.json     findings, scope, tools, dismissed, threatModel, coverage
   <dir>/report-text.json  the prose the auditor writes (templates/report-text.md):
-                          summaries, client wording of each finding, limitations and
-                          the internal appendices as text, bullet, table and code blocks
-Writes report-client.md, report-client.html, report-internal.md and
-report-internal.html in <dir>. Everything countable (severity counts, coverage, scope,
-the hardening table, scanner triage, dismissed items, out-of-scope findings, knowledge
-pack gaps) comes from findings.json; the prose fields only add words. Text is escaped
-for each format, so "<id>", "|" and "*" in prose survive; inline `code` and **bold**
-are kept. Exits 1, writing nothing, when a client-facing finding has no category in
-words or report-text.json names an unknown finding id.
+                          the summary, the reader's wording of each finding, limitations,
+                          and the audit-trail appendices as text, bullet, table and code blocks
+Writes <dir>/report.md and <dir>/report.html, the one report to deliver: Critical and High
+findings in full, each Medium finding in one short paragraph, Low findings one line each in a
+table. Writes <dir>/audit-trail/appendices.md, the audit's working records (scanner triage,
+dismissed candidates, threat model, review appendices, knowledge pack gaps, per-finding
+records) that check_report.py reads and the report does not show. Everything countable
+(severity counts, coverage, scope, tables) comes from findings.json; the prose fields only
+add words. Text is escaped for each format, so "<id>", "|" and "*" in prose survive; inline
+`code` and **bold** are kept. Exits 1, writing nothing, when a Critical, High or Medium
+finding has no category in words or report-text.json names an unknown finding id.
 """
 
 import html
@@ -24,7 +26,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from report_common import outside_scope  # noqa: E402
+from report_common import TRAIL, outside_scope, text_parts  # noqa: E402
 
 ORDER = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 SEC_NUM = re.compile(r"SEC-(\d+)")
@@ -32,26 +34,21 @@ L10N = {
     "en": {
         "sev": {"P0": "Critical", "P1": "High", "P2": "Medium", "P3": "Low"},
         "status": {"open": "Open", "fixed": "Fixed", "accepted-risk": "Acknowledged", "false-positive": "False positive"},
-        "client_title": "Security Assessment Report — {name}",
-        "internal_title": "Security Audit Report (internal) · {name}",
+        "title": "Security Audit Report — {name}",
+        "trail_title": "Audit trail — {name}",
+        "trail_note": "Working records of the audit for the audit team: scanner triage, dismissed candidates, threat model and review appendices. The report to deliver is report.md, one directory up.",
         "meta": "**Prepared by** 57Blocks · **For** {client} · **Date** {date} · **Commit** `{commit}`",
-        "internal_note": "For internal use by the 57blocks project team only. Contains fix code and raw scanner triage; do not send to the client.",
-        "h_summary": "1. Executive Summary", "h_scope": "2. Scope", "h_limits": "Limitations",
-        "h_overview": "3. System Overview & Trust Model", "h_findings": "4. Findings",
-        "h_hardening": "Hardening Recommendations (Low)", "h_central": "Centralization Risks",
-        "h_invariants": "Invariant Tests", "h_levels": "5. Severity Classification", "h_disclaimer": "6. Disclaimer",
+        "h_summary": "1. Summary", "h_scope": "2. Scope and limitations", "h_limits": "Limitations",
+        "h_overview": "3. System overview and trust model", "h_high": "4. Critical and High findings",
+        "h_medium": "5. Medium findings", "h_low": "6. Low findings", "h_central": "Centralization risks",
+        "h_invariants": "Invariant tests", "h_levels": "7. Severity classification", "h_disclaimer": "8. Disclaimer",
         "count_cols": ["Severity", "Found", "Fixed", "Acknowledged", "Open", "Of which unverified"],
         "proof": {"test": "Verified by test", "live": "Verified on a running instance", "trace": "Traced in code",
                   "unverified": "Needs verification"},
-        "priority": "Highest-priority findings:",
-        "priority_count": "{n} Critical/High findings are open; they are listed in the detailed findings report.",
-        "summary_note": "This report gives the overall result only. The detailed findings (locations, descriptions and fixes) are documented separately for the people responsible for fixing them.",
-        "summary_shared": "Findings described in this report: {ids}. The remaining findings are counted above and provided separately.",
-        "h_bycat": "Findings by category",
-        "cat_cols": ["Category", "Critical", "High", "Medium", "Low"],
-        "cat_hardening": "Hardening",
+        "priority": "Fix first:",
         "scope_repo": "Paths in scope", "scope_commit": "Commit", "scope_out": "Out of scope",
         "scope_method": "Methodology: automated analysis ({tools}) + AI-assisted multi-perspective manual review + adversarial verification of every Critical/High finding.",
+        "scope_trail": "The audit's working records (coverage, review tables, dismissed candidates) are in `audit-trail/appendices.md`.",
         "coverage": "Coverage: {read} of {total} files read in full ({pct}% of in-scope lines); {ep} entry points reviewed; {shards}; {left} files not read in full.",
         "coverage_ep": "{r} of {t}", "coverage_shards": "{n} review shards", "coverage_single": "one review shard",
         "lim_uncovered": "{n} files ({lines} lines) were read only along traced call paths, not line by line: {files}.",
@@ -66,11 +63,15 @@ L10N = {
         "lim_verify": "{n} findings are traced in code but depend on facts outside the repository and are marked as needing verification: {ids}.",
         "lim_none": "None.",
         "f_cols": ["Severity", "Verification", "Status", "Category", "Location"],
-        "f_desc": "Description", "f_other": "Other locations", "f_impact": "Impact", "f_exploit": "Exploit Scenario",
-        "f_rec": "Recommendation", "f_res": "Resolution", "f_notreval": "Carried over from the previous audit; its files were not read in full this time, so it was not re-checked.",
+        "f_desc": "Description", "f_other": "Other locations", "f_impact": "Impact", "f_exploit": "Exploit scenario",
+        "f_poc": "Proof", "f_rec": "Recommendation", "f_res": "Resolution", "f_why": "Why this severity",
+        "f_notreval": "Carried over from the previous audit; its files were not read in full this time, so it was not re-checked.",
+        "notreval_short": "carried over, not re-checked",
+        "m_intro": "Each Medium finding in brief: where it is, what goes wrong, and the fix.",
+        "m_fix": "Fix",
         "h_cols": ["ID", "Title", "Location", "Recommendation", "Status"],
         "c_cols": ["Role", "Power", "If compromised or malicious", "Mitigation"],
-        "res_fixed": "Fixed in {commit}. {verification}", "res_accepted": "Accepted by {who}: {why}", "res_open": "Open.",
+        "res_fixed": "Fixed in {commit}. {verification}", "res_accepted": "Accepted by {who}: {why}", "res_open": "Open.", "res_open_note": "Open. Last fix attempt: {note}",
         "levels": [("Critical", "Direct, irreversible loss of funds, full privilege takeover or large-scale data exposure with no special preconditions."),
                    ("High", "Loss of funds, privilege escalation or sensitive data exposure that needs some precondition (a configuration, timing or routine operation)."),
                    ("Medium", "Limited impact, or needs high privileges or several preconditions."),
@@ -79,14 +80,13 @@ L10N = {
         "disclaimer": "This assessment was performed with AI-assisted tooling and reflects the code at the commit listed above. It is not a guarantee that the code is free of vulnerabilities and does not replace an independent professional audit.",
         "i_rows": ["Scope", "Commit", "Date", "Domains", "Verdict"],
         "i_excluded": "excluded", "i_verdict_block": "deliver after fixing the open P0/P1 findings", "i_verdict_ok": "deliverable",
-        "h_must": "1. Must fix (P0 / P1)", "h_should": "2. Should fix (P2 / P3)", "h_tools": "3. Scanner result triage",
-        "h_dismissed": "4. Dismissed suspected issues", "h_tm": "5. Threat model summary", "h_app": "6. Audit appendices",
-        "h_gaps": "7. Knowledge pack gaps", "h_ilim": "8. Limitations",
-        "verify_intro": "Traced in code but not yet proven; they count toward the verdict until checked:",
-        "verify_cols": ["ID", "Title", "What a person must check"],
-        "i_loc": "Location", "i_meta": "Category", "i_issue": "Issue", "i_exploit": "Exploit path", "i_impact": "Impact",
-        "i_poc": "PoC", "i_fix": "Fix", "i_rationale": "Severity rationale", "i_cvss": "CVSS", "i_status": "Status",
-        "i_onefix": "One-step fix", "i_conf": "confidence", "i_source": "source", "i_pockind": "PoC kind",
+        "verify_intro": "Traced in code but not yet proven; confirm these facts before relying on the severity:",
+        "verify_cols": ["ID", "Title", "What to confirm"],
+        "t_tools": "1. Scanner result triage", "t_dismissed": "2. Dismissed suspected issues", "t_tm": "3. Threat model",
+        "t_app": "4. Audit appendices", "t_gaps": "5. Knowledge pack gaps", "t_notes": "6. Limitations and notes",
+        "t_records": "7. Finding records",
+        "i_meta": "Item", "i_rationale": "Severity rationale", "i_cvss": "CVSS",
+        "i_conf": "confidence", "i_source": "source", "i_pockind": "PoC kind",
         "t_cols": ["Tool", "Version", "Status", "Raw results", "Confirmed", "Dismissed", "Notes"],
         "d_cols": ["Suspected issue", "Location", "Reason dismissed"],
         "tm_assets": "Assets", "tm_roles": "Privileged roles", "tm_bounds": "Trust boundaries",
@@ -101,25 +101,20 @@ L10N = {
     "zh": {
         "sev": {"P0": "严重", "P1": "高危", "P2": "中危", "P3": "低危"},
         "status": {"open": "待修复", "fixed": "已修复", "accepted-risk": "已接受风险", "false-positive": "误报"},
-        "client_title": "安全评估报告 — {name}",
-        "internal_title": "安全审计报告（内部）· {name}",
+        "title": "安全审计报告 — {name}",
+        "trail_title": "审计过程记录 — {name}",
+        "trail_note": "审计团队使用的工作记录：扫描器分拣、已排除的疑似问题、威胁模型与审查附录。交付的报告是上一级目录的 report.md。",
         "meta": "**出具方** 57Blocks · **客户** {client} · **日期** {date} · **Commit** `{commit}`",
-        "internal_note": "仅供 57blocks 项目组内部使用，含修复代码与扫描器原始分拣，不要直接发给客户。",
-        "h_summary": "1. 摘要", "h_scope": "2. 范围", "h_limits": "局限",
-        "h_overview": "3. 系统概览与信任模型", "h_findings": "4. 发现",
-        "h_hardening": "加固建议（低危）", "h_central": "中心化风险",
-        "h_invariants": "不变量测试", "h_levels": "5. 级别说明", "h_disclaimer": "6. 免责声明",
+        "h_summary": "1. 摘要", "h_scope": "2. 范围与局限", "h_limits": "局限",
+        "h_overview": "3. 系统概览与信任模型", "h_high": "4. 严重与高危问题",
+        "h_medium": "5. 中危问题", "h_low": "6. 低危问题", "h_central": "中心化风险",
+        "h_invariants": "不变量测试", "h_levels": "7. 级别说明", "h_disclaimer": "8. 免责声明",
         "count_cols": ["级别", "发现", "已修复", "已接受风险", "待修复", "其中待确认"],
         "proof": {"test": "已用测试验证", "live": "已在运行环境验证", "trace": "代码追踪成立", "unverified": "待确认"},
-        "priority": "最需要优先处理的问题：",
-        "priority_count": "{n} 个严重 / 高危问题尚未修复，详见单独提供的问题明细报告。",
-        "summary_note": "本报告只给出整体结论。逐条的问题明细（位置、描述与修复建议）另有单独文档，供负责修复的人员使用。",
-        "summary_shared": "本报告中详细说明的问题：{ids}。其余问题只计入上方统计，明细单独提供。",
-        "h_bycat": "按类别统计",
-        "cat_cols": ["类别", "严重", "高危", "中危", "低危"],
-        "cat_hardening": "加固",
+        "priority": "优先修复：",
         "scope_repo": "范围内路径", "scope_commit": "代码版本", "scope_out": "范围外",
         "scope_method": "方法：自动化分析（{tools}）+ AI 辅助的多视角人工审查 + 对每个严重 / 高危问题的对抗性复核。",
+        "scope_trail": "审计过程记录（覆盖率、审查表格、已排除的疑似问题）在 `audit-trail/appendices.md`。",
         "coverage": "覆盖：{total} 个文件中 {read} 个逐行通读（占范围内代码行的 {pct}%）；接口入口 {ep}已审查；{shards}；{left} 个文件未逐行通读。",
         "coverage_ep": "{t} 个中 {r} 个", "coverage_shards": "分 {n} 个分片审查", "coverage_single": "单一分片审查",
         "lim_uncovered": "{n} 个文件（{lines} 行）只沿接口调用路径审查，未逐行通读：{files}。",
@@ -135,10 +130,14 @@ L10N = {
         "lim_none": "无。",
         "f_cols": ["级别", "验证", "状态", "类别", "位置"],
         "f_desc": "描述", "f_other": "其他位置", "f_impact": "影响", "f_exploit": "利用场景",
-        "f_rec": "建议", "f_res": "处理情况", "f_notreval": "沿用上次审计的记录；本次未逐行通读其所在文件，未重新核查。",
+        "f_poc": "验证", "f_rec": "修复建议", "f_res": "处理情况", "f_why": "定级理由",
+        "f_notreval": "沿用上次审计的记录；本次未逐行通读其所在文件，未重新核查。",
+        "notreval_short": "沿用上次记录，未重新核查",
+        "m_intro": "每个中危问题简要说明：位置、问题和修复方法。",
+        "m_fix": "修复",
         "h_cols": ["ID", "标题", "位置", "建议", "状态"],
         "c_cols": ["角色", "权力", "被盗用或作恶时的后果", "缓解措施"],
-        "res_fixed": "已在 {commit} 修复。{verification}", "res_accepted": "由 {who} 接受风险：{why}", "res_open": "待修复。",
+        "res_fixed": "已在 {commit} 修复。{verification}", "res_accepted": "由 {who} 接受风险：{why}", "res_open": "待修复。", "res_open_note": "待修复。上次修复尝试：{note}",
         "levels": [("严重", "无特殊前提即可造成直接、不可逆的资金损失、全站越权或大规模数据泄露。"),
                    ("高危", "造成资金损失、越权或敏感数据泄露，但需要一定前提（特定配置、时序或常规操作）。"),
                    ("中危", "影响有限，或需要较高权限 / 较多前提。"),
@@ -147,14 +146,13 @@ L10N = {
         "disclaimer": "本评估借助 AI 辅助工具完成，结论基于上述代码版本。本报告不保证代码不存在漏洞，也不能替代独立的专业审计。",
         "i_rows": ["范围", "Commit", "日期", "领域", "结论"],
         "i_excluded": "排除", "i_verdict_block": "修复未关闭的 P0/P1 后方可交付", "i_verdict_ok": "可交付",
-        "h_must": "1. 必须修复（P0 / P1）", "h_should": "2. 建议修复（P2 / P3）", "h_tools": "3. 扫描器结果分拣",
-        "h_dismissed": "4. 已排除的疑似问题", "h_tm": "5. 威胁模型摘要", "h_app": "6. 审计附录",
-        "h_gaps": "7. 知识包缺口", "h_ilim": "8. 局限",
-        "verify_intro": "以下问题已在代码中追踪但尚未证实，核实前计入结论：",
-        "verify_cols": ["ID", "标题", "需要人工核实的事实"],
-        "i_loc": "位置", "i_meta": "类别", "i_issue": "问题", "i_exploit": "利用路径", "i_impact": "影响",
-        "i_poc": "PoC", "i_fix": "修复", "i_rationale": "定级理由", "i_cvss": "CVSS", "i_status": "状态",
-        "i_onefix": "一键修复", "i_conf": "置信度", "i_source": "来源", "i_pockind": "验证方式",
+        "verify_intro": "以下问题已在代码中追踪但尚未证实，依赖其级别前请先确认：",
+        "verify_cols": ["ID", "标题", "需要确认的事实"],
+        "t_tools": "1. 扫描器结果分拣", "t_dismissed": "2. 已排除的疑似问题", "t_tm": "3. 威胁模型",
+        "t_app": "4. 审计附录", "t_gaps": "5. 知识包缺口", "t_notes": "6. 局限与备注",
+        "t_records": "7. 问题记录",
+        "i_meta": "条目", "i_rationale": "定级理由", "i_cvss": "CVSS",
+        "i_conf": "置信度", "i_source": "来源", "i_pockind": "验证方式",
         "t_cols": ["工具", "版本", "状态", "原始结果", "确认为真", "已排除", "说明"],
         "d_cols": ["疑似问题", "位置", "排除理由"],
         "tm_assets": "资产", "tm_roles": "特权角色", "tm_bounds": "信任边界",
@@ -228,6 +226,204 @@ def html_inline(text):
     return "".join(out).replace("\n", "<br>")
 
 
+# ---------- long finding text cut into paragraphs, labelled lines and lists ----------
+# A list marker opens the text or follows a sentence end, colon or semicolon: "set the fee to 1. Then …" and
+# "option (a) is cheap" are prose, not lists
+MARK_START = r"(?:^|(?<=[.!?:;。！？：；]\s)|(?<=[。！？：；]))"
+LETTER = re.compile(MARK_START + r"[(（]([a-h])[)）]\s*")
+STEP = re.compile(MARK_START + r"(\d{1,2})[.)）](?=\s)")
+SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9`(\"'])|(?<=[。！？])")
+LABEL = re.compile(r"^((?:[A-Z][\w/-]*)(?: [\w/-]+){0,3}|[\u4e00-\u9fff]{2,8})(\s*[(（][^)）]{0,80}[)）])?\s*(?::(?=\s)|：)\s*")
+LIST_LINE = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
+# A chunk that is code or tool output, kept as it is: a diff, indented lines, a shell prompt, test-runner lines
+CODE_LINE = re.compile(r"^(?:\s{2,}\S|\t|[+@]|diff |\$ |> |\[(?:PASS|FAIL|OK|ERROR)\])")
+
+
+def bold_label(t):
+    """"Preconditions: …" → "**Preconditions:** …", so a labelled line reads as one."""
+    m = LABEL.match(t)
+    if not m or "`" in m.group(0) or "**" in t[:m.end()] or not t[m.end():].strip():
+        return t
+    return f"**{m.group(0).strip()}** {t[m.end():]}"
+
+
+ORDINAL = re.compile(r"(?:^|(?<=\s))(First|Second|Third|Fourth|Fifth|Sixth|第一|第二|第三|第四|第五|第六)[,，:：]\s*")
+ORDINALS = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth"]
+ORDINALS_ZH = ["第一", "第二", "第三", "第四", "第五", "第六"]
+
+
+def masked(text):
+    """The text with the inside of each inline `code` span blanked out (same length), so list markers, sentence ends
+    and ordinals are looked for in prose only; positions found in it index the original text."""
+    return re.sub(r"`[^`\n]*`", lambda m: "`" + "\x01" * (len(m.group(0)) - 2) + "`", text)
+
+
+def sentences(text):
+    """The sentences of a text, split outside inline code."""
+    cuts = [m.end() for m in SENTENCE.finditer(masked(text))]
+    return [text[a:b] for a, b in zip([0] + cuts, cuts + [len(text)])]
+
+
+def fence_for(body):
+    """A Markdown fence longer than any backtick run in the body."""
+    return "`" * max(3, max((len(r) for r in re.findall(r"`+", body)), default=0) + 1)
+
+
+def item(text, size=420):
+    """One list item: a string when short; else blocks, with a First/Second/Third run as a nested list."""
+    text = text.strip()
+    marks, want = [], 0
+    for m in ORDINAL.finditer(masked(text)):
+        if want < 6 and m.group(1) in (ORDINALS[want], ORDINALS_ZH[want]):
+            marks.append(m)
+            want += 1
+    if len(marks) >= 2:
+        head = text[:marks[0].start()].strip()
+        subs = [text[m.end():(marks[i + 1].start() if i + 1 < len(marks) else len(text))].strip() for i, m in enumerate(marks)]
+        return (paragraphs(head, size) if head else []) + [("ol", [bold_label(x) for x in subs])]
+    if len(text) <= size:
+        return bold_label(text)
+    return paragraphs(text, size)
+
+
+def sequence(rx, text, first):
+    """Matches of `rx` that number items in order from `first` (a, b, c… or 1, 2, 3…); [] below two."""
+    out, want = [], first
+    for m in rx.finditer(masked(text)):
+        if m.group(1) == want:
+            out.append(m)
+            want = chr(ord(want) + 1) if want.isalpha() else str(int(want) + 1)
+    return out if len(out) >= 2 else []
+
+
+def paragraphs(text, size=420):
+    """Sentences grouped into paragraphs of about `size` characters; a labelled sentence starts its own."""
+    out, cur = [], ""
+    for sent in (x.strip() for x in sentences(text) if x.strip()):
+        if cur and (LABEL.match(sent) or len(cur) + len(sent) > size):
+            out.append(cur)
+            cur = ""
+        cur = (cur + " " + sent).strip()
+    if cur:
+        out.append(cur)
+    return [("p", bold_label(p)) for p in out]
+
+
+def fold(text):
+    """Whitespace runs folded to one space outside inline `code`, which keeps its spacing."""
+    return "".join(p if p.startswith("`") else re.sub(r"\s+", " ", p) for p in re.split(r"(`[^`\n]*`)", str(text))).strip()
+
+
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*([\w+-]*)\s*$")
+
+
+def lines_to_blocks(lines):
+    """Blocks for the lines of one blank-line-separated chunk: a chunk that is mostly code or tool output is a code
+    block; otherwise list lines (with their indented continuation lines) are lists, and the other lines are
+    paragraphs that keep their breaks."""
+    if len(lines) > 1 and 2 * sum(bool(CODE_LINE.match(l)) for l in lines) >= len(lines):
+        return [("code", "\n".join(lines), "diff" if all(re.match(r"^[-+ @]|^diff ", l) for l in lines) else "")]
+    groups = []  # [kind, [entries]]; kind "list" holds item texts, "p" holds lines
+    for line in lines:
+        if LIST_LINE.match(line):
+            if not groups or groups[-1][0] != "list":
+                groups.append(["list", [], "ol" if re.match(r"^\s*\d", line) else "ul"])
+            groups[-1][1].append(LIST_LINE.sub("", line).strip())
+        elif line[:1].isspace() and groups and groups[-1][0] == "list":
+            groups[-1][1][-1] += " " + line.strip()  # continuation of the item above
+        else:
+            if not groups or groups[-1][0] != "p":
+                groups.append(["p", []])
+            groups[-1][1].append(line.strip())
+    blocks = []
+    for g in groups:
+        if g[0] == "list":
+            blocks.append((g[2], [bold_label(x) for x in g[1]]))
+        elif len(g[1]) == 1:
+            blocks += paragraphs(g[1][0])
+        else:
+            blocks.append(("p", "\n".join(bold_label(x) for x in g[1])))
+    return blocks
+
+
+def structure(text):
+    """Blocks for one field: fenced code kept whole, the auditor's own line breaks and list lines when the text has
+    them, else lists from inline (a) (b) (c) or 1) 2) 3) sequences, and paragraphs of a few sentences with labels in
+    bold."""
+    text = str(text).strip()
+    if "\n" in text:
+        blocks, chunk, fence, code = [], [], None, []
+        for line in text.splitlines() + [""]:
+            m = FENCE.match(line)
+            if fence is not None:
+                if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2):
+                    blocks.append(("code", "\n".join(code), lang))
+                    fence, code = None, []
+                else:
+                    code.append(line.rstrip())
+                continue
+            if m:
+                if chunk:
+                    blocks += lines_to_blocks(chunk)
+                    chunk = []
+                fence, lang = m.group(1), m.group(2)
+            elif line.strip():
+                chunk.append(line.rstrip())
+            elif chunk:
+                blocks += lines_to_blocks(chunk)
+                chunk = []
+        if fence is not None and code:  # an unclosed fence: keep what it held
+            blocks.append(("code", "\n".join(code), lang))
+        return blocks
+    text = fold(text)
+    for rx, first, kind in ((LETTER, "a", "ul"), (STEP, "1", "ol")):
+        marks = sequence(rx, text, first)
+        if not marks:
+            continue
+        blocks = paragraphs(text[:marks[0].start()]) if text[:marks[0].start()].strip() else []
+        items = [text[m.end():(marks[i + 1].start() if i + 1 < len(marks) else len(text))].strip()
+                 for i, m in enumerate(marks)]
+        # Labelled sentences after the last item ("Result: …") are not part of it
+        last = sentences(items[-1])
+        tail = next((i for i, x in enumerate(last) if i and LABEL.match(x.strip())), None)
+        if tail is not None:
+            items[-1] = " ".join(last[:tail]).strip()
+            rest = " ".join(last[tail:])
+        else:
+            rest = ""
+        blocks.append((kind, [item(x) for x in items if x]))
+        return blocks + (structure(rest) if rest else [])
+    return paragraphs(text)
+
+
+def md_list(part, indent=""):
+    lines = []
+    for i, x in enumerate(part[1], 1):
+        mark = f"{i}. " if part[0] == "ol" else "- "
+        pad = indent + " " * len(mark)
+        if isinstance(x, str):
+            lines.append(indent + mark + md_inline(x))
+            continue
+        first = True
+        for b in x:
+            if b[0] == "p":
+                lines.append((indent + mark if first else "\n" + pad) + md_inline(b[1]))
+            else:
+                lines.append(("" if not first else indent + mark + "\n") + md_list(b, pad))
+            first = False
+    return "\n".join(lines)
+
+
+def html_list(part):
+    items = []
+    for x in part[1]:
+        if isinstance(x, str):
+            items.append(f"<li>{html_inline(x)}</li>")
+        else:
+            items.append("<li>" + "".join(f"<p>{html_inline(b[1])}</p>" if b[0] == "p" else html_list(b) for b in x) + "</li>")
+    return f"<{part[0]}>" + "".join(items) + f"</{part[0]}>"
+
+
 # ---------- a small document model with two writers ----------
 class Doc:
     def __init__(self):
@@ -257,6 +453,15 @@ class Doc:
     def field(self, label, text):
         if text and str(text).strip():
             self.blocks.append(("field", label, str(text).strip()))
+
+    def section(self, label, text, code=None, lang="diff"):
+        """A field of a Critical or High finding: its label as a heading over an indented body, with the text cut
+        into paragraphs, labelled lines and lists (structure())."""
+        parts = structure(text) if text and str(text).strip() else []
+        if code and str(code).strip():
+            parts.append(("code", str(code).rstrip("\n"), lang))
+        if parts:
+            self.blocks.append(("section", label, parts))
 
     def open(self, cls):
         self.blocks.append(("open", cls))
@@ -299,10 +504,20 @@ class Doc:
                     lines.append("| " + " | ".join(md_inline(c, True) for c in cells[:len(cols)]) + " |")
                 out.append("\n".join(lines))
             elif kind == "code":
-                fence = "````" if "```" in b[1] else "```"
+                fence = fence_for(b[1])
                 out.append(f"{fence}{b[2]}\n{b[1]}\n{fence}")
             elif kind == "field":
                 out.append(f"**{md_plain(b[1])}** — " + md_inline(b[2]).replace("\n", "  \n"))
+            elif kind == "section":
+                out.append(f"#### {md_plain(b[1])}")
+                for part in b[2]:
+                    if part[0] == "p":
+                        out.append(md_inline(part[1]).replace("\n", "  \n"))
+                    elif part[0] in ("ol", "ul"):
+                        out.append(md_list(part))
+                    elif part[0] == "code":
+                        fence = fence_for(part[1])
+                        out.append(f"{fence}{part[2]}\n{part[1]}\n{fence}")
         return "\n\n".join(out) + "\n"
 
     def html(self):
@@ -329,6 +544,17 @@ class Doc:
                 out.append(f"<pre><code{lang}>{html.escape(b[1])}</code></pre>")
             elif kind == "field":
                 out.append(f"<p><strong>{html.escape(b[1])}</strong> — {html_inline(b[2])}</p>")
+            elif kind == "section":
+                body = []
+                for part in b[2]:
+                    if part[0] == "p":
+                        body.append(f"<p>{html_inline(part[1])}</p>")
+                    elif part[0] in ("ol", "ul"):
+                        body.append(html_list(part))
+                    elif part[0] == "code":
+                        lang = f' class="language-{html.escape(part[2])}"' if part[2] else ""
+                        body.append(f"<pre><code{lang}>{html.escape(part[1])}</code></pre>")
+                out.append(f'<div class="field"><h4>{html.escape(b[1])}</h4><div class="body">{"".join(body)}</div></div>')
             elif kind == "open":
                 out.append(f'<section class="{b[1]}">')
             elif kind == "close":
@@ -361,11 +587,6 @@ def sort_key(f):
     return (ORDER.get(f.get("severity"), 9), int(m.group(1)) if m else 0)
 
 
-def has_section(f):
-    """P0–P2, and P3 with an exploit path, get their own section; other P3 go in the table."""
-    return f["severity"] != "P3" or bool(str(f.get("exploit") or "").strip())
-
-
 def proof(L, f):
     """How far a finding was proven, as the client sees it. Only a passing PoC or live check
     counts as verified; a P0/P1 without one never shows as verified."""
@@ -382,6 +603,8 @@ def resolution(L, f):
         return L["res_fixed"].format(commit=f.get("fixCommit", "?"), verification=f.get("verification", "")).strip()
     if st == "accepted-risk":
         return L["res_accepted"].format(who=f.get("acceptedBy", "?"), why=f.get("acceptedReason", ""))
+    if str(f.get("verification") or "").strip():  # sec-fix records what still fails after an attempt
+        return L["res_open_note"].format(note=str(f["verification"]).strip())
     return L["res_open"]
 
 
@@ -443,33 +666,41 @@ def coverage_line(L, doc):
         left=files.get("total", 0) - files.get("read", 0))
 
 
-# ---------- client report ----------
-def client_detail(ct):
-    """summary (default): counts and categories only, plus the findings listed in client.share;
-    full: every finding with its location, description and fix."""
-    return "full" if str(ct.get("detail") or "").lower() == "full" else "summary"
+SEV_TAGS = re.compile(r"\s*\[SEV-[a-z0-9-]+\]\s*")  # severity.md downgrade tags: for the checker, not the reader
+SENT_END = re.compile(r"[.!?](?=\s+[A-Z0-9`*(\"'])|[。！？]")
 
 
-def detailed_in_client(ct, f):
-    return client_detail(ct) == "full" or f.get("id") in set(ct.get("share") or [])
+def brief(text, limit=360):
+    """The opening sentences of a text, at most about `limit` characters, on one line."""
+    text = fold(text or "")
+    if len(text) <= limit:
+        return text
+    cut = 0
+    for m in SENT_END.finditer(text):
+        if m.end() > limit:
+            break
+        cut = m.end()
+    if cut:
+        return text[:cut]
+    return text[:limit].rsplit(" ", 1)[0].rstrip(",;:") + " …"
 
 
-def client_report(L, doc, text, findings):
+# ---------- the report ----------
+def report(L, doc, rt, findings):
     proj, scope = doc.get("project") or {}, doc.get("scope") or {}
-    ct = text.get("client") or {}
-    cf = ct.get("findings") or {}
+    cf = rt.get("findings") or {}
     shown = [f for f in findings if f.get("status") != "false-positive"]
-    full = client_detail(ct) == "full"
-    detailed = [f for f in shown if detailed_in_client(ct, f)]
+    word = lambda f, k: (cf.get(f["id"]) or {}).get(k)  # noqa: E731
     d = Doc()
-    d.h(1, L["client_title"].format(name=proj.get("name", "")))
+    d.h(1, L["title"].format(name=proj.get("name", "")))
     d.p(L["meta"].format(client=proj.get("client", ""), date=scope.get("date", ""),
                          commit=str(scope.get("commit", ""))[:12]), "meta")
 
+    # 1. Summary
     d.h(2, L["h_summary"])
     if level_line(L, doc):
         d.p(level_line(L, doc))
-    d.p(ct.get("summary", ""))
+    d.p(rt.get("summary", ""))
     rows = []
     for sev in ORDER:
         fs = [f for f in shown if f["severity"] == sev]
@@ -478,97 +709,114 @@ def client_report(L, doc, text, findings):
                      sum(f.get("confidence") == "needs-verification" for f in fs)])
     d.table(L["count_cols"], rows)
     top = [f for f in shown if f["severity"] in ("P0", "P1") and f.get("status", "open") == "open"]
-    top_shown = [f for f in top if f in detailed]
-    if top_shown:
+    if top:
         d.p(L["priority"])
-        d.ul([f"**{f['id']}** {cf.get(f['id'], {}).get('title') or f['title']}"
-          + L["paren"].format(x=L["sev"][f["severity"]] + " · " + proof(L, f)) for f in top_shown])
-    if len(top_shown) < len(top):
-        d.p(L["priority_count"].format(n=len(top) - len(top_shown)))
-    if not full:
-        # Summary client report (the default): counts by category instead of per-finding details,
-        # so nothing goes to the client that a person has not chosen to share
-        cats = {}
-        for f in shown:
-            c = str(cf.get(f["id"], {}).get("category") or "").strip() or L["cat_hardening"]
-            cats.setdefault(c, {k: 0 for k in ORDER})[f["severity"]] += 1
-        d.h(3, L["h_bycat"])
-        d.table(L["cat_cols"], [[c, *[n[k] for k in ORDER]] for c, n in
-                                sorted(cats.items(), key=lambda kv: [-kv[1][k] for k in ORDER])])
-        if detailed:
-            d.p(L["summary_shared"].format(ids=", ".join(f["id"] for f in detailed)))
+        d.ul([f"**{f['id']}** {word(f, 'title') or f['title']}"
+              + L["paren"].format(x=L["sev"][f["severity"]] + " · " + proof(L, f)) for f in top])
 
+    # 2. Scope and limitations
     d.h(2, L["h_scope"])
     tools = ", ".join(t.get("name", "") for t in doc.get("tools") or []) or "—"
     c = L["colon"]
     d.ul([f"{L['scope_repo']}{c}" + ", ".join(f"`{p}`" for p in scope.get("paths") or []),
           f"{L['scope_commit']}{c}`{scope.get('commit', '')}`",
           (f"{L['scope_out']}{c}" + "; ".join(str(x) for x in scope.get("excluded") or [])) if scope.get("excluded") else "",
-          *(ct.get("scope") or []),
+          *(rt.get("scope") or []),
           level_line(L, doc),
           coverage_line(L, doc),
-          L["scope_method"].format(tools=tools)])
+          L["scope_method"].format(tools=tools),
+          L["scope_trail"]])
     d.h(3, L["h_limits"])
-    lim = auto_limitations(L, doc, shown, True) + list(ct.get("limitations") or [])
+    lim = auto_limitations(L, doc, shown, True) + list(rt.get("limitations") or [])
     d.ul(lim) if lim else d.p(L["lim_none"])
+    if rt.get("invariantTests"):
+        d.h(3, L["h_invariants"])
+        d.blocks_from(rt["invariantTests"])
 
+    # 3. System overview
     d.h(2, L["h_overview"])
-    d.p(ct.get("systemOverview", ""))
+    d.p(rt.get("systemOverview", ""))
 
-    d.h(2, L["h_findings"])
-    if not full:
-        d.p(L["summary_note"])
-    for f in [f for f in detailed if has_section(f)]:
-        c = cf.get(f["id"], {})
+    # 4. Critical and High: in full
+    d.h(2, L["h_high"])
+    high = [f for f in shown if f["severity"] in ("P0", "P1")]
+    nv = [f for f in high if f.get("confidence") == "needs-verification"]
+    if nv:
+        d.p(L["verify_intro"])
+        checks = rt.get("verify") or {}
+        d.table(L["verify_cols"], [[f["id"], word(f, "title") or f["title"], checks.get(f["id"], "")] for f in nv])
+    for f in high:
         locs = f.get("location") or []
         d.open(f"finding {f['severity'].lower()}")
-        d.h(3, f"{f['id']} — {c.get('title') or f['title']}", f["id"])
+        d.h(3, f"{f['id']} — {word(f, 'title') or f['title']}", f["id"])
         d.table(L["f_cols"], [[sev_cell(L, f["severity"]), proof(L, f), L["status"].get(f.get("status", "open"), f.get("status")),
-                               c.get("category", ""), f"`{locs[0]}`" if locs else ""]])
-        d.field(L["f_desc"], c.get("description") or f.get("description"))
+                               word(f, "category") or "", f"`{locs[0]}`" if locs else ""]])
+        d.section(L["f_desc"], word(f, "description") or f.get("description"))
         if len(locs) > 1:
-            d.field(L["f_other"], ", ".join(f"`{x}`" for x in locs[1:]))
-        d.field(L["f_impact"], c.get("impact") or f.get("impact"))
-        d.field(L["f_exploit"], c.get("exploit") or f.get("exploit"))
-        d.field(L["f_rec"], c.get("recommendation") or f.get("recommendation"))
+            d.section(L["f_other"], "\n".join(f"- `{x}`" for x in locs[1:]))
+        d.section(L["f_impact"], word(f, "impact") or f.get("impact"))
+        d.section(L["f_exploit"], word(f, "exploit") or f.get("exploit"))
+        d.section(L["f_poc"], word(f, "poc") or f.get("poc"))
+        d.section(L["f_rec"], word(f, "recommendation") or f.get("recommendation"), f.get("fixDiff"))
+        d.section(L["f_why"], SEV_TAGS.sub(" ", str(word(f, "severityRationale") or f.get("severityRationale") or "")).strip())
+        d.field(L["i_cvss"], f"`{f['cvss']}`" if f.get("cvss") else "")
         d.field(L["f_res"], resolution(L, f) + ((" " + L["f_notreval"]) if f.get("notRevalidated") else ""))
         d.close()
-    hard = [f for f in detailed if not has_section(f)]
-    if hard:
-        d.h(3, L["h_hardening"])
-        d.table(L["h_cols"], [[f["id"], cf.get(f["id"], {}).get("title") or f["title"],
-                               f"`{f['location'][0]}`" if f.get("location") else "",
-                               cf.get(f["id"], {}).get("recommendation") or f.get("recommendation", ""),
-                               L["status"].get(f.get("status", "open"), f.get("status"))] for f in hard], "hardening")
-    cent = ct.get("centralization") or []
-    if full:  # privileged powers are details too: only in the full client report
+    if not high:
+        d.p(L["none"])
+
+    # 5. Medium: one short paragraph each
+    d.h(2, L["h_medium"])
+    medium = [f for f in shown if f["severity"] == "P2"]
+    if medium:
+        d.p(L["m_intro"])
+    for f in medium:
+        locs = f.get("location") or []
+        head = " · ".join(x for x in [f"`{locs[0]}`" if locs else "", word(f, "category") or "",
+                                      L["status"].get(f.get("status", "open"), f.get("status"))] if x)
+        d.open("finding p2")
+        d.h(3, f"{f['id']} — {word(f, 'title') or f['title']}", f["id"])
+        d.p(head)
+        d.p(word(f, "brief") or brief(word(f, "description") or f.get("description")))
+        d.field(L["m_fix"], word(f, "recommendation") or brief(f.get("recommendation"), 240))
+        if f.get("status") in ("fixed", "accepted-risk") or str(f.get("verification") or "").strip():
+            d.field(L["f_res"], resolution(L, f))
+        if f.get("notRevalidated"):
+            d.p(L["f_notreval"])
+        d.close()
+    if not medium:
+        d.p(L["none"])
+
+    # 6. Low: one line each
+    d.h(2, L["h_low"])
+    low = [f for f in shown if f["severity"] == "P3"]
+    d.table(L["h_cols"], [[f["id"], word(f, "title") or f["title"],
+                           f"`{f['location'][0]}`" if f.get("location") else "",
+                           word(f, "recommendation") or brief(f.get("recommendation"), 200),
+                           L["status"].get(f.get("status", "open"), f.get("status"))
+                           + (L["paren"].format(x=L["notreval_short"]) if f.get("notRevalidated") else "")]
+                          for f in low], "hardening") if low else d.p(L["none"])
+    cent = rt.get("centralization") or []
+    if cent:
         d.h(3, L["h_central"])
-        if cent:
-            d.table(L["c_cols"], [[r.get("role", ""), r.get("power", ""), r.get("impact", ""), r.get("mitigation", "")]
-                                  for r in cent])
-        else:
-            d.p(L["none"])
-    if ct.get("invariantTests"):
-        d.h(3, L["h_invariants"])
-        d.blocks_from(ct["invariantTests"])
+        d.table(L["c_cols"], [[r.get("role", ""), r.get("power", ""), r.get("impact", ""), r.get("mitigation", "")]
+                              for r in cent])
 
     d.h(2, L["h_levels"])
     d.table(L["level_cols"], [[sev_cell(L, sev), meaning] for sev, (name, meaning) in zip(ORDER, L["levels"])])
     d.h(2, L["h_disclaimer"])
-    d.p(ct.get("disclaimer") or L["disclaimer"], "disclaimer")
+    d.p(rt.get("disclaimer") or L["disclaimer"], "disclaimer")
     return d
 
 
-# ---------- internal report ----------
-def internal_report(L, doc, text, findings):
+# ---------- the audit trail ----------
+def trail(L, doc, rt, tt, findings):
     proj, scope, tm = doc.get("project") or {}, doc.get("scope") or {}, doc.get("threatModel") or {}
-    it = text.get("internal") or {}
     d = Doc()
-    d.h(1, L["internal_title"].format(name=proj.get("name", "")))
-    d.p(L["internal_note"], "note")
+    d.h(1, L["trail_title"].format(name=proj.get("name", "")))
+    d.p(L["trail_note"], "note")
     counts = {s: sum(f["severity"] == s for f in findings if f.get("status", "open") == "open") for s in ORDER}
-    blocking = counts["P0"] + counts["P1"]
-    verdict = it.get("verdict") or (L["i_verdict_block"] if blocking else L["i_verdict_ok"])
+    verdict = rt.get("verdict") or (L["i_verdict_block"] if counts["P0"] + counts["P1"] else L["i_verdict_ok"])
     d.table(["", ""], [
         [L["i_rows"][0], ", ".join(f"`{p}`" for p in scope.get("paths") or [])
          + (L["paren"].format(x=L["i_excluded"] + L["colon"] + "; ".join(str(x) for x in scope.get("excluded")))
@@ -579,54 +827,16 @@ def internal_report(L, doc, text, findings):
         [L["i_rows"][4], " · ".join(f"{s} {counts[s]}" for s in ORDER) + " — " + verdict],
     ] + ([[L["i_level"], level_line(L, doc)]] if level_line(L, doc) else []))
 
-    def finding(f):
-        loc = f.get("location") or []
-        d.open(f"finding {f['severity'].lower()}")
-        d.h(3, f"{f['id']} [{f['severity']}] {f['title']}", f["id"])
-        d.field(L["i_loc"], ", ".join(f"`{x}`" for x in loc))
-        meta = [f.get("category", ""), f.get("cwe", ""), f"{L['i_conf']} {f.get('confidence', '?')}",
-                f"{L['i_source']} {f.get('source', '?')}"] + ([f"{L['i_pockind']} {f['pocKind']}"] if f.get("pocKind") else [])
-        d.field(L["i_meta"], " · ".join(x for x in meta if x))
-        d.field(L["i_issue"], f.get("description"))
-        d.field(L["i_exploit"], f.get("exploit"))
-        d.field(L["i_impact"], f.get("impact"))
-        d.field(L["i_poc"], f.get("poc"))
-        d.field(L["i_fix"], f.get("recommendation"))
-        d.code(f.get("fixDiff", ""), "diff")
-        d.field(L["i_rationale"], f.get("severityRationale"))
-        d.field(L["i_cvss"], f"`{f['cvss']}`" if f.get("cvss") else "")
-        st = L["status"].get(f.get("status", "open"), f.get("status"))
-        d.field(L["i_status"], " ".join(x for x in [st, f"`{f['fixCommit']}`" if f.get("fixCommit") else "",
-                                                     f.get("verification", "")] if x))
-        if f.get("status", "open") == "open":
-            d.field(L["i_onefix"], f"`sec-fix {f['id']}`")
-        d.close()
-
-    d.h(2, L["h_must"])
-    nv = [f for f in findings if f["severity"] in ("P0", "P1") and f.get("confidence") == "needs-verification"]
-    if nv:
-        d.p(L["verify_intro"])
-        checks = it.get("verify") or {}
-        d.table(L["verify_cols"], [[f["id"], f["title"], checks.get(f["id"], "")] for f in nv])
-    must = [f for f in findings if f["severity"] in ("P0", "P1")]
-    for f in must:
-        finding(f)
-    if not must:
-        d.p(L["none"])
-    d.h(2, L["h_should"])
-    for f in [f for f in findings if f["severity"] in ("P2", "P3")]:
-        finding(f)
-
-    d.h(2, L["h_tools"])
+    d.h(2, L["t_tools"])
     d.table(L["t_cols"], [[t.get("name", ""), t.get("version", ""), t.get("status", ""), t.get("rawResults", ""),
                            t.get("truePositives", ""), t.get("dismissedResults", ""), t.get("note", "")]
                           for t in doc.get("tools") or []])
-    d.h(2, L["h_dismissed"])
+    d.h(2, L["t_dismissed"])
     dis = doc.get("dismissed") or []
-    d.table(L["d_cols"], [[x.get("summary", ""), f"`{x['location']}`" if x.get("location") else "", x.get("reason", "")]
-                          for x in dis]) if dis else d.p(L["none"])
+    d.table(L["d_cols"], [[x.get("summary") or x.get("claim", ""), f"`{x['location']}`" if x.get("location") else "", x.get("reason", "")]
+                          for x in dis if isinstance(x, dict)]) if dis else d.p(L["none"])
 
-    d.h(2, L["h_tm"])
+    d.h(2, L["t_tm"])
     for key, label in (("assets", "tm_assets"), ("privilegedRoles", "tm_roles"), ("trustBoundaries", "tm_bounds")):
         if tm.get(key):
             d.h(3, L[label])
@@ -647,23 +857,38 @@ def internal_report(L, doc, text, findings):
                 unowned=", ".join(own.get("unowned") or []) or "—",
                 shared=", ".join(own.get("shared") or {}) or "—",
                 outside=sum((own.get("outsideOwnedLines") or {}).values())))
-    d.blocks_from(it.get("threatModel"))
+    d.blocks_from(tt.get("threatModel"))
 
-    d.h(2, L["h_app"])
-    for i, sec in enumerate(it.get("appendices") or [], 1):
-        d.h(3, f"6.{i} {sec.get('title', '')}")
+    d.h(2, L["t_app"])
+    for i, sec in enumerate(tt.get("appendices") or [], 1):
+        if not isinstance(sec, dict):
+            continue
+        d.h(3, f"4.{i} {sec.get('title', '')}")
         if sec.get("notApplicable"):
             d.p(L["not_applicable"].format(reason=sec["notApplicable"]))
         d.blocks_from(sec.get("blocks"))
 
-    d.h(2, L["h_gaps"])
+    d.h(2, L["t_gaps"])
     gaps = [f for f in findings if f.get("category") == "NEW"]
-    packs = it.get("gaps") or {}
+    packs = tt.get("gaps") or {}
     d.table(L["gaps_cols"], [[f["id"], f["title"], packs.get(f["id"], "")] for f in gaps]) if gaps else d.p(L["none"])
 
-    d.h(2, L["h_ilim"])
-    lim = auto_limitations(L, doc, findings, False) + list(it.get("limitations") or [])
+    d.h(2, L["t_notes"])
+    lim = auto_limitations(L, doc, findings, False) + list(tt.get("notes") or [])
     d.ul(lim) if lim else d.p(L["lim_none"])
+
+    # What the report leaves out of each finding: the checklist item, how it was found and proven, why this level
+    d.h(2, L["t_records"])
+    for f in findings:
+        meta = [f.get("category", ""), f.get("cwe", ""), f"{L['i_conf']} {f.get('confidence', '?')}",
+                f"{L['i_source']} {f.get('source', '?')}"] + ([f"{L['i_pockind']} {f['pocKind']}"] if f.get("pocKind") else []) \
+            + ([L["notreval_short"]] if f.get("notRevalidated") else []) \
+            + ([L["status"].get(f["status"], f["status"])] if f.get("status") not in (None, "open") else [])
+        d.h(3, f"{f['id']} [{f['severity']}] {f['title']}")
+        d.field(L["i_meta"], " · ".join(x for x in meta if x))
+        d.field(L["i_rationale"], f.get("severityRationale"))
+        d.field(L["i_cvss"], f"`{f['cvss']}`" if f.get("cvss") else "")
+        d.field(L["f_res"], f.get("verification") if f.get("status") == "false-positive" else "")
     return d
 
 
@@ -675,23 +900,35 @@ def main():
     root = sys.argv[1] if len(sys.argv) > 1 else "security-audit"
     doc = load(os.path.join(root, "findings.json"))
     text = load(os.path.join(root, "report-text.json"))
-    lang = (doc.get("project") or {}).get("language") or text.get("language") or "en"
-    L = L10N.get(lang, L10N["en"])
-    client_lang = (text.get("client") or {}).get("language") or lang
-    LC = L10N.get(client_lang, L10N["en"])
+    rt, tt = text_parts(text)
+    # A top-level "language" was the project-language fallback in the older shape; in the current one it sets the
+    # report's language only
+    legacy = isinstance(text, dict) and ("client" in text or "internal" in text)
+    project_lang = (doc.get("project") or {}).get("language") or (text.get("language") if legacy else None) or "en"
+    # The report may be asked for in another language (report-text "language", or "client.language" in the older
+    # shape); the audit trail stays in the project language
+    # Only a language with labels is used, for the labels and the HTML lang attribute alike
+    project_lang = project_lang if project_lang in L10N else "en"
+    lang = rt.get("language") if rt.get("language") in L10N else project_lang
+    L, LT = L10N[lang], L10N[project_lang]
     findings = sorted(doc.get("findings") or [], key=sort_key)
     ids = {f.get("id") for f in findings}
 
     problems = []
-    for part in ("client", "internal"):
-        for key in ("findings", "verify", "gaps"):
-            for fid in ((text.get(part) or {}).get(key) or {}):
-                if fid not in ids:
-                    problems.append(f"report-text.json {part}.{key} names {fid}, which is not a finding")
-    cf = (text.get("client") or {}).get("findings") or {}
+    for where, part in (("findings", rt), ("verify", rt), ("gaps", tt)):
+        key = where
+        for fid in (part.get(key) or {}):
+            if fid not in ids:
+                problems.append(f"report-text.json {key} names {fid}, which is not a finding")
+    cf = rt.get("findings") or {}
     for f in findings:
-        if f.get("status") != "false-positive" and has_section(f) and not str(cf.get(f["id"], {}).get("category", "")).strip():
-            problems.append(f"{f['id']}: client.findings.{f['id']}.category is missing (the kind of issue in plain words)")
+        if f.get("status") == "false-positive" or f.get("severity") not in ("P0", "P1", "P2"):
+            continue
+        cat = (cf.get(f["id"]) or {}).get("category") if isinstance(cf.get(f["id"]), dict) else None
+        if not isinstance(cat, str) or not cat.strip():
+            problems.append(f"{f['id']}: findings.{f['id']}.category is missing (the kind of issue in plain words)")
+        elif re.fullmatch(r"NEW|[A-Z][A-Z0-9]{0,5}-\d{2,3}", cat.strip()):
+            problems.append(f"{f['id']}: findings.{f['id']}.category is {cat.strip()!r}; give the kind of issue in plain words")
     if problems:
         for p in problems:
             print(p)
@@ -700,15 +937,23 @@ def main():
     tpl_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "templates", "report.html")
     with open(tpl_path) as fh:
         template = fh.read()
-    proj = doc.get("project") or {}
-    for name, d, title, lg in (("report-client", client_report(LC, doc, text, findings), LC["client_title"], client_lang),
-                               ("report-internal", internal_report(L, doc, text, findings), L["internal_title"], lang)):
-        title = title.format(name=proj.get("name", ""))
-        with open(os.path.join(root, name + ".md"), "w") as fh:
-            fh.write(strip_tags(d.markdown()))
-        with open(os.path.join(root, name + ".html"), "w") as fh:
-            fh.write(page(template, lg if lg != "zh" else "zh-CN", title, d.html()))
-        print(f"wrote {os.path.join(root, name)}.md and .html")
+    name = (doc.get("project") or {}).get("name", "")
+    d = report(L, doc, rt, findings)
+    with open(os.path.join(root, "report.md"), "w") as fh:
+        fh.write(strip_tags(d.markdown()))
+    with open(os.path.join(root, "report.html"), "w") as fh:
+        fh.write(page(template, lang if lang != "zh" else "zh-CN", L["title"].format(name=name), d.html()))
+    os.makedirs(os.path.join(root, "audit-trail"), exist_ok=True)
+    with open(os.path.join(root, TRAIL), "w") as fh:
+        fh.write(strip_tags(trail(LT, doc, rt, tt, findings).markdown()))
+    # Reports from before the single report are left as they were (a summary client report may have been chosen to
+    # limit what a client sees); they are no longer updated, so say so
+    old = [n for n in ("report-client.md", "report-client.html", "report-internal.md", "report-internal.html")
+           if os.path.exists(os.path.join(root, n))]
+    if old:
+        print(f"note: {', '.join(old)} from an earlier render are left in place and are not updated; report.md holds "
+              "every finding in full. Check with the user what may be shared before sending it, then remove the old files.")
+    print(f"wrote {os.path.join(root, 'report.md')}, report.html and {TRAIL}")
 
 
 if __name__ == "__main__":

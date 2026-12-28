@@ -24,4 +24,4 @@ Use together with [SKILL.md](../SKILL.md), perspective 1. The effective access p
 3. **Compare each row**: the strongest guard on the row is the intended policy. Every cell that is weaker (no owner check, authentication only, read check reused for write, missing tenant condition) is a candidate under WEB-02/03/05/06/71/72/73/87 as fits.
 4. **Check state changes on the same row**: after delete, suspend, ownership change or permission change, does every path apply the new state (WEB-83, WEB-88)?
 
-Put the matrix in the internal report appendix next to the authorization matrix.
+Put the matrix in the audit-trail appendix next to the authorization matrix.

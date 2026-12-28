@@ -105,11 +105,13 @@ Part of [sec-web](../SKILL.md). Its "Read first" section and general principles 
   - Timing: `if (!user) return fail()` before any hash compare, so unknown users answer faster (compare against a dummy hash).
   - Counters that are easy to reset or race: per-IP or per-account failure counter reset by any successful login (attacker interleaves logins to their own account), lockout keyed on the raw username (case/whitespace variants; Tomcat `LockOutRealm`), read-check-increment instead of an atomic `INCR`/`UPDATE … SET n = n + 1 RETURNING` (parallel requests exceed the cap; link WEB-49).
   - Many guesses per request: `password`/`code` accepted as a JSON array and each element tried, batched GraphQL aliases (WEB-70), bulk verify endpoints.
+- **One guess against many factors**: a code checked against every enrolled TOTP key (and every step in the window) multiplies the odds of each guess by the number of keys × window size; with a high per-user key cap and only a per-minute limit, there is no bound over hours or days. Count codes accepted per guess, and look for a long-window cap and a cap on enrolled keys.
+- **Limits kept in a cache that can be empty**: attempt counters and used-code (replay) state stored in an object cache fail open when the cache is a no-op, per-server, evicted or down; check the cache backend the deployment defaults to and what a failed write does.
 - **How to confirm**: Can you keep going after 100 consecutive wrong attempts on one account? Compare response bodies/status codes/timing; send `{"password": ["a","b"]}` to a local instance; fire 20 parallel wrong attempts against a cap of 5 and count how many were processed.
 - **Severity**: Generic "missing rate limiting" (login, invite codes, coupons, ordinary user enumeration) is P2, consistent with severity.md. Only two cases upgrade to P1: (1) OTP/2FA/password reset codes/recovery codes with a **small value space** (e.g. 6 digits) and no attempt cap or invalidation, so they can be exhausted within the validity window at the reachable request rate; (2) user enumeration is one link in an account takeover chain (e.g. enumerated accounts can be paired directly with the brute-forceable reset codes/OTPs above, or with a known weak password policy for bulk credential stuffing with no lockout at all). State the space size, validity window and reachable rate.
 - **False positives**: The gateway/WAF has rate limiting configured for that path (requires config evidence).
 - **Fix**: Rate limit and lock out per account + IP; invalidate the OTP after 5 failures; use uniform error messages.
-- **Source**: CWE-307, CWE-204; OWASP API Security Top 10 2023 API2; OWASP ASVS 5.0 V6; bench web-1 (aligned with severity.md "missing rate limiting → P2"); CWE-208, CWE-362; ASVS 5.0 6.3.1, 6.3.8; PortSwigger Web Security Academy "Authentication vulnerabilities" (flawed brute-force protection)
+- **Source**: CWE-307, CWE-204; OWASP API Security Top 10 2023 API2; OWASP ASVS 5.0 V6; bench web-1 (aligned with severity.md "missing rate limiting → P2"); CWE-208, CWE-362; ASVS 5.0 6.3.1, 6.3.8; PortSwigger Web Security Academy "Authentication vulnerabilities" (flawed brute-force protection); Trail of Bits 2026 Wikimedia OATHAuth review (TOB-WIKI2FA-9, -26)
 
 ### WEB-17 Open redirect · default P2 (P1 when used to steal codes via OAuth callbacks)
 - **What to look for**: `res.redirect(req.query.next)`, `redirect(request.GET['url'])`, `return redirect()->to($request->input('return'))`; only checking `startsWith('/')` (bypassed by `//evil.com`, `/\evil.com`).
@@ -160,10 +162,11 @@ Part of [sec-web](../SKILL.md). Its "Read first" section and general principles 
   - Enroll/replace/disable MFA, regenerate recovery codes, or add a phone without a current factor or password (WEB-77); MFA reset by support or by email link alone (ASVS 6.4.4); SMS factor enrolled without verifying the number.
   - Code binding: TOTP accepted twice within its window (no last-used timestep), wide windows (`window: 10`), OTP not bound to the pending login (`mfa_token`/`userId` from the request body lets A's code finish B's login), `mfaRequired` decided on the client.
   - Recovery codes stored in plaintext, reusable or low-entropy (WEB-15, WEB-16 for attempt caps).
+- A recent-login (reauthentication) window is not a current factor: disabling or removing all keys of a type, or regenerating recovery codes, should ask for a code from a remaining factor, else a stolen session strips 2FA.
 - **How to confirm**: With an MFA-enrolled test account: after the password step, call an authenticated API directly; finish a password reset and inspect the session's assurance state; submit the same TOTP twice; start logins for two test accounts and swap pending tokens.
 - **False positives**: One central check of a session assurance level (`amr`/`aal`) on every route, and every session-creating path goes through it.
 - **Fix**: Two distinct session states (`pending_mfa`, `full`) and auth middleware that accepts only `full`; a single `completeLogin(user, factors)` used by every door; store the last accepted TOTP step; require a current factor to change factors.
-- **Source**: CWE-308, CWE-287, CWE-294; ASVS 5.0 6.3.4, 6.4.3, 6.4.4, 6.5.1, 6.6.1, 6.6.2; OWASP API Security Top 10 2023 API2; PortSwigger Web Security Academy "Authentication vulnerabilities" (multi-factor); cloudflare/security-audit-skill@c1c8a8c1 WEB-PROTOCOL-AND-AUTH.md "MFA enrollment and assurance downgrade"
+- **Source**: CWE-308, CWE-287, CWE-294; ASVS 5.0 6.3.4, 6.4.3, 6.4.4, 6.5.1, 6.6.1, 6.6.2; OWASP API Security Top 10 2023 API2; PortSwigger Web Security Academy "Authentication vulnerabilities" (multi-factor); cloudflare/security-audit-skill@c1c8a8c1 WEB-PROTOCOL-AND-AUTH.md "MFA enrollment and assurance downgrade"; Trail of Bits 2026 Wikimedia OATHAuth review (TOB-WIKI2FA-28)
 
 ### WEB-77 Re-authentication for sensitive account changes · default P2 (P1 when it completes an account takeover chain)
 - **What to look for**: Password change without `currentPassword` (ASVS 6.2.3); email/phone change, MFA change, adding an OAuth link or passkey, API key creation, payout/bank details, account deletion with only a session; old email/phone not notified and no undo link.
@@ -181,6 +184,7 @@ Part of [sec-web](../SKILL.md). Its "Read first" section and general principles 
   - Login maps the user from the client-supplied `userHandle` or `username` without checking the credential id belongs to that user.
   - Registration endpoint usable without an authenticated session or for a `userId` in the body (attaching a passkey to someone else's account; see WEB-14 linking).
   - `requireUserVerification: false` where the passkey is the only factor; `newCounter` not stored or regressions ignored, `credentialBackedUp`/`credentialDeviceType` ignored, where product policy relies on them.
+- **Credential key strength at registration**: the accepted algorithms (no RS1) and key sizes (RSA modulus ≥ 2048, EC curves on the allowed list) are checked by the server; many libraries parse the COSE key without checking its size, so a 512-bit RSA credential registers and can be factored by anyone who reads the stored public key.
 - **How to confirm**: In tests, replay a captured assertion (must fail: challenge consumed); register a credential for test user A, then submit it with B's `userHandle`; call the registration-options endpoint without a session.
 - **False positives**: Challenge stored server-side per session and consumed; credential looked up by id and the user taken from the credential record.
 - **Fix**:
@@ -192,7 +196,7 @@ Part of [sec-web](../SKILL.md). Its "Read first" section and general principles 
     expectedOrigin: ORIGIN, expectedRPID: RP_ID, credential: cred, requireUserVerification: true });
   delete session.challenge;
   ```
-- **Source**: CWE-287, CWE-294, CWE-346; ASVS 5.0 6.7.2; cloudflare/security-audit-skill@c1c8a8c1 WEB-PROTOCOL-AND-AUTH.md "WebAuthn and passkey verification"
+- **Source**: CWE-287, CWE-294, CWE-346; ASVS 5.0 6.7.2; cloudflare/security-audit-skill@c1c8a8c1 WEB-PROTOCOL-AND-AUTH.md "WebAuthn and passkey verification"; Trail of Bits 2026 Wikimedia OATHAuth review (TOB-WIKI2FA-22)
 
 ### WEB-79 Token scope and type confusion · default P1
 - **What to look for**:

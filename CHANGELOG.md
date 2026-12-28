@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- Checklist reasoning from four public audits the plugin under-detected (SukukFi, Crestal Network, Wikimedia OATHAuth, Realms): fulfilled-but-unclaimed redemptions that move later losses onto remaining holders (W3-70), phase and allowlist gates on every entry point (W3-86), ids derived from hashed fields that collide (W3-68), self-registration into a list other users trust (W3-01), mandatory decryption and owner binding for encryption at rest (WEB-47), OTP guesses checked against many factors and limits kept in caches that fail open (WEB-16), disabling 2FA within a reauthentication window (WEB-76), WebAuthn credential key strength (WEB-78), versioned account loaders (SOL-04) and transfer fees applied on the path actually taken (SOL-36).
+
 ## [0.2.3] - 2026-12-28
 
 ### Added

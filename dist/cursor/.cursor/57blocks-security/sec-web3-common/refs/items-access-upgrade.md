@@ -6,10 +6,11 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-01 Sensitive function missing access control · default P0
 - **What to look for**: functions that change critical state or move assets, such as `mint`/`burn`/`withdraw`/`set*`/`upgrade`/`sweep`/`rescue`/`initialize`, with no permission check at all; `public` internal helpers exposed by mistake.
+- **Self-registration into a trusted list**: a function that only writes `msg.sender` into a list other users pick from (workers, operators, relayers, keepers, curators, oracles) is not "acting on the caller's own state": anyone can join the list users pay or trust. Check who may join and whether users are told which entries are vetted.
 - **How to confirm**: list every external/public entry point and call each from "an arbitrary address"; check whether it can change the owner, fee rate, oracle address, or move assets out.
 - **False positives**: the function acts only on `msg.sender`'s own assets and has a balance check.
 - **Fix**: `function setOracle(address o) external onlyRole(ADMIN_ROLE) { ... }`; deny by default and list allowed roles explicitly.
-- **Source**: pashov/skills@eacfc09b solidity-auditor/access-control-agent; SWC-105/106
+- **Source**: pashov/skills@eacfc09b solidity-auditor/access-control-agent; SWC-105/106; Sherlock 2025-03 Crestal Network M-4
 
 ### W3-02 Multiple write paths to the same state with inconsistent permissions · default P0
 - **What to look for**: variable X is written by function A (`onlyOwner`) and by function B (unprotected or weaker protection); an inherited/overridden function drops the parent's guard; an internal function is reused by entry points with different guards.

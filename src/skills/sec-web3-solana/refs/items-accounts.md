@@ -40,6 +40,7 @@ Part of [sec-web3-solana](../SKILL.md). Its "Read first" section, attacker model
 
 ### SOL-04 Type cosplay / missing or colliding discriminator · default P0
 - **What to look for**: native programs with multiple Borsh structs and no type tag, so a `User` account can be deserialized as `Admin`; a custom all-zero discriminator (indistinguishable from an uninitialized account); different instances of a generic Anchor account `State<T>` sharing a discriminator; `AccountLoader`/zero-copy manual `from_bytes` skipping the discriminator; on Anchor <1.0, program accounts with an all-zero discriminator can be taken over by old IDL instructions; Anchor itself rejects all-zero account discriminators only from 1.2.0.
+- **Versioned loaders**: `if discriminator == V1 { parse V1 } else { parse V2 }` with no check that the else branch holds V2's discriminator accepts any other account type the program owns as V2. Each branch checks its own type tag, and the fallback is an error.
 - **How to confirm**: pass one account type's data as another (a compatible byte-layout prefix is enough) and check whether it is accepted.
 - **False positives**: uses Anchor `#[account]` with no custom discriminator and no generics.
 - **Fix**: in native programs, put an `AccountType` enum in the first byte and compare it on every load; in Anchor, distinguish types with different structs rather than generic parameters; do not use an all-zero discriminator.
@@ -47,7 +48,7 @@ Part of [sec-web3-solana](../SKILL.md). Its "Read first" section, attacker model
   let data = acc.try_borrow_data()?;
   if data.first() != Some(&(AccountType::Admin as u8)) { return Err(ProgramError::InvalidAccountData); }
   ```
-- **Source**: slowmist@1efbc2e9 "Type cosplay"; solana-foundation/anchor@d5b56d8d docs-v2/.../v1/security/footguns.mdx (zeroed discriminators, generic account types), references/account-constraints.mdx (discriminator); radar `type_cosplay`
+- **Source**: slowmist@1efbc2e9 "Type cosplay"; solana-foundation/anchor@d5b56d8d docs-v2/.../v1/security/footguns.mdx (zeroed discriminators, generic account types), references/account-constraints.mdx (discriminator); radar `type_cosplay`; Accretion 2025-05 Realms A25REA1 M-1
 
 ### SOL-05 Unconstrained `UncheckedAccount` / `AccountInfo` · default P0
 - **What to look for**: the `/// CHECK:` comment is documentation that lets the code compile and **performs no check at all**; AI often just writes `/// CHECK: safe`. Since Anchor 1.0, `AccountInfo` in `Accounts` produces a warning.

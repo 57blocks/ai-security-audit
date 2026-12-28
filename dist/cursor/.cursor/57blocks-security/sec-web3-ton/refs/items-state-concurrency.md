@@ -35,6 +35,7 @@ Part of [sec-web3-ton](../SKILL.md). Its "Read first" section, attacker model an
 
 ### TON-27 Cell parsing and serialization errors · default P2
 - **What to look for**: not calling `end_parse()` after reading a message/storage (trailing extra data ignored, possibly a sign of format confusion); writing with `store_uint` and reading with `load_int` (type mismatch); reading past the slice (exit 9), writing over 1023 bits or 4 refs (exit 8) (Misti detector: `cellBounds`); storage layout inconsistent between load and save.
+- **Also check**: code that overwrites fields of a user- or OApp-supplied cell in place by bit offset assumes the canonical layout, so a crafted cell whose header puts those fields elsewhere keeps the attacker's values; "type checks" that compare only bit and ref counts let another type or deep garbage pass. Re-serialise from parsed fields instead of patching, and parse the full expected type with `end_parse` (Zellic LayerZero TON 3.5, 3.7, https://github.com/Zellic/publications/blob/master/LayerZero%20TON%20-%20Zellic%20Audit%20Report.pdf).
 - **How to confirm**: compare read and write sequences for each structure; construct truncated or oversized bodies.
 - **False positives**: Tolk/Tact auto-serialized structs (but still confirm the strictness setting of `fromSlice`).
 - **Fix**: `in_msg_body.end_parse()`; write read and write functions in pairs and unit-test the round trip.
@@ -64,6 +65,7 @@ Part of [sec-web3-ton](../SKILL.md). Its "Read first" section, attacker model an
 
 ### TON-31 Function return values (success flags) ignored · default P2
 - **What to look for**: success flags returned by `dict.delete(key)`, `udict_delete?`, `slice_hash` comparisons, `check_signature`, etc. are not checked (Misti detector: `unusedExpressionResult`) — a deletion/validation assumed to succeed did not actually happen. A `check_signature` result not used in `throw_unless` is P0.
+- **Also check**: dict lookups (`udict_get?`, `udict_get_ref?`) return null, not an empty cell, for a missing key; using the result as a cell without testing the found flag throws on the first use of every new key and can block a whole flow (Zellic LayerZero TON 3.4, https://github.com/Zellic/publications/blob/master/LayerZero%20TON%20-%20Zellic%20Audit%20Report.pdf).
 - **How to confirm**: search calls returning `int`/`(cell, int)` and check whether the result is assigned and used.
 - **False positives**: the result genuinely does not matter.
 - **Fix**: bind the flag and fail on it, e.g. `val removed = pending.delete(id); assert (removed) throw ERR_NOT_PENDING;`

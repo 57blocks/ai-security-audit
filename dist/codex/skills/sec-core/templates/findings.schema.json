@@ -29,7 +29,17 @@
         "paths": { "type": "array", "items": { "type": "string" } },
         "excluded": { "type": "array", "items": { "type": "string" } },
         "sharded": { "type": "boolean", "description": "True when the scope was split into shards (sec-audit refs/sharding.md)" },
-        "level": { "enum": ["focused", "full"], "description": "Scan level chosen at Step 0.5 (sec-audit refs/sharding.md §1a)" }
+        "level": { "enum": ["focused", "full"], "description": "Scan level chosen at Step 0.5 (sec-audit refs/sharding.md §1a)" },
+        "changes": {
+          "type": "object",
+          "description": "Change audit (sec-audit refs/change-mode.md): the reviewed range and its changed files",
+          "required": ["base", "head"],
+          "properties": {
+            "base": { "type": "string" },
+            "head": { "type": "string" },
+            "files": { "type": "array", "items": { "type": "string" } }
+          }
+        }
       }
     },
     "coverage": {

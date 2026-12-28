@@ -432,6 +432,17 @@ class RenderReport(unittest.TestCase):
         self.assertIn("False positive", trail)
         self.assertIn("Guarded at a.ts:3.", trail)
 
+    def test_change_audit_names_the_range_and_needs_its_map(self):
+        doc, text = audit([])
+        doc["scope"]["changes"] = {"base": "aaa111", "head": "bbb222", "files": ["src/a.rs", "src/b.rs"]}
+        md, _ = self.render(doc, text)
+        self.assertIn("Change reviewed: `aaa111..bbb222` (2 changed files)", md)
+        out = run("check_report.py", self.d).stdout
+        self.assertIn("missing appendix change-map", out)
+        text["trail"] = {"appendices": [{"kind": "change-map", "title": "Change map", "blocks": [{"text": "x"}]}]}
+        self.render(doc, text)
+        self.assertNotIn("missing appendix change-map", run("check_report.py", self.d).stdout)
+
     def test_medium_brief_falls_back_to_the_opening_sentences(self):
         doc, text = audit([{"id": "SEC-001", "title": "Fee", "severity": "P2", "description": LONG}], {"SEC-001": {"category": "Fees"}})
         medium = self.section(self.render(doc, text)[0], "5. ")

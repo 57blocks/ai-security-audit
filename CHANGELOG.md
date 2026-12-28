@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- sec-audit change audits (`--changes <base>..<head>` or a patch file, `refs/change-mode.md`): changed functions read in full first with callers and callees, unchanged readers of new types, versions and optional inputs checked, a required `change-map` appendix, the range named in the report's Scope; `scope.changes` in findings.json.
+- sec-audit threat model lists each security feature with the adversary it exists to stop; dismissals that rest on "the attacker would already hold that" go to the dismissal review when a feature in scope answers that adversary.
 - Checklist reasoning from four public audits the plugin under-detected (SukukFi, Crestal Network, Wikimedia OATHAuth, Realms): fulfilled-but-unclaimed redemptions that move later losses onto remaining holders (W3-70), phase and allowlist gates on every entry point (W3-86), ids derived from hashed fields that collide (W3-68), self-registration into a list other users trust (W3-01), mandatory decryption and owner binding for encryption at rest (WEB-47), OTP guesses checked against many factors and limits kept in caches that fail open (WEB-16), disabling 2FA within a reauthentication window (WEB-76), WebAuthn credential key strength (WEB-78), versioned account loaders (SOL-04) and transfer fees applied on the path actually taken (SOL-36).
 
 ### Changed

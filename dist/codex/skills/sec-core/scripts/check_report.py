@@ -90,6 +90,8 @@ def required_appendices(doc):
         need += ["poc-review", "variant-search"]
     if any(d.startswith("web3-") for d in domains):
         need += ["guard-matrix", "invariants-fuzzing", "build-artifacts"]
+    if (doc.get("scope") or {}).get("changes"):
+        need.append("change-map")  # change audit: sec-audit refs/change-mode.md
     return need
 
 
@@ -438,7 +440,7 @@ def main():
         need = required_appendices(doc)
         known_kinds = set(need) | set(ALWAYS) | set(OPTIONAL) | {
             "ai-capability", "ai-sinks", "shard-plan", "key-flow-tracer", "backfill", "poc-review", "variant-search",
-            "guard-matrix", "invariants-fuzzing", "build-artifacts", "non-security"}
+            "guard-matrix", "invariants-fuzzing", "build-artifacts", "non-security", "change-map"}
         have = set()
         for i, a in enumerate(apps, 1):
             if not shaped(a, dict, f"report-text.json trail.appendices[{i}]", err, required=True):

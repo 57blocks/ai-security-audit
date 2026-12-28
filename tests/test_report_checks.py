@@ -259,8 +259,9 @@ class RenderReport(unittest.TestCase):
             "SEC-004": {"category": "Fees"}})
         doc["dismissed"] = [{"summary": "Reentrancy in withdraw", "reason": "guarded", "category": "already-protected"}]
         md, trail = self.render(doc, text, old=("report-client.md", "report-internal.html"))
-        self.assertFalse(os.path.exists(os.path.join(self.d, "report-client.md")))
-        self.assertFalse(os.path.exists(os.path.join(self.d, "report-internal.html")))
+        # older reports stay as they were (a summary client report may limit what a client sees) and are named
+        self.assertTrue(os.path.exists(os.path.join(self.d, "report-client.md")))
+        self.assertIn("left in place", run("render_report.py", self.d).stdout)
         self.assertTrue(os.path.exists(os.path.join(self.d, "report.html")))
         high = self.section(md, "4. ")
         for x in ("SEC-001", "Funds lost.", "Deposit, fail, repeat.", "tests/poc.rs passes", "+ b", LONG.strip()[:200]):
@@ -358,6 +359,47 @@ class RenderReport(unittest.TestCase):
         md, trail = self.render(doc, {"client": {"language": "en", "summary": "S."}})
         self.assertIn("# Security Audit Report", md)
         self.assertIn("# 审计过程记录", trail)
+
+    def test_mixed_lines_fences_and_inline_code(self):
+        f = {"id": "SEC-001", "title": "T", "severity": "P1",
+             "description": "Steps:\n- deposit\n  then wait one block\n- withdraw\nThe vault pays twice.",
+             "poc": "```solidity\nfunction t() {\n\n  x();\n}\n```",
+             "impact": "Set the header to `a  b` and the proxy  forwards it."}
+        doc, text = audit([f], {"SEC-001": {"category": "Accounting"}})
+        high = self.section(self.render(doc, text)[0], "4. ")
+        self.assertIn("Steps:\n\n- deposit then wait one block\n- withdraw\n\nThe vault pays twice.", high)
+        self.assertIn("```solidity\nfunction t() {\n\n  x();\n}\n```", high)
+        self.assertIn("`a  b` and the proxy forwards it.", high)
+
+    def test_open_finding_shows_the_last_fix_attempt_and_language_is_checked(self):
+        doc, text = audit([{"id": "SEC-001", "title": "T", "severity": "P2", "verification": "Re-test still fails on `withdraw`."}],
+                          {"SEC-001": {"category": "Fees"}})
+        text["language"] = 'en"><script>'
+        md, _ = self.render(doc, text)
+        self.assertIn("Open. Last fix attempt: Re-test still fails", md)
+        with open(os.path.join(self.d, "report.html")) as fh:
+            self.assertIn('<html lang="en">', fh.read())
+
+    def test_category_must_be_words(self):
+        for bad in (None, 3, " ", "NEW", "WEB-12"):
+            doc, text = audit([{"id": "SEC-001", "title": "T", "severity": "P2"}], {"SEC-001": {"category": bad}})
+            for name, x in (("findings.json", doc), ("report-text.json", text)):
+                with open(os.path.join(self.d, name), "w") as fh:
+                    json.dump(x, fh)
+            r = run("render_report.py", self.d)
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertNotIn("Traceback", r.stderr)
+
+    def test_a_mention_is_not_an_entry(self):
+        doc, text = audit([{"id": "SEC-001", "title": "T", "severity": "P1", "description": "See SEC-002."},
+                           {"id": "SEC-002", "title": "U", "severity": "P2"}], {"SEC-001": {"category": "A"}, "SEC-002": {"category": "B"}})
+        self.render(doc, text)
+        path = os.path.join(self.d, "report.md")
+        with open(path) as fh:
+            md = fh.read()
+        with open(path, "w") as fh:
+            fh.write(md.replace("### SEC-002", "### Removed"))
+        self.assertIn("SEC-002 (P2) has no section", run("check_report.py", self.d).stdout)
 
     def test_medium_brief_falls_back_to_the_opening_sentences(self):
         doc, text = audit([{"id": "SEC-001", "title": "Fee", "severity": "P2", "description": LONG}], {"SEC-001": {"category": "Fees"}})

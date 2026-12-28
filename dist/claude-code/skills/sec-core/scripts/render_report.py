@@ -71,7 +71,7 @@ L10N = {
         "m_fix": "Fix",
         "h_cols": ["ID", "Title", "Location", "Recommendation", "Status"],
         "c_cols": ["Role", "Power", "If compromised or malicious", "Mitigation"],
-        "res_fixed": "Fixed in {commit}. {verification}", "res_accepted": "Accepted by {who}: {why}", "res_open": "Open.",
+        "res_fixed": "Fixed in {commit}. {verification}", "res_accepted": "Accepted by {who}: {why}", "res_open": "Open.", "res_open_note": "Open. Last fix attempt: {note}",
         "levels": [("Critical", "Direct, irreversible loss of funds, full privilege takeover or large-scale data exposure with no special preconditions."),
                    ("High", "Loss of funds, privilege escalation or sensitive data exposure that needs some precondition (a configuration, timing or routine operation)."),
                    ("Medium", "Limited impact, or needs high privileges or several preconditions."),
@@ -137,7 +137,7 @@ L10N = {
         "m_fix": "修复",
         "h_cols": ["ID", "标题", "位置", "建议", "状态"],
         "c_cols": ["角色", "权力", "被盗用或作恶时的后果", "缓解措施"],
-        "res_fixed": "已在 {commit} 修复。{verification}", "res_accepted": "由 {who} 接受风险：{why}", "res_open": "待修复。",
+        "res_fixed": "已在 {commit} 修复。{verification}", "res_accepted": "由 {who} 接受风险：{why}", "res_open": "待修复。", "res_open_note": "待修复。上次修复尝试：{note}",
         "levels": [("严重", "无特殊前提即可造成直接、不可逆的资金损失、全站越权或大规模数据泄露。"),
                    ("高危", "造成资金损失、越权或敏感数据泄露，但需要一定前提（特定配置、时序或常规操作）。"),
                    ("中危", "影响有限，或需要较高权限 / 较多前提。"),
@@ -292,35 +292,73 @@ def paragraphs(text, size=420):
     return [("p", bold_label(p)) for p in out]
 
 
+def fold(text):
+    """Whitespace runs folded to one space outside inline `code`, which keeps its spacing."""
+    return "".join(p if p.startswith("`") else re.sub(r"\s+", " ", p) for p in re.split(r"(`[^`\n]*`)", str(text))).strip()
+
+
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*([\w+-]*)\s*$")
+
+
+def lines_to_blocks(lines):
+    """Blocks for the lines of one blank-line-separated chunk: a chunk that is mostly code or tool output is a code
+    block; otherwise list lines (with their indented continuation lines) are lists, and the other lines are
+    paragraphs that keep their breaks."""
+    if len(lines) > 1 and 2 * sum(bool(CODE_LINE.match(l)) for l in lines) >= len(lines):
+        return [("code", "\n".join(lines), "diff" if all(re.match(r"^[-+ @]|^diff ", l) for l in lines) else "")]
+    groups = []  # [kind, [entries]]; kind "list" holds item texts, "p" holds lines
+    for line in lines:
+        if LIST_LINE.match(line):
+            if not groups or groups[-1][0] != "list":
+                groups.append(["list", [], "ol" if re.match(r"^\s*\d", line) else "ul"])
+            groups[-1][1].append(LIST_LINE.sub("", line).strip())
+        elif line[:1].isspace() and groups and groups[-1][0] == "list":
+            groups[-1][1][-1] += " " + line.strip()  # continuation of the item above
+        else:
+            if not groups or groups[-1][0] != "p":
+                groups.append(["p", []])
+            groups[-1][1].append(line.strip())
+    blocks = []
+    for g in groups:
+        if g[0] == "list":
+            blocks.append((g[2], [bold_label(x) for x in g[1]]))
+        elif len(g[1]) == 1:
+            blocks += paragraphs(g[1][0])
+        else:
+            blocks.append(("p", "\n".join(bold_label(x) for x in g[1])))
+    return blocks
+
+
 def structure(text):
-    """Blocks for one field: the auditor's own line breaks and list lines when the text has them, else lists from
-    inline (a) (b) (c) or 1) 2) 3) sequences, and paragraphs of a few sentences with labels in bold."""
+    """Blocks for one field: fenced code kept whole, the auditor's own line breaks and list lines when the text has
+    them, else lists from inline (a) (b) (c) or 1) 2) 3) sequences, and paragraphs of a few sentences with labels in
+    bold."""
     text = str(text).strip()
     if "\n" in text:
-        blocks = []
-        for chunk in re.split(r"\n\s*\n", text):
-            raw = [l.rstrip() for l in chunk.splitlines() if l.strip()]
-            if len(raw) > 1 and any(CODE_LINE.match(l) for l in raw):
-                blocks.append(("code", "\n".join(raw), "diff" if all(re.match(r"^[-+ @]|^diff ", l) for l in raw) else ""))
+        blocks, chunk, fence, code = [], [], None, []
+        for line in text.splitlines() + [""]:
+            m = FENCE.match(line)
+            if fence is not None:
+                if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2):
+                    blocks.append(("code", "\n".join(code), lang))
+                    fence, code = None, []
+                else:
+                    code.append(line.rstrip())
                 continue
-            # runs of list lines become a list; the lines between them keep their breaks
-            run, is_list = [], None
-            for line in [l for l in chunk.splitlines() if l.strip()] + [None]:
-                kind = None if line is None else bool(LIST_LINE.match(line))
-                if run and (line is None or kind != is_list):
-                    if is_list:
-                        blocks.append(("ol" if re.match(r"^\s*\d", run[0]) else "ul",
-                                       [bold_label(LIST_LINE.sub("", l).strip()) for l in run]))
-                    elif len(run) == 1:
-                        blocks += paragraphs(run[0].strip())
-                    else:
-                        blocks.append(("p", "\n".join(bold_label(l.strip()) for l in run)))
-                    run = []
-                if line is not None:
-                    run.append(line)
-                    is_list = kind
+            if m:
+                if chunk:
+                    blocks += lines_to_blocks(chunk)
+                    chunk = []
+                fence, lang = m.group(1), m.group(2)
+            elif line.strip():
+                chunk.append(line.rstrip())
+            elif chunk:
+                blocks += lines_to_blocks(chunk)
+                chunk = []
+        if fence is not None and code:  # an unclosed fence: keep what it held
+            blocks.append(("code", "\n".join(code), lang))
         return blocks
-    text = " ".join(text.split())
+    text = fold(text)
     for rx, first, kind in ((LETTER, "a", "ul"), (STEP, "1", "ol")):
         marks = sequence(rx, text, first)
         if not marks:
@@ -548,6 +586,8 @@ def resolution(L, f):
         return L["res_fixed"].format(commit=f.get("fixCommit", "?"), verification=f.get("verification", "")).strip()
     if st == "accepted-risk":
         return L["res_accepted"].format(who=f.get("acceptedBy", "?"), why=f.get("acceptedReason", ""))
+    if str(f.get("verification") or "").strip():  # sec-fix records what still fails after an attempt
+        return L["res_open_note"].format(note=str(f["verification"]).strip())
     return L["res_open"]
 
 
@@ -615,7 +655,7 @@ SENT_END = re.compile(r"[.!?](?=\s+[A-Z0-9`*(\"'])|[。！？]")
 
 def brief(text, limit=360):
     """The opening sentences of a text, at most about `limit` characters, on one line."""
-    text = " ".join(str(text or "").split())
+    text = fold(text or "")
     if len(text) <= limit:
         return text
     cut = 0
@@ -722,7 +762,7 @@ def report(L, doc, rt, findings):
         d.p(head)
         d.p(word(f, "brief") or brief(word(f, "description") or f.get("description")))
         d.field(L["m_fix"], word(f, "recommendation") or brief(f.get("recommendation"), 240))
-        if f.get("status") in ("fixed", "accepted-risk"):
+        if f.get("status") in ("fixed", "accepted-risk") or str(f.get("verification") or "").strip():
             d.field(L["f_res"], resolution(L, f))
         if f.get("notRevalidated"):
             d.p(L["f_notreval"])
@@ -845,8 +885,10 @@ def main():
     project_lang = (doc.get("project") or {}).get("language") or (text.get("language") if isinstance(text, dict) else None) or "en"
     # The report may be asked for in another language (report-text "language", or "client.language" in the older
     # shape); the audit trail stays in the project language
-    lang = rt.get("language") or project_lang
-    L, LT = L10N.get(lang, L10N["en"]), L10N.get(project_lang, L10N["en"])
+    # Only a language with labels is used, for the labels and the HTML lang attribute alike
+    project_lang = project_lang if project_lang in L10N else "en"
+    lang = rt.get("language") if rt.get("language") in L10N else project_lang
+    L, LT = L10N[lang], L10N[project_lang]
     findings = sorted(doc.get("findings") or [], key=sort_key)
     ids = {f.get("id") for f in findings}
 
@@ -858,9 +900,13 @@ def main():
                 problems.append(f"report-text.json {key} names {fid}, which is not a finding")
     cf = rt.get("findings") or {}
     for f in findings:
-        if f.get("status") != "false-positive" and f.get("severity") in ("P0", "P1", "P2") \
-                and not str((cf.get(f["id"]) or {}).get("category", "")).strip():
+        if f.get("status") == "false-positive" or f.get("severity") not in ("P0", "P1", "P2"):
+            continue
+        cat = (cf.get(f["id"]) or {}).get("category") if isinstance(cf.get(f["id"]), dict) else None
+        if not isinstance(cat, str) or not cat.strip():
             problems.append(f"{f['id']}: findings.{f['id']}.category is missing (the kind of issue in plain words)")
+        elif re.fullmatch(r"NEW|[A-Z][A-Z0-9]{0,5}-\d{2,3}", cat.strip()):
+            problems.append(f"{f['id']}: findings.{f['id']}.category is {cat.strip()!r}; give the kind of issue in plain words")
     if problems:
         for p in problems:
             print(p)
@@ -878,10 +924,13 @@ def main():
     os.makedirs(os.path.join(root, "audit-trail"), exist_ok=True)
     with open(os.path.join(root, TRAIL), "w") as fh:
         fh.write(strip_tags(trail(LT, doc, rt, tt, findings).markdown()))
-    # Reports from before the single report would sit next to the new one and be taken for it
-    for old in ("report-client.md", "report-client.html", "report-internal.md", "report-internal.html"):
-        if os.path.exists(os.path.join(root, old)):
-            os.remove(os.path.join(root, old))
+    # Reports from before the single report are left as they were (a summary client report may have been chosen to
+    # limit what a client sees); they are no longer updated, so say so
+    old = [n for n in ("report-client.md", "report-client.html", "report-internal.md", "report-internal.html")
+           if os.path.exists(os.path.join(root, n))]
+    if old:
+        print(f"note: {', '.join(old)} from an earlier render are left in place and are not updated; report.md holds "
+              "every finding in full. Check with the user what may be shared before sending it, then remove the old files.")
     print(f"wrote {os.path.join(root, 'report.md')}, report.html and {TRAIL}")
 
 

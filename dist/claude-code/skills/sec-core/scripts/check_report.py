@@ -477,9 +477,22 @@ def main():
     if report_lines is not None:
         name = "report.md"
         text = "\n".join(report_lines)
+        # Each finding has its entry: a section heading for P0-P2, a row of the Low table for P3 (a mere mention,
+        # in the fix-first list or another finding's text, is not one)
+        headed, rows = set(), set()
+        for _, line in prose_lines(report_lines):
+            m = re.match(r"^###\s+(SEC-\d+)\b", line)
+            if m:
+                headed.add(m.group(1))
+            m = re.match(r"^\|\s*(SEC-\d+)\s*\|", line)
+            if m:
+                rows.add(m.group(1))
         for f in findings:  # false positives are left out of the report
-            if f.get("status") != "false-positive" and f.get("id") not in text:
-                err("ids", name, f"{f['id']} ({f.get('severity')}) does not appear in the report")
+            if f.get("status") == "false-positive":
+                continue
+            low = f.get("severity") == "P3"
+            if f.get("id") not in (rows if low else headed):
+                err("ids", name, f"{f['id']} ({f.get('severity')}) has no {'row in the Low table' if low else 'section'} in the report")
         loc_col = None
         for n, line in prose_lines(report_lines):
             for m in ITEM_ID.finditer(line):

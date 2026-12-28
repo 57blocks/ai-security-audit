@@ -64,7 +64,7 @@ def main():
             parts.append("Check first: " + str(verify[f["id"]]))
         if f.get("poc"):
             parts.append("Proof: " + str(f.get("poc")))
-        parts.append("Details: security-audit/report.md, section " + f["id"])
+        parts.append(f"Details: security-audit/findings.json, {f['id']}")
         rows.append({
             "Summary": f"[{f['id']}] {f.get('title', '')}",
             "Issue Type": "Bug",
@@ -81,7 +81,7 @@ def main():
 
     md = [f"# Security tickets: {(doc.get('project') or {}).get('name', '')}", "",
           f"Open findings at {a.min} or above, plus every open finding that needs verification "
-          f"({len(picked)} of {len(open_findings)} open). Details: report.md; the full record of each finding is in findings.json.", "",
+          f"({len(picked)} of {len(open_findings)} open). Full record of each finding: findings.json.", "",
           "| ID | Level | Title | Main location | Proof |", "|---|---|---|---|---|"]
     for f in picked:
         loc = (f.get("location") or [""])[0]

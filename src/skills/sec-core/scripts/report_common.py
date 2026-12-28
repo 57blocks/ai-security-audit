@@ -1,10 +1,14 @@
 """Helpers shared by assemble_findings.py, render_report.py and check_report.py.
 
 The renderer writes the out-of-scope findings under Limitations and the checker verifies
-that the client report names them, so both must decide "out of scope" the same way.
+that the report names them, so both must decide "out of scope" the same way.
 """
 
+import os
 import re
+
+# The audit's working records, written next to the report (render_report.py) and checked (check_report.py)
+TRAIL = os.path.join("audit-trail", "appendices.md")
 
 # Hidden directories that hold CI configuration: in the inventory (coverage.py) and searched for scanner
 # suppressions (suppressions.py)
@@ -97,3 +101,24 @@ def outside_scope(findings, scope):
         if bad:
             out[f.get("id")] = bad
     return out
+
+
+def text_parts(text):
+    """(report words, trail words) from report-text.json. Reads the current shape (top-level report fields and
+    a "trail" object) and the older one ("client" and "internal")."""
+    obj = lambda x: x if isinstance(x, dict) else {}  # noqa: E731  (a wrong shape is check_report's to report)
+    text = obj(text)
+    old_c, old_i = obj(text.get("client")), obj(text.get("internal"))
+    rep = {k: v for k, v in text.items() if k not in ("client", "internal", "trail", "language")}
+    for k, v in old_c.items():
+        rep.setdefault(k, v)
+    for k in ("verdict", "verify"):
+        if k in old_i:
+            rep.setdefault(k, old_i[k])
+    trail = dict(obj(text.get("trail")))
+    for k in ("threatModel", "appendices", "gaps"):
+        if k in old_i:
+            trail.setdefault(k, old_i[k])
+    if old_i.get("limitations"):
+        trail.setdefault("notes", old_i["limitations"])
+    return rep, trail

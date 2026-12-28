@@ -597,7 +597,7 @@ def _read_result(path):
 def write_record(t):
     """Codex runs: the summary is rebuilt from the event stream and session files first.
 Write harness-record.json for a finished run and, when a stop, model change, unfinished sub-agent,
-    error or stopped first attempt happened, put the record at the top of both reports and into
+    error or stopped first attempt happened, put the record at the top of the report and into
     findings.json (results copy only)."""
     r = _read_result(RESULTS / f"{t['id']}.json")
     events = RESULTS / f"{t['id']}.jsonl"
@@ -619,7 +619,8 @@ Write harness-record.json for a finished run and, when a stop, model change, unf
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "harness-record.json").write_text(json.dumps(rec, indent=2) + "\n")
     text = record_text(rec)
-    for name in ("report-internal.md", "report-client.md", "report-client.html"):
+    # report.md / report.html; report-internal.md and report-client.* from audits before the single report
+    for name in ("report.md", "report.html", "report-internal.md", "report-client.md", "report-client.html"):
         f = dest / name
         if not f.exists():
             continue

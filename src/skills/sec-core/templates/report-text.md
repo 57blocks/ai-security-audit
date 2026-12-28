@@ -1,63 +1,69 @@
-# report-text.json — the words of both reports
+# report-text.json — the words of the report and the audit trail
 
-The reports are rendered, not written by hand. [render_report.py](../scripts/render_report.py) builds `report-client.md`, `report-client.html`, `report-internal.md` and `report-internal.html` from `findings.json` and `security-audit/report-text.json`. The script lays out the pages and writes everything it can count or copy: the header, the severity counts (found, fixed, acknowledged, open, of which unverified), each finding's proof (verified by test / on a running instance / traced in code / needs verification, from `confidence` and `pocKind`), the highest-priority list, the scan level (from `coverage.level`, in the Executive Summary and Scope), the scope and coverage lines, the limitations it can derive (files not read line by line, the share read only in backfill, shards not audited, tools that did not run, findings outside the stated scope, findings that need verification), every finding section and the hardening table, the severity definitions and the disclaimer, and on the internal side every finding with its diff, the scanner triage table, the dismissed table, the threat-model lists, the coverage figures and the knowledge-pack gaps.
+The report is rendered, not written by hand. [render_report.py](../scripts/render_report.py) builds `report.md` and `report.html`, the one report to deliver, and `audit-trail/appendices.md`, the audit's working records, from `findings.json` and `security-audit/report-text.json`. The script lays out the pages and writes everything it can count or copy: the header, the severity counts (found, fixed, acknowledged, open, of which unverified), each finding's proof (verified by test / on a running instance / traced in code / needs verification, from `confidence` and `pocKind`), the fix-first list, the scan level (from `coverage.level`, in the Summary and Scope), the scope and coverage lines, the limitations it can derive (files not read line by line, the share read only in backfill, shards not audited, tools that did not run, findings outside the stated scope, findings that need verification), the finding sections, the Low table, the severity definitions and the disclaimer; and in the audit trail the scanner triage table, the dismissed table, the threat-model lists, the coverage figures, the knowledge-pack gaps and each finding's item, confidence, source and severity rationale.
+
+**What the report holds.** Most readers fix only the Critical and High findings, so the report gives those in full and keeps the rest short:
+
+| Level | In the report |
+|---|---|
+| P0 / P1 | a full section: severity, proof, status, category, location; description, impact, exploit scenario, proof, recommendation, the fix diff from `fixDiff`, resolution |
+| P2 | one short paragraph: title, location, category, status; what goes wrong in one or two sentences (`brief`); the fix in one sentence |
+| P3 | one table row: title, location, one-sentence recommendation, status |
+
+The full record of every finding stays in `findings.json`; `sec-fix` works from it.
 
 You write only the words below, in the project language (sec-core "Output language"). Text fields are plain text: the script escapes them for Markdown and HTML, so `<id>`, `|` and `*` print as written. Inside text, use `` `code` `` for paths, identifiers and values and `**bold**` sparingly; nothing else (no headings, tables, lists or HTML in a text field: use blocks). A blank line starts a new paragraph.
 
 ```json
 {
-  "client": {
-    "detail": "summary",
-    "share": [],
-    "summary": "…",
-    "systemOverview": "…",
-    "scope": ["…"],
-    "limitations": ["…"],
-    "findings": {
-      "SEC-001": {"category": "…", "title": "…", "description": "…", "impact": "…", "exploit": "…", "recommendation": "…"}
-    },
-    "centralization": [{"role": "…", "power": "…", "impact": "…", "mitigation": "…"}],
-    "invariantTests": [ blocks ]
+  "summary": "…",
+  "systemOverview": "…",
+  "scope": ["…"],
+  "limitations": ["…"],
+  "verify": {"SEC-004": "…"},
+  "findings": {
+    "SEC-001": {"category": "…", "title": "…", "description": "…", "impact": "…", "exploit": "…", "poc": "…", "recommendation": "…"},
+    "SEC-009": {"category": "…", "title": "…", "brief": "…", "recommendation": "…"},
+    "SEC-020": {"title": "…", "recommendation": "…"}
   },
-  "internal": {
-    "verdict": "…",
-    "verify": {"SEC-004": "…"},
+  "centralization": [{"role": "…", "power": "…", "impact": "…", "mitigation": "…"}],
+  "invariantTests": [ blocks ],
+  "verdict": "…",
+  "trail": {
     "threatModel": [ blocks ],
     "appendices": [{"kind": "authz-matrix", "title": "…", "blocks": [ blocks ]}],
     "gaps": {"SEC-072": "…"},
-    "limitations": ["…"]
+    "notes": ["…"]
   }
 }
 ```
 
-Blocks are `{"text": "…"}`, `{"bullets": ["…", "…"]}`, `{"table": {"columns": ["…"], "rows": [["…", "…"]]}}` or `{"code": "…", "lang": "diff"}`. Table cells are text fields; a cell may hold several lines.
+Blocks are `{"text": "…"}`, `{"bullets": ["…", "…"]}`, `{"table": {"columns": ["…"], "rows": [["…", "…"]]}}` or `{"code": "…", "lang": "diff"}`. Table cells are text fields; a cell may hold several lines. A report-text.json written before the single report (`client` and `internal` objects) is still read: `client` gives the report fields and `internal` the trail.
 
-## Client report
+## The report
 
-The client report is formal and factual: no internal discussion, fix diffs or raw scanner output, and nothing from the audit's own machinery. No checklist item ids (WEB-12, EVM-07) or `NEW`, no invariant tags (I5), no temporary C ids, sub-agent or shard-agent ids, and no review history ("re-review adds …"); fold what a later pass added into the text. [check_report.py](../scripts/check_report.py) enforces this on the rendered file.
+The report goes to whoever fixes the code, inside or outside the team, so it is formal and factual: no internal discussion or raw scanner output, and nothing from the audit's own machinery. No checklist item ids (WEB-12, EVM-07) or `NEW`, no invariant tags (I5), no temporary C ids, sub-agent or shard-agent ids, and no review history ("re-review adds …"); fold what a later pass added into the text. [check_report.py](../scripts/check_report.py) enforces this on the rendered file, so text copied from findings.json (a P0/P1 description, a P2 description the brief is cut from) must be free of them too, or be given here in other words.
 
-- `detail` (optional): `"full"` puts every finding in the client report. Absent or `"summary"` (the default) gives counts by severity and category and no per-finding details, so nothing reaches a client that a person has not chosen to share (field audit: a full client report could not be sent without manual filtering).
-- `share` (optional): SEC ids whose full section appears in a summary client report. Only the user adds ids here.
 - `summary`: two to four sentences: what was assessed, what was found, the overall judgement (where the risk concentrates, what is sound), and the current status. If any Critical/High finding is `needs-verification`, say how many and that they are traced in code but not yet proven by a test. When a safety system blocked any step, say that the assessment is incomplete and name every stop in one sentence.
 - `systemOverview`: assets, privileged roles and their permissions, external dependencies (oracles, bridges, third-party APIs, LLM providers).
 - `scope` (optional): extra Scope bullets. Contracts: the SHA-256 of each built contract and whether it matches the deployed code when addresses were given.
-- `limitations`: what the script cannot know: steps or review areas blocked by a safety system and what they affected, code that could not be built, perspective merges that matter to the client. Do not repeat what the script lists.
-- `findings`: one entry per finding that gets its own section (every P0–P2, and each P3 with an exploit path). Each finding's location table shows only its first location, so put the most useful one first in `location`.
-  - `category` (required): the kind of issue in a few plain words: Access control, Authentication, Payments and refunds, Data exposure, Injection, Denial of service, Concurrency, Deployment configuration, Dependencies. Never the checklist item id.
-  - `description`: the finding's description as plain prose for the client. Keep the broken rule, every entry point and the trigger condition; drop the (a)/(b)/(c) labels and invariant tags. Omitted → the findings.json text is used, and the checker will reject any internal wording in it.
-  - `title`, `impact`, `exploit`, `recommendation` (optional): client wording when the findings.json text is too internal. `exploit` is a step description, never a ready-to-use payload.
-  - For a P3 in the hardening table, an entry with `recommendation` (one sentence) and optionally `title` is enough.
+- `limitations`: what the script cannot know and the reader must: steps or review areas blocked by a safety system and what they affected, code that could not be built, perspective merges that matter to the reader. Do not repeat what the script lists.
+- `verify`: for each P0/P1 at `needs-verification`, the one fact to confirm (a library's behaviour, a deployment setting). Shown in the report above the Critical and High findings, and in the tickets.
+- `findings`: one entry per finding.
+  - `category` (required for every P0–P2): the kind of issue in a few plain words: Access control, Authentication, Payments and refunds, Data exposure, Injection, Denial of service, Concurrency, Deployment configuration, Dependencies. Never the checklist item id.
+  - P0/P1: `description`, the finding's description as plain prose. Keep the broken rule, every entry point and the trigger condition; drop the (a)/(b)/(c) labels and invariant tags. Omitted → the findings.json text is used. `title`, `impact`, `exploit`, `poc`, `recommendation` (optional): the reader's wording when the findings.json text is too internal. `exploit` is a step description, never a ready-to-use payload. Each finding's location table shows only its first location, so put the most useful one first in `location`.
+  - P2: `brief`, one or two sentences: what goes wrong and when. Omitted → the opening sentences of the description, cut at about 360 characters, which rarely reads well; write it. `recommendation`: the fix in one sentence (omitted → the opening of the findings.json recommendation).
+  - P3: `recommendation` in one sentence and optionally `title`.
   - When the text cites another finding, cite it by SEC id and check the cited title is the one meant.
-- `centralization`: one row per privileged power the trust model leaves to a role (rated P3 by the centralization rule): role, power, what a compromised or malicious holder could do, mitigation (timelock, multisig, cap). Empty when there is none.
+- `centralization`: one row per privileged power the trust model leaves to a role (rated P3 by the centralization rule): role, power, what a compromised or malicious holder could do, mitigation (timelock, multisig, cap). Shown under the Low findings; empty when there is none.
 - `invariantTests` (contracts only): the properties checked by invariant fuzzing that held, with runs and depth, so they can be kept in CI; say that fuzzing found no counterexample and does not prove the property.
+- `verdict` (optional): shown in the audit trail; replaces the default ("deliver after fixing the open P0/P1 findings" when any is open, else "deliverable"), for example when the audit is incomplete.
 
-## Internal report
+## The audit trail (`trail`)
 
-- `verdict` (optional): replaces the default ("deliver after fixing the open P0/P1 findings" when any is open, else "deliverable"), for example when the audit is incomplete.
-- `verify`: for each P0/P1 at `needs-verification`, the one fact a person must check (a library's behaviour, a deployment setting).
 - `threatModel`: the invariants, one line each with its enforcement point (`file:line` or not found) and the result (held / broken by SEC-xxx); anything else the threat-model lists do not show.
 - `gaps`: for each finding with `category: NEW`, the knowledge pack it should be added to.
-- `limitations`: assumptions that need human confirmation, perspective merges, safety-system blocks and what they affected, and the stop count ("at least N stops seen", "the model may have changed after this stop"; never "same model throughout"). The script adds the coverage, shard and tool lines.
+- `notes`: assumptions that need human confirmation, perspective merges, safety-system blocks and what they affected, and the stop count ("at least N stops seen", "the model may have changed after this stop"; never "same model throughout"), sessions used. The script adds the coverage, shard and tool lines. What the reader must know goes in `limitations` too.
 - `appendices`: one entry per appendix, in this order, each `{"kind": "…", "title": "…", "blocks": [ … ]}`, with tables where the content is tabular. An appendix that does not apply to this project is still listed, as `{"kind": "…", "title": "…", "notApplicable": "<reason>"}`. [check_report.py](../scripts/check_report.py) rejects a report missing a required kind; "required" below says when.
 
   | kind | Contents | Required |

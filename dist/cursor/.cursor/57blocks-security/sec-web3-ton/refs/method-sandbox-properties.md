@@ -13,6 +13,6 @@ Use with [SKILL.md](../SKILL.md), the threat-model invariants from sec-audit Ste
 4. **Shrink and reproduce**: fast-check prints the shrunk counterexample and seed; turn it into `test_repro_<name>` in `tests/poc/` with the same sequence, values and `blockchain.now` moves. The repro is the PoC; assert the impact (balances, supply, stuck pending record), not only `success`.
 
 ## What to write
-The internal report appendix "Invariants and fuzzing": each property, its tag, the operations and value ranges, runs, max length, seed, the result (held / violated → C id) and the versions of `@ton/sandbox`, `@ton/test-utils` and `fast-check` from the lockfile. The client report lists the SHOULD-HOLD properties that held with run counts, never "proven".
+The audit-trail appendix "Invariants and fuzzing": each property, its tag, the operations and value ranges, runs, max length, seed, the result (held / violated → C id) and the versions of `@ton/sandbox`, `@ton/test-utils` and `fast-check` from the lockfile. The client report lists the SHOULD-HOLD properties that held with run counts, never "proven".
 
 Sources: ton-org/sandbox@4fb4a5ce README (v0.45.0: `printTransactionFees`, `FlatTransaction` matcher fields, `sendMessageIter` with `allowParallel`, `snapshot`/`loadFrom`, `now`); ton-org/test-utils@c95497f8 (v0.12.0: `executeTill`, `executeFrom`, `toHaveTransaction`); fast-check v4 `fc.assert` / `fc.asyncProperty` (https://fast-check.dev). Older sandbox versions may lack `allowParallel`; follow the version pinned by the project.

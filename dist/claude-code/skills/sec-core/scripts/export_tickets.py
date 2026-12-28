@@ -4,7 +4,7 @@ and a one-page Markdown list.
 
 The full reports are long; field audits found that the team still had to turn them into tickets by hand.
 By default the export holds the open P0/P1 findings and every open finding that needs verification,
-with the fact a person must check (report-text.json internal.verify) in its own list.
+with the fact a person must check (report-text.json verify) in its own list.
 
 Usage: python3 export_tickets.py [security-audit] [--min P2] [--labels extra,labels]
 Writes security-audit/tickets.csv and security-audit/tickets.md.
@@ -14,6 +14,10 @@ import argparse
 import csv
 import json
 import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from report_common import text_parts  # noqa: E402
 
 ORDER = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 PRIORITY = {"P0": "Highest", "P1": "High", "P2": "Medium", "P3": "Low"}
@@ -36,8 +40,9 @@ def main():
     if doc is None:
         raise SystemExit(f"no findings.json in {a.dir}")
     text = load(os.path.join(a.dir, "report-text.json"), {}) or {}
-    verify = (text.get("internal") or {}).get("verify") or {}
-    client = (text.get("client") or {}).get("findings") or {}
+    words, _ = text_parts(text)
+    verify = words.get("verify") or {}
+    client = words.get("findings") or {}
     open_findings = [f for f in doc.get("findings") or [] if f.get("status", "open") == "open"]
     picked = [f for f in open_findings
               if ORDER.get(f.get("severity"), 9) <= ORDER[a.min] or f.get("confidence") == "needs-verification"]
@@ -59,7 +64,7 @@ def main():
             parts.append("Check first: " + str(verify[f["id"]]))
         if f.get("poc"):
             parts.append("Proof: " + str(f.get("poc")))
-        parts.append("Details: security-audit/report-internal.md, section " + f["id"])
+        parts.append("Details: security-audit/report.md, section " + f["id"])
         rows.append({
             "Summary": f"[{f['id']}] {f.get('title', '')}",
             "Issue Type": "Bug",
@@ -76,7 +81,7 @@ def main():
 
     md = [f"# Security tickets: {(doc.get('project') or {}).get('name', '')}", "",
           f"Open findings at {a.min} or above, plus every open finding that needs verification "
-          f"({len(picked)} of {len(open_findings)} open). Full details: report-internal.md.", "",
+          f"({len(picked)} of {len(open_findings)} open). Details: report.md; the full record of each finding is in findings.json.", "",
           "| ID | Level | Title | Main location | Proof |", "|---|---|---|---|---|"]
     for f in picked:
         loc = (f.get("location") or [""])[0]

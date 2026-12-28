@@ -174,7 +174,7 @@ Start by invoking `sec-init` once in each project; it writes the always-on rules
 |---|---|---|
 | `/security:sec-init [language=zh]` | Once per project; again when the project adds a domain or changes language | Always-on security rules for the project, and its output language (default English) |
 | `/security:sec-check` | Before a commit or PR | P0–P3 list for the current diff, with fixes (read-only) |
-| `/security:sec-audit [paths…]` | Before delivery or at a milestone | `security-audit/findings.json`, `report-internal.md` / `.html`, `report-client.md` / `.html` (rendered by script from `report-text.json`); file and entry-point coverage in both reports. Scopes above 15,000 lines are split into shards (`--max-shards`, `--max-agents`, `--coverage-threshold`) |
+| `/security:sec-audit [paths…]` | Before delivery or at a milestone | `security-audit/findings.json`, one report `report.md` / `.html` (P0/P1 in full, P2 in brief, P3 one line each; rendered by script from `report-text.json`) and the audit's working records in `audit-trail/`; file and entry-point coverage in the report. Scopes above 15,000 lines are split into shards (`--max-shards`, `--max-agents`, `--coverage-threshold`) |
 | `/security:sec-fix SEC-001` | After an audit | Fix, verification, and updated report status |
 | `/security:sec-fix SEC-002 accept "reason" by <name>` | When a P0/P1 cannot be fixed before delivery | Risk acceptance recorded and listed in the client report |
 | `/security:sec-harden [paths…]` | Before delivery, before an external audit, or when the infrastructure changes | `security-audit/hardening/hardening.json`, `report-internal.html`, `report-client.html`; asks what the repo cannot show; links open items to `sec-audit` findings |

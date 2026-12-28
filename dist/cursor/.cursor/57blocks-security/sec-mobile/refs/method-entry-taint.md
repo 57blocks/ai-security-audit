@@ -25,4 +25,4 @@ Use with [SKILL.md](../SKILL.md), lens 5. Most mobile criticals are one untruste
 5. **Rate** each confirmed row with the attacker-start ceiling and the enabler rule in SKILL.md.
 
 ## What to write
-The entry map (entry, platform, who can reach it, accepted fields, checks) and the taint table (source → path → sink, class A/B, verdict with `file:line`) go into the internal report appendix next to the authorization matrix. Every candidate row ends as a finding (with its MOB item as `category`) or a dismissal with the quoted guard.
+The entry map (entry, platform, who can reach it, accepted fields, checks) and the taint table (source → path → sink, class A/B, verdict with `file:line`) go into the audit-trail appendix next to the authorization matrix. Every candidate row ends as a finding (with its MOB item as `category`) or a dismissal with the quoted guard.

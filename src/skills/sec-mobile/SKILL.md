@@ -183,7 +183,7 @@ The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - Paste allowed into password or OTP fields, or password-manager autofill enabled (these are required for accessible authentication; MOB-10). Copying *out of* secret displays is still a finding.
 - An enabler filed alone above its item default (see "Attacker start and severity caps"): e.g. a custom-scheme OAuth redirect when PKCE and `state` are verified, user-CA trust in a non-financial app, a WebView file-access flag with no untrusted content loaded.
 - Store-policy items with no security or privacy consequence (pricing wording, metadata, age rating).
-- **Cap the number of P3 hardening items**: P3 hardening items without a concrete exploitation path (overlay protection, permission requests, obfuscation, root detection, backup flags, etc., such as MOB-07/41/48–52) get at most 5 standalone findings per perspective; merge the rest into a "hardening list" appendix (one line each: location + one-sentence recommendation); in the client report these items all go into a single hardening summary table rather than separate sections. This is presentation only, not root-cause merging; issues with an exploitation path are still reported individually. Source: bench mobile-1.
+- **Cap the number of P3 hardening items**: P3 hardening items without a concrete exploitation path (overlay protection, permission requests, obfuscation, root detection, backup flags, etc., such as MOB-07/41/48–52) get at most 5 standalone findings per perspective; merge the rest into a "hardening list" appendix (one line each: location + one-sentence recommendation); in the report these items all go into the Low findings table rather than separate sections. This is presentation only, not root-cause merging; issues with an exploitation path are still reported individually. Source: bench mobile-1.
 
 ---
 
@@ -216,7 +216,7 @@ A full audit runs the four perspectives below plus **lens 5** (five sub-agents).
 
 ### 5. Entry map and data flow (lens)
 - Run [method-entry-taint.md](refs/method-entry-taint.md): build the entry map (every external entry, who can reach it, what it accepts, what it checks), then trace class A (untrusted input → dangerous sink) and class B (sensitive data → log, storage, third-party host or IPC sink). This lens is item-independent: it catches flows that cross perspectives (a deep link reaching a credential-bearing request, a notification extra reaching "send as user", an auth-state enum reaching a log line).
-- Output: the entry map and the taint table in the internal report appendix; each candidate is filed under its MOB item or dismissed with the quoted guard. Overlapping candidates from perspectives 1–4 are joined in Step 3 of sec-audit, not filed twice.
+- Output: the entry map and the taint table in the audit-trail appendix; each candidate is filed under its MOB item or dismissed with the quoted guard. Overlapping candidates from perspectives 1–4 are joined in Step 3 of sec-audit, not filed twice.
 
 ---
 

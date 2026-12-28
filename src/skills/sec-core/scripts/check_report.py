@@ -3,22 +3,23 @@
 
 Usage: python3 check_report.py [security-audit-dir]
 
-Reads <dir>/findings.json, <dir>/report-client.md and <dir>/report-internal.md (each
-report is checked when it exists). Errors, each with file and line:
+Reads <dir>/findings.json, <dir>/report-text.json, the report <dir>/report.md and the
+audit trail <dir>/audit-trail/appendices.md (each is checked when it exists). Errors, each
+with file and line:
   assembly   finding files in findings/ that findings.json does not hold (the assembly
              step did not run, failed, or missed them)
-  ids        a SEC id cited in findings.json or a report that names no finding; a
-             temporary C id left in either (the internal report may show one beside its
-             SEC id); a finding missing from the client report; every citation in
-             findings.json and in the client wording of report-text.json is listed
-             with the cited title
-  internal   text in the client report that belongs to the audit process: checklist
+  ids        a SEC id cited in findings.json, the report or the audit trail that names no
+             finding; a temporary C id left in any of them (the audit trail may show one
+             beside its SEC id, or in a table row); a finding missing from the report; every
+             citation in findings.json and in the report wording of report-text.json is
+             listed with the cited title
+  internal   text in the report that belongs to the audit process: checklist
              item ids (WEB-12, EVM-07) and the NEW category, invariant tags such as
              "(I6)", the "(a) ... (b) ..." description scaffold, sub-agent ids (S3-A,
              BF2-r1) and the names in coverage/returns (S2-access-control), and
              review-history notes ("re-review adds", "本次复核补充", "候选台账")
-  location   a Location cell in a client-report table that holds more than one location
-  appendix   report-text.json lacks an internal appendix the audit must produce (by
+  location   a Location cell in a report table that holds more than one location
+  appendix   report-text.json lacks an audit-trail appendix the audit must produce (by
              kind, templates/report-text.md), names an unknown kind, or has one with
              neither blocks nor a notApplicable reason
   proof      a P0/P1 marked confirmed without a passing PoC test or live check
@@ -29,8 +30,7 @@ report is checked when it exists). Errors, each with file and line:
   secret     a secret-looking value in findings.json, report-text.json or a report
   format     a file does not have the shape of its schema (the rest of it is still checked)
   scope      a finding located outside scope.paths, or under scope.excluded, that the
-             client report's Scope section (section 2, which holds Limitations) does
-             not name
+             report's section 2 (Scope and limitations) does not name
 Then prints every place where one finding's text cites another, with the cited
 finding's title, so each reference can be read against what it points at; the
 script cannot judge whether the cited finding is the one meant.
@@ -45,7 +45,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from redact import find_secrets, gitleaks_hits, mask_hits, redact  # noqa: E402
-from report_common import C_REF, SEC_REF, TEXT_FIELDS, candidate_refs, norm_cid, outside_scope  # noqa: E402
+from report_common import C_REF, SEC_REF, TEXT_FIELDS, TRAIL, candidate_refs, norm_cid, outside_scope, text_parts  # noqa: E402
 
 SEC_ID = SEC_REF  # ASCII-edged, so ids next to CJK text are found (report_common)
 C_ID = C_REF
@@ -299,7 +299,7 @@ def dismissal_errors(doc):
 
 
 def scope_section(lines):
-    """Lines of the client report's section 2 (Scope and its Limitations)."""
+    """Lines of the report's section 2 (Scope and limitations)."""
     start = next((i for i, l in enumerate(lines) if re.match(r"^##\s*2\b", l)), None)
     if start is None:
         return ""
@@ -384,10 +384,12 @@ def main():
 
     text_path = os.path.join(root, "report-text.json")
     raw_text = load(text_path) if os.path.exists(text_path) else {}
-    report_text = dict(shaped(raw_text, dict, "report-text.json", err, required=True))
-    for k in ("client", "internal"):
-        report_text[k] = dict(shaped(report_text.get(k), dict, f"report-text.json {k}", err))
-    client_text = shaped(report_text["client"].get("findings"), dict, "report-text.json client.findings", err)
+    shaped(raw_text, dict, "report-text.json", err, required=True)
+    if isinstance(raw_text, dict):
+        for k in ("trail", "client", "internal"):  # "client" and "internal": report-text.json from before the single report
+            shaped(raw_text.get(k), dict, f"report-text.json {k}", err)
+    report_words, trail_words = text_parts(raw_text)
+    report_wording = shaped(report_words.get("findings"), dict, "report-text.json findings", err)
     # The sub-agents' own names (S2-access-control, fresh-eyes), from their coverage returns
     agent_names = set()
     for rp in glob.glob(os.path.join(root, "coverage", "returns", "*.json")):
@@ -400,21 +402,21 @@ def main():
     agent_rx = (re.compile(r"(?<![A-Za-z0-9_-])(?:" + "|".join(map(re.escape, sorted(agent_names, key=len, reverse=True)))
                            + r")(?![A-Za-z0-9_-])") if agent_names else None)
     if os.path.exists(text_path):
-        apps = shaped(report_text["internal"].get("appendices"), list, "report-text.json internal.appendices", err)
+        apps = shaped(trail_words.get("appendices"), list, "report-text.json trail.appendices", err)
         need = required_appendices(doc)
         known_kinds = set(need) | set(ALWAYS) | set(OPTIONAL) | {
             "ai-capability", "ai-sinks", "shard-plan", "key-flow-tracer", "backfill", "poc-review", "variant-search",
             "guard-matrix", "invariants-fuzzing", "build-artifacts", "non-security"}
         have = set()
         for i, a in enumerate(apps, 1):
-            if not shaped(a, dict, f"report-text.json internal.appendices[{i}]", err, required=True):
+            if not shaped(a, dict, f"report-text.json trail.appendices[{i}]", err, required=True):
                 continue
             kind = str(a.get("kind"))
             if kind not in known_kinds:
-                err("appendix", f"report-text.json internal.appendices[{i}]", f"unknown kind {kind!r} ({a.get('title', '')!r})")
+                err("appendix", f"report-text.json trail.appendices[{i}]", f"unknown kind {kind!r} ({a.get('title', '')!r})")
                 continue
             if not a.get("blocks") and not str(a.get("notApplicable") or "").strip():
-                err("appendix", f"report-text.json internal.appendices[{i}]", f"{kind} has neither blocks nor notApplicable")
+                err("appendix", f"report-text.json trail.appendices[{i}]", f"{kind} has neither blocks nor notApplicable")
             have.add(kind)
         for kind in need:
             if kind not in have:
@@ -422,38 +424,31 @@ def main():
     else:
         err("appendix", "report-text.json", "missing; the reports are rendered from it")
 
-    reports = {name: os.path.join(root, name) for name in ("report-client.md", "report-internal.md")}
-    client_lines = None
+    reports = {name: os.path.join(root, name) for name in ("report.md", TRAIL)}
+    report_lines = None
     for name, path in reports.items():
         if not os.path.exists(path):
             continue
         lines = read_text(path).splitlines()
-        if name == "report-client.md":
-            client_lines = lines
+        if name == "report.md":
+            report_lines = lines
         for n, line in enumerate(lines, 1):
             for ref in sorted(set(SEC_ID.findall(line)) - set(by_id)):
                 err("ids", f"{name}:{n}", f"cites {ref}, which is not a finding")
-            # The internal report may show C ids in table rows (the candidate ledger, where a
+            # The audit trail may show C ids in table rows (the candidate ledger, where a
             # dismissed candidate has no SEC id) and beside a SEC id; prose must cite SEC ids
-            if name == "report-client.md" or not (SEC_ID.search(line) or line.lstrip().startswith("|")):
+            if name == "report.md" or not (SEC_ID.search(line) or line.lstrip().startswith("|")):
                 for ref in sorted(set(C_ID.findall(line))):
                     err("ids", f"{name}:{n}", f"temporary id {ref}; cite the SEC id")
 
-    if client_lines is not None:
-        name = "report-client.md"
-        text = "\n".join(client_lines)
-        client_cfg = report_text.get("client") or {}
-        full_client = str(client_cfg.get("detail") or "").lower() == "full"
-        shared = {str(x) for x in shaped(client_cfg.get("share"), list, "report-text.json client.share", err)}
-        for fid in sorted(shared - set(by_id)):
-            err("ids", "report-text.json client.share", f"names {fid}, which is not a finding")
-        for f in findings:  # false positives are left out; a summary report shows only the shared findings
-            if f.get("status") == "false-positive" or not (full_client or f.get("id") in shared):
-                continue
-            if f.get("id") not in text:
-                err("ids", name, f"{f['id']} ({f.get('severity')}) does not appear in the client report")
+    if report_lines is not None:
+        name = "report.md"
+        text = "\n".join(report_lines)
+        for f in findings:  # false positives are left out of the report
+            if f.get("status") != "false-positive" and f.get("id") not in text:
+                err("ids", name, f"{f['id']} ({f.get('severity')}) does not appear in the report")
         loc_col = None
-        for n, line in enumerate(client_lines, 1):
+        for n, line in enumerate(report_lines, 1):
             for m in ITEM_ID.finditer(line):
                 err("internal", f"{name}:{n}", f"checklist item id {m.group(0)}; give the category in words")
             for rx, why in INTERNAL:
@@ -477,16 +472,16 @@ def main():
             else:
                 loc_col = None
 
-        section = scope_section(client_lines)
+        section = scope_section(report_lines)
         for fid, outside in outside_scope(findings, doc.get("scope")).items():
             if fid not in section:
                 err("scope", name, f"{fid} is located outside the stated scope ({', '.join(outside[:4])}"
                     + (" ..." if len(outside) > 4 else "") + "); name it under Limitations or add the path to the scope")
 
-    # Every citation, in findings.json and in the client wording of report-text.json, is
+    # Every citation, in findings.json and in the report wording of report-text.json, is
     # listed with the cited title so a person can confirm it points at the finding meant
     sources = [(f["id"], f"{f['id']}.{k}", f.get(k)) for f in findings for k in TEXT_FIELDS]
-    sources += [(fid, f"report-text client.findings.{fid}.{k}", v) for fid, c in client_text.items()
+    sources += [(fid, f"report-text findings.{fid}.{k}", v) for fid, c in report_wording.items()
                 if isinstance(c, dict) for k, v in c.items()]
     refs = []
     for own, where, text in sources:
@@ -506,7 +501,7 @@ def main():
     # No secret value may reach findings, report text or a rendered report: name the secret by type,
     # location and the masked form redact.py prints, never by value
     # Scan the decoded strings, not serialized JSON: json.dumps escapes quotes, which hides a quoted
-    # assignment, and client wording left out of a summary report is never rendered to be scanned there
+    # assignment, and wording the report leaves out (a Medium's full description) is never rendered to be scanned there
     def strings(obj):
         if isinstance(obj, str):
             yield obj

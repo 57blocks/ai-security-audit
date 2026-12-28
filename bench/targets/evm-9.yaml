@@ -1,0 +1,37 @@
+id: evm-9
+domain: web3-evm
+name: SukukFi ERC-7575 / ERC-7540 multi-asset vaults and share tokens (Code4rena 2025-11)
+repo: https://github.com/code-423n4/2025-11-sukukfi.git
+commit: 163216500a54627afc6abaac3bffdc3a830051fa   # contest-start commit ("Code: Update scope of contest"); report line links match it. Later main commits only add the V12 AI-findings file (2025_11_sukukfi_v12.md, answer leak), README edits and remappings.txt — no src/ changes
+root: .
+scope:
+  - src/DecimalConstants.sol
+  - src/ERC7575VaultUpgradeable.sol
+  - src/SafeTokenTransfers.sol
+  - src/ShareTokenUpgradeable.sol
+  - src/WERC7575ShareToken.sol
+  - src/WERC7575Vault.sol
+nsloc: 1670   # contest README scope table (737 + 514 + 243 + 152 + 19 + 5); scc on the six files gives 1717 code lines
+build: git submodule update --init --recursive && forge build   # Foundry, solc 0.8.30, via_ir = true; submodules lib/openzeppelin-contracts, lib/openzeppelin-contracts-upgradeable (v5.4.0), lib/forge-std. remappings.txt is EMPTY at the pin; if imports fail, add "@openzeppelin/contracts=lib/openzeppelin-contracts/contracts/" and "@openzeppelin/contracts-upgradeable=lib/openzeppelin-contracts-upgradeable/contracts/" (what main later added)
+remove_before_audit: [4naly3er-report.md, test/AuditReproduction.t.sol]   # 4naly3er placeholder (automated-findings slot); sponsor pre-audit reproduction test touching the redemption/insolvency area. Do NOT use main: it adds 2025_11_sukukfi_v12.md (V12 AI findings)
+license: MIT   # LICENSE is MIT (Copyright 2025 Engineering-Finance); sources carry SPDX MIT
+report:
+  auditor: Code4rena (contest, judged)
+  url: https://code4rena.com/reports/2025-11-sukukfi
+  findings_md: https://code4rena.com/reports/2025-11-sukukfi   # report page is the source
+  date: 2026-04
+notes: >
+  HOLDOUT target; also planned as a public website example (like examples/solana-pump-science).
+  Protocol: blockchain settlement layer for telecom wholesale voice-traffic settlement. Two families: upgradeable
+  ERC-7540 async vaults (ERC7575VaultUpgradeable, request/fulfill/claim deposits and redemptions, ERC-7887
+  cancelation, investment manager moving assets into an investment share token) sharing one multi-asset ERC-7575
+  share token (ShareTokenUpgradeable, up to 10 vaults); and a synchronous ERC-4626-style WERC7575Vault with a
+  KYC/validator-permit WERC7575ShareToken supporting batch transfers and reserved rBalance. Deployment target Berachain.
+  Key: 1 High, 3 Medium (+ 9 QA/Low as P3, not scored). No exclusions: all H/M present at the pin (report links match
+  it). Contest repo copy of private Engineering-Finance/erc7575 @ aec1ea2. KNOWN_ISSUES.md, TECHNICAL_ARCHITECTURE.md
+  and USE_CASE_CONTEXT.md are sponsor context (design decisions) and do not describe the keyed issues; keep them.
+  Out of scope but compiled: src/ERC20Faucet*.sol, src/interfaces/**, test/**.
+  Holdout citation check (2026-12-28, in repo root): grep -rniF over src/skills for each of
+  sukuk, SukukFi, 2025-11-sukukfi, Engineering-Finance, erc7575, 7575, 7887, WERC7575, ShareTokenUpgradeable,
+  spendSelfAllowance, rBalance, unregisterVault, COMMTRADE, WRAPX, 16321650, aec1ea2 -> 0 hits each.
+  Runner must not fetch beyond the pin.

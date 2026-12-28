@@ -1,0 +1,40 @@
+id: evm-10
+domain: web3-evm
+name: Crestal Network Blueprint/Payment - upgradeable AI-agent creation and ERC-20 payments with gasless EIP-712 flows (Sherlock 2025-03)
+repo: https://github.com/sherlock-audit/2025-03-crestal-network.git
+commit: 27a3c28155702b3a68f29347efedffb048010e33   # contest repo HEAD (2025-03-11); copy of crestalnetwork/crestal-omni-contracts @ dc45e98af5e2, the report's "Audited Commit" (fixes at 87a48fc)
+root: crestal-omni-contracts
+scope:
+  - crestal-omni-contracts/src/Blueprint.sol
+  - crestal-omni-contracts/src/BlueprintCore.sol
+  - crestal-omni-contracts/src/BlueprintV5.sol
+  - crestal-omni-contracts/src/EIP712.sol
+  - crestal-omni-contracts/src/Payment.sol
+nsloc: 650   # scc code lines over the 5 scope files (BlueprintCore dominates); all of src/*.sol excl. history/ = 713
+build: git submodule update --init --recursive && cd crestal-omni-contracts && forge build   # forge-std, openzeppelin-contracts-upgradeable (nested openzeppelin-contracts needed by remappings), openzeppelin-foundry-upgrades are git submodules
+toolchain:
+  solc: 0.8.28   # foundry.toml solc_version, evm_version cancun
+  foundry: any recent forge
+remove_before_audit: []   # no audit reports, findings lists or security write-ups at the pin (README "Security tools/checks" only lists slither/mythril commands). Do NOT use later revisions of crestal-omni-contracts (fix PRs reference the Sherlock issues).
+license: MIT   # no LICENSE file; package.json "license": "MIT" and all sources SPDX MIT
+report:
+  auditor: Sherlock (public contest, judged)
+  url: https://github.com/sherlock-protocol/sherlock-reports/blob/main/audits/2025.03.14%20-%20Final%20-%20Crestal%20Network%20Audit%20Report.pdf
+  judging: https://github.com/sherlock-audit/2025-03-crestal-network-judging
+  date: 2025-03-14
+notes: >
+  HOLDOUT target; also planned as a public website example (like examples/solana-pump-science).
+  Protocol: UUPS-upgradeable "Blueprint" management contract (BlueprintV5 -> Blueprint -> BlueprintCore + EIP712 + Payment)
+  on Base for creating/updating AI agents: users create projects and proposal/deployment requests, pay with whitelisted
+  ERC-20s or a pass NFT or whitelist status, workers pick up and prove deployments; most user actions have EIP-712
+  "WithSig" gasless variants for Biconomy/ERC-4337 forwarding. Owner, fee wallet, payment tokens and forwarder are trusted.
+  Key: 0 Critical, 1 High, 6 Medium (Sherlock publishes only H/M; invalid/Low not keyed); all present at the pin.
+  Scope per report and contest README is the 5 files above. Out of scope but present and compiled: src/BlueprintV1-V4.sol
+  (tiny version stubs) and src/history/*.sol (older full copies, incl. BlueprintCoreV4) - left in place as context, not
+  removed; the runner should treat them as out of scope. Also present: test/, script/, broadcast/ (deploy logs),
+  artifacts/ (ABIs) - harmless. Top-level README.md is the contest Q&A (no findings).
+  Holdout citation check (2026-12-28): grep -rniF over src/skills for crestal, crestal-omni, 2025-03-crestal, BlueprintCore,
+  BlueprintV5, payWithERC20, setWorkerPublicKey, createAgentWithNFT, nation.fun, 27a3c28, dc45e98, 87a48fc,
+  judging/issues/260 -> 0 hits each; "Blueprint" hits only unrelated TON/Flask/GCP uses.
+  Build quirk: foundry.toml has ffi = true (OZ foundry-upgrades validation) - build only, do not run tests/scripts unsandboxed;
+  package.json has only @openzeppelin/upgrades-core (needed only for upgrade-safety tests, not for forge build).

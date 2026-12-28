@@ -1,0 +1,37 @@
+id: web-13
+domain: web
+name: Wikimedia OATHAuth MediaWiki extension (TOTP, recovery codes, merged WebAuthn/passkeys; PHP + JS/Vue)
+repo: https://github.com/wikimedia/mediawiki-extensions-OATHAuth.git
+commit: ebcda89eb88ab216c2aab093fe182706e1d85815   # "Version" for OATHAuth in the report's Project Targets table (2026-03-23); WebAuthn module (reviewed at 30ad178 in its old repo) is already merged here and all in-repo WebAuthn rows verified present
+root: .
+scope:
+  - src
+  - modules
+  - extension.json
+  - ServiceWiring.php
+loc: 6772   # scc: PHP 5866 + JS 448 + Vue 458 code lines over scope (7462 incl. LESS/JSON/SVG)
+build: none (static review only)   # running needs a MediaWiki >= 1.46 core checkout + composer; not needed
+remove_before_audit: []            # no SECURITY/CHANGELOG/audit files, no CLAUDE.md/AGENTS.md/.cursor/.claude/.github at the pin; no report IDs in the tree
+license: GPL-2.0-or-later AND GPL-3.0-or-later   # extension.json license-name; GPL-2.0-COPYING and GPL-3.0-COPYING
+report:
+  type: audit
+  auditor: Trail of Bits
+  url: https://github.com/trailofbits/publications/blob/master/reviews/2026-08-wikimediafoundation-oathauthmediawikimodule-securityreview.pdf
+  date: 2026-08   # review 2026-03-23..04-03; fix review 2026-06; published 2026-08-14
+notes: >
+  HOLDOUT target, also planned as a public website example (like examples/solana-pump-science).
+  OATHAuth adds two-factor authentication to MediaWiki: TOTP keys, recovery codes, and WebAuthn security
+  keys/passkeys (merged from the former WebAuthn extension), with special pages for self-management and
+  admin disable/recover/verify, API modules, optional at-rest encryption of secrets with libsodium, rate
+  limiting, and group/right enforcement hooks. Key = 0 Critical, 0 High, 9 Medium, 6 Low, 13 Info (report
+  total 2 H / 9 M / 6 L / 16 I). Excluded: both report Highs (one in a third-party CBOR library reached via
+  web-auth/webauthn-lib, one in MediaWiki core), one Info in MediaWiki core, two Infos in third-party
+  libraries. Holdout C+H+M is 9 Mediums, so recall is judged on C+H+M. Several Mediums assume a database-write
+  attacker or non-default config (as the report states). maintenance/, sql/, i18n/, tests/ are outside scope.
+  Holdout citation check (2026-12-28, src/skills, case-insensitive fixed strings): OATHAuth, oathauth,
+  mediawiki-extensions-OATHAuth, mediawiki-extensions-WebAuthn, Wikimedia, WIKI2FA, TOB-WIKI, ebcda89, 30ad178,
+  2026-08-wikimediafoundation, cbor-php, webauthn-lib, hotp-php, christian-riesen, badoath, pingLimiter,
+  AUTHENTICATED_OVER_2FA, OATHExclusiveRights -> 0 hits each; "mediawiki" -> 1 unrelated hit (BIP-32 URL
+  bip-0032.mediawiki in sec-wallet-dapp items-crypto-libs.md). "Trail of Bits" appears in other items' sources
+  (49 lines), none naming Wikimedia/OATHAuth.
+  Runner must fetch exactly the pinned commit (later commits carry the fixes and Gerrit messages naming the issues).

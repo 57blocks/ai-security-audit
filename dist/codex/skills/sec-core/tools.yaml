@@ -147,12 +147,19 @@ web3-solana:
     install:
       macos: git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"
       linux: git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"
-    # radar starts four long-lived containers (api, celery worker, rabbitmq, postgres) on first use; stop them again
-    # when they were not running before this run, whatever radar's exit status
+    # radar is not safe to run twice at once: each scan starts with `docker compose down -v`, which kills a scan already
+    # running (two parallel audits lost one radar result this way). Scans take a lock directory in turn (a lock older than
+    # 30 minutes is treated as stale). radar's four long-lived containers (api, celery worker, rabbitmq, postgres) are
+    # taken down after the scan unless radar was already running before it: `down`, not `stop`, because the worker's
+    # restart policy brings a stopped worker back once its broker is gone. Images and data volumes are kept; radar's exit
+    # status is kept. Do not pass radar's own -k: it removes the container before the results are copied out.
     run: >-
-      ( radar_was_up=$(docker ps -q --filter name='^radar-api$');
-      radar -p $( [ -d programs ] && echo programs || echo . ) -o security-audit/raw/radar.json --fail-on none; radar_rc=$?;
-      [ -z "$radar_was_up" ] && docker compose -f "$HOME/.radar/docker-compose.yml" stop >/dev/null 2>&1; exit $radar_rc )
+      ( lk="$HOME/.radar/.sec-audit-lock"; n=0;
+      until mkdir "$lk" 2>/dev/null; do n=$((n+1)); [ $n -gt 360 ] && rm -rf "$lk"; sleep 5; done;
+      trap 'rmdir "$lk" 2>/dev/null' EXIT;
+      up=$(docker ps -q --filter name='^radar-api$');
+      radar -p $( [ -d programs ] && echo programs || echo . ) -o security-audit/raw/radar.json --fail-on none; rc=$?;
+      [ -z "$up" ] && docker compose -f "$HOME/.radar/docker-compose.yml" down >/dev/null 2>&1; exit $rc )
     note: >-
       Recommended (requires Docker running); GPL-3.0, invoked only as an external tool. The image is multi-arch (linux/amd64 + linux/arm64)
       and runs natively on Apple Silicon. Do not use `radar --update`: on arm machines it forces the amd64 image (emulated via Rosetta, slower);

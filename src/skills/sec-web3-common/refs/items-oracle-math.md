@@ -75,7 +75,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 ### D. Precision and rounding
 
 ### W3-17 Division before multiplication loses precision · default P2
-- **What to look for**: `a / b * c`; a function returns an already truncated value that is then multiplied; per-second rate `rate / SECONDS_PER_YEAR` divided first.
+- **What to look for**: `a / b * c`; a function returns an already truncated value that is then multiplied; per-second rate `rate / SECONDS_PER_YEAR` divided first; a supply or balance divided by `10**decimals` (truncated to whole tokens) and then passed on as a supply, LP amount or vault size; a price stored as `reserveA / reserveB` with no scaling factor, which truncates to 0 or to whole units. Sweep every `/` in scope and record, for each, what the result feeds.
 - **How to confirm**: plug in small principals/small rates and compare the theoretical value with the on-chain result.
 - **False positives**: the dividend is already scaled to high enough precision (RAY) and the error is provably bounded.
 - **Fix**: `Math.mulDiv(a, c, b)`; use WAD/RAY fixed point consistently and divide only in the last step.

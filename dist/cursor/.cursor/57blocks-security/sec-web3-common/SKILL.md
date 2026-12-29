@@ -74,6 +74,8 @@ The 119 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - W3-115 Shares or price computed from state that already includes the caller's deposit · default P1
 - W3-118 Income and reserve buckets mixed in one balance · default P1 (P0 when the mix lets a depositor withdraw protocol or other users' value)
 - W3-119 Slashing paths that can be blocked, escaped, over-applied or double-booked · default P1 (P0 when the slashed party can make slashing impossible while keeping the stake)
+- W3-120 Twin paths that must agree but do not · default P2 (P1 when the gap lets a user keep value, votes or rights they no longer back, or executes a proposal or payout twice)
+- W3-121 Local slips that read as correct · default P2 (P1 when the slip sends funds to the zero or wrong address, or reopens a closed sale or claim)
 - W3-24 Coupled state not updated together (missing reward/debt checkpoint) · default P1
 - W3-25 Double claims / receipts usable more than once · default P0
 - W3-26 Self-transfer / from == to doubles the balance · default P0

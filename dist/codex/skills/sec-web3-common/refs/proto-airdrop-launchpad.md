@@ -19,7 +19,8 @@
 5. **Graduation/listing front-running**: anyone can create the DEX pool early and set the initial price, or sandwich the graduation transaction (W3-08, W3-33).
 6. **Sybils and bots**: per-address caps and "anti-contract" checks like `tx.origin == msg.sender` fail (EVM-38).
 7. **Cross-chain deployment address assumptions**: the multisig/claim contract exists on one chain, while the same address on another chain has no contract or can be deployed by someone else (EVM-49).
-8. **Project rug vectors**: the owner can withdraw raised funds, change claim ratios, or pause claims at any time (W3-46).
+8. **Atomic graduation**: graduation is triggered by a reserve threshold after a buy, and graduated balances can be unwrapped or sold in the new pool in the same transaction, so a flash loan buys to the threshold, graduates, unwraps and sells in one call, skipping the community trading phase the curve was for. Check for a delay or a same-block guard between graduation and the first unwrap or sell (Code4rena 2025-04 Virtuals M-04).
+9. **Project rug vectors**: the owner can withdraw raised funds, change claim ratios, or pause claims at any time (W3-46).
 
 ## Real incidents (examples)
 - **DAO Maker (2021)**: the initialization function of the vesting/distribution contract lacked protection; the attacker reset the owner and called emergency withdrawal.

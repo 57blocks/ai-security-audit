@@ -27,7 +27,7 @@ report:
   findings_md: https://code4rena.com/reports/2024-08-phi   # report page is the source (findings repo code-423n4/2024-08-phi-findings)
   date: 2024-10
 notes: >
-  HOLDOUT target; also planned as a public website example (like examples/solana-pump-science).
+  TUNING target (seen): chosen as a holdout and website example, graded blind, then its key was read and its misses informed the packs (bench/README.md, "Seen after" notes). Do not score it as a holdout.
   Protocol: Phi onchain credentialing protocol (Base and other L2s). Cred.sol lets signer-approved creators create
   "creds" whose shares are bought/sold on whitelisted bonding curves with creator buy/sell royalties and a share lock
   period; PhiFactory deploys per-cred PhiNFT1155 clones and lets artists create "art" for a cred, claimed via Merkle
@@ -40,7 +40,7 @@ notes: >
   docs/*.md and PNG diagrams are sponsor design docs; kept. .env.example has placeholders only.
   Out of scope but compiled: src/interfaces/**, src/lib/** (ContributeRewards, FixedPriceBondingCurve, Logo,
   MerkleProof), script/**, test/**.
-  Holdout citation check (2026-12-28, in repo root at 86d4f3b): grep -rniF over src/skills for each of
+  Citation check at selection time (before the key was read) (2026-12-28, in repo root at 86d4f3b): grep -rniF over src/skills for each of
   philand, "Phi Protocol", phiprotocol, 2024-08-phi, PhiFactory, PhiNFT1155, PhiRewards, CuratorRewardsDistributor,
   createCred, buyShareCredFor, _removeCredIdPerAddress, _addCredIdPerAddress, credIdCounter, updateArtSettings,
   signatureClaim, Renascence, ZaK3939, 8c0985f, 2465e04 -> 0 hits each; merkleClaim -> 1 hit

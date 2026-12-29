@@ -85,7 +85,7 @@ report:
   findings_md: https://code4rena.com/reports/2025-04-virtuals-protocol   # report page is the source
   date: 2025-08
 notes: >
-  HOLDOUT target; also planned as a public website example (like examples/solana-pump-science).
+  TUNING target (seen): chosen as a holdout and website example, graded blind, then its key was read and its misses informed the packs (bench/README.md, "Seen after" notes). Do not score it as a holdout.
   Protocol: Virtuals Protocol on Base. "Fun" launchpad (Bonding, FFactory/FRouter/FPair, FERC20) sells prototype
   agent tokens on a bonding curve and graduates them to Uniswap V2 with a real AgentToken (taxed ERC-20 with auto
   swap); AgentFactory V3/V4 and AgentMigrator create agent token, LP, AgentVeToken (staked LP, delegation, founder
@@ -97,7 +97,7 @@ notes: >
   AgentRewardV2/V3 (compiled, not in scope). Large scope (about 5.2k nSLOC, 67 files): expect long runs.
   Out of scope but compiled: contracts/AgentReward*.sol, contracts/IAgentReward*.sol, contracts/dev/**,
   contracts/token/Minter.sol and IMinter.sol (see out_of_scope.txt), test/**, scripts/**.
-  Holdout citation check (2026-12-28, in repo root): grep -rniF over src/skills for each of Virtuals,
+  Citation check at selection time (before the key was read) (2026-12-28, in repo root): grep -rniF over src/skills for each of Virtuals,
   virtuals-protocol, 2025-04-virtuals, "Virtuals Protocol", AgentVeToken, AgentNftV2, AgentFactoryV4,
   AgentInference, promptMulti, ServiceNft, ContributionNft, ValidatorRegistry, EloCalculator, BondingTax, AgentTax,
   FERC20, FRouter, FGenesis, VirtualGenesisDAO, AgentMigrator, unwrapToken, PathDAO, veVirtual, 28e93273, 084a1b46,

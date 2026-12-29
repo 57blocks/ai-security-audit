@@ -187,6 +187,7 @@ When auditing, go through each of the following five perspectives. Every finding
 - Round-trip tests: can deposit→withdraw, borrow→repay, mint→redeem, stake→unstake net a profit; check rounding in every function and in both conversion directions; are shares sized from a snapshot taken before the incoming assets are counted (W3-18, W3-22, W3-115)?
 - Is every "used" flag written before the transfer (W3-25, W3-28, W3-53)?
 - Edge cases: small amounts/zero/maximum/self-transfer/empty pool (W3-19, W3-21, W3-26, W3-40).
+- Local slips (W3-121): loop caches whose key is never updated, setters whose validation reopens a closed window, caller-supplied result arrays with no length check, and hand-written math formulas checked at known values.
 - Loops allocating pro rata across multiple pools/recipients: who gets the remainder, and can the last item absorb it (W3-67)?
 - Exits and queues: which rate an exit uses and whether a pending loss is booked first; queue totals and head-of-line blocking; does any non-queue exit take liquidity reserved for queued withdrawals; can anyone execute a user's queued action against a stale stored bound (W3-70~72, W3-89, W3-90, W3-108)?
 - Balances and units: after each external call, is only the measured delta forwarded; is every term of a total in one unit, with no secondary asset counted at par; are exposure caps on the right base and grouping (W3-100~102)?
@@ -216,6 +217,7 @@ When auditing, go through each of the following five perspectives. Every finding
 
 **5. Sibling-function diff table (horizontal comparison)**
 - Build a diff table for each group of variant functions: single/batch, single-asset/cross-price, buy/sell, deposit/mint, withdraw/redeem, twap/x_twap, last_price/x_last_price, add/remove/has. Compare column by column: precondition checks, timestamp/index selection, charged quantity, rounding direction, events, cleanup actions; list every difference as a candidate and give a conclusion (intentional design / bug).
+- Twin paths (W3-120): does every exit unwind what its entry registered; does every alternate execution path (early, emergency, batch, keeper) set the flag the normal path checks; do inherited public functions keep the wrapper's bookkeeping; is every predicate false after a removal; does creation accept every sentinel the consumer honours; does each lock or cap bind every holder; can each owner-only function be reached by the owner that exists; does a migration release the old locks?
 - For each design assumption (account uniqueness, fixed PDA, "role X will only ever be account Y", no duplicates in collections), mark whether "the code enforces it"; any unenforced one is a candidate (W3-66).
 
 ## Protocol types

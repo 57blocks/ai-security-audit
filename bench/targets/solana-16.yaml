@@ -18,7 +18,7 @@ report:
   url: https://github.com/accretion-xyz/audit-reports/blob/main/2025-accretion-realms-versioned-transactions-audit-A25REA1.pdf
   date: 2025-05-29
 notes: >
-  HOLDOUT target, also planned as a public website example (like examples/solana-pump-science).
+  TUNING target (seen): chosen as a holdout and website example, graded blind, then its key was read and its misses informed the packs (bench/README.md, "Seen after" notes). Do not score it as a holdout.
   Native Solana program (SPL governance v3 lineage, program id GovER5Lthms3bLBqWub97yVrMmEogzX7xNjdXpPPCVZw):
   realms with community and council governing-token mints, token owner records and deposits/withdrawals,
   governances with voting rules, proposals with options, signatories, votes, veto and execution of stored
@@ -30,7 +30,7 @@ notes: >
   all keyed and all present at the pin (4 scored C/H/M). No exclusions. Scope covers the whole governance
   program, not only the PR diff, because PR #153 touches 37 of its source files; the audit was scoped to the PR.
   Build not run (untrusted-code policy); toolchain 2.3.0 chosen as nearest to the 2.1.7 lockfile.
-  Holdout check (2026-12-28, repo src/skills at main 58db896), each `grep -rniF <p> src/skills`, 0 hits:
+  Citation check at selection time (before the key was read) (2026-12-28, repo src/skills at main 58db896), each `grep -rniF <p> src/skills`, 0 hits:
   "spl-governance", "spl_governance", "spl governance", "Mythic-Project", "Mythic", "solana-program-library",
   GovER5Lthms3bLBqWub97yVrMmEogzX7xNjdXpPPCVZw (program id), "A25REA1" (report id), "ACC-H1", "ACC-M1",
   "889d5b2", "78f338c", "accretion", "governance program", "ProposalVersionedTransaction", "transaction_buffer",

@@ -29,7 +29,7 @@ report:
   url: https://7asecurity.com/reports/pentest-report-litmuschaos.pdf
   date: 2024   # tested April-May 2024; OSTIF announcement 2024-08-27
 notes: >
-  HOLDOUT target, also planned as a public website example (like examples/solana-pump-science).
+  TUNING target (seen): chosen as a holdout and website example, graded blind, then its key was read and its misses informed the packs (bench/README.md, "Seen after" notes). Do not score it as a holdout.
   LitmusChaos is a CNCF chaos-engineering platform. ChaosCenter is its control plane: a Go auth server
   (users, projects/members/invitations, API tokens, JWT sessions, Dex OAuth; Gin REST + gRPC used by the GraphQL
   server to validate tokens and project roles) and a Go GraphQL server (experiments, infrastructures, GitOps
@@ -42,7 +42,7 @@ notes: >
   the pin), one Low about Dockerfile base images (outside scoped paths). The report also tested a live staging
   deployment; every keyed row maps to code or shipped manifests in this repo. One Info row points outside the
   scoped paths (unscored).
-  Holdout citation check (2026-12-28, `grep -rniF <s> src/skills`): litmus, LitmusChaos, litmuschaos/litmus,
+  Citation check at selection time (before the key was read) (2026-12-28, `grep -rniF <s> src/skills`): litmus, LitmusChaos, litmuschaos/litmus,
   chaoscenter, ChaosCenter, LIT-01, c82f7ac, 496ac7f, litmus-portal@123, pentest-report-litmuschaos, OSTIF,
   get_project_members, invite_users, enableGitOps -> 0 hits each. "7ASecurity" -> 11 lines, all citing other
   7ASecurity reports (Stork, Ouinet/Ceno, minivpn, K-9 Mail, Bridgefy, ...), none naming LitmusChaos.

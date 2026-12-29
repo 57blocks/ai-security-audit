@@ -5,6 +5,8 @@ Used when the audit is about a change: a pull request, a branch, a commit range 
 Why: in a benchmark of a 12,000-line program where the reviewed change touched 37 files, two runs reviewed the whole program evenly and both missed the High finding, which sat in a function the change had rewritten.
 
 ## 1. Map the change
+Map the change right after the inventory, before the scan level is chosen (sec-audit Step 0.5): at focused level every shard that holds a changed file is a key shard. Rerun `coverage.py inventory --level focused --focus <the risk-ranked key shards> <every shard with a changed file>` (`--focus` replaces the risk ranking, so name both), so no changed file is left to tracing.
+
 1. `git diff --stat <base>..<head> -- <scope paths>` and `git diff -U0 <base>..<head>`: the changed files and hunks. When the checkout has no history (a shallow or exported copy), take them from a patch file (`--changes pr.patch`, as `git diff` or `git format-patch` writes it); the code at the head is the checkout. A range that is not in the checkout and no patch is a stop: ask, or say in Limitations that the change could not be mapped and continue as an ordinary audit.
 2. For each hunk, write one line in the change map: file and line range, the function or handler it sits in, what it changes in one phrase (new instruction, new account type, new optional account, changed check, changed formula, new state field, removed code).
 3. List what the change adds to the system's vocabulary: new account or record types, new enum variants or versions, new optional inputs, new roles, new external calls. Each one is a question for unchanged code: does every old reader, loader, match and check handle it?

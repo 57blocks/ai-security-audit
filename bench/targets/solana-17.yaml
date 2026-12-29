@@ -17,7 +17,7 @@ report:
   url: https://github.com/solana-foundation/subscriptions/blob/main/audits/report-cli-cantina-db2ffeea-c85c-4f35-b188-e861cdcd785d-solana-multi-delegator.pdf
   date: 2026-04-07
 notes: >
-  HOLDOUT target; also planned as a public website example (like examples/solana-pump-science).
+  TUNING target (seen): chosen as a holdout and website example, graded blind, then its key was read and its misses informed the packs (bench/README.md, "Seen after" notes). Do not score it as a holdout.
   Pinocchio Solana program (program id EPEUTog1kptYkthDJF6MuB1aM4aDAwHYwoF32Rzv5rqg): each user creates a
   MultiDelegate PDA per (user, mint) that becomes the SPL Token / Token-2022 delegate of the user's ATA;
   the user then grants fixed (one-off amount with expiry) or recurring (amount per period between start and
@@ -29,7 +29,7 @@ notes: >
   all fixed; all 14 keyed and all present at the pin (6 scored C/H/M). Nothing excluded. Later Cantina
   reports on the renamed "subscriptions" code (2026-06, 2026-07) are on later commits and are not used.
   Build not run (untrusted-code policy).
-  Holdout check (2026-12-28, repo src/skills at bench/website-examples 86d4f3b), each `grep -rniF <p> src/skills`,
+  Citation check at selection time (before the key was read) (2026-12-28, repo src/skills at bench/website-examples 86d4f3b), each `grep -rniF <p> src/skills`,
   0 hits: "multi-delegator", "multi_delegator", "multidelegator", "multi delegator", "MultiDelegate",
   "solana-foundation/subscriptions", EPEUTog1kptYkthDJF6MuB1aM4aDAwHYwoF32Rzv5rqg (program id), "db2ffeea"
   (report id), "18a50bc", "ghost subscription", "PlanTerms", "transfer_subscription", "SubscriptionDelegation",

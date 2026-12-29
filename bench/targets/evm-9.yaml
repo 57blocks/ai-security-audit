@@ -21,7 +21,7 @@ report:
   findings_md: https://code4rena.com/reports/2025-11-sukukfi   # report page is the source
   date: 2026-04
 notes: >
-  HOLDOUT target; also planned as a public website example (like examples/solana-pump-science).
+  TUNING target (seen): chosen as a holdout and website example, graded blind, then its key was read and its misses informed the packs (bench/README.md, "Seen after" notes). Do not score it as a holdout.
   Protocol: blockchain settlement layer for telecom wholesale voice-traffic settlement. Two families: upgradeable
   ERC-7540 async vaults (ERC7575VaultUpgradeable, request/fulfill/claim deposits and redemptions, ERC-7887
   cancelation, investment manager moving assets into an investment share token) sharing one multi-asset ERC-7575
@@ -31,7 +31,7 @@ notes: >
   it). Contest repo copy of private Engineering-Finance/erc7575 @ aec1ea2. KNOWN_ISSUES.md, TECHNICAL_ARCHITECTURE.md
   and USE_CASE_CONTEXT.md are sponsor context (design decisions) and do not describe the keyed issues; keep them.
   Out of scope but compiled: src/ERC20Faucet*.sol, src/interfaces/**, test/**.
-  Holdout citation check (2026-12-28, in repo root): grep -rniF over src/skills for each of
+  Citation check at selection time (before the key was read) (2026-12-28, in repo root): grep -rniF over src/skills for each of
   sukuk, SukukFi, 2025-11-sukukfi, Engineering-Finance, erc7575, 7575, 7887, WERC7575, ShareTokenUpgradeable,
   spendSelfAllowance, rBalance, unregisterVault, COMMTRADE, WRAPX, 16321650, aec1ea2 -> 0 hits each.
   Runner must not fetch beyond the pin.

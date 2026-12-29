@@ -23,7 +23,7 @@ report:
   judging: https://github.com/sherlock-audit/2025-03-crestal-network-judging
   date: 2025-03-14
 notes: >
-  HOLDOUT target; also planned as a public website example (like examples/solana-pump-science).
+  TUNING target (seen): chosen as a holdout and website example, graded blind, then its key was read and its misses informed the packs (bench/README.md, "Seen after" notes). Do not score it as a holdout.
   Protocol: UUPS-upgradeable "Blueprint" management contract (BlueprintV5 -> Blueprint -> BlueprintCore + EIP712 + Payment)
   on Base for creating/updating AI agents: users create projects and proposal/deployment requests, pay with whitelisted
   ERC-20s or a pass NFT or whitelist status, workers pick up and prove deployments; most user actions have EIP-712
@@ -33,7 +33,7 @@ notes: >
   (tiny version stubs) and src/history/*.sol (older full copies, incl. BlueprintCoreV4) - left in place as context, not
   removed; the runner should treat them as out of scope. Also present: test/, script/, broadcast/ (deploy logs),
   artifacts/ (ABIs) - harmless. Top-level README.md is the contest Q&A (no findings).
-  Holdout citation check (2026-12-28): grep -rniF over src/skills for crestal, crestal-omni, 2025-03-crestal, BlueprintCore,
+  Citation check at selection time (before the key was read) (2026-12-28): grep -rniF over src/skills for crestal, crestal-omni, 2025-03-crestal, BlueprintCore,
   BlueprintV5, payWithERC20, setWorkerPublicKey, createAgentWithNFT, nation.fun, 27a3c28, dc45e98, 87a48fc,
   judging/issues/260 -> 0 hits each; "Blueprint" hits only unrelated TON/Flask/GCP uses.
   Build quirk: foundry.toml has ffi = true (OZ foundry-upgrades validation) - build only, do not run tests/scripts unsandboxed;

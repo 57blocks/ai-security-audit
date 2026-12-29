@@ -17,7 +17,7 @@ report:
   url: https://github.com/solana-foundation/solana-record-service/blob/master/audits/2025-zenith-solana-foundation-solana-record-service-audit.pdf
   date: 2025-09-16
 notes: >
-  HOLDOUT target; also planned as a public website example (like examples/solana-pump-science).
+  TUNING target (seen): chosen as a holdout and website example, graded blind, then its key was read and its misses informed the packs (bench/README.md, "Seen after" notes). Do not score it as a holdout.
   Pinocchio (no_std, native-style) Solana program for the Solana Record Service (identity records for .sol
   domains): Class accounts (authority, permissioned and frozen flags, name, metadata; PDA from authority + name)
   and Record accounts (class, owner type pubkey/token, owner, frozen flag, expiry, seed, data); instructions
@@ -32,7 +32,7 @@ notes: >
   used. Build not run (untrusted-code policy). Risk: no Cargo.lock at the pin, so `cargo-build-sbf` resolves the
   newest semver-compatible crates (including dev-deps such as spl-token-2022 8 / mollusk 0.4); a dependency
   may need a newer rustc than 2.3.0's platform-tools.
-  Holdout check (2026-12-28, repo src/skills at bench/website-examples 86d4f3b), each `grep -rniF <p> src/skills`,
+  Citation check at selection time (before the key was read) (2026-12-28, repo src/skills at bench/website-examples 86d4f3b), each `grep -rniF <p> src/skills`,
   0 hits: "solana-record-service", "solana_record_service", "record service", "record-service", "Solana Record",
   srsUi2TVUUCyGcZdopxJauk8ZBzgAaHHZCVUhm5ifPa (program id), "srsUi2", "d98ba1e", "D3 Smart", "A25SFR3"
   (later Accretion report id), "IllIllI", "peakbolt", "MintTokenizedRecord", "BurnTokenizedRecord",

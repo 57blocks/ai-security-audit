@@ -148,29 +148,25 @@ web3-solana:
       macos: git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"
       linux: git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"
     # radar is not safe to run twice at once: each scan starts with `docker compose down -v`, which kills a scan already
-    # running (two parallel audits lost one radar result this way). Scans take a lock directory in the temp dir in turn;
-    # the lock holds the owner's PID, a waiter removes it only when that process is gone (or a lock with no PID is over an
-    # hour old), and the owner removes it on exit only if it still owns it. A waiter gives up after an hour and radar is
-    # recorded as skipped. The compose file is found next to the real radar script (the symlink on PATH is followed).
-    # radar's four long-lived containers (api, celery worker, rabbitmq, postgres) are taken down after the scan unless
-    # radar was already running before it: `down`, not `stop`, because the worker's restart policy brings a stopped
-    # worker back once its broker is gone. The `down` command is also written to started.txt first, so the audit's final
-    # cleanup stops them if this step is killed. Images and data volumes are kept; radar's exit status is kept. Do not
-    # pass radar's own -k: it removes the container before the results are copied out.
+    # running (two parallel audits lost one radar result this way). Scans are serialized with an OS file lock (perl flock
+    # on a file in the temp dir, held by the scan's shell and its children), so a killed scan releases it at once and no
+    # stale lock can be stolen twice. A waiter gives up after an hour (exit 3: record radar as skipped). The compose file
+    # is found next to the real radar script (the symlink on PATH is followed). radar's four long-lived containers (api,
+    # celery worker, rabbitmq, postgres) are taken down after the scan unless radar was already running before it:
+    # `down`, not `stop`, because the worker's restart policy brings a stopped worker back once its broker is gone. The
+    # `down` command is written to started.txt first, so the audit's final cleanup stops them if this step is killed.
+    # Images and data volumes are kept; radar's exit status is kept. Do not pass radar's own -k: it removes the container
+    # before the results are copied out.
     run: >-
-      ( lk="${TMPDIR:-/tmp}/radar-sec-audit.lock"; n=0;
-      until mkdir "$lk" 2>/dev/null; do
-      p=$(cat "$lk/pid" 2>/dev/null);
-      if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then rm -rf "$lk"; continue; fi;
-      if [ -z "$p" ] && [ -n "$(find "$lk" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then rm -rf "$lk"; continue; fi;
-      n=$((n+1)); [ $n -gt 720 ] && { echo "radar skipped: another scan held the lock for an hour" >&2; exit 3; }; sleep 5; done;
-      echo $$ > "$lk/pid";
-      trap '[ "$(cat "$lk/pid" 2>/dev/null)" = "$$" ] && rm -rf "$lk"' EXIT;
+      perl -MFcntl=:flock -e '$^F = 255; open(my $f, ">>", shift) or die "lock: $!\n";
+      for (1 .. 720) { exec @ARGV if flock($f, LOCK_EX | LOCK_NB); sleep 5 }
+      print STDERR "radar skipped: another scan held the lock for an hour\n"; exit 3'
+      "${TMPDIR:-/tmp}/radar-sec-audit.lock" sh -c '
       rb=$(command -v radar); [ -L "$rb" ] && rb=$(readlink "$rb"); cf="$(dirname "$rb")/docker-compose.yml";
-      up=$(docker ps -q --filter name='^radar-api$');
+      up=$(docker ps -q --filter name="^radar-api$");
       [ -z "$up" ] && echo "radar containers: docker compose -f \"$cf\" down" >> security-audit/raw/started.txt;
       radar -p $( [ -d programs ] && echo programs || echo . ) -o security-audit/raw/radar.json --fail-on none; rc=$?;
-      [ -z "$up" ] && docker compose -f "$cf" down >/dev/null 2>&1; exit $rc )
+      [ -z "$up" ] && docker compose -f "$cf" down >/dev/null 2>&1; exit $rc'
     note: >-
       Recommended (requires Docker running); GPL-3.0, invoked only as an external tool. The image is multi-arch (linux/amd64 + linux/arm64)
       and runs natively on Apple Silicon. Do not use `radar --update`: on arm machines it forces the amd64 image (emulated via Rosetta, slower);

@@ -724,7 +724,7 @@ def report(L, doc, rt, findings):
           f"{L['scope_commit']}{c}`{scope.get('commit', '')}`",
           (f"{L['scope_out']}{c}" + "; ".join(str(x) for x in scope.get("excluded") or [])) if scope.get("excluded") else "",
           L["scope_changes"].format(base=scope["changes"].get("base", "?"), head=scope["changes"].get("head", "?"),
-                                    n=len(scope["changes"].get("files") or []))
+                                    n=len(scope["changes"]["files"]) if isinstance(scope["changes"].get("files"), list) else 0)
           if isinstance(scope.get("changes"), dict) else "",
           *(rt.get("scope") or []),
           level_line(L, doc),

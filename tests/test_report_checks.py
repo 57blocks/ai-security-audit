@@ -443,6 +443,15 @@ class RenderReport(unittest.TestCase):
         self.render(doc, text)
         self.assertNotIn("missing appendix change-map", run("check_report.py", self.d).stdout)
 
+    def test_malformed_change_range_is_a_format_error_not_a_crash(self):
+        doc, text = audit([])
+        doc["scope"]["changes"] = {"head": "bbb222", "files": 3}
+        self.render(doc, text)
+        out = run("check_report.py", self.d).stdout
+        self.assertIn("base must be a non-empty string", out)
+        self.assertIn("files must be a list of paths", out)
+        self.assertNotIn("Traceback", out)
+
     def test_medium_brief_falls_back_to_the_opening_sentences(self):
         doc, text = audit([{"id": "SEC-001", "title": "Fee", "severity": "P2", "description": LONG}], {"SEC-001": {"category": "Fees"}})
         medium = self.section(self.render(doc, text)[0], "5. ")

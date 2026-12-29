@@ -145,6 +145,20 @@ def normalize(doc, err):
     for part, k in (("project", "domains"), ("scope", "paths"), ("scope", "excluded")):
         v = doc[part].get(k)
         doc[part][k] = [str(x) for x in (shaped([v] if isinstance(v, str) else v, list, f"findings.json {part}.{k}", err))]
+    ch = doc["scope"].get("changes")
+    if ch is not None:
+        if not isinstance(ch, dict):
+            err("format", "findings.json scope.changes", "must be an object with base, head and files")
+            doc["scope"].pop("changes")
+        else:
+            for k in ("base", "head"):
+                if not isinstance(ch.get(k), str) or not ch[k].strip():
+                    err("format", "findings.json scope.changes", f"{k} must be a non-empty string (a commit or the patch file name)")
+            fl = ch.get("files", [])
+            if not isinstance(fl, list) or not all(isinstance(x, str) for x in fl):
+                err("format", "findings.json scope.changes", "files must be a list of paths")
+                fl = []
+            doc["scope"]["changes"] = {**ch, "files": fl}
     return doc
 
 

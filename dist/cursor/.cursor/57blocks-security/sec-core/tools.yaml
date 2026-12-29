@@ -154,7 +154,8 @@ web3-solana:
     # is found next to the real radar script (the symlink on PATH is followed). radar's four long-lived containers (api,
     # celery worker, rabbitmq, postgres) are taken down after the scan unless radar was already running before it:
     # `down`, not `stop`, because the worker's restart policy brings a stopped worker back once its broker is gone. The
-    # `down` command is written to started.txt first, so the audit's final cleanup stops them if this step is killed.
+    # `down` command is written to started.txt first and removed again once the scan's own `down` succeeds; if the step
+    # is killed, the audit's final cleanup runs it while holding the same lock (sec-audit SKILL.md), never mid-scan.
     # Images and data volumes are kept; radar's exit status is kept. Do not pass radar's own -k: it removes the container
     # before the results are copied out.
     run: >-
@@ -166,7 +167,9 @@ web3-solana:
       up=$(docker ps -q --filter name="^radar-api$");
       [ -z "$up" ] && echo "radar containers: docker compose -f \"$cf\" down" >> security-audit/raw/started.txt;
       radar -p $( [ -d programs ] && echo programs || echo . ) -o security-audit/raw/radar.json --fail-on none; rc=$?;
-      [ -z "$up" ] && docker compose -f "$cf" down >/dev/null 2>&1; exit $rc'
+      if [ -z "$up" ] && docker compose -f "$cf" down >/dev/null 2>&1; then
+      grep -v "^radar containers:" security-audit/raw/started.txt > security-audit/raw/started.tmp;
+      mv security-audit/raw/started.tmp security-audit/raw/started.txt; fi; exit $rc'
     note: >-
       Recommended (requires Docker running); GPL-3.0, invoked only as an external tool. The image is multi-arch (linux/amd64 + linux/arm64)
       and runs natively on Apple Silicon. Do not use `radar --update`: on arm machines it forces the amd64 image (emulated via Rosetta, slower);

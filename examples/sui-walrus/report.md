@@ -420,7 +420,7 @@ Item default P1 kept; griefing that stops the whole protocol until an upgrade (g
 
 **Rule that breaks:** an epoch change must always complete.
 
-`update_deny_list` stores each node's certified deny-list size in `deny_list_sizes` (system_state_inner.move:614-619); nothing ever lowers, clamps or removes it except a new certificate from the same node. At each epoch change, used capacity is first reduced by the storage that expires (:124), and then the reward loop computes `self.used_capacity_size - deny_list_size` for every member of the old committee (:146-147).
+`update_deny_list` stores each node's certified deny-list size in `deny_list_sizes` (system_state_inner.move:614-619); nothing ever lowers or clamps it except a new certificate from the same node. At each epoch change, used capacity is first reduced by the storage that expires (:124), and then the reward loop computes `self.used_capacity_size - deny_list_size` for every member of the old committee (:146-147).
 
 When a size that was valid when certified is now larger than the remaining used capacity, the subtraction underflows and `advance_epoch` aborts.
 

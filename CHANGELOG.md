@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-30
+
 ### Added
 - Four example reports compared with published professional audits: LitmusChaos ChaosCenter (7ASecurity), Phi protocol (Code4rena 2024-08), Walrus Move contracts (OtterSec) and Solana Record Service (Zenith), in `examples/`. Findings still present in the projects' current code are withheld while they are disclosed to the maintainers.
 - W3-120 (twin paths that must agree: enter/exit unwinding, alternate execution paths sharing the executed flag, inherited public functions bypassing wrapper bookkeeping, predicates after removal, sentinels at creation and consumption, limits for every holder, owner-only functions with no wrapper in the owning contract, migrations releasing old locks, tokenized ownership) and W3-121 (loop caches never updated, setters whose validation reopens closed windows, unchecked caller-supplied result arrays, hand-written math formulas checked at known values). W3-17 sweeps every division and catches `10**decimals` truncation and unscaled price ratios; SOL-33 covers holder helpers that skip the token account's mint; MOV-34 covers uncapped strings in shared objects; the launchpad page covers atomic flash-loan graduation. From the misses of the public-audit example targets.
@@ -120,7 +122,8 @@ First tagged version.
 - `sec-audit` file and entry-point coverage in both reports, and sharding for scopes above 15,000 lines.
 - Audit benchmark (`bench/`) against public projects with published professional audits.
 
-[Unreleased]: https://github.com/57blocks/ai-security-audit/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/57blocks/ai-security-audit/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/57blocks/ai-security-audit/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/57blocks/ai-security-audit/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/57blocks/ai-security-audit/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/57blocks/ai-security-audit/compare/v0.2.0...v0.2.1

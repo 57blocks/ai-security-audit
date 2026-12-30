@@ -51,15 +51,14 @@ Security knowledge pack for Sui Move, Aptos Move and Initia Move smart contracts
 
 ```bash
 # -- Sui --
-# Install (officially recommended: suiup; or brew install sui)
-curl -sSfL https://raw.githubusercontent.com/MystenLabs/suiup/main/install.sh | sh
-suiup install sui@mainnet            # match the target network: mainnet / testnet / devnet
+# Install: brew install sui (Linux: pinned release checked against its sha256, see sec-core tools.yaml)
+# Match the target network (mainnet / testnet / devnet) when the project pins one
 sui move build --lint                # --lint enables extra linters (basic lints are on by default, --no-lint turns them off)
 sui move test                        # run unit tests and PoCs; sui move test <filter>
 sui move test --coverage && sui move coverage summary   # optional: coverage
 
 # -- Aptos --
-brew install aptos                   # Linux: curl -fsSL "https://aptos.dev/scripts/install_cli.sh" | sh
+brew install aptos                   # Linux: pinned release checked against its sha256, see sec-core tools.yaml
 aptos move lint                      # Move 2 linter (mostly code quality; aborting_overflow_checks, etc.)
 aptos move test                      # aptos move test --filter <name>; --coverage optional
 

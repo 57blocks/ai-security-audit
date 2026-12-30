@@ -37,7 +37,7 @@ Solidity / EVM-specific security knowledge pack (ID prefix `EVM-`). Load it when
 ## Required audit tools
 | Tool | Install | Run | Notes |
 |---|---|---|---|
-| Foundry (required) | `curl -L https://foundry.paradigm.xyz \| bash && foundryup` | `forge build`; `forge test -vvv`; `forge test --fuzz-runs 10000`; `forge coverage --report summary`; `forge inspect <C> storageLayout` | PoC, fuzz/invariant, storage layout comparison |
+| Foundry (required) | `brew install foundry` (Linux: pinned release checked with `gh attestation verify`, see sec-core `tools.yaml`) | `forge build`; `forge test -vvv`; `forge test --fuzz-runs 10000`; `forge coverage --report summary`; `forge inspect <C> storageLayout` | PoC, fuzz/invariant, storage layout comparison |
 | Slither (required) | `pipx install slither-analyzer` (or `pip install slither-analyzer`, preferably in a virtualenv); needs `solc-select` to match the compiler version | `slither . --json slither.json`; excluding dependencies: `slither . --exclude-dependencies --json slither.json` | Results are leads; they must be confirmed manually before being written up as findings |
 | Aderyn (recommended) | `npm i -g @cyfrin/aderyn` | `aderyn . -o aderyn.json` | Complements Slither |
 | Halmos (recommended) | `uv tool install halmos` | `halmos --function check_<property> --loop 4` | Bounded proofs for specific arithmetic claims (`refs/method-halmos.md`) |

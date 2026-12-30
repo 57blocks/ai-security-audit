@@ -21,6 +21,7 @@ Part of [sec-web3-evm](../SKILL.md). Its "Read first" section and hard defaults 
 
 ### EVM-02 Cross-function reentrancy: lock applied only to some functions · default P0
 - **What to look for**: `withdraw` has `nonReentrant`, but `transfer`/`borrow`/`claim`, which share the same state, do not; the callback calls another function and exploits the not-yet-updated state. Cross-contract form: contract A makes an external call (including pushing ETH to the user or subject) between updating its own balance and notifying contract B's (dividends/rewards/accounting) checkpoint; the callback calls B's `claim`/`withdraw`, and B reads an intermediate state that A has changed but B has not synced; neither side's lock stops it.
+- **Also check**: A `nonReentrant` `receive()` blocks ETH that comes back during a flow holding the same lock (an unwrap or withdrawal from an external protocol), so that flow always reverts (Renzo C4 2024-04 H-03, https://github.com/code-423n4/2024-04-renzo-findings/issues/368).
 - **How to confirm**: in the callback call the "unlocked sibling function" and check whether it reads stale state; for the cross-contract form, call B's claim function in the callback of A's ETH push and compare the claimed amount with the correct value.
 - **False positives**: sibling functions do not read or write state the callee has not yet updated. To rule out reentrancy, list every in-scope external function (in this contract and collaborating contracts) callable within the callback window and explain why each is safe; analyzing reentrancy of the same function alone is not enough to conclude "no reentrancy".
 - **Fix**: add `nonReentrant` to every state-changing external function (one lock shared within the contract); use a global lock contract when state is shared across contracts; finish all accounting in A and B (including B's checkpoint) before pushing ETH, or switch to a pull model.
@@ -129,6 +130,7 @@ Part of [sec-web3-evm](../SKILL.md). Its "Read first" section and hard defaults 
 
 ### EVM-33 payable parameter inconsistent with `msg.value` / ETH locked · default P1
 - **What to look for**: both an `amount` parameter and `msg.value` exist without an equality check; payable functions on non-ETH paths accept ETH that cannot be retrieved; the contract has no way to withdraw native coin.
+- **Also check**: payable forwarders (factory deploy, `executeUserOp`, a fallback router) must forward `msg.value`, not 0 (Nexus CodeHawks H-01, https://github.com/bcnmy/nexus/blob/main/audits/CodeHawks-Cyfrin-Competition-170924.pdf).
 - **How to confirm**: is `msg.value < amount` still recorded as amount? Where does any overpayment go?
 - **False positives**: the excess is explicitly refunded.
 - **Fix**: `require(msg.value == amount)`; on the ERC20 path `require(msg.value == 0)` (see W3-60).

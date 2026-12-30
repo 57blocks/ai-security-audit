@@ -60,6 +60,13 @@ Part of [sec-web3-evm](../SKILL.md). Its "Read first" section and hard defaults 
 - **Fix**: replace with `abi.encodeCall`; decode untrusted returns behind length checks.
 - **Source**: Solidity docs (`abi.encodeCall`, ABI encoding functions)
 
+### EVM-124 Early exit or early delete skips the code that was meant to run next · default P1 (P0 when the skipped code is an authorization, a hook post-check or a burn)
+- **What to look for**: assembly `return(p, s)` or `stop()` inside a function wrapped by a modifier with tail code (a hook `postCheck`, a reentrancy unlock, an invariant check): the call frame ends and the modifier tail never runs. `return` used where `revert` was meant after a failed inner call, so the outer call succeeds and keeps earlier state changes. `delete record` (or a write through a storage pointer to it) before its fields are read, so a later burn or transfer uses 0. A loop counter advanced in only one branch, so a `continue` path spins or skips the intended index.
+- **How to confirm**: call the wrapped function and assert the modifier's post-condition ran; force the inner call to fail and check that state rolled back; assert the burn amount is non-zero after a redemption.
+- **False positives**: assembly `return` in a function with no modifier tail and no later logic (a proxy `fallback`).
+- **Fix**: end assembly blocks with a value left on the stack and return from Solidity; revert, not return, on inner failure; copy record fields to memory before `delete`; advance loop counters in one place.
+- **Source**: Biconomy Nexus Spearbit 5.1.1, https://cdn.cantina.xyz/reports/Biconomy-Spearbit-Security-Review-October-2024.pdf; Sorella Angstrom Spearbit 2024-10 5.1.3, https://cdn.cantina.xyz/reports/Sorella-Spearbit-Security-Review-October-2024.pdf; RestakeFi OpenZeppelin C-02, https://www.openzeppelin.com/news/restakefi-audit; EigenLayer C4 2023-04 H-02, https://github.com/code-423n4/2023-04-eigenlayer-findings/issues/205
+
 ### U. Vyper
 
 ### EVM-89 Vyper `@nonreentrant` key and version semantics · default P1

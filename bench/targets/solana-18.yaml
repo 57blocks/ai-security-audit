@@ -1,0 +1,42 @@
+id: solana-18
+domain: web3-solana
+name: Solana Record Service (Solana Foundation) - pinocchio record/class registry with Token-2022 tokenized records (Zenith 2025-09)
+repo: https://github.com/solana-foundation/solana-record-service.git
+commit: d98ba1eb6a09de1b6cf8f2bc6e3b6418f5886e25   # report §2.2 "Commit Hash" (2025-08-02 "Cargo fmt"); audits/AUDIT_STATUS.md on master lists `d98ba1e` for the Zenith review; the report's line anchors match this tree. All findings are "Open" in the report and all were verified present here.
+root: .
+scope:
+  - program/src
+nsloc: 2958   # scc Code lines of program/src excluding program/src/tests.rs (39 Rust files); tests.rs (2,096 code lines, #[cfg(test)] mollusk tests) sits inside program/src and is context; scc over all of program/src = 5054. sdk/ (Codama-generated Rust/TS clients), tests/ (TS) are context
+build: cargo-build-sbf --manifest-path program/Cargo.toml   # pinocchio 0.8.3, pinocchio-system 0.2.3, pinocchio-associated-token-account 0.1.1; dev-deps mollusk-svm 0.4.0, spl-token-2022 8.0.1, solana-program 2.2.1; workspace members program + sdk/rust; NO Cargo.lock and no rust-toolchain at the pin (deps resolve fresh); no Anchor
+toolchain:   # no lockfile or CI Solana pin (CI uses dtolnay stable for the SDK only); crates are pinocchio 0.8 / solana 2.2.x -> nearest pinned release in ~/.57blocks-bench-toolchains is 2.3.0
+  solana: "2.3.0"
+remove_before_audit: []   # no audits/ folder, README, SECURITY.md, CHANGELOG or findings list at this commit (audits/ with the Zenith, Accretion and OtterSec PDFs and AUDIT_STATUS.md, plus README/SECURITY.md/CLAUDE.md/AGENTS.md, were added later on master)
+license: MIT   # package.json and sdk/rust/Cargo.toml `license = "MIT"` only; no LICENSE file at the pin (root MIT LICENSE added 2026-10, 64a8662); program/Cargo.toml has no license field
+report:
+  auditor: Zenith
+  url: https://github.com/solana-foundation/solana-record-service/blob/master/audits/2025-zenith-solana-foundation-solana-record-service-audit.pdf
+  date: 2025-09-16
+notes: >
+  TUNING target (seen): chosen as a holdout and website example, graded blind, then its key was read and its misses informed the packs (bench/README.md, "Seen after" notes). Do not score it as a holdout.
+  Pinocchio (no_std, native-style) Solana program for the Solana Record Service (identity records for .sol
+  domains): Class accounts (authority, permissioned and frozen flags, name, metadata; PDA from authority + name)
+  and Record accounts (class, owner type pubkey/token, owner, frozen flag, expiry, seed, data); instructions
+  create/update/freeze class, create/update/transfer/delete/freeze record, and tokenization: mint a Token-2022
+  NFT per record (mint PDA with permanent delegate, close authority, metadata pointer + token metadata from the
+  record data, group member pointer) joined to a per-class token group mint, then freeze/transfer/burn the
+  tokenized record via the mint PDA; permissioned-class authorities act as delegates over a class's records.
+  Report (Zenith, branded "D3 Smart Contract Security Assessment" v1.1, audit 2025-09-09..16, published
+  2025-09-16): 3 Critical, 1 High, 6 Medium, 12 Low, 8 Info (30), all "Open" in the report; all keyed and all
+  present at the pin, none excluded (10 scored C/H/M). Two Mediums are design/feature gaps; kept as published.
+  Later audits of later code (Accretion 2026-02 at ba0f649, OtterSec 2026-11 on release/program-v1) are not
+  used. Build not run (untrusted-code policy). Risk: no Cargo.lock at the pin, so `cargo-build-sbf` resolves the
+  newest semver-compatible crates (including dev-deps such as spl-token-2022 8 / mollusk 0.4); a dependency
+  may need a newer rustc than 2.3.0's platform-tools.
+  Citation check at selection time (before the key was read) (2026-12-28, repo src/skills at bench/website-examples 86d4f3b), each `grep -rniF <p> src/skills`,
+  0 hits: "solana-record-service", "solana_record_service", "record service", "record-service", "Solana Record",
+  srsUi2TVUUCyGcZdopxJauk8ZBzgAaHHZCVUhm5ifPa (program id), "srsUi2", "d98ba1e", "D3 Smart", "A25SFR3"
+  (later Accretion report id), "IllIllI", "peakbolt", "MintTokenizedRecord", "BurnTokenizedRecord",
+  "tokenized record", "check_owner_or_delegate", "validate_delegate", "token group", ".sol domain";
+  `grep -rniwE SRS src/skills` 0 hits. "zenith" 2 hits (sec-web3-move README and items-funds-assets.md: Kofi
+  Finance Aptos report, unrelated). "solana-foundation" 30 hits, all anchor / solana-dev-skill / SIMD source
+  citations, none tied to this project.

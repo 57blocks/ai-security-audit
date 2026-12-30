@@ -1,0 +1,106 @@
+id: evm-12
+domain: web3-evm
+name: Virtuals Protocol — AI-agent launchpad, bonding curve, agent tokens, veToken staking and contribution governance (Code4rena 2025-04)
+repo: https://github.com/code-423n4/2025-04-virtuals-protocol.git
+commit: 28e93273daec5a9c73c438e216dde04c084be452   # "Merge pull request #1 from code-423n4/livejudging" (2025-04-29); 324 of the report's line links use it, the other linked commits (084a1b4, 21d5ffa, ba460bc) have an identical contracts/ tree (unchanged since the first commit). Only later commit f8d4b0d adds discord-export/ (contest chat, answer leak) — do not use main
+root: .
+scope:   # scope.txt at the pin (67 files, interfaces and two genesis mocks included)
+  - contracts/AgentInference.sol
+  - contracts/contribution/ContributionNft.sol
+  - contracts/contribution/IContributionNft.sol
+  - contracts/contribution/IServiceNft.sol
+  - contracts/contribution/ServiceNft.sol
+  - contracts/fun/Bonding.sol
+  - contracts/fun/FERC20.sol
+  - contracts/fun/FFactory.sol
+  - contracts/fun/FPair.sol
+  - contracts/fun/FRouter.sol
+  - contracts/fun/IFPair.sol
+  - contracts/genesis/FGenesis.sol
+  - contracts/genesis/Genesis.sol
+  - contracts/genesis/GenesisLib.sol
+  - contracts/genesis/GenesisTypes.sol
+  - contracts/genesis/MockAgentFactoryV3.sol
+  - contracts/genesis/MockERC20.sol
+  - contracts/governance/GovernorCountingSimple.sol
+  - contracts/governance/VirtualGenesisDAO.sol
+  - contracts/governance/VirtualProtocolDAO.sol
+  - contracts/governance/veVirtualToken.sol
+  - contracts/libs/AddressCheckpoints.sol
+  - contracts/libs/Elo.sol
+  - contracts/libs/FixedPointMathLib.sol
+  - contracts/libs/IERC6551Registry.sol
+  - contracts/libs/RewardSettingsCheckpoints.sol
+  - contracts/libs/RewardSettingsCheckpointsV2.sol
+  - contracts/libs/TokenSaver.sol
+  - contracts/pool/AeroAdaptor.sol
+  - contracts/pool/IRouter.sol
+  - contracts/pool/IUniswapV2Factory.sol
+  - contracts/pool/IUniswapV2Pair.sol
+  - contracts/pool/IUniswapV2Router01.sol
+  - contracts/pool/IUniswapV2Router02.sol
+  - contracts/tax/AgentTax.sol
+  - contracts/tax/BondingTax.sol
+  - contracts/tax/IBondingTax.sol
+  - contracts/tax/ITBABonus.sol
+  - contracts/tax/LPRefund.sol
+  - contracts/tax/TBABonus.sol
+  - contracts/token/Airdrop.sol
+  - contracts/token/Virtual.sol
+  - contracts/virtualPersona/AgentDAO.sol
+  - contracts/virtualPersona/AgentFactory.sol
+  - contracts/virtualPersona/AgentFactoryV3.sol
+  - contracts/virtualPersona/AgentFactoryV4.sol
+  - contracts/virtualPersona/AgentMigrator.sol
+  - contracts/virtualPersona/AgentNftV2.sol
+  - contracts/virtualPersona/AgentToken.sol
+  - contracts/virtualPersona/AgentVeToken.sol
+  - contracts/virtualPersona/CoreRegistry.sol
+  - contracts/virtualPersona/ERC20Votes.sol
+  - contracts/virtualPersona/EloCalculator.sol
+  - contracts/virtualPersona/GovernorCountingSimpleUpgradeable.sol
+  - contracts/virtualPersona/IAgentDAO.sol
+  - contracts/virtualPersona/IAgentFactory.sol
+  - contracts/virtualPersona/IAgentFactoryV3.sol
+  - contracts/virtualPersona/IAgentFactoryV4.sol
+  - contracts/virtualPersona/IAgentNft.sol
+  - contracts/virtualPersona/IAgentToken.sol
+  - contracts/virtualPersona/IAgentVeToken.sol
+  - contracts/virtualPersona/IERC20Config.sol
+  - contracts/virtualPersona/IEloCalculator.sol
+  - contracts/virtualPersona/IErrors.sol
+  - contracts/virtualPersona/IExecutionInterface.sol
+  - contracts/virtualPersona/IValidatorRegistry.sol
+  - contracts/virtualPersona/ValidatorRegistry.sol
+nsloc: 5238   # report / contest README scope table; scc on the 67 scope files gives 6110 code lines, tokei 5981
+build: yarn install --frozen-lockfile && PRIVATE_KEY=0x0000000000000000000000000000000000000000000000000000000000000001 npx hardhat compile   # Hardhat 2.19.4, solc 0.8.26 (viaIR; FGenesis/Genesis without viaIR), OZ contracts 5.0.0 + contracts-upgradeable ^5.0.1, @uniswap/v2-core, erc6551. hardhat.config.js puts process.env.PRIVATE_KEY into several network account lists, so config validation fails without a well-formed hex key (_env.example's TEST_PRIVATE_KEY placeholder is not one). No git submodules, no foundry.toml; remappings.txt is empty
+toolchain:
+  solc: 0.8.26   # hardhat.config.js; Hardhat downloads it on first compile
+  node: any LTS with yarn 1.x (yarn.lock)
+remove_before_audit: [4naly3er-report.md, slither.txt]   # bot/automated findings (C4 "publicly known issues" slot). README.md links the 2025-02 copies; keep README (scope, roles, no findings). test/poc.js is the empty C4 PoC template; keep
+license: none   # no LICENSE file; sources carry SPDX MIT (61 files) and AGPL-3.0-only (contracts/libs/FixedPointMathLib.sol); package.json says ISC
+report:
+  auditor: Code4rena (contest, judged)
+  url: https://code4rena.com/reports/2025-04-virtuals-protocol
+  findings_md: https://code4rena.com/reports/2025-04-virtuals-protocol   # report page is the source
+  date: 2025-08
+notes: >
+  TUNING target (seen): chosen as a holdout and website example, graded blind, then its key was read and its misses informed the packs (bench/README.md, "Seen after" notes). Do not score it as a holdout.
+  Protocol: Virtuals Protocol on Base. "Fun" launchpad (Bonding, FFactory/FRouter/FPair, FERC20) sells prototype
+  agent tokens on a bonding curve and graduates them to Uniswap V2 with a real AgentToken (taxed ERC-20 with auto
+  swap); AgentFactory V3/V4 and AgentMigrator create agent token, LP, AgentVeToken (staked LP, delegation, founder
+  lock) and AgentDAO; AgentNftV2 + ValidatorRegistry track agents and validators; ContributionNft/ServiceNft and
+  EloCalculator/Elo score model contributions; Genesis/FGenesis run genesis launches; AgentTax/BondingTax swap
+  collected taxes; AgentInference pays agents per prompt; VirtualGenesisDAO/VirtualProtocolDAO/veVirtualToken govern.
+  Key: 6 High, 26 Medium (+ 11 QA/Low as P3, not scored). Code4rena scale (no Critical): key Highs match P0 or P1.
+  No exclusions: every H/M root cause is in scope at the pin; some impacts run through the out-of-scope
+  AgentRewardV2/V3 (compiled, not in scope). Large scope (about 5.2k nSLOC, 67 files): expect long runs.
+  Out of scope but compiled: contracts/AgentReward*.sol, contracts/IAgentReward*.sol, contracts/dev/**,
+  contracts/token/Minter.sol and IMinter.sol (see out_of_scope.txt), test/**, scripts/**.
+  Citation check at selection time (before the key was read) (2026-12-28, in repo root): grep -rniF over src/skills for each of Virtuals,
+  virtuals-protocol, 2025-04-virtuals, "Virtuals Protocol", AgentVeToken, AgentNftV2, AgentFactoryV4,
+  AgentInference, promptMulti, ServiceNft, ContributionNft, ValidatorRegistry, EloCalculator, BondingTax, AgentTax,
+  FERC20, FRouter, FGenesis, VirtualGenesisDAO, AgentMigrator, unwrapToken, PathDAO, veVirtual, 28e93273, 084a1b46,
+  21d5ffa -> 0 hits each, except "Virtuals" -> 1 hit that is the substring of Balancer's getVirtualSupply in
+  sec-web3-evm/refs/items-tokens-integrations.md (not a citation). The project is not in bench/gap-corpus-projects.md.
+  Runner must not fetch beyond the pin.

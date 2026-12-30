@@ -1,0 +1,33 @@
+id: sui-5
+domain: web3-move
+chain: sui
+name: Walrus Move contracts - storage, staking and governance (Mysten Labs; OtterSec 2025-03)
+repo: https://github.com/MystenLabs/walrus.git
+commit: a45e0124f3c2ee5ae9b2934cae06bce2a9c0f3db   # report: "audit was performed against commit a45e012" (2025-01-13, "Walrus v1.10.0 version bump")
+root: contracts   # Move packages walrus, wal, wal_exchange, subsidies; walrus depends on ../wal and ../wal_exchange
+scope:
+  - walrus/sources
+nsloc: 4558   # non-blank, non-// lines of the 31 .move files in walrus/sources (grep count; scc/tokei have no Move support); tests/ excluded
+build: cd walrus && sui move build   # Move.lock v3; Sui framework git dep rev testnet-v1.40.1 (fetched from github on first build)
+toolchain:
+  sui: "1.79.0"   # local; repo targets Sui framework testnet-v1.40.1, Move edition 2024.beta
+remove_before_audit: []   # no audit reports, findings lists or security docs in the repo at the pin (checked full tree listing)
+license: Apache-2.0
+report:
+  auditor: OtterSec
+  url: https://github.com/sui-foundation/security-audits/blob/main/docs/mysten_walrus_contracts_audit_final.pdf   # "Mysten Walrus Security Assessment"
+  date: 2025-03
+notes: >
+  TUNING target (seen): chosen as a holdout and website example, graded blind, then its key was read and its misses informed the packs (bench/README.md, "Seen after" notes). Do not score it as a holdout. Walrus is Mysten Labs'
+  decentralised blob-storage protocol: the Sui contracts sell storage resources, register/certify blobs and event blobs,
+  run WAL staking pools, committee selection, epoch change, parameter voting and reward distribution; blob data is
+  off-chain. Report scope "walrus-contracts" = contracts/walrus/sources (review 2025-01-21..02-25). Siblings wal (52
+  lines), wal_exchange, subsidies are dependencies / out of scope; findings there are not scored. The large Rust
+  storage-node workspace is not needed: a sparse checkout of contracts/ is enough. Counts: C1 H1 M7 L1 I4 (all fixed in
+  later commits 134fee8, 3396941, 422f76d, a1e81c6, bb9e9e6, c873816, cc4aaaa, f9a7865 - do not use); all C/H/M are
+  present at the pin, none excluded; key = 9 (C/H/M), L/I listed as P3 context. Some report snippets show slightly later
+  code than the pin (same defects). Citation check at selection time (before the key was read) (grep -rniF over src/skills): "walrus" 1 hit =
+  sec-web3-move/README.md:23 listing Walrus as an out-of-scope topic (not a finding citation); "MystenLabs/walrus",
+  "OS-MSW", "a45e012", "StakedWal", "staked_wal", "mysten_walrus", "walrus-contracts", "Mysten Walrus",
+  "storage_to_reclaim", "certify_event_blob", "WAL_exchange": 0 hits. No fixed package ID at the pin (walrus = 0x0).
+  Mysten Labs also owns DeepBook (separate bench project); Walrus is a separate codebase.

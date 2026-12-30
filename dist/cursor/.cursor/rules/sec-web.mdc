@@ -34,7 +34,7 @@ Any web server, API, BFF, SSR/frontend code, plus the deployment and cloud confi
 
 ## Checklist
 
-The 131 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 135 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - `sec-check`: read the files covering what the change touches.
 - Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
@@ -58,6 +58,8 @@ The 131 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - WEB-91 Request-scoped data held in shared state · default P1
 - WEB-92 Display identity of the signed-in user taken from the request · default P2 (P1 when the field feeds audit records or approval decisions)
 - WEB-127 Declarative authorization that is silently not applied · default P1 (P0 for admin actions or anonymous reach)
+- WEB-134 Delegation ceiling: reshares, scoped tokens, bot users and federation grants · default P1 (P0 when a restricted token or recipient reaches full account access)
+- WEB-135 Stored automations run with an identity other than the one controlling their content · default P1 (P0 when it runs code or CI as another user)
 
 **[refs/items-auth.md](.cursor/57blocks-security/sec-web/refs/items-auth.md)**
 - WEB-08 JWT decoded but not verified · default P0
@@ -83,6 +85,8 @@ The 131 items live in `refs/items-*.md`, so a task reads only the part it needs.
 - WEB-83 Authorization changes that do not take effect · default P1
 - WEB-84 Auto-provisioned accounts inherit privileged defaults · default P1 (P0 when it grants admin or another user's data)
 - WEB-85 Authorization from unverified or mutable attributes · default P1
+- WEB-132 Flow artefacts and credentials usable outside the user, flow, client or site that issued them · default P1 (P0 when it yields login as another user)
+- WEB-133 Empty, null and placeholder values satisfy security checks · default P1 (P0 when anonymous users reach admin actions or any user's data)
 
 **[refs/items-injection.md](.cursor/57blocks-security/sec-web/refs/items-injection.md)**
 - WEB-20 SQL injection: string concatenation in ORM raw APIs and query languages · default P0
@@ -233,7 +237,7 @@ For a full audit, go through the six perspectives separately (they can be split 
 - Find "multiple paths to the same resource": REST + GraphQL + gRPC + export + bulk + admin panel + webhook + old API versions + message consumers; the weakest one is the effective policy (WEB-71, 72, 73). Fill the matrix in [method-parallel-paths.md](.cursor/57blocks-security/sec-web/refs/method-parallel-paths.md).
 - Walk one protected record through its life: create → share → cache/index/feed/export → import/restore → suspend/delete → restore. Every copy and every state must keep the owner/tenant/visibility condition (WEB-86–90).
 - Test every ID parameter (path, query, body, header, nested objects, message fields) with the mental model of two regular accounts + two tenants.
-- Items: WEB-01–07, WEB-57, WEB-60, WEB-71–74, WEB-83, WEB-84, WEB-86–92, WEB-127.
+- Items: WEB-01–07, WEB-57, WEB-60, WEB-71–74, WEB-83, WEB-84, WEB-86–92, WEB-127, WEB-134, WEB-135.
 
 ### 2. Injection, parsing and input
 - Trace source → sink from every entry point (HTTP, queue messages, uploaded file contents, third-party callbacks, user data in the database), including second-order (stored then used) and field-name/key-name injection.
@@ -246,7 +250,7 @@ For a full audit, go through the six perspectives separately (they can be split 
 - For each credential type (password, session, JWT, refresh token, API key, OAuth code, SAML assertion, passkey, client certificate, remember-me token, reset token, OTP), walk through: issue → store → transmit → verify → refresh → revoke.
 - Enumerate every door into the same account (login, SSO/JIT, magic link, reset, email rebinding, MFA recovery, proxy/header auth, admin impersonation, API tokens); the effective strength is that of the weakest door (WEB-76, 84).
 - Check that role, membership and account-state changes take effect on every credential already issued (WEB-83).
-- Items: WEB-08–19, WEB-42, WEB-45–47, WEB-75–82, WEB-85.
+- Items: WEB-08–19, WEB-42, WEB-45–47, WEB-75–82, WEB-85, WEB-132, WEB-133.
 
 ### 4. Business logic, funds and resources
 - Draw a state machine for every flow involving money, points, inventory, quotas or entitlements: which steps can be skipped, replayed, run concurrently, reordered or rolled back.

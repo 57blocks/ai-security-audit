@@ -6,6 +6,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-52 Cross-chain message does not verify source chain and source sender · default P0
 - **What to look for**: `lzReceive`/`ccipReceive`/`receiveWormholeMessages`/custom relayer entry points only check `msg.sender == endpoint` and not that `srcChainId` + `srcAddress` is a trusted peer; or do not even check the endpoint.
+- **Also check**: after the endpoint and peer are verified, every handler must check that `owner`, `from` or `refundTo` fields decoded from the payload equal the authenticated source sender, or that the source sender holds an allowance from them; a recursive or multi-hop send forwards the authenticated sender, never a payload field, and a zero-amount first hop does not skip the allowance check. Refund and fallback recipients are the end user carried in the message, not the source-chain `msg.sender` (often an adapter or router with no counterpart on the destination). When the source address is decoded from packed path bytes, check the byte range. Portal or inbox code applies L1→L2 aliasing on every deposit entry path (`onApprove`/approveAndCall, a `tx.origin` EOA shortcut), not only the main one (Tapioca Sherlock 2024-02 H-1, H-10, https://github.com/sherlock-audit/2024-02-tapioca-judging/issues/14, /111; Decent C4 2024-01 H-03, https://github.com/code-423n4/2024-01-decent-findings/issues/436; Maia C4 2023-09 M-11, https://github.com/code-423n4/2023-09-maia-findings/issues/348; Tokamak Thanos Sherlock H-1, https://github.com/sherlock-audit/2024-08-tokamak-network-judging/issues/39).
 - **How to confirm**: send a forged payload from another chain/another contract.
 - **False positives**: none.
 - **Fix**:
@@ -16,7 +17,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-53 Cross-chain messages can be executed repeatedly / failed-message retries abused · default P0
 - **What to look for**: messages not deduplicated by (srcChain, nonce/guid); anyone can retry failed messages with modified parameters; the message hash does not include all fields.
-- **Also check**: Also check that the message's destination chain id equals `block.chainid` and that the source chain id is part of the dedup hash (pashov #48).
+- **Also check**: Also check that the message's destination chain id equals `block.chainid` and that the source chain id is part of the dedup hash (pashov #48). A receiver that enforces strictly increasing inbound nonces needs the sender to request ordered execution from the messaging layer (LayerZero ordered option); otherwise out-of-order delivery is rejected for good after the source has already debited the user (Orderly Solana vault Sherlock 2024-09 M-1, https://github.com/sherlock-audit/2024-09-orderly-network-solana-contract-judging/issues/146).
 - **How to confirm**: replay the same message or replace the recipient on retry.
 - **False positives**: the underlying messaging layer (LayerZero, CCIP) already guarantees exactly-once, and the application layer has no custom retry.
 - **Fix**: `require(!processed[guid]); processed[guid] = true;` before execution; retries only with the original parameters.

@@ -12,6 +12,7 @@ Use with [SKILL.md](../SKILL.md), lens 6, and the sibling-function diff table in
 | request ↔ claim (queues), commit ↔ reveal, propose ↔ execute | which rate or price each side uses, who can call, what happens if the state changed between them (W3-70, W3-80) |
 | cross-chain send ↔ receive | decimals and dust, fees, who is credited, what happens when receive fails (EVM-77, EVM-78) |
 | mint path ↔ burn path of each token or share | supply bookkeeping, hooks, votes checkpoints (EVM-105) |
+| stake ↔ full withdraw, normal ↔ early/emergency execute, own wrapper ↔ inherited public function, add ↔ remove, create ↔ consume of sentinels | registrations unwound, executed flags shared, wrapper bookkeeping not bypassed, predicates false after removal (W3-120) |
 
 ## Procedure
 1. For each pair, write both functions' storage writes as deltas (`Δ totalAssets = +assets`, `Δ shares[user] = +s`).

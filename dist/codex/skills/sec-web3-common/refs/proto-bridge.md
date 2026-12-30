@@ -30,4 +30,4 @@
 - **Multichain (2023) / Orbit Chain (2024)**: key custody or signers compromised.
 
 ## Audit first
-1. Number of validators, threshold, change process. 2. Dedup key and replay protection. 3. Every edge of proof/signature verification. 4. Finality and confirmation count. 5. Whether admins can move locked funds directly.
+1. Number of validators, threshold, change process. 2. Dedup key and replay protection. 3. Every edge of proof/signature verification. 4. Finality and confirmation count. 5. Whether admins can move locked funds directly. 6. Whether every inbound route reaches the accounting hook and each refund inverts that gateway's own source action (EVM-77 on EVM); whether payload identity fields are checked against the authenticated sender (W3-52).

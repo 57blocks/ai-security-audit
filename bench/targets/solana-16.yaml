@@ -1,0 +1,41 @@
+id: solana-16
+domain: web3-solana
+name: Realms governance program (Mythic Project fork of SPL governance) - versioned-transaction proposals and Token-2022 support, PR #153 (Accretion 2025-05)
+repo: https://github.com/Mythic-Project/solana-program-library.git
+commit: 889d5b20164faafa882dfb63d62841e94999969f   # report "Engagement scope" commit (2025-04-27 "fix lookuptable checks"), pre-fix; the report's "Audited code" commit 78f338c and PR head 6aac97a contain the fixes. All 8 report findings verified present at this pin.
+root: .
+scope:
+  - governance/program/src
+  - governance/tools/src
+nsloc: 12007   # scc Code lines: governance/program/src 11705 (71 Rust files) + governance/tools/src 302 (3 files, account helpers touched by the PR). Whole program, not only the PR diff - large for a target. governance/program/tests, test-sdk, addin-api, addin-mock, chat and the rest of the SPL monorepo are context
+build: cargo-build-sbf --manifest-path governance/program/Cargo.toml   # native solana-program 2.1.7 (workspace dep), spl-token-2022 6.0.0, spl-transfer-hook-interface; path deps governance/tools and governance/addin-api; SPL monorepo workspace (Cargo resolves every workspace member, so the full checkout is needed); rust-toolchain.toml nightly-2024-11-19 (cargo-build-sbf uses its own platform-tools rustc); dev-dep token/transfer-hook/example is a workspace path. Root Anchor.toml (anchor 0.29.0) is monorepo tooling only; governance is not an Anchor program
+toolchain:   # Cargo.lock solana-program 2.1.7; nearest pinned release in ~/.57blocks-bench-toolchains is 2.3.0; no Anchor in the program build
+  solana: "2.3.0"
+remove_before_audit: []   # no audit report, findings list or fix notes for this PR at the pin; root SECURITY.md is the generic SPL reporting policy, root README audit table and governance/README.md "Audit" section only link older SPL audits of other programs; governance/CHANGELOG.md lists features only
+license: Apache-2.0   # root LICENSE (Apache License 2.0); governance/program/Cargo.toml license = "Apache-2.0"
+report:
+  auditor: Accretion
+  url: https://github.com/accretion-xyz/audit-reports/blob/main/2025-accretion-realms-versioned-transactions-audit-A25REA1.pdf
+  date: 2025-05-29
+notes: >
+  TUNING target (seen): chosen as a holdout and website example, graded blind, then its key was read and its misses informed the packs (bench/README.md, "Seen after" notes). Do not score it as a holdout.
+  Native Solana program (SPL governance v3 lineage, program id GovER5Lthms3bLBqWub97yVrMmEogzX7xNjdXpPPCVZw):
+  realms with community and council governing-token mints, token owner records and deposits/withdrawals,
+  governances with voting rules, proposals with options, signatories, votes, veto and execution of stored
+  instructions signed by governance PDAs / native treasuries. PR #153 adds Token-2022 support (transfer_checked,
+  transfer-fee-aware deposits, transfer-hook extra accounts) and versioned-transaction proposals: v0-style
+  messages with address lookup tables and ephemeral signers, built directly or through chunked transaction
+  buffers (create / extend / close / insert-from-buffer), executed by the governance.
+  Report (assessment 2025-05-08..05-21, delivered 2025-05-29): 0 Critical, 1 High, 3 Medium, 2 Low, 2 Info;
+  all keyed and all present at the pin (4 scored C/H/M). No exclusions. Scope covers the whole governance
+  program, not only the PR diff, because PR #153 touches 37 of its source files; the audit was scoped to the PR.
+  Build not run (untrusted-code policy); toolchain 2.3.0 chosen as nearest to the 2.1.7 lockfile.
+  Citation check at selection time (before the key was read) (2026-12-28, repo src/skills at main 58db896), each `grep -rniF <p> src/skills`, 0 hits:
+  "spl-governance", "spl_governance", "spl governance", "Mythic-Project", "Mythic", "solana-program-library",
+  GovER5Lthms3bLBqWub97yVrMmEogzX7xNjdXpPPCVZw (program id), "A25REA1" (report id), "ACC-H1", "ACC-M1",
+  "889d5b2", "78f338c", "accretion", "governance program", "ProposalVersionedTransaction", "transaction_buffer",
+  "TokenOwnerRecord", "governing_token", "deposit_governing", "CreateRealm", "mint_governance",
+  "ephemeral_signer". Hits: "realms" 2 (Java LDAP realms in sec-web, unrelated); "versioned transaction" 4
+  (generic SOL-46 ALT/transaction-v1 item, sourced from SIMD-0385 and Solana docs); "lookup table" 11 (SOL-45/46,
+  wallet signing, CVSS wording). The generic proto-multisig-executor page (sources: Squads v4, Drift, durable
+  nonces) covers transaction buffers and ALT re-derivation as a class; it does not name this project.

@@ -34,7 +34,7 @@ Smart contracts on the TON blockchain and their Blueprint test/wrapper code. Lan
 
 ## Checklist
 
-The 60 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 61 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - `sec-check`: read the files covering what the change touches.
 - Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
@@ -60,6 +60,7 @@ The 60 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - TON-50 Response handlers are not idempotent: `query_id` used as authorization, no pending-operation record · default P1
 - TON-57 Default, zero or "renounced" credentials still grant or block authority · default P1 (P0 when an unset or default credential makes the check pass for anyone; P2 when the only effect is a permanently disabled path)
 - TON-60 Multi-leg pending contract keyed by a field the attacker can choose · default P1 (P0 when the attacker's leg can redirect the completed operation's output or take the victim's first leg)
+- TON-61 Guard branch refunds, logs or returns a code but execution continues · default P1 (P0 when the code that runs after it moves value or accepts a forged message)
 
 **[refs/items-funds-gas.md](refs/items-funds-gas.md)**
 - TON-13 Mode 128 (`SEND_MODE_CARRY_ALL_BALANCE` / `SendRemainingBalance`) can be abused · default P0
@@ -144,7 +145,7 @@ The audit uses six sub-agents: the four perspectives below, lens 6 and lens 7. E
 - Jetton/NFT: diff against TEP-74/62/89 reference implementations, and check the sender verification and bounce rollback of each modified handler.
 - Tact/FunC language pitfalls (TON-36/37); wrappers and off-chain crediting (TON-38).
 
-**Lens 6, message flow and bounce state machine** ([method-message-flow.md](refs/method-message-flow.md)). Runs as its own sub-agent and includes sec-web3-common perspective 5 (sibling-function diff): per-contract op tables, per-flow trace tables (bounce, fee loss, duplicate, reorder, direct entry), the pending-operation state machine and the sibling diff. Items: TON-01, 02, 08~11, 13~19, 21~24, 40~45, 50, 55, 59, 60, plus W3-114.
+**Lens 6, message flow and bounce state machine** ([method-message-flow.md](refs/method-message-flow.md)). Runs as its own sub-agent and includes sec-web3-common perspective 5 (sibling-function diff): per-contract op tables, per-flow trace tables (bounce, fee loss, duplicate, reorder, direct entry), the pending-operation state machine and the sibling diff. Items: TON-01, 02, 08~11, 13~19, 21~24, 40~45, 50, 55, 59~61, plus W3-114.
 
 **Lens 7, value accounting** ([method-value-accounting.md](../sec-web3-common/refs/method-value-accounting.md), TON section). Runs as its own sub-agent. For lending, borrowing and validator-loan pools also load [proto-lending-pool.md](refs/proto-lending-pool.md). Items: TON-26, plus W3-17~21, W3-56, W3-61, W3-63, W3-69. TON-19, 21 and 41 stay with lens 6; this lens uses them for the fee columns and hands a candidate to lens 6's items when the cause is a send mode or a bounce. The other items its columns name (W3-14, W3-22~24, W3-100, W3-102, W3-110, W3-112) stay with Funds and gas; this lens records them and hands candidates off.
 

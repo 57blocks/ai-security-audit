@@ -82,7 +82,17 @@ sh ~/ai-security-audit/scripts/install-cursor.sh /path/to/your/project
 
 在 Claude Code 中对一次未提交的 Solidity 改动运行 `/security:sec-check`（真实录制，思考过程已加速）：重入漏洞评为 **P0**，缺少权限校验的 setter 评为 **P1**，每条都附攻击路径和修复方案。
 
-[**示例报告 →**](https://57blocks.github.io/ai-security-audit/solana-pump-science/report-client.html) 对公开的 Code4rena 2025-01 Pump Science 竞赛代码（Solana）完整跑了一次 `sec-audit`：[官方审计](https://code4rena.com/reports/2025-01-pump-science)中的 5 个 High/Medium 问题全部找到，另外还发现了一个提交进仓库的私钥，官方报告里没有这一条。见[逐条对照](examples/solana-pump-science/README.md)。
+**示例报告。** 对已有公开专业审计报告的代码完整跑一次 `sec-audit`，再与官方结果逐条对照（[全部示例](examples/README.md)）：
+
+| 示例 | 领域 | 官方审计 | 官方 Critical/High/Medium 找到 |
+|---|---|---|---|
+| [Pump Science](https://57blocks.github.io/ai-security-audit/solana-pump-science/report-client.html)（[对照](examples/solana-pump-science/README.md)） | Solana（Anchor） | [Code4rena 2025-01](https://code4rena.com/reports/2025-01-pump-science) | 5/5，另发现一个提交进仓库、官方报告未列出的私钥 |
+| [LitmusChaos ChaosCenter](https://57blocks.github.io/ai-security-audit/web-litmuschaos/report.html)（[对照](examples/web-litmuschaos/README.md)） | Web（Go、Kubernetes 清单） | [7ASecurity 2024](https://7asecurity.com/reports/pentest-report-litmuschaos.pdf) | 7/7 |
+| [Phi protocol](https://57blocks.github.io/ai-security-audit/evm-phi/report.html)（[对照](examples/evm-phi/README.md)） | EVM（Solidity） | [Code4rena 2024-08](https://code4rena.com/reports/2024-08-phi) | 14.5/15 |
+| [Walrus Move 合约](https://57blocks.github.io/ai-security-audit/sui-walrus/report.html)（[对照](examples/sui-walrus/README.md)） | Sui Move | [OtterSec 2025-03](https://github.com/sui-foundation/security-audits/blob/main/docs/mysten_walrus_contracts_audit_final.pdf) | 8/9 |
+| [Solana Record Service](https://57blocks.github.io/ai-security-audit/solana-record-service/report.html)（[对照](examples/solana-record-service/README.md)） | Solana（pinocchio、Token-2022） | [Zenith 2025-09](https://github.com/solana-foundation/solana-record-service/blob/master/audits/2025-zenith-solana-foundation-solana-record-service-audit.pdf) | 8.5/10 |
+
+部分命中计 0.5。官方报告之外、在项目当前代码里仍存在的问题，正在与项目方协调披露，暂不公开。
 
 **发版基准测试。** 在 27 个有公开专业审计报告、编写规则时未读过其答案、每个审计两次的盲测目标上，插件找到了 85% 的 Critical/High/Medium 问题（Critical/High 为 90%），同领域的扫描器单独使用只能找到 14%；每个领域的严格 P0/P1 误报最多 1 条。Solana（75%）和 TON（79%）是最弱的两个领域，严重度也经常差一级。[完整结果和测试方法](#基准测试)。
 

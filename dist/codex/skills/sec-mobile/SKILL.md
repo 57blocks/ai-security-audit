@@ -45,7 +45,7 @@ Before rating any mobile finding, name the attacker's **starting point** and wri
 
 **Enablers are rated alone; chains carry the chain severity.** A setting that only widens what another flaw can do — WebView file or universal access, missing CSP, a substring navigation guard, a constant bridge session token, a custom-scheme OAuth redirect that PKCE and `state` still protect, user-CA trust, missing pinning, missing FLAG_SECURE — gets its item's default level (usually P2/P3) when filed on its own. When a concrete chain exists, file **one chain finding** at the chain's level that names every link, and keep each enabler that needs its own fix as a separate finding at its standalone level; do not raise each enabler to the chain's level. Same root cause on several sinks with one fix (e.g. the same unescaped template used in four places) is one finding with several locations.
 
-**Crashes.** A crash or hang that another app, a link, a message or a received file can trigger is P2 (severity.md "Only VA is H": one user or a recoverable outage), including a crash that recurs until the user clears data. P1 only for a long-term outage of the whole service or every user. Only a crash the user can trigger alone is P3. An item variant that says "crash only" means this rule, not an automatic P3.
+**Crashes.** A crash or hang that another app, a link, a message, a received file or a malicious server or network peer can trigger is P2 (severity.md "Only VA is H": one user or a recoverable outage), including a crash that recurs until the user clears data and one bad item that blocks loading a whole inbox or session (MOB-60). P1 only for a long-term outage of the whole service or every user. Only a crash the user can trigger alone is P3. An item variant that says "crash only" means this rule, not an automatic P3.
 
 **Hardening cap.** Items with no concrete exploit path (obfuscation, root detection, overlay protection, backup flags, permission requests, pinning on ordinary apps) follow the cap under "Noise reduction" below.
 
@@ -53,7 +53,7 @@ Before rating any mobile finding, name the attacker's **starting point** and wri
 
 ## Checklist
 
-The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 88 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - `sec-check`: read the files covering what the change touches.
 - Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
@@ -91,6 +91,7 @@ The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - MOB-61 Native and social login tokens accepted without audience, issuer or nonce verification · default P1 (P0 when the backend trusts a client-supplied user ID/email, or auto-links to an existing account by an unverified email)
 - MOB-62 Account recovery, new-device login and re-enrollment weaker than login · default P1 (P0 when SMS/email OTP alone yields a session that can move funds, sign, or export keys; P2 when the bypass needs the unlocked device)
 - MOB-63 Logout and account deletion leave server-side access alive · default P2 (P1 when a logged-out or deleted account's tokens still read data, or pushes with content keep reaching the device or its next user)
+- MOB-87 End-to-end key distribution and sender identity trust the server or the payload · default P1 (P0 when a malicious server or any other user can read or forge E2E content with no user action)
 
 **[refs/items-network.md](refs/items-network.md)** — Network and backend trust (MASVS-NETWORK)
 - MOB-23 iOS ATS exceptions · default P2 (P1 when the production API uses cleartext)
@@ -100,6 +101,7 @@ The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - MOB-27 Debug proxies and development network config left in release builds · default P1
 - MOB-28 Assuming "only my app calls the API" · default P1 (P0 when relied on for authorization, see WEB-01/02)
 - MOB-64 Push notification payloads, opened-notification extras and push tokens trusted · default P2 (P1 when push data or forged notification extras reach a credential sink or a sensitive action; P0 when a remote sender triggers it with no user action)
+- MOB-86 Proxy, Tor or anonymity routing bypassed, and zero-click network contact leaks the user's IP · default P2 (P1 when the app's stated purpose is anonymity or censorship circumvention) · P3 (ordinary app where only the IP address reaches a sender)
 
 **[refs/items-ipc-deeplink.md](refs/items-ipc-deeplink.md)** — IPC, deep links and OS integration (MASVS-PLATFORM)
 - MOB-29 Unprotected exported components · default P1 (P0 when able to trigger payments/password changes/data export)
@@ -132,6 +134,7 @@ The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - MOB-75 WebView permission, popup and file callbacks grant capabilities to any origin · default P2 (P1 when an attacker-chosen page can reach that WebView, MOB-34/37, and gets camera, microphone, location or a bridged popup; P0 when the popup inherits a bridge that exposes keys, signing or file access, MOB-36)
 - MOB-76 Capacitor / Cordova / Ionic configuration exposes the native bridge · default P1 (P0 when release loads the app or any allowed navigation from an origin the developer does not control, or over cleartext, and sensitive plugins are registered) · P2 (missing or weak CSP alone)
 - MOB-77 Framework bridge methods trust their JS/Dart caller · default P2 (P1 when the same app has a path for attacker JS/Dart to run: XSS in a WebView-rendered UI MOB-57, a remote page with the bridge MOB-36/76, unsigned OTA MOB-46; P0 when a reachable method returns keys or mnemonics, signs, or reads/writes caller-chosen paths)
+- MOB-88 Displayed link, domain or origin differs from the real target · default P2 (P1 when the displayed origin decides permissions, signing prompts or credential autofill in an in-app or dApp browser)
 
 **[refs/items-build-privacy.md](refs/items-build-privacy.md)** — Build, release, supply chain, resilience and privacy (MASVS-CODE, MASVS-RESILIENCE, MASVS-PRIVACY)
 - MOB-43 Debuggable release builds or leftover development features · default P1
@@ -149,6 +152,7 @@ The 84 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - MOB-78 Release artifact and signing defects · default P2 (P1 when the release is signed with the Android debug key, an AOSP test key or another publicly known key, or the iOS distribution build carries `get-task-allow` or an enterprise/ad-hoc profile; P0 when the signing private key or keystore password is in the repo, MOB-13) · P3 (`testOnly`, v1-only signing with minSdk ≥ 24)
 - MOB-79 SDKs collect before consent, or read photos/clipboard covertly · default P2 (P1 when an SDK or app code reads the photo library, clipboard, contacts or precise location without a user-initiated feature, or sends account/wallet/financial identifiers to third parties before consent; P0 when it can harvest recovery phrases, passwords or card data, e.g. OCR over the photo gallery) · P3 (store-declaration mismatch with no data leaving the device, MOB-53)
 - MOB-80 Review, demo and test bypasses reachable in production · default P1 (P0 when the server accepts a fixed OTP/2FA/KYC code, magic phone number or bypass header for any account, or a hidden menu exposes token export or environment switching to all users) · P2 (hidden menu showing diagnostics only)
+- MOB-85 Native parsers of remote content without bounds checks or isolation · default P1 (P0 when a received message, call or auto-fetched attachment reaches the parser with no user action) · P2 (crash only)
 
 **[refs/items-logic-local.md](refs/items-logic-local.md)** — Business logic, local services and nearby/physical inputs
 - MOB-55 Local loopback/LAN servers, proxies and sockets without client authentication · default P1 (P0 when the listener relays the user's traffic, tokens or keys and another app can call it or pre-bind its port) · P2 (DoS only)
@@ -196,13 +200,13 @@ A full audit runs the four perspectives below plus **lens 5** (five sub-agents).
 - Enumerate all HTTP stacks and domains: TLS validation, ATS/cleartext, pinning coverage, leftover debug proxies.
 - Review the backend assuming "the attacker has the app package and can intercept traffic": secrets in the package, client-side authorization, request signing, OTP echo, whether integrity attestation is verified server-side.
 - Run [method-bridge-backend.md](refs/method-bridge-backend.md) part B when the repo ships Firebase/Supabase/Cognito/Algolia/AppSync config.
-- Items: MOB-13, MOB-19–21, MOB-23–28, MOB-51, MOB-56, MOB-61–64, MOB-74, MOB-81–83; WEB-01/02/05/08–14/48.
+- Items: MOB-13, MOB-19–21, MOB-23–28, MOB-51, MOB-56, MOB-61–64, MOB-74, MOB-81–83, MOB-86, MOB-87; WEB-01/02/05/08–14/48.
 
 ### 3. Platform interaction (IPC, deep links, WebView)
 - Draw an entry point map: exported components, Intents/PendingIntents, Providers, broadcasts, deep links and verified links, extensions, notification actions, clipboard, shared files, local loopback/LAN listeners, every WebView (which origins it loads, which bridge methods it has, file access settings).
 - For each entry point confirm: whether the caller's identity is verified, whether parameters are validated, whether current user confirmation is required, whether it can reach a sensitive sink (signing, transfers, token retrieval, file reads).
 - For Flutter, React Native/Expo, Capacitor or Cordova apps, run [method-bridge-backend.md](refs/method-bridge-backend.md) part A (bridge surface).
-- Items: MOB-29–42, MOB-55, MOB-57, MOB-65–73, MOB-75–77, MOB-84; WAL-14, WAL-15; WEB-29/30/32.
+- Items: MOB-29–42, MOB-55, MOB-57, MOB-65–73, MOB-75–77, MOB-84, MOB-85, MOB-88; WAL-14, WAL-15; WEB-29/30/32.
 
 ### 4. Build, release and protections
 - Check release builds: debuggable, entitlements, log stripping, WebView debugging, environment switching, obfuscation, symbols, SDK list and permissions, privacy manifest.

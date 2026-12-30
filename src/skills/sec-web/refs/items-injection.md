@@ -133,7 +133,7 @@ Part of [sec-web](../SKILL.md). Its "Read first" section and general principles 
 - Structure-changing parsers: duplicate JSON keys (first-wins vs last-wins between gateway validator and app); YAML merge keys `<<`, anchors/aliases and tags (`!!python/object`) — the array checked before serialization is not the array loaded later (bench web-7 GHSA-gm9r-xmhp-p55q: `access.api.<<.super` merged into `super` on load); numeric strings (`"1e3"`, `" 1"`, `NaN`, `-0`).
 - **How to confirm**: Unit-test the guard with `"true"`, `1`, `[]`, `{}`, `"0e1"` and a duplicate-key body; for YAML/JSON round trips, serialize the accepted value, parse it back and rerun the guard.
 - **False positives**: Strict schema at the boundary (pydantic strict, zod, typed DTOs) rejecting wrong types before the check; `===`, `hash_equals`, `in_array(..., true)`.
-- **Fix**: Strict types at the boundary; `hash_equals`; reject undeclared keys including `<<`; validate the value after the final parse (what will be loaded), not the submitted shape.
+- **Fix**: Strict types at the boundary; `hash_equals`; reject undeclared keys including `<<`; validate the value after the final parse (what will be loaded), not the submitted shape. Empty, null and placeholder values that satisfy a check: WEB-133.
 - **Source**: CWE-843, CWE-1287, CWE-697; OWASP ASVS 5.0 15.3.5, 1.5.3; GHSA-f9x3-7vq9-cph6; bench web-1 GHSA-59xh-5vwx-4c4q, web-7 GHSA-gm9r-xmhp-p55q
 
 ### WEB-102 Route, path and method matching differentials · default P1 (P0 when it bypasses authentication)

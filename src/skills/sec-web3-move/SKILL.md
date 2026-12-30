@@ -48,7 +48,7 @@ Initia's MoveVM is derived from Aptos Move (`initia_std` corresponds to `aptos_f
 
 ## Checklist
 
-The 69 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
+The 71 items live in `refs/items-*.md`, so a task reads only the part it needs. This index gives each item's ID, title and default level. Items are numbered in the order they were added, so related items can sit in different number ranges; use the file names below.
 
 - `sec-check`: read the files covering what the change touches.
 - Writing or changing code: the 57blocks trigger table is enough; read only the item a matched trigger line cites.
@@ -59,7 +59,7 @@ The 69 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - MOV-01 [General] Privileged entry point lacks authorization · default P0
 - MOV-02 [General] Permission or value type has `copy` / `drop` · default P0
 - MOV-03 [Sui] `store` lets permission/soulbound objects be freely transferred, shared, frozen · default P1
-- MOV-04 [Sui] Capability not bound to the object it governs · default P0
+- MOV-04 [General] Capability or related object not bound to the object it governs · default P0
 - MOV-05 [General] Forgeable witness / authorization type · default P0
 - MOV-06 [Sui] Cap misrouting: `init` or a factory function gives the permission object to the wrong party · default P0
 - MOV-07 [General] One-step permission transfer, no revocation path · default P2
@@ -91,6 +91,7 @@ The 69 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - MOV-24 [General] Name/symbol concatenation used as an asset or pool identifier · default P1
 - MOV-25 [General] Object's own state not checked before privileged release/state change · default P1
 - MOV-52 [General] Public getter takes a reference the caller cannot obtain · default P3
+- MOV-71 [General] Entry point can never succeed or its required object is unreachable · default P2 (P0 when deposited funds can only leave through it)
 
 **[refs/items-sui-platform.md](refs/items-sui-platform.md)**
 - MOV-63 [Sui] Address balances: `&mut UID` exposure, trapped funds and settlement timing · default P2 (P0 when `&mut UID` of a value-holding object leaks)
@@ -114,6 +115,7 @@ The 69 items live in `refs/items-*.md`, so a task reads only the part it needs. 
 - MOV-56 [General] Value parked where no code path can withdraw it · default P2 (P0 when user principal is trapped)
 - MOV-57 [General] Privileged role directly sets an exchange-rate or share-price input · default P2 (P1 when no on-chain bound limits one update, or the bound can be raised to 100%)
 - MOV-69 [General] Value-moving path aborts on a balance that is assumed zero or large enough · default P1 (P0 when it blocks every liquidation, withdrawal or repayment)
+- MOV-70 [General] Same-typed parameters swapped or mixed up · default P1 (P0 when it misprices swaps or settlement)
 
 **[refs/items-dos-resources.md](refs/items-dos-resources.md)**
 - MOV-34 [General] Unbounded collections, object size and per-transaction object limits · default P1
@@ -171,13 +173,13 @@ Run the tools first (`sui move build --lint` + `sui move test`, or `aptos move l
 - Trace the full path of every Cap, `SignerCapability`, `ExtendRef`, `ConstructorRef`, `MintRef`, `UpgradeCap` from creation to holder.
 - Is each Cap bound to its target object? Is there revocation and two-step transfer?
 
-**Funds and assets** (MOV-17, 26~33, 41~43, 50~51, 53~56, 58, 64, 69)
+**Funds and assets** (MOV-17, 26~33, 41~43, 50~51, 53~56, 58, 64, 69, 70)
 - Every funds entry/exit: is the coin type constrained by types, zero amounts/dust, rounding direction, actual amount received (FA hooks).
 - Abilities, binding fields and repayment checks of flash-loan/lending receipts.
 - mint/burn paths and gating of `TreasuryCap`/`MintRef`; oracle feed ID, freshness, confidence interval.
 - With a blocklist / restriction list, draw the "entry point × {sender, receiver, owner}" matrix (MOV-50); for batched redemption / amount-accumulation / pro-rata allocation loops, step through the remaining amount iteration by iteration, the gross / net basis of caller and callee, and whether the last item can absorb the remainder and the minimum split amount (MOV-51); for invariants with truncation, check whether the comparison is strict (MOV-27).
 
-**Objects and storage** (MOV-13, 14, 16, 18~25, 34~36, 49, 52, 61, 62)
+**Objects and storage** (MOV-13, 14, 16, 18~25, 34~36, 49, 52, 61, 62, 71)
 - **[Sui]** for each object: owned / shared / frozen / wrapped / dynamic-field child; who can take `&mut`; does the delete path clean up children?
 - **[Aptos]** at which address each resource lives (user / object / resource account / `@pkg`); where the address comes from when accessed by address; is the owner of `Object<T>` verified?
 - User-growable collections; aborts that others can trigger.

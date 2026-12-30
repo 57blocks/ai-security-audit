@@ -80,3 +80,10 @@ Part of [sec-web3-move](../SKILL.md). Its "Read first" section, attacker model a
 - **False positives**: intended for in-package use only (`public(package)` / `friend`); or a `borrow_xxx(&Outer, key): &Inner` already exists.
 - **Fix**: change to `public fun f(mgmt: &Mgmt, user: address): u64` that looks up the table internally; or add a read-only `borrow_inner`.
 - **Source**: bench sui-1 L-05
+
+### MOV-71 [General] Entry point can never succeed or its required object is unreachable · default P2 (P0 when deposited funds can only leave through it)
+- **What to look for**: public or entry functions with no reachable success path: a parameter object that no function shares, transfers or returns (a `Vault` created in `init` and kept wrapped, so `claim_refund(&mut Vault)` cannot be called); a function that calls itself instead of the intended sibling; contradictory branches (`if (paused) paused = false; ...; assert!(paused)`); an owner field in a shared object that is not updated when the owner changes, so every later owner check aborts; a flag an owner can toggle that makes an accessor others need (`uid_mut`, extension storage) abort. MOV-52 covers uncallable getters and MOV-56 value with no exit; this covers value-moving entry points that cannot complete.
+- **How to confirm**: for each value-moving entry point, a test that reaches its success path from a fresh deployment; for each object parameter, find the line that shares, transfers or returns that type to a caller.
+- **False positives**: a function disabled on purpose behind a documented feature flag, with another exit for the funds.
+- **Fix**: share or return the required object, or take its ID and look it up; remove contradictory conditions; update stored owner fields on every ownership change.
+- **Source**: MoveBit Cetus Sui 6.10, SuiPad ISR-02, Mini Miners 6.3, PatronusFi 6.2, https://github.com/movebit/Sampled-Audit-Reports/tree/main/reports; Sui framework OtterSec OS-SUI-ADV-09 (OtterSec public report index)

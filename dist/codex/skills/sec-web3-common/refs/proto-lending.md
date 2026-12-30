@@ -28,4 +28,4 @@
 - **Mango Markets (2022, Solana)**: manipulated the price of a thin-liquidity perpetual to inflate collateral value, then borrowed everything.
 
 ## Audit first
-1. Price pipeline: reading → normalization → collateral value → health. 2. Whether borrow → manipulate → liquidate can happen in one transaction. 3. Liquidation math and bonus. 4. Exchange rate when `totalSupply == 0`. 5. Which parameters admins can change instantly.
+1. Price pipeline: reading → normalization → collateral value → health. 2. Whether borrow → manipulate → liquidate can happen in one transaction. 3. Liquidation math and bonus. 4. Exchange rate when `totalSupply == 0`. 5. Which parameters admins can change instantly. 6. Whether a position at the minimum debt can still be liquidated, and whether debt left after all collateral is seized is written off rather than left in the exchange rate (W3-73).

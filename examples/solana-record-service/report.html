@@ -1,0 +1,179 @@
+<!doctype html>
+<!-- Page shell for the report. render_report.py fills the LANG, TITLE and BODY placeholders; do not fill it by hand.
+     Use the browser's "Print -> Save as PDF" to get a PDF. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security Audit Report — Solana Record Service (solana-record-service)</title>
+<style>
+  :root { --fg:#1a1d23; --muted:#5b6270; --line:#e3e6eb; --bg:#ffffff; --accent:#1f4fd1;
+          --p0:#b42318; --p1:#b04a08; --p2:#866600; --p3:#4b5563; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:15px/1.6 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  main { max-width:880px; margin:0 auto; padding:48px 16px 80px; }
+  h1 { font-size:28px; margin:0 0 4px; }
+  h2 { font-size:20px; margin:40px 0 12px; padding-bottom:6px; border-bottom:1px solid var(--line); }
+  h3 { font-size:16px; margin:28px 0 8px; }
+  p, li { color:var(--fg); }
+  .meta { color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; margin:12px 0; font-size:14px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  code { font:13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background:#f3f4f6; padding:1px 4px; border-radius:3px; }
+  .sev { display:inline-block; padding:1px 8px; border-radius:10px; color:#fff; font-size:12px; font-weight:600; white-space:nowrap; }
+  .sev.p0 { background:var(--p0); } .sev.p1 { background:var(--p1); }
+  .sev.p2 { background:var(--p2); } .sev.p3 { background:var(--p3); }
+  .finding { border:1px solid var(--line); border-left-width:4px; border-radius:8px; padding:4px 16px 12px; margin:16px 0; }
+  .finding.p0 { border-left-color:var(--p0); } .finding.p1 { border-left-color:var(--p1); }
+  .finding.p2 { border-left-color:var(--p2); } .finding.p3 { border-left-color:var(--p3); }
+  .finding table { margin-top:4px; }
+  pre { background:#f6f7f9; border:1px solid var(--line); border-radius:6px; padding:12px; overflow-x:auto;
+        font:12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre code { background:none; padding:0; }
+  td code, li code, p code { word-break:break-word; }
+  .note { color:var(--muted); border-left:3px solid var(--line); padding-left:12px; }
+  table.hardening td:nth-child(3) { word-break:break-all; }
+  .disclaimer { color:var(--muted); font-size:13px; }  /* under its own h2, which draws the rule */
+  .field { margin:14px 0 0; }
+  .field h4 { margin:0 0 6px; font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); }
+  .field .body { margin-left:4px; padding-left:14px; border-left:2px solid var(--line); }
+  .field .body p { margin:0 0 8px; }
+  .field .body ol, .field .body ul { margin:4px 0 10px; padding-left:22px; }
+  .field .body li { margin:0 0 6px; }
+  .field .body li > p { margin:0 0 6px; }
+  .field .body li > ol, .field .body li > ul { margin:2px 0 8px; }
+  .field .body pre { margin:8px 0 4px; }
+  @media print { main { padding:0; } .finding.p2 { break-inside:avoid; } .field h4, .finding h3 { break-after:avoid; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Security Audit Report — Solana Record Service (solana-record-service)</h1>
+<p class="meta"><strong>Prepared by</strong> 57Blocks · <strong>For</strong>  · <strong>Date</strong> 2026-12-29 · <strong>Commit</strong> <code>d98ba1eb6a09</code></p>
+<h2>1. Summary</h2>
+<p>Scan level: full. The whole scope was read line by line.</p>
+<p>We assessed the Solana Record Service on-chain program (program/src, pinocchio with Token-2022 CPIs) at the audited commit, covering all 12 instructions. The most serious issue is Critical: the delegate check never ties the class account to the record, so any wallet that creates its own permissioned class can take over, rewrite or delete any record and steal any tokenized-record NFT. A High issue follows from a missing address check in tokenization: anyone can mint into another issuer&#x27;s collection. Account owner, signer and discriminator checks and the Token-2022 CPI encodings are otherwise sound. All published Critical and High findings were reproduced with unit tests against the built program. Further findings from this run are withheld from this published copy while they are coordinated with the maintainers: 1 High and 1 Medium.</p>
+<table><thead><tr><th>Severity</th><th>Found</th><th>Fixed</th><th>Acknowledged</th><th>Open</th><th>Of which unverified</th></tr></thead><tbody><tr><td><span class="sev p0">Critical (P0)</span></td><td>1</td><td>0</td><td>0</td><td>1</td><td>0</td></tr><tr><td><span class="sev p1">High (P1)</span></td><td>1</td><td>0</td><td>0</td><td>1</td><td>0</td></tr><tr><td><span class="sev p2">Medium (P2)</span></td><td>6</td><td>0</td><td>0</td><td>6</td><td>0</td></tr><tr><td><span class="sev p3">Low (P3)</span></td><td>13</td><td>0</td><td>0</td><td>13</td><td>0</td></tr></tbody></table>
+<p>Fix first:</p>
+<ul><li><strong>SEC-001</strong> Delegate check accepts any permissioned class, so anyone can take over, delete or steal any record and any tokenized-record NFT (Critical · Verified by test)</li><li><strong>SEC-003</strong> MintTokenizedRecord does not bind the class or group to the record, so anyone can mint tokens into another issuer&#x27;s collection and fill it (High · Verified by test)</li></ul>
+<h2>2. Scope and limitations</h2>
+<ul><li>Paths in scope: <code>program/src</code></li><li>Commit: <code>d98ba1eb6a09de1b6cf8f2bc6e3b6418f5886e25</code></li><li>Out of scope: program/src/tests.rs (test module); sdk/; tests/; codama.ts; Cargo.toml / package manifests (read for context only)</li><li>Built program SHA-256 (cargo build-sbf, platform-tools v1.48): eef47ab4ee51be12a76ec2648eb50ebe902b9fed70c4260fc64ea250328cc1a5. No deployed address was given, so no comparison with on-chain code was made.</li><li>Scan level: full. The whole scope was read line by line.</li><li>Coverage: 39 of 39 files read in full (100.0% of in-scope lines); 12 of 12 entry points reviewed; one review shard; 0 files not read in full.</li><li>Methodology: automated analysis (gitleaks, osv-scanner, deps-manifest, suppressions, cargo-clippy, agave-cli (cargo build-sbf), cargo test, anchor, radar) + AI-assisted multi-perspective manual review + adversarial verification of every Critical/High finding.</li><li>The audit&#x27;s working records (coverage, review tables, dismissed candidates) are not published with this example.</li></ul>
+<h3>Limitations</h3>
+<ul><li>Tools that did not run successfully: anchor.</li><li>The program&#x27;s upgrade authority and deployment process are outside the repository and were not assessed.</li><li>Stateful invariant fuzzing was not run; the program moves no fungible value, and targeted unit tests against the built program were used for every Critical and High finding instead.</li><li>The oracle and price perspective was merged into the state and lifecycle perspective because the program has no price or valuation logic.</li><li>Intended freeze and expiry semantics are not documented; the related findings are rated against the instruction doc comments.</li><li>No safety-system stop was seen in the main agent and none was reported by sub-agents.</li></ul>
+<h3>Invariant tests</h3>
+<p>No invariant fuzzing campaign was run. The six unit tests in program/tests/sec_poc_srs.rs exercise the broken properties and should be kept, inverted, as regression tests once fixed.</p>
+<h2>3. System overview and trust model</h2>
+<p>The program keeps a registry of classes and records. Anyone can create a class and becomes its authority; a permissioned class lets only its authority create records and makes it a delegate over the class&#x27;s records. Records are owned by a public key and can be tokenized into a 1-supply Token-2022 NFT whose mint is a program-derived address acting as mint, freeze, close and permanent-delegate authority; the NFT joins a per-class token group. Assets: record ownership and data, record NFTs in holders&#x27; token accounts, and the rent held by class, record, mint and group accounts. Privileged roles: the class authority (over its own permissioned class), the record owner and the token holder. External dependencies: the System, Token-2022 and Associated Token Account programs, called with constant program ids.</p>
+<h2>4. Critical and High findings</h2>
+<section class="finding p0">
+<h3 id="SEC-001">SEC-001 — Delegate check accepts any permissioned class, so anyone can take over, delete or steal any record and any tokenized-record NFT</h3>
+<table><thead><tr><th>Severity</th><th>Verification</th><th>Status</th><th>Category</th><th>Location</th></tr></thead><tbody><tr><td><span class="sev p0">Critical (P0)</span></td><td>Verified by test</td><td>Open</td><td>Access control</td><td><code>program/src/state/record.rs:124-140</code></td></tr></tbody></table>
+<div class="field"><h4>Description</h4><div class="body"><p><strong>Rule broken:</strong> only the record owner (or token holder) or the authority of the record&#x27;s OWN permissioned class may act on a record. <code>Record::validate_delegate</code> (record.rs:124-140) checks that the class account passed in the remaining accounts is owned by the program, has discriminator 1, has <code>is_permissioned == 1</code>, and that the signer is its authority.</p><p>It never compares the class account&#x27;s key with the class stored in the record (<code>record.data[1..33]</code>). CreateClass is permissionless, so any wallet can create a permissioned class it controls and present it as delegate proof for any record of any class.</p><p>Every writer reaches this check: the Pubkey-owner path <code>check_owner_or_delegate</code> (record.rs:171-173) used by UpdateRecord, TransferRecord, DeleteRecord, FreezeRecord and MintTokenizedRecord, and the tokenized path <code>check_owner_or_delegate_tokenized</code> (record.rs:230-232) used by FreezeTokenizedRecord, TransferTokenizedRecord and BurnTokenizedRecord, after which the program signs as the record&#x27;s mint PDA, the permanent delegate and freeze authority of every record token.</p><p><strong>Trigger condition:</strong> none beyond one CreateClass call; it works on records of permissioned and non-permissioned classes alike.</p></div></div>
+<div class="field"><h4>Other locations</h4><div class="body"><ul><li><code>program/src/state/record.rs:171-173</code></li><li><code>program/src/state/record.rs:230-232</code></li><li><code>program/src/instructions/update_record.rs:44</code></li><li><code>program/src/instructions/transfer_record.rs:41</code></li><li><code>program/src/instructions/delete_record.rs:40</code></li><li><code>program/src/instructions/freeze_record.rs:36</code></li><li><code>program/src/instructions/mint_tokenized_record.rs:81</code></li><li><code>program/src/instructions/freeze_tokenized_record.rs:48</code></li><li><code>program/src/instructions/transfer_tokenized_record.rs:55</code></li><li><code>program/src/instructions/burn_tokenized_record.rs:54</code></li></ul></div></div>
+<div class="field"><h4>Impact</h4><div class="body"><p>Total loss of integrity of the registry: any wallet can steal every record and every tokenized-record NFT, rewrite any record&#x27;s data, freeze or thaw any holder&#x27;s token, and permanently delete any record (the tombstone blocks re-creation at the same seed), collecting the deleted records&#x27; rent. No victim action is needed and the cost is one CreateClass rent deposit.</p></div></div>
+<div class="field"><h4>Exploit scenario</h4><div class="body"><p><strong>Preconditions:</strong> the attacker holds any wallet; the victim holds a record (any class) or a tokenized-record NFT.</p><ol><li>Attacker calls CreateClass with <code>is_permissioned = 1</code> (create_class.rs:41) and becomes authority of class A.</li><li><strong>Pubkey record:</strong> TransferRecord with authority = attacker, record = victim record, remaining account = class A, new_owner = attacker (transfer_record.rs:41 → record.rs:171-173) → record owner becomes the attacker. If the record is frozen, FreezeRecord(false) through the same path first. DeleteRecord with payer = attacker tombstones the record forever and pays its rent above 897,840 lamports to the attacker (delete_record.rs:75 → utils.rs:58-60). UpdateRecord rewrites the data.</li><li><strong>Tokenized record:</strong> TransferTokenizedRecord with token_account = victim&#x27;s ATA, new_token_account = attacker&#x27;s token account for the same mint, remaining account = class A (transfer_tokenized_record.rs:55 → record.rs:230-232) → the program signs TransferChecked as the permanent delegate (transfer_tokenized_record.rs:109-117) and the NFT moves to the attacker. BurnTokenizedRecord and FreezeTokenizedRecord work the same way.</li></ol><p><strong>Result:</strong> arbitrary transfer, overwrite, freeze or deletion of every record and every record NFT in the program.</p></div></div>
+<div class="field"><h4>Proof</h4><div class="body"><p>Unit tests (Mollusk with the real Token-2022 and ATA programs) in security-audit/poc/sec_poc_srs.rs (copy at program/tests/sec_poc_srs.rs); output security-audit/poc/sec_poc_srs.output.txt: <code>sec_poc_cross_class_delegate_pubkey_record</code> (control: transfer without a class fails; with the attacker&#x27;s own class, transfer, update and delete of the victim record succeed, attacker gained 9,102,160 lamports) and <code>sec_poc_cross_class_delegate_steal_tokenized_record</code> (victim ATA balance 1 → 0, attacker token account 0 → 1).</p><p>Success criterion fixed before running: victim record or token changes hands while the no-class control fails.</p><p><strong>Result:</strong> passed.</p></div></div>
+<div class="field"><h4>Recommendation</h4><div class="body"><p>Bind the delegate proof to the record: in <code>validate_delegate</code> (or in both callers) require <code>class.key() == record.data[CLASS_OFFSET..CLASS_OFFSET+32]</code> before accepting the class authority, and pass the record data in. Keep the owner/discriminator/permissioned/signer checks. Add negative tests with a foreign permissioned class for all eight instructions that use the delegate path.</p><pre><code class="language-diff">--- a/program/src/state/record.rs
++++ b/program/src/state/record.rs
+@@ pub fn validate_delegate(
+-    pub fn validate_delegate(class: &amp;AccountInfo, authority: &amp;AccountInfo) -&gt; Result&lt;(), ProgramError&gt; {
++    pub fn validate_delegate(record_data: &amp;[u8], class: &amp;AccountInfo, authority: &amp;AccountInfo) -&gt; Result&lt;(), ProgramError&gt; {
+         Class::check_program_id(class)?;
++        // The class must be the record&#x27;s own class
++        if class.key().ne(&amp;record_data[CLASS_OFFSET..CLASS_OFFSET + size_of::&lt;Pubkey&gt;()]) {
++            return Err(ProgramError::InvalidAccountData);
++        }
+         let class_data = class.try_borrow_data()?;
+@@ check_owner_or_delegate
+-        Self::validate_delegate(class, authority)
++        Self::validate_delegate(&amp;data, class, authority)
+@@ check_owner_or_delegate_tokenized
+-        Self::validate_delegate(class, authority)
++        Self::validate_delegate(&amp;record_data, class, authority)</code></pre></div></div>
+<div class="field"><h4>Why this severity</h4><div class="body"><p>Meets the P0 definition in severity.md: arbitrary transfer out of other users&#x27; assets (record NFTs) and unauthorized write/delete of other users&#x27; records, reachable by anyone (a self-created class is the only requirement), no victim action, unbounded across all records.</p></div></div>
+<p><strong>CVSS</strong> — <code>CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:H/VA:H/SC:N/SI:N/SA:N</code></p>
+<p><strong>Resolution</strong> — Open.</p>
+</section>
+<section class="finding p1">
+<h3 id="SEC-003">SEC-003 — MintTokenizedRecord does not bind the class or group to the record, so anyone can mint tokens into another issuer&#x27;s collection and fill it</h3>
+<table><thead><tr><th>Severity</th><th>Verification</th><th>Status</th><th>Category</th><th>Location</th></tr></thead><tbody><tr><td><span class="sev p1">High (P1)</span></td><td>Verified by test</td><td>Open</td><td>Token integrity</td><td><code>program/src/instructions/mint_tokenized_record.rs:81</code></td></tr></tbody></table>
+<div class="field"><h4>Description</h4><div class="body"><p><strong>Rule broken:</strong> the group (collection) of class X must contain only tokens of records of class X. On the owner path <code>check_owner_or_delegate</code> returns at record.rs:159-164 without looking at the class account, and MintTokenizedRecord never compares <code>class.key()</code> with <code>record.data[1..33]</code>; the class account need not even be owned by the program.</p><p>The class key seeds the group PDA (lines 193-199), and the program then signs as that group PDA&#x27;s update authority to add the new mint as a member (409-436). In addition, when the passed <code>group</code> is already an initialised Token-2022 mint (line 140), it is never re-derived, so any group whose update authority signs the transaction is accepted.</p><p><strong>Writers that reach it:</strong> the owner path (any record owner) and the delegate path of MintTokenizedRecord.</p><p><strong>Trigger:</strong> the attacker owns any record, e.g. in its own non-permissioned class.</p></div></div>
+<div class="field"><h4>Other locations</h4><div class="body"><ul><li><code>program/src/instructions/mint_tokenized_record.rs:140-149</code></li><li><code>program/src/instructions/mint_tokenized_record.rs:193-199</code></li><li><code>program/src/instructions/mint_tokenized_record.rs:409-436</code></li><li><code>program/src/state/record.rs:159-164</code></li></ul></div></div>
+<div class="field"><h4>Impact</h4><div class="body"><p><strong>Collection spoofing:</strong> fake record NFTs appear as members of a legitimate issuer&#x27;s group, so wallets, marketplaces and verifiers that gate on group membership accept forgeries (buyers can be defrauded). The same flaw lets an outsider exhaust a victim class&#x27;s group capacity and permanently block its tokenization.</p></div></div>
+<div class="field"><h4>Exploit scenario</h4><div class="body"><p><strong>Preconditions:</strong> the attacker owns record R in its own class; the victim issuer runs class X (permissioned or not).</p><ol><li>Attacker calls MintTokenizedRecord for R with <code>class</code> = X and <code>group</code> = PDA[&quot;group&quot;, X] (mint_tokenized_record.rs:81, 194).</li><li>The program creates X&#x27;s group if missing and signs InitializeMember as X&#x27;s group authority (line 428-435).</li></ol><p><strong>Result:</strong> R&#x27;s token is an on-chain verified member of X&#x27;s collection, indistinguishable from the issuer&#x27;s own tokens by group membership. Repeating with mint/burn cycles fills X&#x27;s 100-member group (see SEC-004), after which the issuer&#x27;s real records can never join their own collection.</p></div></div>
+<div class="field"><h4>Proof</h4><div class="body"><p>Unit test <code>sec_poc_mint_into_foreign_class_group</code> in security-audit/poc/sec_poc_srs.rs (copy at program/tests/sec_poc_srs.rs); output security-audit/poc/sec_poc_srs.output.txt: attacker&#x27;s record in the attacker&#x27;s own class is minted with the issuer&#x27;s class key; the issuer class&#x27;s group PDA is created and owned by Token-2022 with the attacker&#x27;s mint as member.</p><p>Success criterion fixed before running: mint succeeds with a foreign class.</p><p><strong>Result:</strong> passed.</p></div></div>
+<div class="field"><h4>Recommendation</h4><div class="body"><p>In MintTokenizedRecord require <code>class.key() == record.data[CLASS_OFFSET..CLASS_OFFSET+32]</code>, check the class account is program-owned with discriminator 1, and always require <code>group.key()</code> to equal the derived PDA [&quot;group&quot;, class] (also when the group already exists).</p><pre><code class="language-diff">--- a/program/src/instructions/mint_tokenized_record.rs
++++ b/program/src/instructions/mint_tokenized_record.rs
+@@ fn try_from(accounts)
+         Record::check_owner_or_delegate(record, Some(class), authority)?;
+         let record_data = record.try_borrow_data()?;
++        // The class must be the record&#x27;s own class
++        if class.key().ne(&amp;record_data[1..33]) {
++            return Err(ProgramError::InvalidAccountData);
++        }
++        Class::check_program_id(class)?;
+@@ fn derive_group_address_bump(&amp;self)
+-        Ok([try_find_program_address(&amp;seeds, &amp;crate::ID)
+-            .ok_or(ProgramError::InvalidArgument)?
+-            .1])
++        let (address, bump) = try_find_program_address(&amp;seeds, &amp;crate::ID)
++            .ok_or(ProgramError::InvalidArgument)?;
++        if address.ne(self.accounts.group.key()) {
++            return Err(ProgramError::InvalidSeeds);
++        }
++        Ok([bump])</code></pre></div></div>
+<div class="field"><h4>Why this severity</h4><div class="body"><p>Item default P0 (PDA seeds from an unvalidated account); the matching Token-2022 item rates group spoofing P1 when the group gates listing or authorization, which is the purpose of a record collection. Lowered to P1 by the CVSS ceiling: the loss needs a victim to accept the forged member (UI:P).</p></div></div>
+<p><strong>CVSS</strong> — <code>CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:N/VI:H/VA:L/SC:N/SI:N/SA:N</code></p>
+<p><strong>Resolution</strong> — Open.</p>
+</section>
+<h2>5. Medium findings</h2>
+<p>Each Medium finding in brief: where it is, what goes wrong, and the fix.</p>
+<section class="finding p2">
+<h3 id="SEC-004">SEC-004 — Each class&#x27;s token group is capped at 100 members forever, and burned tokens still count</h3>
+<p><code>program/src/instructions/mint_tokenized_record.rs:248</code> · Denial of service · Open</p>
+<p>Every class&#x27;s token group is created with a fixed maximum of 100 members that no instruction can raise, and burned tokens keep their slot, so tokenization of a class stops for good after 100 lifetime mints, which one attacker can reach by cycling mint and burn.</p>
+<p><strong>Fix</strong> — Make the group capacity configurable by the class authority and require the record&#x27;s own class when minting.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-005">SEC-005 — Anyone can block class, record, mint and group creation by pre-funding the PDA address</h3>
+<p><code>program/src/instructions/mint_tokenized_record.rs:216-223</code> · Denial of service · Open</p>
+<p>Class, record, mint and group addresses are predictable and created with System CreateAccount, which fails once the address holds lamports, so sending about 0.0009 SOL to a class&#x27;s group address blocks tokenization of that class permanently.</p>
+<p><strong>Fix</strong> — Top up, allocate and assign instead of CreateAccount when the address already holds lamports.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-006">SEC-006 — A freeze set by the class authority is advisory: the owner or holder can lift it, and tokenize-then-burn clears it</h3>
+<p><code>program/src/instructions/freeze_record.rs:36</code> · Access control · Open</p>
+<p>A freeze set by the class authority can be lifted by the record owner or token holder, and tokenizing then burning a frozen record clears the freeze while changing its owner.</p>
+<p><strong>Fix</strong> — Record who set a freeze, let only the class authority lift its own freeze, and check and preserve the freeze across tokenize and burn.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-007">SEC-007 — UpdateRecord and DeleteRecord ignore the frozen flag, and a class freeze only blocks new records</h3>
+<p><code>program/src/instructions/update_record.rs:44</code> · Access control · Open</p>
+<p>UpdateRecord and DeleteRecord never check the record&#x27;s frozen flag, and a class freeze only blocks new records, so frozen records can still be rewritten or deleted.</p>
+<p><strong>Fix</strong> — Reject updates and deletes of frozen records and apply the class freeze to every record instruction.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-008">SEC-008 — CreateRecord does not check that the record account is the expected PDA, so duplicate class+seed records can be created</h3>
+<p><code>program/src/instructions/create_record.rs:133-155</code> · Data integrity · Open</p>
+<p>CreateRecord never checks that the record account is the expected program address, so a signer keypair can become a record with any class and seed, duplicating or reviving seeds.</p>
+<p><strong>Fix</strong> — Compare the record account with the derived program address and reject any other key.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-009">SEC-009 — DeleteRecord discards its refund computation and relies on a hard-coded rent value</h3>
+<p><code>program/src/instructions/delete_record.rs:77-85</code> · Payments and refunds · Open</p>
+<p>DeleteRecord throws away its refund computation and forces the record&#x27;s balance to a hard-coded rent figure, so every delete will fail if rent parameters change.</p>
+<p><strong>Fix</strong> — Drop the dead refund code and derive the 1-byte rent minimum from the rent sysvar.</p>
+</section>
+<h2>6. Low findings</h2>
+<table class="hardening"><thead><tr><th>ID</th><th>Title</th><th>Location</th><th>Recommendation</th><th>Status</th></tr></thead><tbody><tr><td>SEC-011</td><td>Class authority can never be rotated or revoked, and the permissioned flag is immutable</td><td><code>program/src/state/class.rs:114-130</code></td><td>Add authority-gated instructions to rotate or renounce the class authority and to change the permissioned flag.</td><td>Open</td></tr><tr><td>SEC-012</td><td>Metadata CPI builders read past their stack buffer when record metadata exceeds 255 bytes</td><td><code>program/src/token2022/initialize_metadata.rs:62-78</code></td><td>Reject or size-check metadata longer than the CPI buffer before building the instruction.</td><td>Open</td></tr><tr><td>SEC-013</td><td>Boolean and enum flags are read from raw bytes and accept any value</td><td><code>program/src/utils.rs:87-101</code></td><td>Read flags as bytes and reject values other than 0 and 1.</td><td>Open</td></tr><tr><td>SEC-014</td><td>The record expiry field is stored but never enforced</td><td><code>program/src/state/record.rs:37-38</code></td><td>Enforce the expiry on record actions or document that it is informational.</td><td>Open</td></tr><tr><td>SEC-015</td><td>Default perf feature removes input length checks in the deployed build</td><td><code>program/src/instructions/create_class.rs:88-117</code></td><td>Keep input validation outside the perf feature and gate only logging behind it.</td><td>Open</td></tr><tr><td>SEC-016</td><td>Release build has no overflow checks and uses unchecked arithmetic</td><td><code>program/src/utils.rs:90</code></td><td>Enable overflow checks in the release profile and use checked arithmetic for offsets.</td><td>Open</td></tr><tr><td>SEC-017</td><td>No events are emitted for ownership, freeze or tokenization changes</td><td><code>program/src/lib.rs:40-54</code></td><td>Emit structured events for ownership, freeze, data and tokenization changes.</td><td>Open</td></tr><tr><td>SEC-018</td><td>Rent refunds go to a payer chosen at delete time, not to whoever paid the rent</td><td><code>program/src/instructions/delete_record.rs:35-40</code></td><td>Refund rent to the original payer or document that refunds go to the owner&#x27;s chosen account.</td><td>Open</td></tr><tr><td>SEC-019</td><td>Class authority of a permissioned class controls every record and record NFT of the class</td><td><code>program/src/state/record.rs:124-140</code></td><td>Tell holders about this power and protect class authority keys with a multisig or timelock.</td><td>Open</td></tr><tr><td>SEC-020</td><td>CreateRecord assigns a record to an owner who did not sign</td><td><code>program/src/instructions/create_record.rs:52</code></td><td>Require the owner&#x27;s signature when creating a record in a non-permissioned class.</td><td>Open</td></tr><tr><td>SEC-021</td><td>Re-tokenizing after a burn reuses the owner&#x27;s old token account without checking its state</td><td><code>program/src/instructions/mint_tokenized_record.rs:440-455</code></td><td>Thaw or check the reused token account before minting on re-tokenization.</td><td>Open</td></tr><tr><td>SEC-022</td><td>Burning the record token directly in Token-2022 strands the record forever</td><td><code>program/src/instructions/burn_tokenized_record.rs:109-116</code></td><td>Provide a recovery path for records whose token supply was burned outside the program.</td><td>Open</td></tr><tr><td>SEC-023</td><td>TransferRecord is a single-step transfer to an unvalidated new owner</td><td><code>program/src/instructions/transfer_record.rs:71-93</code></td><td>Use a two-step record transfer or require the new owner to sign.</td><td>Open</td></tr></tbody></table>
+<h3>Centralization risks</h3>
+<table><thead><tr><th>Role</th><th>Power</th><th>If compromised or malicious</th><th>Mitigation</th></tr></thead><tbody><tr><td>Class authority of a permissioned class</td><td>Transfer, update, delete and freeze every record of its class; transfer, burn and freeze every holder&#x27;s record NFT through the program&#x27;s permanent-delegate mint address</td><td>A malicious or compromised authority can take or destroy all of the class&#x27;s records and NFTs, with no rotation path for its key</td><td>Hold class authority keys in a multisig, add rotation, and disclose the power to holders</td></tr></tbody></table>
+<h2>7. Severity classification</h2>
+<table><thead><tr><th>Severity</th><th>Meaning</th></tr></thead><tbody><tr><td><span class="sev p0">Critical (P0)</span></td><td>Direct, irreversible loss of funds, full privilege takeover or large-scale data exposure with no special preconditions.</td></tr><tr><td><span class="sev p1">High (P1)</span></td><td>Loss of funds, privilege escalation or sensitive data exposure that needs some precondition (a configuration, timing or routine operation).</td></tr><tr><td><span class="sev p2">Medium (P2)</span></td><td>Limited impact, or needs high privileges or several preconditions.</td></tr><tr><td><span class="sev p3">Low (P3)</span></td><td>Defense in depth and hardening.</td></tr></tbody></table>
+<h2>8. Disclaimer</h2>
+<p class="disclaimer">This assessment was performed with AI-assisted tooling and reflects the code at the commit listed above. It is not a guarantee that the code is free of vulnerabilities and does not replace an independent professional audit.</p>
+</main>
+</body>
+</html>

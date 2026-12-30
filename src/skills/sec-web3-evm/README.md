@@ -2,13 +2,13 @@
 
 Solidity / EVM-specific security knowledge pack (ID prefix `EVM-`). Load it when writing or auditing contracts in `.sol`, `foundry.toml`, or `hardhat.config.*` projects; it must be used together with `sec-web3-common` (chain-agnostic W3-xx and protocol type pages).
 
-**Coverage** (123 items, EVM-01 ~ EVM-123; the index in SKILL.md lists them by file)
+**Coverage** (124 items, EVM-01 ~ EVM-124; the index in SKILL.md lists them by file)
 - Reentrancy, external calls, native coin, gas, transient storage (EIP-1153) — `refs/items-reentrancy-calls.md`
 - Proxies, initialization, deployment, compilers, CREATE2 squatting, CPIMP, clones, Diamond — `refs/items-proxy-deploy.md`
 - Identity, permissions and signatures — `refs/items-identity-signatures.md`
 - EIP-7702 delegated EOAs, ERC-4337/7579 accounts and paymasters, ERC-6492/1271, Permit2 — `refs/items-accounts.md`
 - Block properties, arithmetic, storage — `refs/items-math-storage.md`
-- Inline assembly / Yul, calldata parsing, Vyper — `refs/items-assembly-vyper.md`
+- Inline assembly / Yul, calldata parsing, early exits that skip modifier tails, Vyper — `refs/items-assembly-vyper.md`
 - Oracles, ERC4626, flash-loan callbacks — `refs/items-oracles-vaults.md`
 - Uniswap v4 hooks and flash accounting, JIT liquidity, position NFTs, tick math, V2 forks — `refs/items-v4-amm.md`
 - Tokens and NFTs (ERC721A, ERC1155, ERC6909, ERC7540, double-entrypoint, Merkle), foreign ids, external-protocol state — `refs/items-tokens-integrations.md`

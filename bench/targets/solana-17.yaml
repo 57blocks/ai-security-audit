@@ -1,0 +1,38 @@
+id: solana-17
+domain: web3-solana
+name: Solana Foundation Multi Delegator (repo now "subscriptions") - multi-delegate token allowances, fixed/recurring delegations and merchant subscription plans, Pinocchio (Cantina Managed 2026-04)
+repo: https://github.com/solana-foundation/subscriptions.git
+commit: 18a50bc21c4b91ed62e612109c371f41200385e8   # report: "review of multi-delegator on commit hash 18a50bc2" (2026-03-20, "chore: ignore .vercel project config directory (#3)"); fixes are PRs 4-14 and 21, all after it. All 14 findings verified present at this pin.
+root: .
+scope:
+  - programs/multi_delegator   # report scope: build.rs, Cargo.toml, cu_report.md, src/**
+nsloc: 8646   # scc Code lines of programs/multi_delegator/src excluding src/tests (45 Rust files; includes inline #[cfg(test)] modules in 23 files); build.rs (codama IDL generation) and src/tests helpers not counted. clients/, webapp/, apps/, docs/ are context, not scope
+build: cargo-build-sbf --manifest-path programs/multi_delegator/Cargo.toml   # pinocchio 0.10.2 (cpi, copy), pinocchio-system 0.5, pinocchio-token 0.5, pinocchio-token-2022 0.2, pinocchio-associated-token-account 0.3, solana-address 2; build.rs runs codama to emit the IDL; tests use litesvm 0.7 (solana-* 2.3 in Cargo.lock); justfile `just build` also copies deploy keys and regenerates clients; no Anchor
+toolchain:   # no rust-toolchain.toml; CI installs solana "stable" (Agave 3.1.x at the commit date, 2026-03), pinocchio 0.10 needs rust >= 1.84. 2.3.0 is the fallback if 3.1.10 fails.
+  solana: "3.1.10"
+remove_before_audit: []   # audits/ (this report and the later Cantina reports) was added after the pin and is absent; README.md only says "This program has not been audited"; docs/00x-*.md are design ADRs (002 has a developer "Security Model" table of intended protections, not findings) and stay
+license: MIT   # LICENSE at repo root, "Copyright (c) 2026 Solana Foundation"
+report:
+  auditor: Cantina Managed (Sujith Somraaj, Matias Barrios)
+  url: https://github.com/solana-foundation/subscriptions/blob/main/audits/report-cli-cantina-db2ffeea-c85c-4f35-b188-e861cdcd785d-solana-multi-delegator.pdf
+  date: 2026-04-07
+notes: >
+  TUNING target (seen): chosen as a holdout and website example, graded blind, then its key was read and its misses informed the packs (bench/README.md, "Seen after" notes). Do not score it as a holdout.
+  Pinocchio Solana program (program id EPEUTog1kptYkthDJF6MuB1aM4aDAwHYwoF32Rzv5rqg): each user creates a
+  MultiDelegate PDA per (user, mint) that becomes the SPL Token / Token-2022 delegate of the user's ATA;
+  the user then grants fixed (one-off amount with expiry) or recurring (amount per period between start and
+  expiry) delegations to delegatees, optionally with a sponsor paying rent; merchants create subscription
+  plans (amount, period, end_ts, pullers, destination whitelist) that subscribers join, after which pullers
+  pull per period via the MultiDelegate; cancel/revoke/delete/close lifecycle, account versioning
+  (v1→v2 lazy migration) and Anchor-compatible self-CPI events.
+  Report (review 2026-03-23..29, published 2026-04-07): 0 Critical, 4 High, 2 Medium, 3 Low, 5 Info,
+  all fixed; all 14 keyed and all present at the pin (6 scored C/H/M). Nothing excluded. Later Cantina
+  reports on the renamed "subscriptions" code (2026-06, 2026-07) are on later commits and are not used.
+  Build not run (untrusted-code policy).
+  Citation check at selection time (before the key was read) (2026-12-28, repo src/skills at bench/website-examples 86d4f3b), each `grep -rniF <p> src/skills`,
+  0 hits: "multi-delegator", "multi_delegator", "multidelegator", "multi delegator", "MultiDelegate",
+  "solana-foundation/subscriptions", EPEUTog1kptYkthDJF6MuB1aM4aDAwHYwoF32Rzv5rqg (program id), "db2ffeea"
+  (report id), "18a50bc", "ghost subscription", "PlanTerms", "transfer_subscription", "SubscriptionDelegation",
+  "Somraaj", "Barrios". "cantina" 21 hits, all generic platform mentions or citations of other projects
+  (Biconomy, Chorus One TON, etc.); "subscriptions" 11 hits, all generic GraphQL/WebSocket/monitoring text.
+  None tied to this project.

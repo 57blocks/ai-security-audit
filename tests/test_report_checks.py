@@ -64,6 +64,8 @@ class CheckReport(unittest.TestCase):
         self.assertEqual(len(self.errors("severity")), 1)
         self.doc["findings"][0]["severityRationale"] = "[SEV-high-vs-medium] only fees are misallocated"
         self.assertEqual(self.errors("severity"), [])
+        self.doc["findings"][0]["severityRationale"] = "[SEV-deploy-race] the team's own initialize fails visibly"
+        self.assertEqual(self.errors("severity"), [])
         self.doc["findings"][0]["severityRationale"] = "[SEV-made-up] whatever"
         self.assertTrue(any("unknown downgrade tag" in e for e in self.errors("severity")))
 
@@ -429,6 +431,26 @@ class RenderReport(unittest.TestCase):
         self.assertIn("# Audit trail", trail)
         self.assertIn("False positive", trail)
         self.assertIn("Guarded at a.ts:3.", trail)
+
+    def test_change_audit_names_the_range_and_needs_its_map(self):
+        doc, text = audit([])
+        doc["scope"]["changes"] = {"base": "aaa111", "head": "bbb222", "files": ["src/a.rs", "src/b.rs"]}
+        md, _ = self.render(doc, text)
+        self.assertIn("Change reviewed: `aaa111..bbb222` (2 changed files)", md)
+        out = run("check_report.py", self.d).stdout
+        self.assertIn("missing appendix change-map", out)
+        text["trail"] = {"appendices": [{"kind": "change-map", "title": "Change map", "blocks": [{"text": "x"}]}]}
+        self.render(doc, text)
+        self.assertNotIn("missing appendix change-map", run("check_report.py", self.d).stdout)
+
+    def test_malformed_change_range_is_a_format_error_not_a_crash(self):
+        doc, text = audit([])
+        doc["scope"]["changes"] = {"head": "bbb222", "files": 3}
+        self.render(doc, text)
+        out = run("check_report.py", self.d).stdout
+        self.assertIn("base must be a non-empty string", out)
+        self.assertIn("files must be a list of paths", out)
+        self.assertNotIn("Traceback", out)
 
     def test_medium_brief_falls_back_to_the_opening_sentences(self):
         doc, text = audit([{"id": "SEC-001", "title": "Fee", "severity": "P2", "description": LONG}], {"SEC-001": {"category": "Fees"}})

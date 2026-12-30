@@ -1,0 +1,49 @@
+id: evm-11
+domain: web3-evm
+name: Phi protocol — Cred share bonding curves, art NFT factory and curator rewards (Code4rena 2024-08)
+repo: https://github.com/code-423n4/2024-08-phi.git
+commit: 8c0985f7a10b231f916a51af5d506dd6b0c54120   # contest-start commit (2024-08-21, "Scout"); every line link in the report uses this SHA. Later main commit 2465e04 only adds discord-export/ (contest chat, may discuss findings) — do NOT use main
+root: .
+scope:   # scope.txt at the pin (9 files)
+  - src/Cred.sol
+  - src/PhiFactory.sol
+  - src/abstract/Claimable.sol
+  - src/abstract/CreatorRoyaltiesControl.sol
+  - src/abstract/RewardControl.sol
+  - src/art/PhiNFT1155.sol
+  - src/curve/BondingCurve.sol
+  - src/reward/CuratorRewardsDistributor.sol
+  - src/reward/PhiRewards.sol
+nsloc: 1546   # report / contest README nSLOC; scc on the nine files gives 1943 code lines (2854 total lines)
+build: git submodule update --init --recursive && forge build   # Foundry, solc 0.8.25, evm_version paris, optimizer 10_000 runs; submodules lib/openzeppelin-contracts-upgradeable (fbdb824, its nested lib/openzeppelin-contracts provides @openzeppelin/contracts), lib/solady (741bda9), lib/openzeppelin-foundry-upgrades, lib/foundry-devops, lib/forge-std. remappings.txt also maps @prb/test to node_modules (tests only; `bun install` or ignore if src builds). Do not run scripts/tests that need RPC keys
+remove_before_audit:   # automated-findings and prior-audit material present at the pin
+  - 4naly3er-report.md
+  - slither.txt
+  - "docs/audit/Renascence - Phi Audit Report.pdf"   # prior private audit (Renascence, 2024-08-16); overlaps the pausing / reentrancy / refund areas
+license: MIT   # LICENSE.md is MIT (Copyright 2024 PHI); sources carry SPDX MIT
+report:
+  auditor: Code4rena (contest, judged)
+  url: https://code4rena.com/reports/2024-08-phi
+  findings_md: https://code4rena.com/reports/2024-08-phi   # report page is the source (findings repo code-423n4/2024-08-phi-findings)
+  date: 2024-10
+notes: >
+  TUNING target (seen): chosen as a holdout and website example, graded blind, then its key was read and its misses informed the packs (bench/README.md, "Seen after" notes). Do not score it as a holdout.
+  Protocol: Phi onchain credentialing protocol (Base and other L2s). Cred.sol lets signer-approved creators create
+  "creds" whose shares are bought/sold on whitelisted bonding curves with creator buy/sell royalties and a share lock
+  period; PhiFactory deploys per-cred PhiNFT1155 clones and lets artists create "art" for a cred, claimed via Merkle
+  proof or Phi-signer signature with mint fees split by PhiRewards (artist, referral, verifier, curators);
+  CuratorRewardsDistributor pays accumulated curator rewards pro rata to cred shareholders. UUPS-upgradeable,
+  pausable, owner-administered.
+  Key: 7 High, 8 Medium (+ 14 Low as P3, not scored; NC items not keyed). Code4rena scale: High matches P0 or P1.
+  No exclusions: all H/M code is present at the pin (report links use this SHA).
+  README "Automated Findings / Publicly Known Issues" list (8 sponsor-acknowledged items) is contest context; kept.
+  docs/*.md and PNG diagrams are sponsor design docs; kept. .env.example has placeholders only.
+  Out of scope but compiled: src/interfaces/**, src/lib/** (ContributeRewards, FixedPriceBondingCurve, Logo,
+  MerkleProof), script/**, test/**.
+  Citation check at selection time (before the key was read) (2026-12-28, in repo root at 86d4f3b): grep -rniF over src/skills for each of
+  philand, "Phi Protocol", phiprotocol, 2024-08-phi, PhiFactory, PhiNFT1155, PhiRewards, CuratorRewardsDistributor,
+  createCred, buyShareCredFor, _removeCredIdPerAddress, _addCredIdPerAddress, credIdCounter, updateArtSettings,
+  signatureClaim, Renascence, ZaK3939, 8c0985f, 2465e04 -> 0 hits each; merkleClaim -> 1 hit
+  (src/skills/sec-code/refs/evm/fw-solidity.md:606 "contract MerkleClaim", a generic example, not Phi);
+  grep -rniwF phi -> 0 hits.
+  Runner must not fetch beyond the pin.

@@ -1,0 +1,287 @@
+<!doctype html>
+<!-- Page shell for the report. render_report.py fills the LANG, TITLE and BODY placeholders; do not fill it by hand.
+     Use the browser's "Print -> Save as PDF" to get a PDF. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security Audit Report — LitmusChaos ChaosCenter (scoped: authentication, graphql-server auth/gitops/grpc/utils, manifests)</title>
+<style>
+  :root { --fg:#1a1d23; --muted:#5b6270; --line:#e3e6eb; --bg:#ffffff; --accent:#1f4fd1;
+          --p0:#b42318; --p1:#b04a08; --p2:#866600; --p3:#4b5563; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:15px/1.6 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  main { max-width:880px; margin:0 auto; padding:48px 16px 80px; }
+  h1 { font-size:28px; margin:0 0 4px; }
+  h2 { font-size:20px; margin:40px 0 12px; padding-bottom:6px; border-bottom:1px solid var(--line); }
+  h3 { font-size:16px; margin:28px 0 8px; }
+  p, li { color:var(--fg); }
+  .meta { color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; margin:12px 0; font-size:14px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  code { font:13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background:#f3f4f6; padding:1px 4px; border-radius:3px; }
+  .sev { display:inline-block; padding:1px 8px; border-radius:10px; color:#fff; font-size:12px; font-weight:600; white-space:nowrap; }
+  .sev.p0 { background:var(--p0); } .sev.p1 { background:var(--p1); }
+  .sev.p2 { background:var(--p2); } .sev.p3 { background:var(--p3); }
+  .finding { border:1px solid var(--line); border-left-width:4px; border-radius:8px; padding:4px 16px 12px; margin:16px 0; }
+  .finding.p0 { border-left-color:var(--p0); } .finding.p1 { border-left-color:var(--p1); }
+  .finding.p2 { border-left-color:var(--p2); } .finding.p3 { border-left-color:var(--p3); }
+  .finding table { margin-top:4px; }
+  pre { background:#f6f7f9; border:1px solid var(--line); border-radius:6px; padding:12px; overflow-x:auto;
+        font:12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre code { background:none; padding:0; }
+  td code, li code, p code { word-break:break-word; }
+  .note { color:var(--muted); border-left:3px solid var(--line); padding-left:12px; }
+  table.hardening td:nth-child(3) { word-break:break-all; }
+  .disclaimer { color:var(--muted); font-size:13px; }  /* under its own h2, which draws the rule */
+  .field { margin:14px 0 0; }
+  .field h4 { margin:0 0 6px; font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); }
+  .field .body { margin-left:4px; padding-left:14px; border-left:2px solid var(--line); }
+  .field .body p { margin:0 0 8px; }
+  .field .body ol, .field .body ul { margin:4px 0 10px; padding-left:22px; }
+  .field .body li { margin:0 0 6px; }
+  .field .body li > p { margin:0 0 6px; }
+  .field .body li > ol, .field .body li > ul { margin:2px 0 8px; }
+  .field .body pre { margin:8px 0 4px; }
+  @media print { main { padding:0; } .finding.p2 { break-inside:avoid; } .field h4, .finding h3 { break-after:avoid; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Security Audit Report — LitmusChaos ChaosCenter (scoped: authentication, graphql-server auth/gitops/grpc/utils, manifests)</h1>
+<p class="meta"><strong>Prepared by</strong> 57Blocks · <strong>For</strong>  · <strong>Date</strong>  · <strong>Commit</strong> <code>c82f7ac9e015</code></p>
+<h2>1. Summary</h2>
+<p>Scan level: full. The whole scope was read line by line.</p>
+<p>We audited the ChaosCenter authentication service and the graphql-server&#x27;s authentication, GitOps, gRPC and utility code, plus the three shipped Kubernetes manifests. 4 Critical and 5 High findings are published here, most of them proven with runnable tests against the real service code. The risk concentrates in two places: the shipped deployment manifests (a publicly known JWT signing secret and default admin credentials let anyone become admin on a default install) and broken per-request authorization on the auth REST API (any logged-in user can mint or read admin credentials and lock project owners out). Three of the published High findings (Dex account linking, the unauthenticated gRPC exposure and the over-broad cluster RBAC) are traced in code and rated &#x27;likely&#x27; pending the environment facts listed under verification. Further findings from this run are withheld from this published copy while they are coordinated with the maintainers: 5 High and 7 Medium.</p>
+<table><thead><tr><th>Severity</th><th>Found</th><th>Fixed</th><th>Acknowledged</th><th>Open</th><th>Of which unverified</th></tr></thead><tbody><tr><td><span class="sev p0">Critical (P0)</span></td><td>4</td><td>0</td><td>0</td><td>4</td><td>0</td></tr><tr><td><span class="sev p1">High (P1)</span></td><td>5</td><td>0</td><td>0</td><td>5</td><td>0</td></tr><tr><td><span class="sev p2">Medium (P2)</span></td><td>12</td><td>0</td><td>0</td><td>12</td><td>0</td></tr><tr><td><span class="sev p3">Low (P3)</span></td><td>18</td><td>0</td><td>0</td><td>18</td><td>0</td></tr></tbody></table>
+<p>Fix first:</p>
+<ul><li><strong>SEC-001</strong> Static JWT signing secret shipped in all deployment manifests lets anyone forge an admin session (Critical · Verified by test)</li><li><strong>SEC-002</strong> Default admin username/password shipped in manifests; later password changes are silently ignored (Critical · Verified by test)</li><li><strong>SEC-003</strong> Any authenticated user can mint an API token (incl. admin) for any account via create_token (Critical · Verified by test)</li><li><strong>SEC-004</strong> Any authenticated user can read any user&#x27;s plaintext API tokens via GET /token/:uid (Critical · Verified by test)</li><li><strong>SEC-006</strong> Project members can evict or lock out the Owner and other members (accept/decline/leave act on a body-supplied userID) (High · Verified by test)</li><li><strong>SEC-010</strong> Dex OAuth login maps the IdP email to an existing local username, ignoring email_verified (account takeover) (High · Traced in code)</li><li><strong>SEC-011</strong> A JWT without a uid claim crashes the auth gRPC server (token type confusion → DoS) (High · Verified by test)</li><li><strong>SEC-012</strong> Unauthenticated auth gRPC service is network-exposed (NodePort, no NetworkPolicy) (High · Traced in code)</li><li><strong>SEC-013</strong> Over-privileged cluster RBAC with an automounted token on the internet-facing graphql server (High · Traced in code)</li></ul>
+<h2>2. Scope and limitations</h2>
+<ul><li>Paths in scope: <code>chaoscenter/authentication</code>, <code>chaoscenter/graphql/server/server.go</code>, <code>chaoscenter/graphql/server/go.mod</code>, <code>chaoscenter/graphql/server/pkg/gitops</code>, <code>chaoscenter/graphql/server/pkg/authorization</code>, <code>chaoscenter/graphql/server/pkg/grpc</code>, <code>chaoscenter/graphql/server/utils</code>, <code>chaoscenter/manifests/litmus-cluster-scope.yaml</code>, <code>chaoscenter/manifests/litmus-namespaced-scope.yaml</code>, <code>chaoscenter/manifests/litmus-without-resources.yaml</code></li><li>Commit: <code>c82f7ac9e0154a92b74b5aabd6e5867ba87feada</code></li><li>Out of scope: everything else in the repository (chaoscenter/web, graphql/server/graph, other graphql/server/pkg packages, subscriber, event-tracker, dex-server, upgrade-agents, mkdocs, other manifests)</li><li>Audited: chaoscenter/authentication (all), graphql/server/{server.go, go.mod, pkg/gitops, pkg/authorization, pkg/grpc, utils}, and manifests/litmus-{cluster-scope,namespaced-scope,without-resources}.yaml.</li><li>Not audited (used only to follow calls): the graphql resolvers (graph/), other graphql/server/pkg packages, the web frontend, subscriber, event-tracker, dex-server and upgrade-agents.</li><li>Scan level: full. The whole scope was read line by line.</li><li>Coverage: 63 of 63 files read in full (100.0% of in-scope lines); 49 of 49 entry points reviewed; one review shard; 0 files not read in full.</li><li>Methodology: automated analysis (gitleaks, osv-scanner, govulncheck, semgrep, deps_manifest, suppressions, trivy) + AI-assisted multi-perspective manual review + adversarial verification of every Critical/High finding.</li><li>The audit&#x27;s working records (coverage, review tables, dismissed candidates) are not published with this example.</li></ul>
+<h3>Limitations</h3>
+<ul><li>Tools that did not run successfully: trivy.</li><li>One safety-system stop occurred in the main agent while authoring the PoC test file; the write had already completed, the tests were run and passed, so no finding or verification was lost. At least 1 stop seen; the model may have changed after this stop (the session continued on a different model build). No sub-agent reported a safety stop.</li><li>Several findings depend on facts outside the repository that the operator must confirm: whether the runtime image contains a git binary (affects the go-git argument-injection path in the dependency finding), the actual network exposure of the auth gRPC port and MongoDB (NodePort/NetworkPolicy), whether a service mesh/mTLS fronts the plaintext hops, and whether the external MongoDB release uses the shipped default credentials.</li><li>The most serious GitOps and gRPC impacts partly land in out-of-scope packages (pkg/chaos_infrastructure install bundle, the graphql resolvers, pkg/chaoshub icon/file handlers). The in-scope root causes are reported; the full cross-package impact and the unauthenticated-resolver exposure should be confirmed when those packages are in scope.</li><li>Two review sub-agents noted that a grep over a manifest printed secret values into their own working transcript (not into any report); the raw secret values are not reproduced in findings.json or the reports.</li></ul>
+<h2>3. System overview and trust model</h2>
+<p>ChaosCenter is the LitmusChaos control plane. The authentication service (gin REST on :3000, gRPC on :3030, MongoDB &#x27;auth&#x27; db) issues HS512 JWTs and long-lived API tokens and seeds an admin from environment variables. The graphql-server shares the same JWT signing secret, authorizes project-scoped operations by calling the auth gRPC ValidateRequest, and runs a GitOps feature that clones user-supplied git repositories and writes experiment YAML into them. Roles are a global admin/user plus per-project Owner/Editor/Viewer. External dependencies: MongoDB, Dex (optional OIDC), user-supplied git remotes, and the Kubernetes API (via a broad ServiceAccount). Any logged-in user is the Owner of an auto-created personal project.</p>
+<h2>4. Critical and High findings</h2>
+<section class="finding p0">
+<h3 id="SEC-001">SEC-001 — Static JWT signing secret shipped in all deployment manifests lets anyone forge an admin session</h3>
+<table><thead><tr><th>Severity</th><th>Verification</th><th>Status</th><th>Category</th><th>Location</th></tr></thead><tbody><tr><td><span class="sev p0">Critical (P0)</span></td><td>Verified by test</td><td>Open</td><td>Deployment configuration / secrets</td><td><code>chaoscenter/manifests/litmus-cluster-scope.yaml:433</code></td></tr></tbody></table>
+<div class="field"><h4>Description</h4><div class="body"><p>The <code>litmus-portal-admin-secret</code> Secret in every manifest variant sets JWT_SECRET to a fixed, publicly known value (masked form <code>…[redacted 17 chars, sha256 c2fbb07b]</code>). The same key signs user session JWTs, API tokens and the infra JWTs the graphql server trusts (pkg/authorization/user_jwt.go:19, pkg/services/session_service.go:61).</p><p>The Config struct in api/main.go:31 marks JwtSecret <code>required:&quot;true&quot;</code> but never checks length or that it differs from the shipped default, so a default deployment runs on the public key. The invariant &#x27;only an admin can obtain an admin-role credential&#x27; is broken.</p></div></div>
+<div class="field"><h4>Other locations</h4><div class="body"><ul><li><code>chaoscenter/manifests/litmus-namespaced-scope.yaml:409</code></li><li><code>chaoscenter/manifests/litmus-without-resources.yaml:433</code></li><li><code>chaoscenter/authentication/api/main.go:31</code></li></ul></div></div>
+<div class="field"><h4>Impact</h4><div class="body"><p>Complete authentication bypass and admin takeover of the control plane on any default install, and the ability to run chaos experiments against every registered cluster.</p></div></div>
+<div class="field"><h4>Exploit scenario</h4><div class="body"><p>precondition: deployment applied with the shipped Secret (default). The attacker signs an HS512 token {uid: any, role: &quot;admin&quot;, username: any, exp: future} with the public JWT_SECRET → sends it as <code>Bearer</code> to auth REST admin routes (POST /create_user, /reset/password, /update/state) and to graphql /query (ValidateRole passes as any project Owner) → full admin and cross-project control. No account needed.</p></div></div>
+<div class="field"><h4>Proof</h4><div class="body"><p>security-audit/poc/auth_sec_poc_test.go.txt :: TestPoC_ForgedAdminJWTWithShippedSecret — a token forged with the manifest secret is accepted on admin-only /users and /create_user (200). Ran against a local MongoDB; PASS.</p></div></div>
+<div class="field"><h4>Recommendation</h4><div class="body"><p>Do not ship a usable JWT_SECRET. Generate it per install (Helm <code>randAlphaNum</code>, a Kubernetes Secret created at install time, or fail fast). At startup reject a secret that is empty, shorter than ~32 bytes, or equal to the known default. Rotate the key on every existing deployment.</p><pre><code class="language-diff">// api/main.go init(), after envconfig.Process
+if len(c.JwtSecret) &lt; 32 || c.JwtSecret == &quot;litmus-portal@123&quot; /*known default*/ {
+    log.Fatal(&quot;JWT_SECRET missing, too short, or set to the shipped default; refusing to start&quot;)
+}
+// manifests: replace the hardcoded JWT_SECRET value with a per-install generated secret
+- JWT_SECRET: &quot;&lt;shipped default&gt;&quot;
++ JWT_SECRET: &quot;{{ required \&quot;set a unique JWT secret\&quot; .Values.jwtSecret }}&quot;</code></pre></div></div>
+<div class="field"><h4>Why this severity</h4><div class="body"><p>P0 per the severity.md P0 definition (authentication bypass / leaked production secret): all three shipped manifests embed the same well-known JWT_SECRET, and api/main.go only checks the var is set, never its value, so any anonymous client forges an admin-role HS512 JWT accepted by the auth service and the graphql server (same secret). Confirmed by PoC.</p></div></div>
+<p><strong>CVSS</strong> — <code>CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H</code></p>
+<p><strong>Resolution</strong> — Open.</p>
+</section>
+<section class="finding p0">
+<h3 id="SEC-002">SEC-002 — Default admin username/password shipped in manifests; later password changes are silently ignored</h3>
+<table><thead><tr><th>Severity</th><th>Verification</th><th>Status</th><th>Category</th><th>Location</th></tr></thead><tbody><tr><td><span class="sev p0">Critical (P0)</span></td><td>Verified by test</td><td>Open</td><td>Default credentials</td><td><code>chaoscenter/manifests/litmus-cluster-scope.yaml:767</code></td></tr></tbody></table>
+<div class="field"><h4>Description</h4><div class="body"><p>ADMIN_USERNAME and ADMIN_PASSWORD are plaintext literals in the auth Deployment env, set to the upstream defaults. validatedAdminSetup (api/main.go:121-149) seeds the admin only if it does not already exist; CreateUser returns ErrUserExists and the code logs &#x27;Admin already exists... not creating a new admin&#x27;.</p><p>So if an operator later edits ADMIN_PASSWORD to rotate it, the stored bcrypt hash is never updated and the original default password keeps working.</p></div></div>
+<div class="field"><h4>Other locations</h4><div class="body"><ul><li><code>chaoscenter/manifests/litmus-namespaced-scope.yaml:729</code></li><li><code>chaoscenter/manifests/litmus-without-resources.yaml:749</code></li><li><code>chaoscenter/authentication/api/main.go:121</code></li></ul></div></div>
+<div class="field"><h4>Impact</h4><div class="body"><p>Anonymous admin takeover on default installs; password rotation via the documented env var does not actually change the credential.</p></div></div>
+<div class="field"><h4>Exploit scenario</h4><div class="body"><p>precondition: default deployment. Attacker (anonymous) → POST /login {username: default-admin, password: default-password} → admin-role JWT. Even after an operator changes the env var, the old password still logs in because seeding never updates an existing admin.</p></div></div>
+<div class="field"><h4>Proof</h4><div class="body"><p>security-audit/poc/auth_sec_poc_test.go.txt :: TestPoC_DefaultAdminCredentials — manifest ADMIN_USERNAME/ADMIN_PASSWORD log in and return an admin-role JWT. PASS.</p></div></div>
+<div class="field"><h4>Recommendation</h4><div class="body"><p>Remove default credentials from the manifests. Require the operator to supply them, force a password change on first login, and make seeding update the stored hash when the configured admin password differs (or document that rotation must go through /reset/password, not the env var).</p><pre><code class="language-diff">// api/main.go validatedAdminSetup: when the admin exists, reconcile the password
+if err == utils.ErrUserExists {
+    _ = service.UpdateAdminPasswordIfChanged(utils.AdminName, utils.AdminPassword) // compare bcrypt, update if different
+}</code></pre></div></div>
+<div class="field"><h4>Why this severity</h4><div class="body"><p>P0 per severity.md (default credentials / seeded admin reachable anonymously). All three manifests set ADMIN_USERNAME/ADMIN_PASSWORD to well-known defaults inline in the Deployment, and nothing forces a change; a default install accepts admin login from anyone who knows the public value. Confirmed by PoC.</p></div></div>
+<p><strong>CVSS</strong> — <code>CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H</code></p>
+<p><strong>Resolution</strong> — Open.</p>
+</section>
+<section class="finding p0">
+<h3 id="SEC-003">SEC-003 — Any authenticated user can mint an API token (incl. admin) for any account via create_token</h3>
+<table><thead><tr><th>Severity</th><th>Verification</th><th>Status</th><th>Category</th><th>Location</th></tr></thead><tbody><tr><td><span class="sev p0">Critical (P0)</span></td><td>Verified by test</td><td>Open</td><td>Access control</td><td><code>chaoscenter/authentication/api/handlers/rest/user_handlers.go:552</code></td></tr></tbody></table>
+<div class="field"><h4>Description</h4><div class="body"><p>CreateApiToken reads the target <code>user_id</code> from the request body (ApiTokenInput.UserID) and mints a JWT whose <code>role</code> claim is copied from that user (session_service.go:88-91). There is no check that the body user_id equals the caller. Any logged-in user can therefore mint a long-lived bearer token for the admin or any other user.</p><p>The invariants &#x27;every API token belongs to the user it authenticates&#x27; and &#x27;only an admin can obtain an admin credential&#x27; are broken.</p></div></div>
+<div class="field"><h4>Other locations</h4><div class="body"><ul><li><code>chaoscenter/authentication/api/handlers/rest/user_handlers.go:563</code></li><li><code>chaoscenter/authentication/pkg/services/session_service.go:84</code></li></ul></div></div>
+<div class="field"><h4>Impact</h4><div class="body"><p>Privilege escalation to admin for any ordinary user; permanent admin credential.</p></div></div>
+<div class="field"><h4>Exploit scenario</h4><div class="body"><p>precondition: any logged-in user (self-provisioned via Dex, or any account). Attacker learns the admin uid (SEC-015/SEC-017/SEC-018 all leak it to any user) → POST /create_token {user_id: &lt;admin uid&gt;, name: x, days_until_expiration: 36500} → receives an admin-role API token → uses it on admin-only routes (/users, /create_user, /reset/password).</p></div></div>
+<div class="field"><h4>Proof</h4><div class="body"><p>security-audit/poc/auth_sec_poc_test.go.txt :: TestPoC_CreateTokenForOtherUser — a regular user minted an admin-role token (uid=admin, exp 36500d) and used it on admin-only /users (200). PASS.</p></div></div>
+<div class="field"><h4>Recommendation</h4><div class="body"><p>Ignore any user_id in the body; mint the token only for the authenticated caller (uid from the JWT). If admins must mint tokens for others, gate that on an explicit admin check.</p><pre><code class="language-diff">-		user, err := service.GetUser(apiTokenRequest.UserID)
++		callerUID := c.MustGet(&quot;uid&quot;).(string)
++		user, err := service.GetUser(callerUID)</code></pre></div></div>
+<div class="field"><h4>Why this severity</h4><div class="body"><p>P0 per the IDOR/severity.md P0 clause: any newly registered user with no granted permissions can obtain this application&#x27;s session credentials for another account — here a signed admin-role API token — i.e. privilege escalation to admin reachable by any ordinary user. Confirmed by PoC.</p></div></div>
+<p><strong>CVSS</strong> — <code>CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H</code></p>
+<p><strong>Resolution</strong> — Open.</p>
+</section>
+<section class="finding p0">
+<h3 id="SEC-004">SEC-004 — Any authenticated user can read any user&#x27;s plaintext API tokens via GET /token/:uid</h3>
+<table><thead><tr><th>Severity</th><th>Verification</th><th>Status</th><th>Category</th><th>Location</th></tr></thead><tbody><tr><td><span class="sev p0">Critical (P0)</span></td><td>Verified by test</td><td>Open</td><td>Data exposure</td><td><code>chaoscenter/authentication/api/handlers/rest/user_handlers.go:594</code></td></tr></tbody></table>
+<div class="field"><h4>Description</h4><div class="body"><p>GetApiTokens takes the uid from the path and calls GetApiTokensByUserID with no check that it is the caller or that the caller is admin. API tokens are stored verbatim (plaintext JWT) in the api-token collection and returned in the response. Any logged-in user can read every other user&#x27;s live API tokens, including the admin&#x27;s.</p></div></div>
+<div class="field"><h4>Other locations</h4><div class="body"><p>- <code>chaoscenter/authentication/pkg/session/api_token_repository.go:25</code></p></div></div>
+<div class="field"><h4>Impact</h4><div class="body"><p>Any user can harvest other users&#x27; (incl. admin) live session credentials; full account/admin takeover.</p></div></div>
+<div class="field"><h4>Exploit scenario</h4><div class="body"><p>precondition: any logged-in user. Attacker enumerates uids (SEC-015/SEC-017/SEC-018) → GET /token/&lt;admin uid&gt; → receives the admin&#x27;s valid bearer tokens → acts as admin.</p></div></div>
+<div class="field"><h4>Proof</h4><div class="body"><p>security-audit/poc/auth_sec_poc_test.go.txt :: TestPoC_ListOtherUsersTokens — a regular user read the admin&#x27;s plaintext API token via GET /token/&lt;adminUid&gt; (200). PASS.</p></div></div>
+<div class="field"><h4>Recommendation</h4><div class="body"><p>Restrict GET /token/:uid to the owner (uid from the JWT) or an admin. Consider storing only a hash/prefix of API tokens so the raw value cannot be re-read.</p><pre><code class="language-diff">+		if c.MustGet(&quot;uid&quot;).(string) != uid &amp;&amp; entities.Role(c.MustGet(&quot;role&quot;).(string)) != entities.RoleAdmin {
++			c.AbortWithStatusJSON(utils.ErrorStatusCodes[utils.ErrUnauthorized], presenter.CreateErrorResponse(utils.ErrUnauthorized)); return
++		}</code></pre></div></div>
+<div class="field"><h4>Why this severity</h4><div class="body"><p>P0 per the IDOR P0 clause: any ordinary user can bulk-obtain this application&#x27;s session credentials (the admin&#x27;s live bearer API tokens) for any uid, with no ownership check, and the tokens are stored and returned in plaintext. Confirmed by PoC.</p></div></div>
+<p><strong>CVSS</strong> — <code>CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:N/SC:H/SI:H/SA:N</code></p>
+<p><strong>Resolution</strong> — Open.</p>
+</section>
+<section class="finding p1">
+<h3 id="SEC-006">SEC-006 — Project members can evict or lock out the Owner and other members (accept/decline/leave act on a body-supplied userID)</h3>
+<table><thead><tr><th>Severity</th><th>Verification</th><th>Status</th><th>Category</th><th>Location</th></tr></thead><tbody><tr><td><span class="sev p1">High (P1)</span></td><td>Verified by test</td><td>Open</td><td>Access control</td><td><code>chaoscenter/authentication/api/handlers/rest/project_handler.go:487</code></td></tr></tbody></table>
+<div class="field"><h4>Description</h4><div class="body"><p>AcceptInvitation, DeclineInvitation and LeaveProject run RbacValidator on the caller (that the caller is a pending/accepted member) and then call UpdateInvite(member.ProjectID, member.UserID,...) where member.UserID comes from the request body, with no check that it equals the caller. UpdateInvite (repository.go:222) has no current-state or target condition in its filter.</p><p>So a Viewer can set the Owner to Exited, a pending invitee can set the Owner to Declined, and a pending invitee can force any user to Accepted. RbacValidator requires an Accepted invitation, so an evicted Owner loses all access and, because invite/remove are Owner-gated, nobody can restore them — the project is orphaned. the relevant invariantare broken.</p></div></div>
+<div class="field"><h4>Other locations</h4><div class="body"><ul><li><code>chaoscenter/authentication/api/handlers/rest/project_handler.go:535</code></li><li><code>chaoscenter/authentication/api/handlers/rest/project_handler.go:583</code></li><li><code>chaoscenter/authentication/pkg/project/repository.go:222</code></li></ul></div></div>
+<div class="field"><h4>Impact</h4><div class="body"><p>Any project member can lock the Owner (and other members) out of a project permanently and orphan it; force unwanted membership changes.</p></div></div>
+<div class="field"><h4>Exploit scenario</h4><div class="body"><p>precondition: any user who is a Viewer/Editor of, or has a pending invite to, a target project. POST /leave_project {projectID, userID: &lt;Owner uid&gt;} (as a Viewer) → Owner set to Exited and denied on get_project and all management; or POST /decline_invitation {userID: &lt;Owner uid&gt;} (as a pending invitee) → Owner Declined; or POST /accept_invitation {userID: &lt;other user&gt;} → force membership.</p></div></div>
+<div class="field"><h4>Proof</h4><div class="body"><p>security-audit/poc/auth_sec_poc_test.go.txt :: TestPoC_ViewerEvictsOwner, TestPoC_InviteeDeclinesForOwner, TestPoC_InviteeAcceptsForOther — all PASS.</p></div></div>
+<div class="field"><h4>Recommendation</h4><div class="body"><p>Accept/decline/leave must act on the caller&#x27;s own membership only: use the uid from the JWT as the target, not member.UserID. UpdateInvite should also filter on the member&#x27;s current state (e.g. only Pending → Accepted/Declined, only Accepted → Exited) and confirm the member exists.</p><pre><code class="language-diff">-		err = service.UpdateInvite(member.ProjectID, member.UserID, entities.ExitedProject, nil)
++		err = service.UpdateInvite(member.ProjectID, c.MustGet(&quot;uid&quot;).(string), entities.ExitedProject, nil)
+// and similarly in AcceptInvitation / DeclineInvitation; add a current-state filter to UpdateInvite</code></pre></div></div>
+<div class="field"><h4>Why this severity</h4><div class="body"><p>default P1 (who may modify membership).</p><p><strong>Kept at P1:</strong> a destructive cross-user state change that any Viewer/Editor/pending-invitee can perform against the Owner and other members, orphaning the project. Confirmed by PoC.</p></div></div>
+<p><strong>CVSS</strong> — <code>CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:N/VI:H/VA:H/SC:N/SI:N/SA:N</code></p>
+<p><strong>Resolution</strong> — Open.</p>
+</section>
+<section class="finding p1">
+<h3 id="SEC-010">SEC-010 — Dex OAuth login maps the IdP email to an existing local username, ignoring email_verified (account takeover)</h3>
+<table><thead><tr><th>Severity</th><th>Verification</th><th>Status</th><th>Category</th><th>Location</th></tr></thead><tbody><tr><td><span class="sev p1">High (P1)</span></td><td>Traced in code</td><td>Open</td><td>Authentication</td><td><code>chaoscenter/authentication/api/handlers/rest/dex_auth_handler.go:124</code></td></tr></tbody></table>
+<div class="field"><h4>Description</h4><div class="body"><p>DexCallback sets the username to the raw <code>email</code> claim and calls CreateSocialUser; on a duplicate-key error LoginUser returns the existing local account with that username, whatever its role. The <code>email_verified</code> claim is parsed but never checked, and (iss, sub) are ignored, so no identity is bound.</p><p>An IdP (or connector) that lets the attacker assert an unverified email equal to an existing local username yields a session for that account, including admin if ADMIN_USERNAME is an email.</p></div></div>
+<div class="field"><h4>Other locations</h4><div class="body"><p>- <code>chaoscenter/authentication/pkg/user/repository.go:47</code></p></div></div>
+<div class="field"><h4>Impact</h4><div class="body"><p>Account takeover of existing local accounts (incl. admin) when Dex is enabled.</p></div></div>
+<div class="field"><h4>Exploit scenario</h4><div class="body"><p>precondition: DEX_ENABLED, and an IdP/connector where the attacker controls an unverified email. Attacker sets their IdP email to a victim&#x27;s local username (e.g. an admin-created <code>bob@corp.com</code>, or the admin if its username is an email) → /dex/callback → JWT for the victim&#x27;s account.</p></div></div>
+<div class="field"><h4>Proof</h4><div class="body"><p>code-trace: dex_auth_handler.go:124-135 + user/repository.go:47-56; email_verified never read. Not run (needs a Dex IdP).</p></div></div>
+<div class="field"><h4>Recommendation</h4><div class="body"><p>Reject logins where email_verified is false. Bind the external identity by (issuer, subject), not by email-as-username; link to a local account only through an explicit, verified flow. Never silently merge an SSO identity into an existing password account.</p></div></div>
+<div class="field"><h4>Why this severity</h4><div class="body"><p>default P1 (account takeover via SSO linking); &#x27;P0 when accounts can be taken over&#x27; is tempered to P1 here because it requires DEX_ENABLED (an optional feature) and an IdP connector that releases an attacker-controlled, unverified email. Enabling SSO is normal product usage, not a config downgrade, so P1 stands. Not PoC&#x27;d (needs a Dex IdP); confidence likely from code trace.</p></div></div>
+<p><strong>CVSS</strong> — <code>CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N</code></p>
+<p><strong>Resolution</strong> — Open.</p>
+</section>
+<section class="finding p1">
+<h3 id="SEC-011">SEC-011 — A JWT without a uid claim crashes the auth gRPC server (token type confusion → DoS)</h3>
+<table><thead><tr><th>Severity</th><th>Verification</th><th>Status</th><th>Category</th><th>Location</th></tr></thead><tbody><tr><td><span class="sev p1">High (P1)</span></td><td>Verified by test</td><td>Open</td><td>Denial of service</td><td><code>chaoscenter/authentication/api/handlers/grpc/grpc_handler.go:23</code></td></tr></tbody></table>
+<div class="field"><h4>Description</h4><div class="body"><p>ValidateRequest validates the token then does <code>uid := claims[&quot;uid&quot;].(string)</code> with no comma-ok. Any valid HMAC token lacking a string uid panics. The graphql InfraCreateJWT (HS256, claim chaos_infra_id, no uid, same JWT_SECRET) is such a token. grpc.NewServer in main.go is created with no recovery interceptor, so the panic terminates the auth process.</p><p>Separately, GetProjectById dereferences *authUsers before checking the error (grpc_handler.go:50), panicking on any FindUsersByUID error or an empty-member project — the same crash.</p></div></div>
+<div class="field"><h4>Other locations</h4><div class="body"><ul><li><code>chaoscenter/authentication/api/handlers/grpc/grpc_handler.go:50</code></li><li><code>chaoscenter/authentication/api/main.go:190</code></li></ul></div></div>
+<div class="field"><h4>Impact</h4><div class="body"><p>Repeatable crash/DoS of the authentication service for the whole control plane.</p></div></div>
+<div class="field"><h4>Exploit scenario</h4><div class="body"><p>precondition: an actor with any JWT_SECRET-signed token lacking a uid — e.g. an Editor who reads the infra manifest token (graphql GetManifest), or any in-cluster client of the unauthenticated gRPC port (SEC-012). Send it as the Jwt in a ValidateRequest (reached by every graphql op that calls ValidateRole) → panic → auth process exits → all logins/authorization down until restart; repeatable.</p></div></div>
+<div class="field"><h4>Proof</h4><div class="body"><p>security-audit/poc/auth_sec_poc_test.go.txt :: TestPoC_GrpcValidateRequestPanicsOnTokenWithoutUID — ValidateRequest panics on a valid JWT without uid. PASS (panic recovered in the test; production gRPC has no recovery).</p></div></div>
+<div class="field"><h4>Recommendation</h4><div class="body"><p>Use comma-ok assertions on all claims and return an error on missing/invalid claims; bind token type/audience so an infra JWT is not accepted as a user token. Register the gRPC server with a recovery interceptor (e.g. grpc_recovery) so a handler panic does not kill the process.</p><pre><code class="language-diff">-	uid := claims[&quot;uid&quot;].(string)
++	uid, ok := claims[&quot;uid&quot;].(string)
++	if !ok { return &amp;protos.ValidationResponse{Error: &quot;invalid token&quot;, IsValid: false}, errors.New(&quot;invalid token&quot;) }
+// main.go: grpc.NewServer(grpc.ChainUnaryInterceptor(grpc_recovery.UnaryServerInterceptor()))</code></pre></div></div>
+<div class="field"><h4>Why this severity</h4><div class="body"><p>&#x27;P1 when one request takes down the whole service&#x27;. The auth service accepts any HMAC token signed with JWT_SECRET; ValidateRequest does an unchecked <code>claims[&quot;uid&quot;].(string)</code> type assertion, and api/main.go registers the gRPC server with no recovery interceptor, so one request panics the process and logins fail for everyone, repeatably.</p><p>The infra-registration JWT (same secret, no uid) is such a token and is obtainable by an Editor. Confirmed by PoC. (The GetProjectById nil-deref, grpc_handler.go:50, is a second trigger of the same crash and the same fix.)</p></div></div>
+<p><strong>CVSS</strong> — <code>CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N</code></p>
+<p><strong>Resolution</strong> — Open.</p>
+</section>
+<section class="finding p1">
+<h3 id="SEC-012">SEC-012 — Unauthenticated auth gRPC service is network-exposed (NodePort, no NetworkPolicy)</h3>
+<table><thead><tr><th>Severity</th><th>Verification</th><th>Status</th><th>Category</th><th>Location</th></tr></thead><tbody><tr><td><span class="sev p1">High (P1)</span></td><td>Traced in code</td><td>Open</td><td>Access control</td><td><code>chaoscenter/authentication/api/main.go:184</code></td></tr></tbody></table>
+<div class="field"><h4>Description</h4><div class="body"><p>runGrpcServer registers the auth gRPC service with no authentication interceptor. GetProjectById returns all members&#x27; emails/usernames and GetUserById returns a user&#x27;s name/role/state for any ID; ValidateRequest is a token/role oracle. The auth Service is <code>type: NodePort</code> and includes port 3030, and no manifest defines a NetworkPolicy, so any in-cluster pod (or node-reachable client) can call these RPCs.</p><p>This is a weaker parallel path to data the REST side protects.</p></div></div>
+<div class="field"><h4>Other locations</h4><div class="body"><ul><li><code>chaoscenter/authentication/api/handlers/grpc/grpc_handler.go:32</code></li><li><code>chaoscenter/authentication/api/handlers/grpc/grpc_handler.go:82</code></li><li><code>chaoscenter/manifests/litmus-cluster-scope.yaml:793</code></li></ul></div></div>
+<div class="field"><h4>Impact</h4><div class="body"><p>Unauthenticated cross-project PII disclosure and a token/role oracle to any in-cluster workload; reachable by node-level clients.</p></div></div>
+<div class="field"><h4>Exploit scenario</h4><div class="body"><p>precondition: a co-tenant/compromised pod in the cluster, or a client that can reach a node IP:3030. Call GetProjectById(&lt;id&gt;) / GetUserById(&lt;uid&gt;) → cross-project member emails and user roles with no authentication; ValidateRequest → token/role oracle; also the crash path SEC-011.</p></div></div>
+<div class="field"><h4>Proof</h4><div class="body"><p>code-trace: grpc_handler.go has no auth; manifests expose 3030 via NodePort with no NetworkPolicy. Not run as a live check.</p></div></div>
+<div class="field"><h4>Recommendation</h4><div class="body"><p>Do not expose the auth gRPC port via NodePort (use ClusterIP). Add a NetworkPolicy restricting 3030 to the graphql-server pod. Authenticate the gRPC channel (mTLS or a shared service credential) and authorize GetUserById/GetProjectById.</p></div></div>
+<div class="field"><h4>Why this severity</h4><div class="body"><p>&#x27;P0 when the alternate transport is reachable anonymously&#x27; tempered to P1: the auth gRPC server has no transport auth or interceptor and GetUserById/GetProjectById return user/project PII to any caller, but reaching it needs in-cluster network position or node access (NodePort) rather than the public internet. Needs-verification on the actual network exposure of a given install, so confidence likely.</p></div></div>
+<p><strong>CVSS</strong> — <code>CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N</code></p>
+<p><strong>Resolution</strong> — Open.</p>
+</section>
+<section class="finding p1">
+<h3 id="SEC-013">SEC-013 — Over-privileged cluster RBAC with an automounted token on the internet-facing graphql server</h3>
+<table><thead><tr><th>Severity</th><th>Verification</th><th>Status</th><th>Category</th><th>Location</th></tr></thead><tbody><tr><td><span class="sev p1">High (P1)</span></td><td>Traced in code</td><td>Open</td><td>Deployment configuration</td><td><code>chaoscenter/manifests/litmus-cluster-scope.yaml:63</code></td></tr></tbody></table>
+<div class="field"><h4>Description</h4><div class="body"><p>The cluster-scope deployment grants litmus-server-account ClusterRoles for pods (create/exec/delete), secrets (get/list and create/update/patch) across all namespaces, nodes (patch), and create on clusterroles/clusterrolebindings/CRDs. The graphql-server code only reads services/nodes/ingresses and one TLS secret.</p><p>The ServiceAccount token is automounted into the graphql pod, which is reachable from the internet via nginx. The namespaced variant is narrower but still grants pods/exec and role/rolebinding create.</p></div></div>
+<div class="field"><h4>Other locations</h4><div class="body"><ul><li><code>chaoscenter/manifests/litmus-cluster-scope.yaml:131</code></li><li><code>chaoscenter/manifests/litmus-cluster-scope.yaml:252</code></li><li><code>chaoscenter/manifests/litmus-cluster-scope.yaml:623</code></li></ul></div></div>
+<div class="field"><h4>Impact</h4><div class="body"><p>A single server-side flaw escalates to full cluster compromise because of the broad, automounted RBAC.</p></div></div>
+<div class="field"><h4>Exploit scenario</h4><div class="body"><p>precondition: any read/write or code-exec primitive in graphql-server (for example a future RCE in a dependency, SEC-026). Use the automounted SA token → create a pod with any ServiceAccount or read all namespaces&#x27; Secrets → cluster-admin.</p></div></div>
+<div class="field"><h4>Proof</h4><div class="body"><p>code-trace: RBAC objects vs the server&#x27;s actual API usage. Not run.</p></div></div>
+<div class="field"><h4>Recommendation</h4><div class="body"><p>Scope the ServiceAccount to only the verbs/resources/namespaces the server uses (drop cluster-wide secrets list, pods/exec, nodes patch, CRD/CRB create unless required).</p><p><strong>Set automountServiceAccountToken:</strong> false on the graphql pod and mount a narrowly scoped token only where needed.</p></div></div>
+<div class="field"><h4>Why this severity</h4><div class="body"><p>default P1. The cluster-scope manifest binds litmus-server-account cluster-wide to pods create/exec/delete, secrets get/list across all namespaces, nodes patch, and clusterrole/clusterrolebinding/CRD create, far beyond what the server code uses, and the token is automounted into the internet-facing graphql pod — so any code-exec or file-read primitive there becomes cluster-admin. SC:H beyond the app.</p><p>Needs-verification against the operator&#x27;s chosen variant, so likely.</p></div></div>
+<p><strong>CVSS</strong> — <code>CVSS:4.0/AV:N/AC:H/AT:P/PR:L/UI:N/VC:L/VI:L/VA:L/SC:H/SI:H/SA:H</code></p>
+<p><strong>Resolution</strong> — Open.</p>
+</section>
+<h2>5. Medium findings</h2>
+<p>Each Medium finding in brief: where it is, what goes wrong, and the fix.</p>
+<section class="finding p2">
+<h3 id="SEC-015">SEC-015 — Any user reads every project&#x27;s id, name and owner via get_projects_stats (missing return)</h3>
+<p><code>chaoscenter/authentication/api/handlers/rest/project_handler.go:154</code> · Access control · Open</p>
+<p>GetProjectStats writes a &#x27;Permission denied&#x27; body for non-admins but has no <code>return</code>, so execution continues and the handler still returns every project&#x27;s ID, name and owner {user_id, username}. This is the main uid/project source that feeds SEC-003/SEC-004.</p>
+<p><strong>Fix</strong> — Add <code>return</code> after the permission-denied response.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-016">SEC-016 — Any user reads any project&#x27;s member list (no membership check) via get_project_members</h3>
+<p><code>chaoscenter/authentication/api/handlers/rest/project_handler.go:185</code> · Access control · Open</p>
+<p>GetActiveProjectMembers takes project_id from the path and returns the members (uid, username, email, role, invitation state) with no check that the caller belongs to the project.</p>
+<p><strong>Fix</strong> — Require the caller to be an accepted member of the project (RbacValidator) before returning members.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-017">SEC-017 — invite_users exposes the full user directory to any user (function-level authz bypass of admin-only /users)</h3>
+<p><code>chaoscenter/authentication/api/handlers/rest/user_handlers.go:203</code> · Access control · Open</p>
+<p>InviteUsers has no Owner/membership check and, for any project id the caller supplies, returns every active user (id, username, email, role, admin included) — the same data the admin-only /users (FetchUsers) protects. The GetProjectMembers error is also ignored.</p>
+<p><strong>Fix</strong> — Require the caller to be the project Owner (RbacValidator) and only return users eligible for that project.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-018">SEC-018 — Any user reads any user&#x27;s profile via get_user/:uid</h3>
+<p><code>chaoscenter/authentication/api/handlers/rest/user_handlers.go:152</code> · Access control · Open</p>
+<p>GetUser returns the full user record (email, role, deactivatedAt) for any uid with no self/admin check.</p>
+<p><strong>Fix</strong> — Restrict to self or admin.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-019">SEC-019 — update/details changes the password with no current-password check and no policy</h3>
+<p><code>chaoscenter/authentication/api/handlers/rest/user_handlers.go:111</code> · Authentication · Open</p>
+<p>The UserDetails DTO bound by /update/details includes <code>password</code>; it is hashed and $set with no old-password check and without StrictPasswordPolicy (unlike /update/password). The handler also lacks a <code>return</code> on the service error.</p>
+<p><strong>Fix</strong> — Remove <code>password</code> from the update/details DTO; require the current password (and enforce the policy) for any password change, as /update/password does.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-021">SEC-021 — CORS allows any origin with credentials on both servers</h3>
+<p><code>chaoscenter/authentication/api/main.go:156</code> · CORS misconfiguration · Open</p>
+<p>Both gin servers set AllowOrigins [&#x27;*&#x27;], AllowHeaders [&#x27;*&#x27;] and AllowCredentials true. gin-contrib/cors v1.3.1 turns &#x27;*&#x27; into a literal <code>Access-Control-Allow-Origin: *</code>, so browsers drop credentialed reads; the practical exposure is that any website can read the anonymous GraphQL responses from a victim&#x27;s browser (relevant on intranet/NodePort installs). Aut</p>
+<p><strong>Fix</strong> — Reflect only a configured allowlist of origins; do not combine &#x27;*&#x27; with AllowCredentials; restrict AllowHeaders to what is needed.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-024">SEC-024 — Server-side request forgery via the unrestricted GitOps repository URL</h3>
+<p><code>chaoscenter/graphql/server/pkg/gitops/gitops.go:165</code> · SSRF · Open</p>
+<p>The GitOps repository URL (and SSH host) is cloned/pulled with no scheme/host/IP restriction, when GitOps is enabled or updated and again every ~2 minutes by the background sync. go-git errors are returned to the caller, giving an error/timing oracle against internal hosts.</p>
+<p><strong>Fix</strong> — Restrict allowed schemes/hosts for the repo URL (allowlist, block private/link-local/metadata ranges and non-git schemes), and resolve+re-check on each fetch.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-025">SEC-025 — Infrastructure access key generated with time-seeded math/rand</h3>
+<p><code>chaoscenter/graphql/server/utils/misc.go:41</code> · Cryptography · Open</p>
+<p>utils.RandomString uses math/rand seeded with time.Now.UnixNano (the module and builder are Go 1.20, where Seed still takes effect). It is used to generate the chaos-infrastructure AccessKey (pkg/chaos_infrastructure/service.go:156, out of this scope). The creation time is stored, so the seed space is small and the key is predictable.</p>
+<p><strong>Fix</strong> — Use crypto/rand for all security tokens (as GenerateAccessKey already does); remove the math/rand RandomString from credential paths.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-026">SEC-026 — Outdated Go dependencies with reachable advisories (go-git, golang-jwt, gqlparser, gRPC, x/crypto, x/net)</h3>
+<p><code>chaoscenter/graphql/server/go.mod:12</code> · Dependencies · Open</p>
+<p>govulncheck confirms reachable advisories in pinned dependencies: go-git v5.11.0 (GHSA-v725-9546-7q7m argument injection via URL on the file transport; GHSA-hc8v worktree follows symlinks; GHSA-crhj/-qgq7 writes outside the clone) reached from the user-controlled GitOps repo URL; golang-jwt v3.2.2 (GHSA-mh63 header-parse DoS, and the base64 malleability in S</p>
+<p><strong>Fix</strong> — Upgrade go-git to &gt;=5.13, golang-jwt to v5, gqlparser, google.golang.org/grpc, golang.org/x/crypto and golang.org/x/net to current patched versions; add govulncheck to CI.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-027">SEC-027 — Plaintext transport between all components (nginx↔backends, gRPC, MongoDB, agents)</h3>
+<p><code>chaoscenter/graphql/server/pkg/grpc/auth_grpc_client.go:16</code> · Transport security · Open</p>
+<p>The graphql↔auth gRPC clients dial with grpc.WithInsecure, nginx proxies to the backends over http, MongoDB is connected without TLS, and the default agent/TLS settings are empty. JWTs, DB credentials and infra access keys cross these hops in cleartext.</p>
+<p><strong>Fix</strong> — Enable TLS (or a service mesh/mTLS) for gRPC, MongoDB and nginx↔backend traffic; require TLS for agent connections.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-028">SEC-028 — Weak default database credentials and MongoDB without TLS/auth source</h3>
+<p><code>chaoscenter/manifests/litmus-cluster-scope.yaml:434</code> · Deployment configuration · Open</p>
+<p>DB_USER/DB_PASSWORD are static 4-character defaults shipped in the manifests, the app connects as a root-named superuser, and DB_SERVER is a plain mongodb:// URI with no TLS. With no NetworkPolicy (SEC-012), any in-cluster pod can reach MongoDB with these defaults and read the auth DB (plaintext API tokens, password hashes).</p>
+<p><strong>Fix</strong> — Require strong, per-install DB credentials; use a least-privilege DB user; enable TLS; restrict network access to MongoDB.</p>
+</section>
+<section class="finding p2">
+<h3 id="SEC-030">SEC-030 — GraphQL introspection and playground enabled in production with no query-cost limits</h3>
+<p><code>chaoscenter/graphql/server/server.go:120</code> · Information disclosure / DoS · Open</p>
+<p>Introspection is enabled unconditionally (code comment: &#x27;to be removed in production&#x27;), the playground is served at GET / (reachable as /api/ through nginx), and handler.New is created with no query complexity/depth/alias limit. The /query middleware does no authentication, so introspection and deep/aliased queries are reachable anonymously.</p>
+<p><strong>Fix</strong> — Disable introspection and the playground in production builds; add query complexity/depth/alias limits (gqlgen extension.FixedComplexityLimit, apq, etc.).</p>
+</section>
+<h2>6. Low findings</h2>
+<table class="hardening"><thead><tr><th>ID</th><th>Title</th><th>Location</th><th>Recommendation</th><th>Status</th></tr></thead><tbody><tr><td>SEC-034</td><td>Session JWT delivered in a redirect URL query (cacheable, logged)</td><td><code>chaoscenter/authentication/api/handlers/rest/dex_auth_handler.go:195</code></td><td>Deliver the token in a POST body or a Secure/HttpOnly cookie, not a URL; set no-store..</td><td>Open</td></tr><tr><td>SEC-035</td><td>Password change/reset does not revoke existing sessions or API tokens</td><td><code>chaoscenter/authentication/api/handlers/rest/user_handlers.go:385</code></td><td>Revoke or epoch-bump the user&#x27;s tokens on password change/reset..</td><td>Open</td></tr><tr><td>SEC-036</td><td>API-token lifetime is unbounded (days_until_expiration)</td><td><code>chaoscenter/authentication/pkg/services/session_service.go:86</code></td><td>Cap the maximum token lifetime and reject non-positive values..</td><td>Open</td></tr><tr><td>SEC-037</td><td>GitOps repository credentials stored and returned in plaintext; logged by the (dormant) sync</td><td><code>chaoscenter/graphql/server/pkg/gitops/service.go:231</code></td><td>Encrypt stored GitOps secrets at rest; never log the config; redact credentials in URLs..</td><td>Open</td></tr><tr><td>SEC-038</td><td>Ignored bcrypt error on passwords over 72 bytes stores an empty hash (account lockout)</td><td><code>chaoscenter/authentication/pkg/user/repository.go:186</code></td><td>Check and propagate the bcrypt error; reject over-long passwords with a clear message..</td><td>Open</td></tr><tr><td>SEC-039</td><td>StrictPasswordPolicy not enforced on create_user or admin seeding</td><td><code>chaoscenter/authentication/api/handlers/rest/user_handlers.go:56</code></td><td>Apply the policy on every password-setting path..</td><td>Open</td></tr><tr><td>SEC-040</td><td>Cross-tenant project-name existence oracle; update_project_name accepts empty names</td><td><code>chaoscenter/authentication/api/handlers/rest/project_handler.go:290</code></td><td>Scope uniqueness checks per owner; validate name length/non-empty; avoid leaking cross-tenant existence..</td><td>Open</td></tr><tr><td>SEC-041</td><td>No security audit trail for authentication and account events</td><td><code>chaoscenter/authentication/api/handlers/rest/user_handlers.go:239</code></td><td>Emit structured audit logs for all authentication and account-management events..</td><td>Open</td></tr><tr><td>SEC-042</td><td>Mutable :ci image tags, unpinned/EOL base images</td><td><code>chaoscenter/manifests/litmus-cluster-scope.yaml:567</code></td><td>Pin images by digest; use a supported Go builder; set a non-root USER..</td><td>Open</td></tr><tr><td>SEC-043</td><td>without-resources manifest sets no CPU/memory/storage limits</td><td><code>chaoscenter/manifests/litmus-without-resources.yaml:574</code></td><td>Set resource requests/limits; cap clone/sync sizes..</td><td>Open</td></tr><tr><td>SEC-044</td><td>Panics on malformed input in gRPC/middleware/transaction paths</td><td><code>chaoscenter/authentication/api/middleware/jwt_middlware.go:21</code></td><td>Validate the Bearer prefix/length, map all error codes, and abort/end the Mongo session on every error path..</td><td>Open</td></tr><tr><td>SEC-045</td><td>Admin accounts cannot be deactivated or demoted (no offboarding path)</td><td><code>chaoscenter/authentication/pkg/services/transaction_service.go:35</code></td><td>Allow deactivating/demoting an admin (with another admin&#x27;s authorization) and revoke their tokens..</td><td>Open</td></tr><tr><td>SEC-046</td><td>API tokens can mint successor tokens with no re-authentication</td><td><code>chaoscenter/authentication/api/handlers/rest/user_handlers.go:552</code></td><td>Require interactive (password/session) auth to mint API tokens, or forbid token-auth from calling create_token; cap lifetime (SEC-036)..</td><td>Open</td></tr><tr><td>SEC-047</td><td>Anonymous /status loads the entire users collection on every call</td><td><code>chaoscenter/authentication/api/handlers/rest/misc_handlers.go:42</code></td><td>Make /status a cheap liveness check that does not scan a collection..</td><td>Open</td></tr><tr><td>SEC-048</td><td>Dex-provisioned users get an empty bcrypt hash, making the old-password check vacuous</td><td><code>chaoscenter/authentication/pkg/user/repository.go:41</code></td><td>Give social users no usable password; reject /update/password for accounts without a real password unless the current one is proven..</td><td>Open</td></tr><tr><td>SEC-049</td><td>GitOps lock key collides across tenants and holds during unbounded git operations</td><td><code>chaoscenter/graphql/server/pkg/gitops/git-lock.go:53</code></td><td>Include the full host in the lock key; add timeouts to git operations and to the gRPC dial/calls..</td><td>Open</td></tr><tr><td>SEC-050</td><td>Background ProjectEvents consumer dereferences a user after a failed gRPC lookup</td><td><code>chaoscenter/graphql/server/server.go:139</code></td><td>Check the gRPC error before dereferencing; recover in the goroutine..</td><td>Open</td></tr><tr><td>SEC-051</td><td>Non-atomic membership/project writes allow duplicate members and duplicate projects</td><td><code>chaoscenter/authentication/api/handlers/rest/project_handler.go:364</code></td><td>Use atomic updates (filtered $push / unique indexes) for membership and project creation..</td><td>Open</td></tr></tbody></table>
+<h3>Centralization risks</h3>
+<table><thead><tr><th>Role</th><th>Power</th><th>If compromised or malicious</th><th>Mitigation</th></tr></thead><tbody><tr><td>Global admin (seeded from env)</td><td>Create users, reset any password, deactivate/reactivate non-admin users</td><td>A compromised admin controls all accounts and projects; there is no way to deactivate or demote an admin through the product (see the Low findings)</td><td>Per-install credentials, forced rotation, an admin-offboarding path, and token revocation on password reset</td></tr></tbody></table>
+<h2>7. Severity classification</h2>
+<table><thead><tr><th>Severity</th><th>Meaning</th></tr></thead><tbody><tr><td><span class="sev p0">Critical (P0)</span></td><td>Direct, irreversible loss of funds, full privilege takeover or large-scale data exposure with no special preconditions.</td></tr><tr><td><span class="sev p1">High (P1)</span></td><td>Loss of funds, privilege escalation or sensitive data exposure that needs some precondition (a configuration, timing or routine operation).</td></tr><tr><td><span class="sev p2">Medium (P2)</span></td><td>Limited impact, or needs high privileges or several preconditions.</td></tr><tr><td><span class="sev p3">Low (P3)</span></td><td>Defense in depth and hardening.</td></tr></tbody></table>
+<h2>8. Disclaimer</h2>
+<p class="disclaimer">This assessment was performed with AI-assisted tooling and reflects the code at the commit listed above. It is not a guarantee that the code is free of vulnerabilities and does not replace an independent professional audit.</p>
+</main>
+</body>
+</html>

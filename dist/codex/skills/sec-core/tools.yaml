@@ -147,7 +147,29 @@ web3-solana:
     install:
       macos: git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"
       linux: git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"
-    run: radar -p $( [ -d programs ] && echo programs || echo . ) -o security-audit/raw/radar.json --fail-on none
+    # radar is not safe to run twice at once: each scan starts with `docker compose down -v`, which kills a scan already
+    # running (two parallel audits lost one radar result this way). Scans are serialized with an OS file lock (perl flock
+    # on a file in the temp dir, held by the scan's shell and its children), so a killed scan releases it at once and no
+    # stale lock can be stolen twice. A waiter gives up after an hour (exit 3: record radar as skipped). The compose file
+    # is found next to the real radar script (the symlink on PATH is followed). radar's four long-lived containers (api,
+    # celery worker, rabbitmq, postgres) are taken down after the scan unless radar was already running before it:
+    # `down`, not `stop`, because the worker's restart policy brings a stopped worker back once its broker is gone. The
+    # `down` command is written to started.txt first and removed again once the scan's own `down` succeeds; if the step
+    # is killed, the audit's final cleanup runs it while holding the same lock (sec-audit SKILL.md), never mid-scan.
+    # Images and data volumes are kept; radar's exit status is kept. Do not pass radar's own -k: it removes the container
+    # before the results are copied out.
+    run: >-
+      perl -MFcntl=:flock -e '$^F = 255; open(my $f, ">>", shift) or die "lock: $!\n";
+      for (1 .. 720) { exec @ARGV if flock($f, LOCK_EX | LOCK_NB); sleep 5 }
+      print STDERR "radar skipped: another scan held the lock for an hour\n"; exit 3'
+      "${TMPDIR:-/tmp}/radar-sec-audit.lock" sh -c '
+      rb=$(command -v radar); [ -L "$rb" ] && rb=$(readlink "$rb"); cf="$(dirname "$rb")/docker-compose.yml";
+      up=$(docker ps -q --filter name="^radar-api$");
+      [ -z "$up" ] && echo "radar containers: docker compose -f \"$cf\" down" >> security-audit/raw/started.txt;
+      radar -p $( [ -d programs ] && echo programs || echo . ) -o security-audit/raw/radar.json --fail-on none; rc=$?;
+      if [ -z "$up" ] && docker compose -f "$cf" down >/dev/null 2>&1; then
+      grep -v "^radar containers:" security-audit/raw/started.txt > security-audit/raw/started.tmp;
+      mv security-audit/raw/started.tmp security-audit/raw/started.txt; fi; exit $rc'
     note: >-
       Recommended (requires Docker running); GPL-3.0, invoked only as an external tool. The image is multi-arch (linux/amd64 + linux/arm64)
       and runs natively on Apple Silicon. Do not use `radar --update`: on arm machines it forces the amd64 image (emulated via Rosetta, slower);

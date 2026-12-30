@@ -96,6 +96,7 @@ The report goes to whoever fixes the code, inside or outside the team, so it is 
   | `variant-search` | patterns and scope searched per P0/P1, and each hit's outcome | any P0/P1 |
   | `chain-synthesis` | pairs considered and why each did or did not chain | always |
   | `centralization` | one row per owner-only power: who holds it, the stated trust model it was rated against (quote and file, or "not stated: client to confirm"), its level | always |
+  | `change-map` | one row per changed hunk: file and lines, function, what changed, perspective that read it, callers and callees checked, unchanged readers of new types or optional inputs checked, outcome (sec-audit refs/change-mode.md §4) | change audits (`scope.changes`) |
   | `live-environment` | start command, versions, seeded accounts, checks run (contracts: chain id, fork block) | live mode |
   | `guard-matrix` | state variable × writer × guard, lifted rules, gaps | contract domains |
   | `invariants-fuzzing` | each property, SHOULD-HOLD / EXPLORATORY, handler, runs and depth, result, tool versions; Halmos checks with bounds | contract domains |

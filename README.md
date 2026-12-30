@@ -82,7 +82,17 @@ The coding-time rules and `sec-check` need no tools. `sec-audit` runs scanners s
 
 `/security:sec-check` on an uncommitted Solidity change, in Claude Code (recorded in real time, thinking sped up): it reports the reentrancy as **P0** and the unprotected setter as **P1**, each with the exploit path and a fix.
 
-[**Example report →**](https://57blocks.github.io/ai-security-audit/solana-pump-science/report-client.html) A full `sec-audit` run on the public Code4rena 2025-01 Pump Science contest code (Solana). It found all 5 High and Medium issues in the [official audit](https://code4rena.com/reports/2025-01-pump-science), plus a private key committed to the repository that the official report does not list. See the [side-by-side comparison](examples/solana-pump-science/README.md).
+**Example reports.** Full `sec-audit` runs on public code that already has a published professional audit, compared finding by finding ([all examples](examples/README.md)):
+
+| Example | Domain | Official audit | Official Critical/High/Medium found |
+|---|---|---|---|
+| [Pump Science](https://57blocks.github.io/ai-security-audit/solana-pump-science/report-client.html) ([comparison](examples/solana-pump-science/README.md)) | Solana (Anchor) | [Code4rena 2025-01](https://code4rena.com/reports/2025-01-pump-science) | 5/5, plus a committed private key the official report does not list |
+| [LitmusChaos ChaosCenter](https://57blocks.github.io/ai-security-audit/web-litmuschaos/report.html) ([comparison](examples/web-litmuschaos/README.md)) | Web (Go, Kubernetes manifests) | [7ASecurity 2024](https://7asecurity.com/reports/pentest-report-litmuschaos.pdf) | 7/7 |
+| [Phi protocol](https://57blocks.github.io/ai-security-audit/evm-phi/report.html) ([comparison](examples/evm-phi/README.md)) | EVM (Solidity) | [Code4rena 2024-08](https://code4rena.com/reports/2024-08-phi) | 14.5/15 |
+| [Walrus Move contracts](https://57blocks.github.io/ai-security-audit/sui-walrus/report.html) ([comparison](examples/sui-walrus/README.md)) | Sui Move | [OtterSec 2025-03](https://github.com/sui-foundation/security-audits/blob/main/docs/mysten_walrus_contracts_audit_final.pdf) | 8/9 |
+| [Solana Record Service](https://57blocks.github.io/ai-security-audit/solana-record-service/report.html) ([comparison](examples/solana-record-service/README.md)) | Solana (pinocchio, Token-2022) | [Zenith 2025-09](https://github.com/solana-foundation/solana-record-service/blob/master/audits/2025-zenith-solana-foundation-solana-record-service-audit.pdf) | 8.5/10 |
+
+Partial matches count 0.5. Findings beyond the official reports that are still present in the projects' current code are withheld while they are disclosed to the maintainers.
 
 **Release benchmark.** On 27 holdout targets with published professional audits, not read while writing the rules and each audited twice, the plugin found 85% of the Critical/High/Medium issues (90% of Critical/High), against 14% for the same domains' scanners alone, with at most one strict P0/P1 false positive per domain. Solana (75%) and TON (79%) are the weakest domains, and severity is often one level off. [Full results and method](#benchmark).
 

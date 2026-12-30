@@ -6,6 +6,7 @@ Part of [sec-web3-evm](../SKILL.md). Its "Read first" section and hard defaults 
 
 ### EVM-75 `lzCompose` (and other composed/second-hop receivers) not validating endpoint and origin OApp · default P0
 - **What to look for**: `lzCompose(address _from, bytes32 _guid, bytes calldata _message, address, bytes calldata)` missing either `msg.sender == endpoint` or `_from == trustedOFT`; composer decodes the original sender/amount from `_message` (via `OFTComposeMsgCodec`) and acts on it without both checks; nested compose where `_from` becomes `address(this)`.
+- **Also check**: identity fields decoded from the composed message (`owner`, `refundTo`) must still match the authenticated sender (W3-52).
 - **How to confirm**: call `lzCompose` directly; send a compose message from a different OApp on the same endpoint (anyone can `sendCompose` to your composer).
 - **False positives**: both checks present.
 - **Fix**: `require(msg.sender == address(endpoint) && _from == address(oft), "compose");`
@@ -20,6 +21,7 @@ Part of [sec-web3-evm](../SKILL.md). Its "Read first" section and hard defaults 
 
 ### EVM-77 Destination execution can fail permanently: gas options, ordered channels, failed-message recovery · default P1 (P2 when funds are recoverable by admin)
 - **What to look for**: no `setEnforcedOptions` (user-supplied `_options` can give `lzReceive` too little gas → source debited, destination never credited); ordered execution (`nextNonce` override / V1 blocking `LzApp`) where one reverting message blocks all later ones; `_lzReceive` that can revert on user-controlled conditions (blacklisted recipient, paused token, cap) with no non-reverting fallback/escrow; CCIP receivers that revert in `ccipReceive` (message and tokens stuck until manual execution) and hard-coded `extraArgs`/gasLimit; no retry/refund path.
+- **Also check**: inbound and failure legs must mirror the outbound ones: every inbound route reaches the accounting hook (Stargate `swapETH` and other native routes without a payload deliver raw ETH and never call `sgReceive`); the refund for a dropped message inverts that gateway's own source action (re-mint for burn-based gateways, unlock for lock-based ones); the path that stores a failed payload must not need gas proportional to an attacker-sized payload, so bound it or store only its hash (Tapioca Sherlock 2024-02 H-6, https://github.com/sherlock-audit/2024-02-tapioca-judging/issues/69; Morph L2 Sherlock H-1, https://github.com/sherlock-audit/2024-08-morphl2-judging/issues/66; Tapioca C4 2023-07 H-16, https://github.com/code-423n4/2023-07-tapioca-findings/issues/1220).
 - **How to confirm**: send with `options` gas = minimal and check destination; make the destination recipient revert and check whether later messages and the funds are recoverable.
 - **False positives**: enforced options tested per message type; unordered delivery; receiver stores failed messages for retry and credits/escrows tokens without reverting.
 - **Fix**: `setEnforcedOptions` with measured gas + buffer; keep unordered execution; in `_lzReceive`/`ccipReceive` catch business failures and escrow (CCIP "defensive receiver" pattern); expose `retry`/`recover` with original params.
@@ -48,6 +50,7 @@ Part of [sec-web3-evm](../SKILL.md). Its "Read first" section and hard defaults 
 
 ### EVM-81 L1→L2 sender authentication: aliasing and `xDomainMessageSender` · default P0
 - **What to look for**: Arbitrum L2 contract checking `msg.sender == l1Counterpart` without `AddressAliasHelper.applyL1ToL2Alias` (check never passes, or passes for a different L1 contract whose alias collides with an L2 address you trust); OP/Base L2 contract checking only `msg.sender == L2CrossDomainMessenger` without `xDomainMessageSender() == l1Counterpart` (any L1 account can send through the messenger); reverse direction: L1 contract checking `msg.sender == L2 address` instead of the Outbox/`l2ToL1Sender()`; L2 contracts that trust an L1 contract's address as an L2 address (aliasing means an attacker-deployed L2 contract can sit at that address).
+- **Also check**: apply aliasing on every deposit entry path of a portal or inbox (`onApprove`, a `tx.origin` shortcut), and check payload identity fields against the authenticated sender (W3-52).
 - **How to confirm**: from an arbitrary L1 account send a message through the canonical messenger/inbox and check whether the L2 handler accepts it; in Foundry, prank as the messenger with a mocked `xDomainMessageSender`.
 - **False positives**: uses official helpers (`CrossDomainOwnable`, OZ `CrossChainEnabled*`-style checks) correctly.
 - **Fix**:

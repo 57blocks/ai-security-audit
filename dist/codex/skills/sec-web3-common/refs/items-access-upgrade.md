@@ -6,10 +6,11 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-01 Sensitive function missing access control · default P0
 - **What to look for**: functions that change critical state or move assets, such as `mint`/`burn`/`withdraw`/`set*`/`upgrade`/`sweep`/`rescue`/`initialize`, with no permission check at all; `public` internal helpers exposed by mistake.
+- **Self-registration into a trusted list**: a function that only writes `msg.sender` into a list other users pick from (workers, operators, relayers, keepers, curators, oracles) is not "acting on the caller's own state": anyone can join the list users pay or trust. Check who may join and whether users are told which entries are vetted.
 - **How to confirm**: list every external/public entry point and call each from "an arbitrary address"; check whether it can change the owner, fee rate, oracle address, or move assets out.
 - **False positives**: the function acts only on `msg.sender`'s own assets and has a balance check.
 - **Fix**: `function setOracle(address o) external onlyRole(ADMIN_ROLE) { ... }`; deny by default and list allowed roles explicitly.
-- **Source**: pashov/skills@eacfc09b solidity-auditor/access-control-agent; SWC-105/106
+- **Source**: pashov/skills@eacfc09b solidity-auditor/access-control-agent; SWC-105/106; Sherlock 2025-03 Crestal Network M-4
 
 ### W3-02 Multiple write paths to the same state with inconsistent permissions · default P0
 - **What to look for**: variable X is written by function A (`onlyOwner`) and by function B (unprotected or weaker protection); an inherited/overridden function drops the parent's guard; an internal function is reused by entry points with different guards.
@@ -45,6 +46,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-117 Role and membership lifecycle: no revoke path, presence checked instead of value, counters moved by no-op updates · default P1 (P0 when a revoked or unremovable role can move funds)
 - **What to look for**: for each role or membership set (admins, minters, signers, operators, voter lists, allowlists), the grant path and the revoke path. Bugs: a role that can be granted but never removed, so a compromised key keeps its power for the life of the contract; revocation that writes `false` while the access check only tests that the key exists (`get(k).is_some()`, `contains`, `has`), so revoked members still pass; setters that move a counter (admin count, signer count, quorum denominator) on the requested value without looking at the old one, so setting a flag to its current value or disabling an absent entry drifts the counter, and a minimum-count guard then blocks every later revoke.
+- **Also check**: A permissionless role-sync function must not map unknown accounts to a reduced but non-null role, such as withdraw-only for a never-authorized account (Wildcat C4 2023-10 H-05, https://github.com/code-423n4/2023-10-wildcat-findings/issues/266).
 - **Chain specifics**: Soroban: `Map<Address, bool>` checked with `get().is_some()` (SOR-23). EVM: `mapping(address => bool)` with a separate `adminCount` updated without checking the old value; custom role systems with no `revokeRole`. Solana: a role list in a config account with an add instruction and no remove. Move: a capability object with no destroy or reclaim path, or a `Table<address, bool>` checked with `contains`. TON: an admin list in contract data with no remove op.
 - **How to confirm**: grant then revoke each role and call a role-gated function as the revoked member; call the setter with the current value and with an absent member, then read the counter; try to revoke an admin after the counter has drifted.
 - **False positives**: revocation deletes the entry and every check reads the value; counters are derived from the collection's contents; a role is immutable by design and documented (a burned upgrade key).
@@ -126,7 +128,7 @@ Part of [sec-web3-common](../SKILL.md). Its "Read first" section and hard defaul
 
 ### W3-49 Wrong pause scope: blocks withdrawal/repayment/top-up · default P1
 - **What to look for**: `whenNotPaused` on `repay`, `addCollateral`, `withdraw`, while liquidation and interest accrual are not paused → users are trapped and liquidated.
-- **Also check**: Any state lock (pending withdrawal, cooldown, active request) that blocks topping up collateral while liquidation stays enabled has the same effect as a wrong pause scope (Notional Exponent Sherlock M-16, https://github.com/sherlock-audit/2025-06-notional-exponent-judging/issues/673).
+- **Also check**: Any state lock (pending withdrawal, cooldown, active request) that blocks topping up collateral while liquidation stays enabled has the same effect as a wrong pause scope (Notional Exponent Sherlock M-16, https://github.com/sherlock-audit/2025-06-notional-exponent-judging/issues/673). Pause state kept as one enum (`ExchangeStatus::WithdrawPaused`) where operations need independent flags: setting one pause clears another, and handlers check a neighbouring variant (a deposit checking `WithdrawPaused`); use one bit per operation and map each handler to its own bit (Drift v2 Trail of Bits TOB-DRIFT-12, https://raw.githubusercontent.com/trailofbits/publications/master/reviews/2022-12-driftlabs-driftprotocol-securityreview.pdf).
 - **How to confirm**: after pausing, call each user-protective operation.
 - **False positives**: liquidation and interest accrual are paused too, and there is a clear recovery process.
 - **Fix**: pause only "risk-increasing" operations (deposit/borrow/mint); keep repayment, collateral top-up, and withdrawal available; pause interest whenever liquidations are paused.

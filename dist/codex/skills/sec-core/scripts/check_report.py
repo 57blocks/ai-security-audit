@@ -90,6 +90,8 @@ def required_appendices(doc):
         need += ["poc-review", "variant-search"]
     if any(d.startswith("web3-") for d in domains):
         need += ["guard-matrix", "invariants-fuzzing", "build-artifacts"]
+    if (doc.get("scope") or {}).get("changes"):
+        need.append("change-map")  # change audit: sec-audit refs/change-mode.md
     return need
 
 
@@ -143,6 +145,20 @@ def normalize(doc, err):
     for part, k in (("project", "domains"), ("scope", "paths"), ("scope", "excluded")):
         v = doc[part].get(k)
         doc[part][k] = [str(x) for x in (shaped([v] if isinstance(v, str) else v, list, f"findings.json {part}.{k}", err))]
+    ch = doc["scope"].get("changes")
+    if ch is not None:
+        if not isinstance(ch, dict):
+            err("format", "findings.json scope.changes", "must be an object with base, head and files")
+            doc["scope"].pop("changes")
+        else:
+            for k in ("base", "head"):
+                if not isinstance(ch.get(k), str) or not ch[k].strip():
+                    err("format", "findings.json scope.changes", f"{k} must be a non-empty string (a commit or the patch file name)")
+            fl = ch.get("files", [])
+            if not isinstance(fl, list) or not all(isinstance(x, str) for x in fl):
+                err("format", "findings.json scope.changes", "files must be a list of paths")
+                fl = []
+            doc["scope"]["changes"] = {**ch, "files": fl}
     return doc
 
 
@@ -234,7 +250,7 @@ DETAIL_FIELDS = ("description", "impact", "exploit", "poc", "recommendation", "s
 SEV_TAGS = {"SEV-item-variant", "SEV-exploitability", "SEV-trust-model", "SEV-no-exploit-today", "SEV-high-vs-medium",
             "SEV-griefing", "SEV-liveness", "SEV-cvss-ceiling", "SEV-web-idor", "SEV-web-local-tool",
             "SEV-web-privileged-role", "SEV-web-needs-secret", "SEV-web-nondefault-config", "SEV-p2-no-victim",
-            "SEV-no-impact", "SEV-unwritable-path"}
+            "SEV-no-impact", "SEV-unwritable-path", "SEV-deploy-race"}
 P3_TAGS = {"SEV-no-impact", "SEV-trust-model", "SEV-p2-no-victim"}
 DISMISS_CATEGORIES = ("already-protected", "trusted-role", "unreachable", "not-realistic", "defense-in-depth",
                       "by-design", "false-positive", "duplicate", "out-of-scope")
@@ -438,7 +454,7 @@ def main():
         need = required_appendices(doc)
         known_kinds = set(need) | set(ALWAYS) | set(OPTIONAL) | {
             "ai-capability", "ai-sinks", "shard-plan", "key-flow-tracer", "backfill", "poc-review", "variant-search",
-            "guard-matrix", "invariants-fuzzing", "build-artifacts", "non-security"}
+            "guard-matrix", "invariants-fuzzing", "build-artifacts", "non-security", "change-map"}
         have = set()
         for i, a in enumerate(apps, 1):
             if not shaped(a, dict, f"report-text.json trail.appendices[{i}]", err, required=True):

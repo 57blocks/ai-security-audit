@@ -137,7 +137,7 @@ AI writes most of our code now, and the security quality of that code varies. Th
 - A missing **recommended** tool lets the audit continue with a manual fallback, noted under *Limitations* in the report.
 - A **conditional** tool is only needed when its condition matches the project.
 
-Install commands below are for macOS. Linux commands and the exact checks are in [tools.yaml](src/skills/sec-core/tools.yaml).
+Install commands below are for macOS. Linux commands and the exact checks are in [tools.yaml](src/skills/sec-core/tools.yaml). No install command pipes a downloaded script into a shell: each one uses a package manager, a pinned version or tag, or a pinned release download checked against its sha256 or build attestation.
 
 | Domain | Tool | Level | Install (macOS) |
 |---|---|---|---|
@@ -145,13 +145,13 @@ Install commands below are for macOS. Linux commands and the exact checks are in
 | All | osv-scanner | required | `brew install osv-scanner` |
 | Web, Wallet/DApp, AI, Mobile | semgrep | required | `brew install semgrep` |
 | EVM | slither | required | `pipx install slither-analyzer` |
-| EVM | forge (Foundry) | required | `curl -L https://foundry.paradigm.xyz \| bash && foundryup` |
+| EVM | forge (Foundry) | required | `brew install foundry` |
 | Soroban | cargo-scout-audit | required | `cargo install cargo-scout-audit` |
 | Soroban | stellar-cli | required | `brew install stellar-cli` |
 | Solana | cargo-clippy | required | `rustup component add clippy` |
-| Solana | cargo build-sbf (Agave) | required | `sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"` |
-| Solana | anchor (via avm) | when `Anchor.toml` exists | `cargo install --git https://github.com/solana-foundation/anchor avm --locked --force && avm install latest && avm use latest` |
-| Solana | radar (needs Docker) | recommended | `git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"` |
+| Solana | cargo build-sbf (Agave) | required | `brew install solana && cargo install cargo-build-sbf --version 4.5.0 --locked` |
+| Solana | anchor (via avm) | when `Anchor.toml` exists | `cargo install --git https://github.com/solana-foundation/anchor --tag v1.2.2 avm --locked --force && avm install latest && avm use latest` |
+| Solana | radar (needs Docker) | recommended | `git clone https://github.com/auditware/radar.git "$HOME/.radar" && git -C "$HOME/.radar" checkout 3439053d8da6339606ec6aee604cf2e1855e43e0 && bash "$HOME/.radar/install-radar.sh"` |
 | Move (Sui) | sui | when the package uses the Sui framework | `brew install sui` |
 | Move (Aptos) | aptos | when the package uses AptosFramework | `brew install aptos` |
 | Move (Initia) | initiad | recommended, when the package uses initia_std | build from `initia-labs/initia` at the project's version tag |

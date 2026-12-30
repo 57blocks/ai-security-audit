@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Security
+- Install commands no longer pipe a downloaded script into a shell. Foundry, rustup, Agave `cargo build-sbf`, Sui, Aptos and Acton now install through Homebrew, `cargo install --locked` with a pinned version, or a pinned GitHub release checked against its sha256 or build attestation (`gh attestation verify`) before unpacking. avm is pinned to an Anchor tag and radar to a commit. Applies to `tools.yaml`, the README install tables and the EVM, Solana, Move and TON pack READMEs.
+
 ## [0.2.4] - 2026-12-30
 
 ### Added

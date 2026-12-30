@@ -69,7 +69,7 @@ npx blueprint build --all
 npx blueprint test              # optional --gas-report, --coverage
 
 # 3. Acton (official TON toolchain; `acton check` is the Tolk linter)
-curl -LsSf https://github.com/ton-blockchain/acton/releases/latest/download/acton-installer.sh | sh
+# install: pinned release checked against its sha256, see sec-core tools.yaml (acton)
 acton check --output-format sarif --output-file security-audit/raw/acton.sarif   # also json/github/gitlab
 acton check --explain E016      # rule explanation
 #   Security-relevant rules: E007 no-bounce-handler, E012 send-mode-literal, E013 unauthorized-access, E014 several-not-null-assertions,

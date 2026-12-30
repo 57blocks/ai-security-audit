@@ -137,7 +137,7 @@ sh ~/ai-security-audit/scripts/install-cursor.sh /path/to/your/project
 - **建议**工具缺失：继续审计，改为人工核查，并在报告“局限”中注明。
 - **条件**工具：只有项目满足条件时才需要。
 
-下表为 macOS 安装命令；Linux 命令和具体检测方式见 [tools.yaml](src/skills/sec-core/tools.yaml)。
+下表为 macOS 安装命令；Linux 命令和具体检测方式见 [tools.yaml](src/skills/sec-core/tools.yaml)。所有安装命令都不会把下载的脚本直接交给 shell 执行：要么用包管理器，要么固定版本或 tag，要么下载固定版本的发布包并先核对 sha256 或构建证明。
 
 | 领域 | 工具 | 级别 | 安装（macOS） |
 |---|---|---|---|
@@ -145,13 +145,13 @@ sh ~/ai-security-audit/scripts/install-cursor.sh /path/to/your/project
 | 全部 | osv-scanner | 必需 | `brew install osv-scanner` |
 | Web、钱包/DApp、AI、Mobile | semgrep | 必需 | `brew install semgrep` |
 | EVM | slither | 必需 | `pipx install slither-analyzer` |
-| EVM | forge（Foundry） | 必需 | `curl -L https://foundry.paradigm.xyz \| bash && foundryup` |
+| EVM | forge（Foundry） | 必需 | `brew install foundry` |
 | Soroban | cargo-scout-audit | 必需 | `cargo install cargo-scout-audit` |
 | Soroban | stellar-cli | 必需 | `brew install stellar-cli` |
 | Solana | cargo-clippy | 必需 | `rustup component add clippy` |
-| Solana | cargo build-sbf（Agave） | 必需 | `sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"` |
-| Solana | anchor（通过 avm） | 项目有 `Anchor.toml` 时 | `cargo install --git https://github.com/solana-foundation/anchor avm --locked --force && avm install latest && avm use latest` |
-| Solana | radar（需要 Docker） | 建议 | `git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"` |
+| Solana | cargo build-sbf（Agave） | 必需 | `brew install solana && cargo install cargo-build-sbf --version 4.5.0 --locked` |
+| Solana | anchor（通过 avm） | 项目有 `Anchor.toml` 时 | `cargo install --git https://github.com/solana-foundation/anchor --tag v1.2.2 avm --locked --force && avm install latest && avm use latest` |
+| Solana | radar（需要 Docker） | 建议 | `git clone https://github.com/auditware/radar.git "$HOME/.radar" && git -C "$HOME/.radar" checkout 3439053d8da6339606ec6aee604cf2e1855e43e0 && bash "$HOME/.radar/install-radar.sh"` |
 | Move（Sui） | sui | 使用 Sui framework 时 | `brew install sui` |
 | Move（Aptos） | aptos | 使用 AptosFramework 时 | `brew install aptos` |
 | Move（Initia） | initiad | 建议，使用 initia_std 时 | 从 `initia-labs/initia` 按项目对应的版本标签编译 |

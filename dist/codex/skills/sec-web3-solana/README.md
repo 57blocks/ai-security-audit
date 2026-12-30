@@ -64,9 +64,10 @@ Security knowledge pack for Solana on-chain programs (Anchor / native `solana-pr
 
 ```bash
 # 0. Toolchain
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"         # Agave CLI, includes cargo build-sbf
-cargo install --git https://github.com/otter-sec/anchor avm --locked --force && avm install latest && avm use latest
+# rustup: pinned rustup-init checked against its sha256, see sec-core tools.yaml (cargo-clippy)
+brew install solana                                                   # Agave CLI (solana, solana-keygen, solana-test-validator); Linux: pinned release, see sec-core tools.yaml
+cargo install cargo-build-sbf --version 4.5.0 --locked                 # cargo build-sbf / cargo test-sbf (no longer bundled with the Agave CLI)
+cargo install --git https://github.com/solana-foundation/anchor --tag v1.2.2 avm --locked --force && avm install latest && avm use latest
 
 mkdir -p security-audit/raw
 
@@ -77,7 +78,7 @@ anchor build            # or native: cargo build-sbf
 cargo clippy --workspace --all-targets --message-format=json > security-audit/raw/clippy.json
 
 # 3. radar static scan (Docker must be running)
-git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"
+git clone https://github.com/auditware/radar.git "$HOME/.radar" && git -C "$HOME/.radar" checkout 3439053d8da6339606ec6aee604cf2e1855e43e0 && bash "$HOME/.radar/install-radar.sh"
 radar -p . -o security-audit/raw/radar.json --fail-on none    # the extension determines the output format (.json/.sarif/.md)
 
 # 4. Tests / PoC

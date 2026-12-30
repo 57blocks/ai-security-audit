@@ -2,6 +2,12 @@
 # when: optional; the tool applies only when the condition holds
 # level: defaults to required (stop if missing); recommended = should be installed, continue in degraded mode if missing, fallback explains how to compensate
 # check: detects whether it is installed; install: install command (macOS / Linux); run: run from the project root, output to security-audit/raw/
+# install commands never pipe a downloaded script into a shell. They use a package manager (brew, pipx, npm, cargo with --locked and a
+# pinned version or tag), or download a pinned release and verify it (sha256 or `gh attestation verify`) before unpacking. Release
+# assets shown are for Apple Silicon (macOS) and x86_64 (Linux); on other CPUs use the matching asset and its sha256 from the same
+# release page. Add the unpack directory (~/.foundry/bin, ~/.sui/bin, ~/.local/bin,
+# ~/.local/share/agave/solana-release/bin) to PATH; ~/.cargo/bin must come before any older Agave install that bundles cargo-build-sbf. To move to a newer version, update the
+# version and the checksum together.
 
 all:
   - name: gitleaks
@@ -36,8 +42,11 @@ web3-evm:
   - name: forge
     check: forge --version
     install:
-      macos: curl -L https://foundry.paradigm.xyz | bash && foundryup
-      linux: curl -L https://foundry.paradigm.xyz | bash && foundryup
+      macos: brew install foundry
+      linux: >-
+        V=v1.11.0 A=foundry_v1.11.0_linux_amd64.tar.gz &&
+        gh release download $V -R foundry-rs/foundry -p $A && gh attestation verify $A -R foundry-rs/foundry &&
+        mkdir -p ~/.foundry/bin && tar -xzf $A -C ~/.foundry/bin && rm $A
     run: forge test
     note: Used to run PoC tests.
   - name: aderyn
@@ -69,8 +78,11 @@ web3-evm:
   - name: anvil
     check: anvil --version
     install:
-      macos: curl -L https://foundry.paradigm.xyz | bash && foundryup
-      linux: curl -L https://foundry.paradigm.xyz | bash && foundryup
+      macos: brew install foundry
+      linux: >-
+        V=v1.11.0 A=foundry_v1.11.0_linux_amd64.tar.gz &&
+        gh release download $V -R foundry-rs/foundry -p $A && gh attestation verify $A -R foundry-rs/foundry &&
+        mkdir -p ~/.foundry/bin && tar -xzf $A -C ~/.foundry/bin && rm $A
     run: none in Step 2; started by sec-web3-evm method-fork.md as anvil --fork-url "$ETH_RPC_URL" --fork-block-number <N> --host 127.0.0.1
     level: recommended
     when: live mode with an RPC URL in the environment (sec-web3-evm method-fork.md)
@@ -104,14 +116,25 @@ web3-solana:
   - name: cargo-clippy
     check: cargo clippy --version
     install:
-      macos: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh && rustup component add clippy
-      linux: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh && rustup component add clippy
+      macos: >-
+        curl --proto '=https' --tlsv1.2 -sSfO https://static.rust-lang.org/rustup/archive/1.29.4/aarch64-apple-darwin/rustup-init &&
+        echo "217d1f3386b158fa54c14e234bf59b060abfb955d511e2603e94ace0467796f8  rustup-init" | shasum -a 256 -c &&
+        chmod +x rustup-init && ./rustup-init -y && rm rustup-init && rustup component add clippy
+      linux: >-
+        curl --proto '=https' --tlsv1.2 -sSfO https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init &&
+        echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  rustup-init" | sha256sum -c &&
+        chmod +x rustup-init && ./rustup-init -y && rm rustup-init && rustup component add clippy
     run: cargo clippy --workspace --all-targets --message-format=json -- --cap-lints warn > security-audit/raw/clippy.json
   - name: agave-cli (cargo build-sbf)
     check: cargo build-sbf --version
     install:
-      macos: sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
-      linux: sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
+      macos: brew install solana && cargo install cargo-build-sbf --version 4.5.0 --locked
+      linux: >-
+        V=v4.5.2 A=solana-release-x86_64-unknown-linux-gnu.tar.bz2 &&
+        gh release download $V -R anza-xyz/agave -p $A &&
+        echo "57705a1dc97306cdf5c43026c0b4baaa99c3b4601fc07c40dd42abc0f38a3933  $A" | sha256sum -c &&
+        mkdir -p ~/.local/share/agave && tar -xjf $A -C ~/.local/share/agave && rm $A &&
+        cargo install cargo-build-sbf --version 4.5.0 --locked
     run: if [ -f Anchor.toml ]; then anchor build || cargo build-sbf; else cargo build-sbf; fi
     note: >-
       [profile.release] in the workspace root Cargo.toml must set overflow-checks = true (SOL-31).
@@ -122,8 +145,8 @@ web3-solana:
   - name: anchor
     check: anchor --version && { ! grep -q '^anchor_version' Anchor.toml 2>/dev/null || avm --version; }
     install:
-      macos: cargo install --git https://github.com/solana-foundation/anchor avm --locked --force && avm install latest && avm use latest
-      linux: cargo install --git https://github.com/solana-foundation/anchor avm --locked --force && avm install latest && avm use latest
+      macos: cargo install --git https://github.com/solana-foundation/anchor --tag v1.2.2 avm --locked --force && avm install latest && avm use latest
+      linux: cargo install --git https://github.com/solana-foundation/anchor --tag v1.2.2 avm --locked --force && avm install latest && avm use latest
     run: >-
       V=$(sed -n 's/^anchor_version *= *"\(.*\)"/\1/p' Anchor.toml);
       [ -z "$V" ] && V=$(grep -A1 'name = "anchor-lang"' Cargo.lock 2>/dev/null | sed -n 's/version = "\(.*\)"/\1/p' | head -1);
@@ -145,8 +168,8 @@ web3-solana:
       record radar as skipped in findings.json, and state under "Limitations" in the report that the static scanner was not run, with the install command.
     check: command -v radar && docker info >/dev/null
     install:
-      macos: git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"
-      linux: git clone https://github.com/auditware/radar.git "$HOME/.radar" && bash "$HOME/.radar/install-radar.sh"
+      macos: git clone https://github.com/auditware/radar.git "$HOME/.radar" && git -C "$HOME/.radar" checkout 3439053d8da6339606ec6aee604cf2e1855e43e0 && bash "$HOME/.radar/install-radar.sh"
+      linux: git clone https://github.com/auditware/radar.git "$HOME/.radar" && git -C "$HOME/.radar" checkout 3439053d8da6339606ec6aee604cf2e1855e43e0 && bash "$HOME/.radar/install-radar.sh"
     # radar is not safe to run twice at once: each scan starts with `docker compose down -v`, which kills a scan already
     # running (two parallel audits lost one radar result this way). Scans are serialized with an OS file lock (perl flock
     # on a file in the temp dir, held by the scan's shell and its children), so a killed scan releases it at once and no
@@ -181,7 +204,11 @@ web3-move:
     check: sui --version
     install:
       macos: brew install sui
-      linux: curl -sSfL https://raw.githubusercontent.com/MystenLabs/suiup/main/install.sh | sh && suiup install sui@mainnet
+      linux: >-
+        V=mainnet-v1.86.1 A=sui-mainnet-v1.86.1-ubuntu-x86_64.tgz &&
+        gh release download $V -R MystenLabs/sui -p $A &&
+        echo "9a632333709e0b61703e0cf63def76082ebec2b14dbc33aedf734107d41139f0  $A" | sha256sum -c &&
+        mkdir -p ~/.sui/bin && tar -xzf $A -C ~/.sui/bin && rm $A
     run: sui move build --lint 2>&1 | tee security-audit/raw/sui-lint.log; sui move test 2>&1 | tee security-audit/raw/sui-test.log
     note: >-
       Also applies when Move.toml has no explicit Sui dependency (newer CLIs pull in the framework implicitly). Run build and test separately so neither blocks the other.
@@ -193,7 +220,11 @@ web3-move:
     check: aptos --version
     install:
       macos: brew install aptos
-      linux: curl -fsSL "https://aptos.dev/scripts/install_cli.sh" | sh
+      linux: >-
+        V=aptos-cli-v9.7.0 A=aptos-cli-9.7.0-Linux-x86_64.zip &&
+        gh release download $V -R aptos-labs/aptos-core -p $A &&
+        echo "dc75cbd6f60c98201e1f17d1ea0e431c8fb9d89e43b1b595debe0f20f6a5a787  $A" | sha256sum -c &&
+        mkdir -p ~/.local/bin && unzip -o $A -d ~/.local/bin && rm $A
     run: aptos move lint 2>&1 | tee security-audit/raw/aptos-lint.log && aptos move test
     note: Optional - aptos move prove after aptos update prover-dependencies, only for P0/P1 arithmetic or conservation claims (sec-web3-move method-prover.md); when Boogie/Z3 are missing, settle the claim with a deterministic-PRNG test loop and say so.
   - name: initiad
@@ -217,8 +248,16 @@ web3-ton:
     level: recommended
     check: acton --version
     install:
-      macos: curl -LsSf https://github.com/ton-blockchain/acton/releases/latest/download/acton-installer.sh | sh
-      linux: curl -LsSf https://github.com/ton-blockchain/acton/releases/latest/download/acton-installer.sh | sh
+      macos: >-
+        V=v1.2.1 A=acton-aarch64-apple-darwin.tar.gz &&
+        gh release download $V -R ton-blockchain/acton -p $A &&
+        echo "0db81ed9ec412d9370d8f0a8f2e4bbf9ff9980ff4f69039f20910a87c76dd900  $A" | shasum -a 256 -c &&
+        mkdir -p ~/.local/bin && tar -xzf $A -C ~/.local/bin && rm $A
+      linux: >-
+        V=v1.2.1 A=acton-x86_64-unknown-linux-gnu.tar.gz &&
+        gh release download $V -R ton-blockchain/acton -p $A &&
+        echo "490d6763dcfe148e9c8346e3d56c398e950552d329a768b7e9168d4dd54afe3f  $A" | sha256sum -c &&
+        mkdir -p ~/.local/bin && tar -xzf $A -C ~/.local/bin && rm $A
     run: acton check --output-format sarif --output-file security-audit/raw/acton.sarif (with an Acton.toml; without one, lint each *.tolk contract by path as in sec-web3-ton method-tools.md)
     fallback: Review Tolk sources against TON-47~49 by hand; say under "Limitations" that the Tolk linter did not run.
   - name: tsa

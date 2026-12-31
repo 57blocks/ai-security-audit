@@ -16,3 +16,6 @@ bench/results/examples-*/
 bench-coding/results/release-*/runs-*/
 # Working output of /doctor prompt-audit (patches already applied)
 prompt-audit/
+
+# Local sec-audit output for this repo: holds undisclosed findings and raw scanner output
+security-audit/

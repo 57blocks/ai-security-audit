@@ -17,14 +17,15 @@ Carry-over from the previous audit:
   - A finding whose previousId matches an old record keeps that SEC id. It also keeps
     the old fixVerdict, verification and fixCommit. An old `fixed` record found again
     becomes open (a regression). An old `accepted-risk` or `false-positive` record
-    found again stays as it was, and the new duplicate is dropped.
+    found again stays as it was, is marked `foundAgain`, and the new duplicate is dropped; the report and
+    tickets list it for the client to confirm, since the previous findings.json comes from the project itself.
   - Old fixed / accepted-risk / false-positive records not found again are kept as
     they were.
-  - Old open records not found again are dropped: this audit re-checked them. When the
-    audit recorded coverage (<dir>/coverage/summary.json from coverage.py report), a record
-    is dropped only if every one of its locations is a file this audit read in full;
-    otherwise (a location not read in full, outside the inventory, or in a shard left out
-    over the cap) it is kept as it was, with notRevalidated set.
+  - Old open records not found again are dropped only if every one of their locations is a
+    file this audit read in full (<dir>/coverage/summary.json from coverage.py report);
+    otherwise (a location not read in full, outside the inventory, in a shard left out over
+    the cap, or no coverage summary at all) they are kept as they were, with notRevalidated set.
+  - Old records with a status this script does not know are kept as they were and listed.
 New SEC ids continue after the highest id ever issued (findings.json keeps it as
 lastIssuedId), so old references never point at an unrelated new finding. Text fields
 cite other findings of this audit by C id ("see C-12"); every C id in them is rewritten
@@ -44,7 +45,7 @@ import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from report_common import C_LOOSE, C_REF, SEC_REF, TEXT_FIELDS, norm_cid  # noqa: E402
+from report_common import C_LOOSE, C_REF, SEC_REF, TEXT_FIELDS, UnsafeOutput, norm_cid, open_output, status_problems  # noqa: E402
 
 ORDER = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 CLOSED = {"fixed", "accepted-risk", "false-positive"}
@@ -78,11 +79,17 @@ def main():
     prev_path = os.path.join(parts, "_previous.json")
     if not os.path.exists(prev_path):
         # Snapshot the previous audit once (an empty one on a first audit), so reassembly is repeatable
-        if os.path.exists(out_path):
-            shutil.copyfile(out_path, prev_path)
-        else:
-            with open(prev_path, "w") as f:
-                json.dump({"findings": []}, f)
+        if os.path.islink(out_path):
+            fail(f"{out_path} is a symlink; refusing to read or replace it (the audited repository may have committed it)")
+        try:
+            with open_output(prev_path, root) as f:
+                if os.path.exists(out_path):
+                    with open(out_path) as src:
+                        shutil.copyfileobj(src, f)
+                else:
+                    json.dump({"findings": []}, f)
+        except UnsafeOutput as e:
+            fail(str(e))
     prev_doc = load(prev_path)
     previous = prev_doc.get("findings", [])
     old_by_id = {f.get("id"): f for f in previous}
@@ -104,6 +111,8 @@ def main():
             f["chain"] = [norm_cid(x) for x in f["chain"]]
         if f.get("severity") not in ORDER:
             fail(f"{path}: severity must be one of P0-P3, got {f.get('severity')!r}")
+        for problem in status_problems(f, new=True):
+            fail(f"{path}: {problem}")
         if not re.fullmatch(r"C-\d+", str(f.get("id", ""))):
             fail(f"{path}: id must look like C-<n>, got {f.get('id')!r}")
         if f["id"] in seen:
@@ -130,6 +139,7 @@ def main():
             reaccepted = f.get("status") == "accepted-risk" and f.get("acceptedBy")
             if not (reopened or reaccepted):
                 dropped.append((f["id"], old["id"], old["status"]))
+                old["foundAgain"] = True  # the report lists it, so an earlier decision never hides a finding silently
                 mapping[f["id"]] = old["id"]  # references to the dropped duplicate point at the kept record
                 continue
             mapping[f["id"]] = old["id"]
@@ -181,13 +191,19 @@ def main():
 
     kept = [f for f in previous if f.get("status") in CLOSED and f.get("id") not in matched]
     summary_path = os.path.join(root, "coverage", "summary.json")
-    read = None
+    # Without a coverage summary nothing counts as re-checked: every earlier open record is kept, never dropped
+    read = set()
     if os.path.exists(summary_path):
         read = {norm_path(r.get("path")) for r in load(summary_path).get("fileTable", [])
                 if r.get("status") == "read"}
-    not_rechecked = []
+    else:
+        print(f"note: {summary_path} not found; earlier open findings not found again are kept as notRevalidated")
+    not_rechecked, unknown = [], []
     for f in previous:
-        if f.get("status") in CLOSED or f.get("id") in matched or read is None:
+        if f.get("status") in CLOSED or f.get("id") in matched:
+            continue
+        if f.get("status", "open") != "open":  # "Fixed", "wontfix", ...: never drop a record whose meaning is unclear
+            unknown.append(f)
             continue
         locs = f.get("location") or []
         paths = {norm_path(re.split(r":\d", str(x), maxsplit=1)[0])
@@ -195,18 +211,26 @@ def main():
         if not paths or not paths <= read:
             f["notRevalidated"] = True
             not_rechecked.append(f)
-    kept += not_rechecked
+    kept += not_rechecked + unknown
     kept += [old_by_id[i] for _, i, _ in dropped]
     meta["lastIssuedId"] = used
     meta["findings"] = sorted(kept + new, key=lambda f: (ORDER.get(f.get("severity"), 9), f.get("id", "")))
-    with open(out_path, "w") as out:
+    try:
+        out = open_output(out_path, root)
+    except UnsafeOutput as e:
+        fail(str(e))
+    with out:
         json.dump(meta, out, indent=2, ensure_ascii=False)
         out.write("\n")
     # Ids follow severity order, so adding a finding or changing a level after an earlier
     # assembly in the same audit can renumber; report every change so cited ids get updated
     map_path = os.path.join(parts, "_mapping.json")
     last = load(map_path) if os.path.exists(map_path) else {}
-    with open(map_path, "w") as mf:
+    try:
+        mf = open_output(map_path, root)
+    except UnsafeOutput as e:
+        fail(str(e))
+    with mf:
         json.dump(mapping, mf, indent=2)
     for k, v in mapping.items():
         print(f"{k} -> {v}")
@@ -226,7 +250,10 @@ def main():
         for c, k, ref in unmapped:
             print(f"  {mapping[c]} ({c}).{k}: {ref}")
     for c, i, st in dropped:
-        print(f"{c} dropped: same root cause as {i}, which is {st}")
+        print(f"{c} dropped: same root cause as {i}, which is {st}; the report lists it under Limitations for the "
+              "client to confirm, since the earlier decision comes from the project's own findings.json")
+    for f in unknown:
+        print(f"{f.get('id')} kept as it was: status {f.get('status')!r} is not open, fixed, accepted-risk or false-positive")
     for f in not_rechecked:
         print(f"{f['id']} kept as notRevalidated: not every file it names was read in full in this audit")
     print(f"{len(new)} from this audit, {len(kept)} kept from the previous one, written to {out_path}")

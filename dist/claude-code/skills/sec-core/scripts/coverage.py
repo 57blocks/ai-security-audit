@@ -79,7 +79,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from report_common import CI_HIDDEN_DIRS, candidate_refs  # noqa: E402
+from report_common import CI_HIDDEN_DIRS, SkippedFile, UnsafeOutput, candidate_refs, open_output, planted_links, read_project_bytes  # noqa: E402
 
 SOURCE_EXT = {
     ".py": "python", ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript",
@@ -190,8 +190,11 @@ def load(path):
 
 
 def dump(obj, path):
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w") as f:
+    try:
+        f = open_output(path)
+    except UnsafeOutput as e:
+        fail(str(e))
+    with f:
         json.dump(obj, f, indent=2, ensure_ascii=False)
 
 
@@ -264,8 +267,11 @@ def scan(root, scope, exclude, include=()):
                     left_out["non-source"] = left_out.get("non-source", 0) + 1
                     continue
                 try:
-                    with open(full, encoding="utf-8", errors="replace") as f:
-                        text = f.read()
+                    text = read_project_bytes(full, root).decode("utf-8", errors="replace")
+                except SkippedFile:
+                    left_out["unsafe or oversized (link out of the project, device, over 5 MB)"] = \
+                        left_out.get("unsafe or oversized (link out of the project, device, over 5 MB)", 0) + 1
+                    continue
                 except OSError:
                     continue
                 reason = None if explicit or under(rel, incl) else classify(rel, text)
@@ -302,8 +308,7 @@ LEAD_IN = re.compile(r"^\s*(?:/\*|\*|//|#|@)")
 def slice_file(root, rel, file_max):
     """Cut a file of more than file_max non-blank lines into slices of about equal size,
     each ending just before a definition starts. Returns [] when no cut is needed."""
-    with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
-        phys = f.read().splitlines()
+    phys = read_project_bytes(os.path.join(root, rel), root).decode("utf-8", errors="replace").splitlines()
     nonblank = sum(1 for x in phys if x.strip())
     parts = -(-nonblank // file_max)
     if parts < 2:
@@ -499,6 +504,12 @@ def level_plan(level, shards, files, a, per_shard):
 
 
 def cmd_inventory(a):
+    # Runs before the audit writes anything: links committed under security-audit/ would make later writes, the
+    # agent's own included, land outside the project
+    links = planted_links(os.path.dirname(os.path.abspath(a.out)))
+    if links:
+        fail("symlinks in the audit directory, refusing to start (the audited repository may have committed them): "
+             + ", ".join(links[:10]))
     root, files, left_out, skipped = scan(a.root, a.scope, a.exclude, a.include)
     if not files:
         fail("no source files found in scope")

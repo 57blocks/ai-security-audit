@@ -26,7 +26,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from report_common import TRAIL, outside_scope, text_parts  # noqa: E402
+from report_common import TRAIL, UnsafeOutput, check_output, open_output, outside_scope, text_parts  # noqa: E402
 
 ORDER = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 SEC_NUM = re.compile(r"SEC-(\d+)")
@@ -62,6 +62,9 @@ L10N = {
         "lim_tools": "Tools that did not run successfully: {tools}.",
         "lim_outside": "Found outside the stated scope (reported because they affect the system): {items}.",
         "lim_verify": "{n} findings are traced in code but depend on facts outside the repository and are marked as needing verification: {ids}.",
+        "lim_earlier": "Found again in this audit but closed by an earlier decision read from the project's security-audit/findings.json, which anyone with write access to the repository can edit; confirm each decision before relying on it: {items}.",
+        "earlier_fp": "{id} ({sev}, {title}): false positive, reason: {why}",
+        "earlier_ar": "{id} ({sev}, {title}): risk accepted by {who}, reason: {why}",
         "lim_none": "None.",
         "f_cols": ["Severity", "Verification", "Status", "Category", "Location"],
         "f_desc": "Description", "f_other": "Other locations", "f_impact": "Impact", "f_exploit": "Exploit scenario",
@@ -129,6 +132,9 @@ L10N = {
         "lim_tools": "未成功运行的工具：{tools}。",
         "lim_outside": "以下问题位于声明范围之外，因影响本系统一并报告：{items}。",
         "lim_verify": "{n} 个问题已在代码中追踪成立，但依赖仓库之外的事实，标为待确认：{ids}。",
+        "lim_earlier": "以下问题本次审计再次发现，但因项目中 security-audit/findings.json 记录的早先决定而关闭；任何有仓库写权限的人都能修改该文件，采信前请逐条确认：{items}。",
+        "earlier_fp": "{id}（{sev}，{title}）：误报，理由：{why}",
+        "earlier_ar": "{id}（{sev}，{title}）：已接受风险，接受人 {who}，理由：{why}",
         "lim_none": "无。",
         "f_cols": ["级别", "验证", "状态", "类别", "位置"],
         "f_desc": "描述", "f_other": "其他位置", "f_impact": "影响", "f_exploit": "利用场景",
@@ -207,8 +213,10 @@ def md_inline(text, cell=False):
 
 
 def md_plain(t):
+    # Backticks and brackets are escaped too: a stray backtick next to a code span changes where CommonMark closes it
+    # and lets raw HTML through, and [x][1] with a "[1]: javascript:..." line makes a link (SEC-012)
     t = t.replace("\\", "\\\\").replace("<", "&lt;").replace(">", "&gt;")
-    t = t.replace("*", "\\*").replace("](", "]\\(")
+    t = t.replace("*", "\\*").replace("`", "\\`").replace("[", "\\[").replace("]", "\\]")
     # GFM ignores intraword underscores (STRIPE_SECRET_KEY); escape only the others
     t = re.sub(r"(?<![0-9A-Za-z])_|_(?![0-9A-Za-z])", r"\\_", t)
     return t
@@ -610,7 +618,7 @@ def resolution(L, f):
     return L["res_open"]
 
 
-def auto_limitations(L, doc, findings, client):
+def auto_limitations(L, doc, findings, client, every=None):
     cov = doc.get("coverage") or {}
     files = cov.get("files") or {}
     out = []
@@ -634,6 +642,15 @@ def auto_limitations(L, doc, findings, client):
     outside = list(outside_scope(findings, doc.get("scope")))
     if outside:
         out.append(L["lim_outside"].format(items=", ".join(outside)))
+    # An earlier decision that closed a finding this audit found again is shown, never applied silently: the previous
+    # findings.json is read from the audited project, so its author can write such a decision
+    earlier = [L["earlier_fp" if f.get("status") == "false-positive" else "earlier_ar"].format(
+        id=f["id"], sev=f.get("severity", "?"), title=f.get("title", ""),
+        who=f.get("acceptedBy") or "?", why=(f.get("acceptedReason") if f.get("status") == "accepted-risk"
+                                            else f.get("verification")) or "?")
+        for f in (every if every is not None else findings) if f.get("foundAgain") and f.get("status") in ("false-positive", "accepted-risk")]
+    if earlier:
+        out.append(L["lim_earlier"].format(items="; ".join(earlier)))
     nv = [f["id"] for f in findings if f.get("confidence") == "needs-verification"]
     if nv and client:
         out.append(L["lim_verify"].format(n=len(nv), ids=", ".join(nv[:20]) + (" …" if len(nv) > 20 else "")))
@@ -732,7 +749,7 @@ def report(L, doc, rt, findings):
           L["scope_method"].format(tools=tools),
           L["scope_trail"]])
     d.h(3, L["h_limits"])
-    lim = auto_limitations(L, doc, shown, True) + list(rt.get("limitations") or [])
+    lim = auto_limitations(L, doc, shown, True, findings) + list(rt.get("limitations") or [])
     d.ul(lim) if lim else d.p(L["lim_none"])
     if rt.get("invariantTests"):
         d.h(3, L["h_invariants"])
@@ -944,13 +961,17 @@ def main():
         template = fh.read()
     name = (doc.get("project") or {}).get("name", "")
     d = report(L, doc, rt, findings)
-    with open(os.path.join(root, "report.md"), "w") as fh:
-        fh.write(strip_tags(d.markdown()))
-    with open(os.path.join(root, "report.html"), "w") as fh:
-        fh.write(page(template, lang if lang != "zh" else "zh-CN", L["title"].format(name=name), d.html()))
-    os.makedirs(os.path.join(root, "audit-trail"), exist_ok=True)
-    with open(os.path.join(root, TRAIL), "w") as fh:
-        fh.write(strip_tags(trail(LT, doc, rt, tt, findings).markdown()))
+    outputs = {"report.md": strip_tags(d.markdown()),
+               "report.html": page(template, lang if lang != "zh" else "zh-CN", L["title"].format(name=name), d.html()),
+               TRAIL: strip_tags(trail(LT, doc, rt, tt, findings).markdown())}
+    try:
+        for rel in outputs:  # check every path first, so a refusal leaves no half-written set
+            check_output(os.path.join(root, rel), root)
+        for rel, text in outputs.items():
+            with open_output(os.path.join(root, rel), root) as fh:
+                fh.write(text)
+    except UnsafeOutput as e:
+        fail(str(e))
     # Reports from before the single report are left as they were (a summary client report may have been chosen to
     # limit what a client sees); they are no longer updated, so say so
     old = [n for n in ("report-client.md", "report-client.html", "report-internal.md", "report-internal.html")

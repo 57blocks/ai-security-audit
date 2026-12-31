@@ -68,14 +68,31 @@ def build_dirs(root):
     return found
 
 
+def checkout_root(p):
+    """The nearest ancestor holding .git. A repository cannot commit a path named .git, so this is the checkout git
+    made (or a submodule it made), never a directory laid out as a git dir by the target's own files."""
+    for d in [p.parent, *p.parent.parents]:
+        if (d / ".git").exists():
+            return d
+    return None
+
+
 def untracked(p):
-    """In a git checkout, a directory named like a build directory can hold tracked sources: keep those."""
+    """In a git checkout, a directory named like a build directory can hold tracked sources: keep those.
+
+    git runs against the checkout's own .git, named explicitly, so it never discovers a git directory the target
+    committed below it, and with fsmonitor and hooks off: a discovered config could run commands (SEC-011)."""
+    root = checkout_root(p)
+    if root is None:
+        return True
     try:
-        out = subprocess.run(["git", "-C", str(p.parent), "ls-files", "--", p.name],
-                             capture_output=True, text=True, timeout=60)
+        out = subprocess.run(["git", f"--git-dir={root / '.git'}", f"--work-tree={root}", "-c", "core.fsmonitor=false",
+                              "-c", "core.hooksPath=/dev/null", "ls-files", "--", str(p.relative_to(root))],
+                             capture_output=True, text=True, timeout=60, cwd=root,
+                             env={**os.environ, "GIT_CEILING_DIRECTORIES": str(root.parent)})
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return out.returncode == 0 and not out.stdout.strip() or out.returncode != 0 and "not a git repository" in out.stderr
+    return out.returncode == 0 and not out.stdout.strip()
 
 
 def run_dirs():

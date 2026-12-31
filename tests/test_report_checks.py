@@ -56,7 +56,8 @@ class CheckReport(unittest.TestCase):
         r = run("check_report.py", self.d)
         self.assertNotIn("Traceback", r.stderr)
         self.out = r.stdout + r.stderr
-        return [x for x in r.stdout.splitlines() if x.startswith(f"ERROR [{kind}]")]
+        # the error for gitleaks being absent (CI) is tested on its own, in SecretGate
+        return [x for x in r.stdout.splitlines() if x.startswith(f"ERROR [{kind}]") and "] gitleaks:" not in x]
 
     def test_downgrade_needs_a_severity_tag(self):
         # W3-18 is a P1 item: a P2 or P3 needs the severity.md rule that lowers it

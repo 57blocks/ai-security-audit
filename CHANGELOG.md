@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 - Install commands no longer pipe a downloaded script into a shell. Foundry, rustup, Agave `cargo build-sbf`, Sui, Aptos and Acton now install through Homebrew, `cargo install --locked` with a pinned version, or a pinned GitHub release checked against its sha256 or build attestation (`gh attestation verify`) before unpacking. avm is pinned to an Anchor tag and radar to a commit. Applies to `tools.yaml`, the README install tables and the EVM, Solana, Move and TON pack READMEs.
+- Fixes from a sec-audit of the plugin's own scripts, runners and workflows (2 High, 11 Medium; each with regression tests):
+  - Outputs under `security-audit/` are never written through symlinks; `coverage.py inventory` refuses to start when the audited repository committed any link there, and sec-audit checks for links first.
+  - An earlier accepted-risk or false-positive decision read from the project's `findings.json` that closes a finding found again is listed in the report and tickets for the client to confirm, and needs its reason.
+  - `install-cursor.sh` accepts only plain file names from its manifest and refuses symlinked `.cursor` directories and files.
+  - `check_report.py` fails when gitleaks did not run (`--no-gitleaks` to proceed deliberately); the built-in patterns now cover Slack webhooks, Twilio, age and Shopify keys.
+  - Redaction and suppression-marker regexes no longer take exponential, cubic or quadratic time on crafted lines.
+  - Scripts that read the audited project follow symlinks only inside it and skip devices, pipes and files over 5 MB.
+  - Earlier open findings are kept (notRevalidated) when no coverage summary exists; records with an unknown status are kept and listed.
+  - `bench scan` runs scanners that build or load target code (cargo clippy/scout, slither, Gradle, Move builds) only with `BENCH_SCAN_BUILD=1`; `bench/clean.py` runs git only against the checkout's own `.git` with fsmonitor off.
+  - Report and ticket Markdown escapes backticks and brackets, so text from an audited repository cannot become HTML or links.
+  - A finding's status is validated, and closed statuses need their owner, reason or verification.
 
 ## [0.2.4] - 2026-12-30
 

@@ -38,6 +38,10 @@ TOKEN_PATTERNS = [
     r"gh[pousr]_[A-Za-z0-9]{30,}", r"github_pat_[A-Za-z0-9_]{40,}",  # GitHub
     r"glpat-[A-Za-z0-9_\-]{20,}",                                    # GitLab
     r"xox[abposr]-[A-Za-z0-9\-]{10,}",                               # Slack
+    r"https://hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9/_\-]{20,}",  # Slack webhook URL
+    r"SK[0-9a-f]{32}(?![0-9a-fA-F])",                                # Twilio API key secret id
+    r"AGE-SECRET-KEY-1[0-9A-Z]{58}",                                 # age
+    r"shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}",                           # Shopify
     r"sk-(?:proj-|ant-)?[A-Za-z0-9_\-]{20,}",                        # OpenAI / Anthropic style
     r"(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}",                  # Stripe
     r"AIza[0-9A-Za-z_\-]{35}",                                       # Google API key
@@ -71,7 +75,13 @@ WORD = (r"(?:secret|passw(?:or)?d|pwd|passphrase|token|api[_\-]?key|apikey|acces
         r"mnemonic|seed|(?<![A-Za-z0-9])(?:sas|sig)|(?:(?<![A-Za-z])pass|(?-i:Pass))(?![a-z]))")
 # the name must end with the word or a short suffix: "tokenizer", "designDoc" and "AuthService" are not secret names
 KEY = r"(?P<key>(?<!\w)[\w.\-]{0,60}?" + WORD + r"(?:[_\-]?(?:key|value|token|secret|string|data|phrase|[0-9]{1,2}))?s?(?![A-Za-z0-9]))"
-LITERAL = (r"""(?P<lq>\\?["'`]|\"{3}|'{3})(?P<val>(?:(?!(?P=lq))(?:\\[^\n]|[^\\\n]|\\(?=["'`])))+?)(?=(?P=lq))""")
+# Each character of a value has one way to match: an escape pair or a plain character, so a literal full of escaped
+# quotes is matched in linear time (an earlier form let every \" match two ways: exponential, SEC-005). A lone
+# backslash ("C:\\dir\\") is taken only right before a quote that ends the value, one followed by , ; ) ] } or the
+# end of the line; a check of a few characters, not a scan of the rest of the line for another quote.
+_LONE_BACKSLASH = r"\\(?=(?P=lq)[ \t]*(?:[,;)\]}]|\r?\n|$))"
+LITERAL = (r"""(?P<lq>\\?["'`]|\"{3}|'{3})(?P<val>(?:(?!(?P=lq))(?:\\[^\n]|[^\\\n]))+?(?:""" + _LONE_BACKSLASH
+           + r")?|" + _LONE_BACKSLASH + r")(?=(?P=lq))")
 # A literal tied to a secret name on one line: password = "x", config["password"] = 'x', define('DB_PASSWORD', 'x'),
 # process.env.JWT_SECRET || "x", const p: &str = "x", setPassword("x"), storePassword "x"
 LINK = re.compile(r"(?i)" + KEY + r"""(?P<mid>\\?["'`]?\]?(?:[ \t]*|[^"'`{};\n]{0,80}?(?:[,(=:|?]|\bor)[ \t]*(?:(?:\(\w\)|[\[(])[ \t]*)?)(?:(?:@|[bruf]{1,2})(?=["'`]))?)""" + LITERAL)
@@ -85,7 +95,10 @@ COMMAND = re.compile(r"(?im)(?P<key>(?<!\w)--?[\w\-]{0,40}?" + WORD + r"[\w\-]{0
                      + r"\w{0,12}[ \t]+[\"']?|\bIDENTIFIED[ \t]+BY[ \t]+[\"']?)(?P<val>[^\s\"'\-][^\s\"']*)")
 TF_DEFAULT = re.compile(r"(?i)(?P<key>\bvariable[ \t]+\"[\w\-]{0,60}?" + WORD + r"[\w\-]{0,20}\"\s*\{[^}]{0,400}?\bdefault[ \t]*=[ \t]*\")(?P<val>[^\"\n]+)")
 _XW = r"[\w:.\-]{0,60}?" + WORD
-XML_ELEM = re.compile(r"(?i)(?P<key><(?P<tag>" + _XW + r"[\w\-]{0,12})(?:\s[^<>]{0,300})?>\s*(?:<!\[CDATA\[)?)(?P<val>[^<]{1,4000}?)(?=(?:\]\]>)?\s*</(?P=tag)\s*>)")
+# The value starts and ends on a non-space: the spaces before it belong to the tag and those after it to the
+# closing tag, each matched one way only. A value that could start or end inside whitespace made a long run of spaces
+# take cubic time (SEC-006)
+XML_ELEM = re.compile(r"(?i)(?P<key><(?P<tag>" + _XW + r"[\w\-]{0,12})(?:\s[^<>]{0,300})?>\s*(?:<!\[CDATA\[\s*)?)(?P<val>[^<\s](?:[^<]{0,3998}?[^<\s])?)(?=(?:\s*\]\]>)?\s*</(?P=tag)\s*>)")
 XML_NAMED = re.compile(r"(?i)(?P<key><(?:string|item|entry|setting|property)\b[^<>]{0,300}?\bname\s*=\s*[\"']" + _XW + r"[\w.\-]{0,30}[\"'][^<>]{0,300}>)(?P<val>[^<]{1,4000})(?=</)")
 XML_TAG = re.compile(r"""<[A-Za-z](?:[^<>"']|"[^"<]{0,2000}"|'[^'<]{0,2000}'){0,400}>""")
 XML_NAME_ATTR = re.compile(r"(?i)\b(?:name|key|id)\s*=\s*[\"'][\w:.\-]{0,60}?" + WORD)

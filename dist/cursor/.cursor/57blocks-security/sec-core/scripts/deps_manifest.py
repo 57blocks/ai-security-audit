@@ -27,6 +27,7 @@ import xml.parsers.expat
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from redact import decode, redact  # noqa: E402
+from report_common import MAX_READ, UnsafeOutput, open_output, read_project_bytes  # noqa: E402
 
 try:
     import tomllib
@@ -91,9 +92,11 @@ def has_lock(path, kind, root):
         d = parent
 
 
+ROOT = None  # the scanned project root, set in main(); manifests are read only inside it
+
+
 def read(path):
-    with open(path, "rb") as fh:
-        return decode(fh.read())
+    return decode(read_project_bytes(path, ROOT or os.path.dirname(os.path.abspath(path)), MAX_READ))
 
 
 def lineno(text, pos):
@@ -466,7 +469,8 @@ def main():
     ap.add_argument("--out", default="security-audit/raw/deps-manifest.json")
     ap.add_argument("--offline", action="store_true", help="list declared versions without querying OSV")
     a = ap.parse_args()
-    root = os.path.abspath(a.root)
+    global ROOT
+    root = ROOT = os.path.abspath(a.root)
     deps, runtimes, unparsed, unsupported = [], [], [], []
     for path in walk(root):
         name = os.path.basename(path)
@@ -479,7 +483,7 @@ def main():
         try:
             text = read(path)
         except OSError as e:  # a dangling link or an unreadable file must not end the scan
-            unparsed.append({"file": rel, "text": None, "reason": f"cannot be read: {e.strerror}", "lockfile": False})
+            unparsed.append({"file": rel, "text": None, "reason": f"cannot be read: {e.strerror or e}", "lockfile": False})
             continue
         if kind in PARSERS:
             parser, lock_kind = PARSERS[kind]
@@ -524,8 +528,11 @@ def main():
     out = {"osv": status, "dependencies": deps, "runtimes": runtimes, "unparsed": unparsed, "unsupported": unsupported,
            "notQueried": [f"{d['ecosystem']} {d['name']} {d['declared']} ({d['file']})" for d in deps
                           if not d["lockfile"] and (not d["queried"] or d["ecosystem"] == "CocoaPods")]}
-    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    with open(a.out, "w") as fh:
+    try:
+        fh = open_output(a.out)
+    except UnsafeOutput as e:
+        sys.exit(f"{os.path.basename(__file__)}: {e}")
+    with fh:
         json.dump(out, fh, indent=2)
     unlocked = [d for d in deps if not d["lockfile"]]
     vulnerable = [d for d in unlocked if d.get("vulns")]

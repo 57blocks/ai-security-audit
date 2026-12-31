@@ -751,8 +751,9 @@ def main():
     if cmd in ("run", "prepare") and not PLUGIN_DIR.exists():
         sys.exit("Run npm run build first")
     if cmd == "scan":
-        print("Note: scan runs each target's build command (npm install, cargo, forge ...) on this machine only when "
-              "BENCH_SCAN_BUILD=1; set it only in a VM, container or account without access to your credentials.")
+        print("Note: scan runs each target's build command, and the scanners that build or load target code (cargo clippy, "
+              "cargo scout, slither, the Gradle wrapper, Move builds), only when BENCH_SCAN_BUILD=1; without it they are "
+              "listed as skipped. Set it only in a VM, container or account without access to your credentials.")
     if cmd == "run":
         print("Note: the audit agent runs with Bash inside third-party repositories and may execute their build and install scripts. "
               "Run the benchmark in a VM, container or a user account without access to your credentials (see bench/README.md).")

@@ -17,7 +17,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from report_common import text_parts  # noqa: E402
+from report_common import UnsafeOutput, open_output, text_parts
+from render_report import md_inline  # one Markdown escaper for the report and the tickets (SEC-012)  # noqa: E402
 
 ORDER = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 PRIORITY = {"P0": "Highest", "P1": "High", "P2": "Medium", "P3": "Low"}
@@ -74,26 +75,53 @@ def main():
         })
 
     csv_path = os.path.join(a.dir, "tickets.csv")
-    with open(csv_path, "w", newline="") as fh:
+    try:
+        fh = open_output(csv_path, a.dir, newline="")
+    except UnsafeOutput as e:
+        sys.exit(f"export_tickets: {e}")
+    with fh:
         w = csv.DictWriter(fh, fieldnames=["Summary", "Issue Type", "Priority", "Labels", "Description"])
         w.writeheader()
         w.writerows(rows)
 
-    md = [f"# Security tickets: {(doc.get('project') or {}).get('name', '')}", "",
+    def cell(x):
+        return md_inline(str(x), cell=True)
+
+    def code_cell(x):  # a location as code when it has no backtick or line break to escape, else as escaped text
+        x = str(x)
+        return f"`{x}`" if x and "`" not in x and "\n" not in x and "|" not in x else cell(x)
+
+    md = [f"# Security tickets: {md_inline((doc.get('project') or {}).get('name', ''))}", "",
           f"Open findings at {a.min} or above, plus every open finding that needs verification "
           f"({len(picked)} of {len(open_findings)} open). Full record of each finding: findings.json.", "",
           "| ID | Level | Title | Main location | Proof |", "|---|---|---|---|---|"]
     for f in picked:
         loc = (f.get("location") or [""])[0]
-        md.append(f"| {f['id']} | {f.get('severity')} | {str(f.get('title', '')).replace('|', '/')} | `{loc}` | "
-                  f"{f.get('confidence', '')} |")
+        md.append(f"| {cell(f['id'])} | {cell(f.get('severity'))} | {cell(f.get('title', ''))} | {code_cell(loc)} | "
+                  f"{cell(f.get('confidence', ''))} |")
     facts = [(f["id"], verify[f["id"]]) for f in picked if f["id"] in verify]
     if facts:
         md += ["", "## Facts to confirm before fixing", "",
                "These findings are traced in code but depend on facts outside the repository (a deployment "
                "setting, a backend check). Confirm each first; it may close the finding or raise it.", ""]
-        md += [f"- **{fid}**: {fact}" for fid, fact in facts]
-    with open(os.path.join(a.dir, "tickets.md"), "w") as fh:
+        md += [f"- **{md_inline(fid)}**: {md_inline(fact)}" for fid, fact in facts]
+    # Earlier decisions read from the project's findings.json that closed a finding found again: listed for the team
+    # to confirm, since anyone with write access to the repository can write one
+    earlier = [f for f in doc.get("findings", []) if f.get("foundAgain") and f.get("status") in ("false-positive", "accepted-risk")]
+    if earlier:
+        md += ["", "## Earlier decisions to confirm", "",
+               "Found again in this audit but kept closed by a decision in the project's security-audit/findings.json. "
+               "Confirm each is your own; otherwise reopen it.", ""]
+        md += [f"- **{md_inline(f.get('id'))}** ({md_inline(f.get('severity'))}, {md_inline(f.get('title', ''))}): "
+               + md_inline(f"{f.get('status')}, {f.get('acceptedBy') or ''} {f.get('acceptedReason') or f.get('verification') or ''}".rstrip())
+               + (md_inline(f"; this audit rated it {f['foundAgainAs'].get('severity')}: {f['foundAgainAs'].get('title', '')}")
+                  if isinstance(f.get("foundAgainAs"), dict) else "")
+               for f in earlier]
+    try:
+        fh = open_output(os.path.join(a.dir, "tickets.md"), a.dir)
+    except UnsafeOutput as e:
+        sys.exit(f"export_tickets: {e}")
+    with fh:
         fh.write("\n".join(md) + "\n")
     print(f"wrote {csv_path} and tickets.md: {len(rows)} tickets ({sum(1 for f in picked if f.get('severity') in ('P0', 'P1'))} "
           f"P0/P1), {len(facts)} facts to confirm")

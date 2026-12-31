@@ -18,6 +18,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from report_common import SkippedFile, UnsafeOutput, open_output, read_project_bytes  # noqa: E402
 from redact import LITERAL, decode, gitleaks_hits, mask, is_secret_file, mask_hits, redact, redact_strict  # noqa: E402
 
 SKIP = {"node_modules", ".git", ".hg", ".svn", ".idea", ".next", ".nuxt", ".cache", ".yarn", ".tox", ".mypy_cache", ".pytest_cache", ".terraform", "build", "dist", "out", "target", "Pods", ".gradle", "vendor", "security-audit",
@@ -32,20 +33,42 @@ SECURITY_LINT = (r"TrustAllX509TrustManager|BadHostnameVerifier|SetJavaScriptEna
                  r"UnprotectedSMSBroadcastReceiver|HardcodedDebugMode|AllowBackup|SecureRandom|"
                  r"UnsafeOptInUsageError|CustomX509TrustManager|SSLCertificateSocketFactory|"
                  r"security/|no-eval|no-implied-eval|react/no-danger|no-new-func|detect-|xss|csrf|sql")
+class MarkerThen:
+    """A marker followed later on the line by one of several words, found in linear time.
+
+    The form marker[^\n]*(?:words) re-scans the rest of the line from every repeat of the marker, so a long minified
+    line full of markers took quadratic time (SEC-007). Any repeat that is followed by a word is preceded by the first
+    one too, so searching once from the end of the first marker gives the same answer. near is an optional pattern
+    tried right after each marker (e.g. "eslint-disable */" with no rule list)."""
+
+    def __init__(self, marker, words, near=None):
+        self.marker, self.words = re.compile(marker), re.compile(words)
+        self.near = re.compile(near) if near else None
+
+    def search(self, line):
+        m = self.marker.search(line)
+        if not m:
+            return None
+        if self.near and any(self.near.match(line, x.end()) for x in self.marker.finditer(line, m.start())):
+            return m
+        return self.words.search(line, m.end())
+
+
 INLINE = [
     ("gitleaks", re.compile(r"gitleaks:allow")),
     ("semgrep", re.compile(r"\bnosem(?:grep)?\b")),
     ("bandit/gosec", re.compile(r"(?:#|//)\s*#?nosec\b")),
-    ("ruff/flake8-bandit", re.compile(r"#\s*(?:ruff:\s*)?noqa(?::\s*[^\n]*\bS\d{3}|\s*$)")),
+    ("ruff/flake8-bandit", MarkerThen(r"#\s*(?:ruff:\s*)?noqa:", r"\bS\d{3}", near=None)),
+    ("ruff/flake8-bandit", re.compile(r"#\s*(?:ruff:\s*)?noqa\s*$")),
     ("sonar", re.compile(r"\bNOSONAR\b")),
     ("codeql", re.compile(r"(?://|#)\s*(?:codeql|lgtm)\[")),
     ("slither", re.compile(r"slither-disable")),
     ("aderyn", re.compile(r"aderyn-(?:ignore|fp)")),
     ("detect-secrets", re.compile(r"pragma:\s*allowlist\s+secret")),
     ("trufflehog", re.compile(r"trufflehog:ignore")),
-    ("eslint (security rule)", re.compile(r"eslint-disable(?:[^\n]*(?:" + SECURITY_LINT + r")|(?:-next-line|-line)?\s*(?:\*/|--|$))")),
-    ("android lint (security check)", re.compile(r"(?:@SuppressLint|tools:ignore)[^\n]*(?:" + SECURITY_LINT + ")")),
-    ("swiftlint/clippy (security)", re.compile(r"(?:swiftlint:disable|#\[allow\()[^\n]*(?:unsafe|force_|hardcoded)")),
+    ("eslint (security rule)", MarkerThen(r"eslint-disable", SECURITY_LINT, near=r"(?:-next-line|-line)?\s*(?:\*/|--|$)")),
+    ("android lint (security check)", MarkerThen(r"@SuppressLint|tools:ignore", SECURITY_LINT)),
+    ("swiftlint/clippy (security)", MarkerThen(r"swiftlint:disable|#\[allow\(", r"unsafe|force_|hardcoded")),
 ]
 ANY = re.compile(r"gitleaks:allow|nosem|nosec|noqa|NOSONAR|codeql|lgtm|slither-disable|aderyn-|allowlist|trufflehog:ignore|eslint-disable|SuppressLint|tools:ignore|swiftlint:disable|allow\(")
 # Markers that hide a secret: every literal and value on their lines is masked, whatever it is named
@@ -97,9 +120,9 @@ def main():
             if f in CONFIGS:
                 tool, rx = CONFIGS[f]
                 try:
-                    with open(path, "rb") as fh:
-                        text = decode(fh.read())
-                except OSError:
+                    text = decode(read_project_bytes(path, root, MAX_SIZE))
+                except OSError:  # SkippedFile included: a link out of the project, a device, too large
+                    skipped.append(rel)
                     continue
                 n = len(re.findall(rx, text, re.M))
                 if n:
@@ -109,12 +132,8 @@ def main():
             if os.path.splitext(f)[1].lower() in BINARY_EXT or not os.path.isfile(path):
                 continue
             try:
-                if os.path.getsize(path) > MAX_SIZE:
-                    skipped.append(rel)
-                    continue
-                with open(path, "rb") as fh:
-                    text = decode(fh.read())
-            except OSError:
+                text = decode(read_project_bytes(path, root, MAX_SIZE))
+            except OSError:  # SkippedFile included
                 skipped.append(rel)
                 continue
             if "\0" in text[:8192] or not ANY.search(text):
@@ -140,8 +159,11 @@ def main():
         for k in ("text", "next"):
             x[k] = mask_hits(x[k], hits or [])[:200] if x[k] else x[k]
     out = {"inline": inline, "configs": configs, "skipped": skipped}
-    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    with open(a.out, "w") as fh:
+    try:
+        fh = open_output(a.out)
+    except UnsafeOutput as e:
+        sys.exit(f"{os.path.basename(__file__)}: {e}")
+    with fh:
         json.dump(out, fh, indent=2, ensure_ascii=False)
     by_tool = {}
     for x in inline:

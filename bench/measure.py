@@ -219,6 +219,8 @@ def _move_toml(root, needle):
 # The wallet domain's 57blocks semgrep rules ($WALLET_RULES) are part of the plugin, so they are not in the baseline.
 # aig-mcp-scan is left out: it is an LLM agent (it needs a model API key), not a scanner.
 # $OUT is the output directory; cmd runs in the target root.
+# "runs_code": the scanner builds or loads the target's own code or fetches its dependencies (build.rs and proc macros,
+# the Gradle wrapper, a Hardhat config, Move git dependencies), so it runs only with BENCH_SCAN_BUILD=1 like the build.
 SCANNERS = {
     "all": [
         {"name": "gitleaks", "version": "gitleaks version", "out": "gitleaks.json",
@@ -241,29 +243,29 @@ SCANNERS = {
          "cmd": "modelscan -p . -r json -o $OUT/modelscan.json"},
     ],
     "web3-evm": [
-        {"name": "slither", "version": "slither --version", "out": "slither.json",
+        {"name": "slither", "version": "slither --version", "out": "slither.json", "runs_code": True,
          "cmd": "slither . --json $OUT/slither.json"},
         {"name": "aderyn", "version": "aderyn --version", "out": "aderyn.json",
          "cmd": "aderyn . -o $OUT/aderyn.json"},
     ],
     "web3-soroban": [
-        {"name": "cargo-scout-audit", "version": "cargo scout-audit --version", "out": "scout.json",
+        {"name": "cargo-scout-audit", "version": "cargo scout-audit --version", "out": "scout.json", "runs_code": True,
          "cmd": "cargo scout-audit --output-format json --output-path $OUT/scout.json",
          # scout runs its own pinned nightly; a target's RUSTUP_TOOLCHAIN (an old stable for the build) makes its
          # cargo-metadata step fail on newer manifests, and scout then reports "No supported dependency found"
          "env_drop": ["RUSTUP_TOOLCHAIN"]},
     ],
     "web3-solana": [
-        {"name": "cargo-clippy", "version": "cargo clippy --version", "out": "clippy.json",
+        {"name": "cargo-clippy", "version": "cargo clippy --version", "out": "clippy.json", "runs_code": True,
          "cmd": "cargo clippy --workspace --all-targets --message-format=json -- --cap-lints warn > $OUT/clippy.json"},
         {"name": "radar", "version": "radar --version", "out": "radar.json",
          "cmd": "radar -p $( [ -d programs ] && echo programs || echo . ) -o $OUT/radar.json --fail-on none"},
     ],
     "web3-move": [
-        {"name": "sui-lint", "version": "sui --version", "out": "sui-lint.log",
+        {"name": "sui-lint", "version": "sui --version", "out": "sui-lint.log", "runs_code": True,
          "when": lambda r: _move_toml(r, "Sui") or _grep(r, r"\bsui::", ("*.move",)),
          "cmd": "for d in $(find . -name Move.toml -not -path '*/build/*' -exec dirname {} \\;); do (cd $d && sui move build --lint); done > $OUT/sui-lint.log 2>&1"},
-        {"name": "aptos-lint", "version": "aptos --version", "out": "aptos-lint.log",
+        {"name": "aptos-lint", "version": "aptos --version", "out": "aptos-lint.log", "runs_code": True,
          "when": lambda r: _move_toml(r, "AptosFramework"),
          "cmd": "for d in $(find . -name Move.toml -not -path '*/build/*' -exec dirname {} \\;); do (cd $d && aptos move lint); done > $OUT/aptos-lint.log 2>&1"},
     ],
@@ -281,7 +283,7 @@ SCANNERS = {
                 "$( [ -f package.json ] && echo \"--config p/javascript --config p/typescript --config p/react\" ) --json --output $OUT/semgrep.json ."},
         {"name": "mobsfscan", "version": "mobsfscan --version", "out": "mobsfscan.json",
          "cmd": "mobsfscan . --json -o $OUT/mobsfscan.json --no-fail"},
-        {"name": "android-lint", "version": "true", "out": "android-lint.log",
+        {"name": "android-lint", "version": "true", "out": "android-lint.log", "runs_code": True,
          "when": lambda r: _has(r, "AndroidManifest.xml") and ((r / "gradlew").exists() or (r / "android" / "gradlew").exists()),
          "needs": lambda env: None if env.get("ANDROID_HOME") or env.get("ANDROID_SDK_ROOT")
                   or (Path.home() / "Library" / "Android" / "sdk").exists() else "Android SDK not installed",
@@ -452,13 +454,17 @@ def run_scanners(t, root, out_dir, env, timeout=1800):
     # Build the project first with the target's own build command, as the audit does: slither, aderyn and
     # cargo-based scanners need compiled code and installed dependencies
     build = str(t.get("build") or "none")
-    if not build.startswith("none") and os.environ.get("BENCH_SCAN_BUILD") != "1":
+    may_run_code = os.environ.get("BENCH_SCAN_BUILD") == "1"
+    if not build.startswith("none") and not may_run_code:
         # Third-party build and install scripts run with this user's rights: opt in explicitly (see run.py scan)
         skipped.append({"name": "project-build", "reason": "BENCH_SCAN_BUILD not set (third-party build not run)"})
         build = "none"
     steps = [] if build.startswith("none") else [{"name": "project-build", "version": "true", "out": "project-build.log",
                                                     "build": True, "cmd": f"({build}) > $OUT/project-build.log 2>&1"}]
     for tool in steps + SCANNERS["all"] + SCANNERS.get(t["domain"], []):
+        if tool.get("runs_code") and not may_run_code:
+            skipped.append({"name": tool["name"], "reason": "BENCH_SCAN_BUILD not set (it builds or runs the target's code)"})
+            continue
         cond = tool.get("when")
         if cond and not cond(root):
             skipped.append({"name": tool["name"], "reason": "condition not met"})

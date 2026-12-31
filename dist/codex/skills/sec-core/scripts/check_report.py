@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the written audit reports against findings.json before delivery.
 
-Usage: python3 check_report.py [security-audit-dir]
+Usage: python3 check_report.py [security-audit-dir] [--no-gitleaks]
 
 Reads <dir>/findings.json, <dir>/report-text.json, the report <dir>/report.md and the
 audit trail <dir>/audit-trail/appendices.md (each is checked when it exists). Errors, each
@@ -48,7 +48,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from redact import find_secrets, gitleaks_hits, mask_hits, redact  # noqa: E402
-from report_common import C_REF, SEC_REF, TEXT_FIELDS, TRAIL, candidate_refs, norm_cid, outside_scope, text_parts  # noqa: E402
+from report_common import C_REF, SEC_REF, TEXT_FIELDS, TRAIL, status_problems, candidate_refs, norm_cid, outside_scope, text_parts  # noqa: E402
 
 SEC_ID = SEC_REF  # ASCII-edged, so ids next to CJK text are found (report_common)
 C_ID = C_REF
@@ -137,6 +137,8 @@ def normalize(doc, err):
         if any(not isinstance(x, str) for x in loc or []):
             err("format", f"findings.json {f['id']}", 'each location must be a string such as "src/a.ts:12"')
             f["location"] = [f"{x.get('file') or x.get('path')}:{x.get('line', 1)}" if isinstance(x, dict) else str(x) for x in loc]
+        for problem in status_problems(f):
+            err("status", f"findings.json {f['id']}", problem)
         findings.append(f)
     doc["findings"] = findings
     doc["tools"] = [t for t in shaped(doc.get("tools"), list, "findings.json tools", err, required=True) if shaped(t, dict, "findings.json tools[]", err, required=True)]
@@ -348,7 +350,12 @@ def table_cells(line):
 
 def main():
     sys.stdout.reconfigure(errors="backslashreplace")
-    root = sys.argv[1] if len(sys.argv) > 1 else "security-audit"
+    args = sys.argv[1:]
+    # gitleaks finds many token formats the built-in patterns do not; without it the secret check is incomplete, so it
+    # fails unless the user chose to run without it (then say so under Limitations)
+    no_gitleaks = "--no-gitleaks" in args
+    args = [x for x in args if x != "--no-gitleaks"]
+    root = args[0] if args else "security-audit"
     errors, leaks = [], []
 
     def err(kind, where, msg):
@@ -358,6 +365,16 @@ def main():
     doc = normalize(raw_doc, err)
     findings = doc["findings"]
     by_id = {f["id"]: f for f in findings}
+
+    # An earlier decision that closed a finding found again is listed in the report with its reason (render_report.py
+    # auto_limitations); one without a reason or owner cannot be confirmed by the client
+    for f in findings:
+        if not f.get("foundAgain"):
+            continue
+        if f.get("status") == "false-positive" and not str(f.get("verification") or "").strip():
+            err("decision", f"findings.json {f['id']}", "found again and kept as a false positive, but no reason is recorded in verification")
+        if f.get("status") == "accepted-risk" and not (str(f.get("acceptedBy") or "").strip() and str(f.get("acceptedReason") or "").strip()):
+            err("decision", f"findings.json {f['id']}", "found again and kept as accepted risk, but acceptedBy or acceptedReason is empty")
 
     # ids inside findings.json
     for f in findings:
@@ -597,8 +614,12 @@ def main():
             secret_sources.append((name, read_text(path)))
     # gitleaks knows many more token formats. Its generic-api-key rule is left out: it takes ordinary prose for keys
     found = gitleaks_hits("\n".join(text for _, text in secret_sources))
-    if found is None:
-        print("check_report: gitleaks did not run; reports were checked with the built-in patterns only", file=sys.stderr)
+    if found is None and no_gitleaks:
+        print("check_report: --no-gitleaks: reports were checked with the built-in patterns only; state this under "
+              "Limitations", file=sys.stderr)
+    elif found is None:
+        err("secret", "gitleaks", "did not run (missing, older than 8.19, failed or timed out), so the secret check is "
+            "incomplete; install or fix gitleaks and run again, or pass --no-gitleaks and state it under Limitations")
     leaks += [h for h in found or [] if h[0] != "generic-api-key"]
     errors[:] = [mask_hits(e, leaks) for e in errors]
     refs = [mask_hits(r, leaks) for r in refs]

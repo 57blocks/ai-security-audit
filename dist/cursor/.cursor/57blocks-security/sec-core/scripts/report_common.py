@@ -4,8 +4,123 @@ The renderer writes the out-of-scope findings under Limitations and the checker 
 that the report names them, so both must decide "out of scope" the same way.
 """
 
+import errno
 import os
 import re
+import stat
+
+class SkippedFile(OSError):
+    """A project file the scripts must not read: a link leaving the project, a device or pipe, or too large."""
+
+
+MAX_READ = 5_000_000
+
+
+def read_project_bytes(path, root, max_size=MAX_READ):
+    """Read a file of the audited project, refusing what a committed symlink could point at (SEC-008).
+
+    A link is followed only when it resolves inside root; the target must be a regular file no larger than max_size
+    (reading is also capped, in case the file grows). Raises SkippedFile with the reason otherwise."""
+    real_root, real = os.path.realpath(root), os.path.realpath(path)
+    try:
+        inside = os.path.commonpath([real, real_root]) == real_root
+    except ValueError:  # another drive on Windows
+        inside = False
+    if not inside:
+        raise SkippedFile("a symlink to a path outside the project")
+    st = os.stat(real)
+    if not stat.S_ISREG(st.st_mode):
+        raise SkippedFile("not a regular file (device, pipe or socket)")
+    if max_size and st.st_size > max_size:
+        raise SkippedFile(f"larger than {max_size} bytes")
+    with open(real, "rb") as fh:
+        data = fh.read(max_size + 1 if max_size else -1)
+    if max_size and len(data) > max_size:
+        raise SkippedFile(f"larger than {max_size} bytes")
+    return data
+
+
+class UnsafeOutput(Exception):
+    """An output path runs through a symlink, which the audited repository may have committed."""
+
+
+def _check_output_dirs(path, root):
+    """Every directory from root down to path's parent must be a real directory, not a symlink."""
+    root = os.path.abspath(root)
+    rel = os.path.relpath(os.path.dirname(os.path.abspath(path)), root)
+    if rel == os.pardir or rel.startswith(os.pardir + os.sep):
+        raise UnsafeOutput(f"{path} is outside {root}")
+    cur = root
+    for part in [""] + ([] if rel == os.curdir else rel.split(os.sep)):
+        cur = os.path.join(cur, part) if part else cur
+        if os.path.islink(cur):
+            raise UnsafeOutput(f"{cur} is a symlink; refusing to write through it "
+                               "(the audited repository may have committed it)")
+
+
+def planted_links(audit_dir):
+    """Symlinks at or under the audit directory (the audit dir itself first); empty when it does not exist."""
+    if os.path.islink(audit_dir):
+        return [audit_dir]
+    found = []
+    for d, dirs, files in os.walk(audit_dir):
+        found += [os.path.join(d, n) for n in dirs + files if os.path.islink(os.path.join(d, n))]
+    return found
+
+
+def check_output(path, root):
+    """Raise UnsafeOutput when writing path under root would follow a symlink; writes nothing."""
+    _check_output_dirs(path, root)
+    if os.path.islink(path):
+        raise UnsafeOutput(f"{path} is a symlink; refusing to write through it "
+                           "(the audited repository may have committed it)")
+
+
+def open_output(path, root=None, newline=None):
+    """Open an output file for writing without following symlinks.
+
+    The audit writes into security-audit/ inside the audited repository, so any name there may already exist as a
+    symlink committed by the repository's author; plain open(path, "w") would write through it to any file the user
+    can write. root is the audit directory (default: two levels above the file, e.g. security-audit for
+    security-audit/raw/x.json); every directory from root down, and the file itself, must not be a symlink."""
+    root = root if root is not None else os.path.dirname(os.path.dirname(os.path.abspath(path)))
+    _check_output_dirs(path, root)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    _check_output_dirs(path, root)
+    if os.path.islink(path):  # also covers platforms without O_NOFOLLOW
+        raise UnsafeOutput(f"{path} is a symlink; refusing to write through it "
+                           "(the audited repository may have committed it)")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o666)
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            raise UnsafeOutput(f"{path} is a symlink; refusing to write through it") from e
+        raise
+    return os.fdopen(fd, "w", newline=newline)
+
+
+# A finding's status. A closed status needs its reason, so a finding cannot leave the open sections of the report
+# without one (SEC-013): accepted-risk names who accepted it and why, false-positive why, fixed how it was verified
+STATUSES = ("open", "fixed", "accepted-risk", "false-positive")
+
+
+def status_problems(f, new=False):
+    """What is wrong with a finding's status and the fields it requires; new: written by this audit."""
+    st = f.get("status", "open")
+    if st not in STATUSES:
+        return [f"status must be one of {', '.join(STATUSES)}, got {st!r}"]
+    filled = lambda k: isinstance(f.get(k), str) and f[k].strip()  # noqa: E731
+    out = []
+    if st == "accepted-risk" and not (filled("acceptedBy") and filled("acceptedReason")):
+        out.append("accepted-risk needs acceptedBy (a person) and acceptedReason")
+    if st == "false-positive" and not filled("verification"):
+        out.append("false-positive needs the reason in verification")
+    if st == "fixed" and new:  # a previousId naming no record must not open a way around this
+        out.append("a finding of this audit cannot be fixed already; fixes are recorded by sec-fix on findings.json")
+    elif st == "fixed" and not (filled("verification") or filled("fixCommit")):
+        out.append("fixed needs verification or fixCommit")
+    return out
+
 
 # The audit's working records, written next to the report (render_report.py) and checked (check_report.py)
 TRAIL = os.path.join("audit-trail", "appendices.md")

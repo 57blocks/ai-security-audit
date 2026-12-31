@@ -181,6 +181,7 @@
           "source": { "enum": ["scanner", "manual-review", "scanner+review"] },
           "scannerRule": { "type": "string" },
           "cvss": { "type": "string", "pattern": "^CVSS:4\\.0/", "description": "CVSS 4.0 base vector; required for P0/P1 (sec-core severity.md)" },
+          "foundAgainAs": { "type": "object", "description": "With foundAgain: the severity and title this audit gave the dropped duplicate", "properties": { "severity": { "type": "string" }, "title": { "type": "string" } } },
           "foundAgain": { "type": "boolean", "description": "Set by assemble_findings.py on an accepted-risk or false-positive record that this audit found again and kept closed; the report lists it under Limitations" },
           "notRevalidated": { "type": "boolean", "description": "Carried from the previous findings.json because this audit did not read its files in full (coverage.uncovered); still open, not re-checked" },
           "pocKind": { "enum": ["unit-test", "live", "code-trace", "none"], "description": "How the claim was verified: PoC test, live request against a local instance, fully traced code path, or not verified" },

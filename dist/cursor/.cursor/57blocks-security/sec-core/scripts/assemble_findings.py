@@ -81,17 +81,25 @@ def main():
         # Snapshot the previous audit once (an empty one on a first audit), so reassembly is repeatable
         if os.path.islink(out_path):
             fail(f"{out_path} is a symlink; refusing to read or replace it (the audited repository may have committed it)")
+        # Read the old file before creating the snapshot, so a findings.json that cannot be read (a directory, a pipe,
+        # no permission, bad JSON) stops this run without leaving an empty snapshot that breaks every later one
+        if os.path.lexists(out_path):
+            if not os.path.isfile(out_path):
+                fail(f"{out_path} is not a regular file")
+            prev_text = json.dumps(load(out_path))
+        else:
+            prev_text = json.dumps({"findings": []})
         try:
             with open_output(prev_path, root) as f:
-                if os.path.exists(out_path):
-                    with open(out_path) as src:
-                        shutil.copyfileobj(src, f)
-                else:
-                    json.dump({"findings": []}, f)
+                f.write(prev_text)
         except UnsafeOutput as e:
             fail(str(e))
     prev_doc = load(prev_path)
     previous = prev_doc.get("findings", [])
+    for f in previous:  # set again below only on records this audit found again
+        if isinstance(f, dict):
+            f.pop("foundAgain", None)
+            f.pop("foundAgainAs", None)
     old_by_id = {f.get("id"): f for f in previous}
 
     meta = load(os.path.join(parts, "_meta.json"))
@@ -140,6 +148,7 @@ def main():
             if not (reopened or reaccepted):
                 dropped.append((f["id"], old["id"], old["status"]))
                 old["foundAgain"] = True  # the report lists it, so an earlier decision never hides a finding silently
+                old["foundAgainAs"] = {"severity": f.get("severity"), "title": f.get("title", "")}  # this audit's rating
                 mapping[f["id"]] = old["id"]  # references to the dropped duplicate point at the kept record
                 continue
             mapping[f["id"]] = old["id"]

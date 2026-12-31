@@ -65,6 +65,7 @@ L10N = {
         "lim_earlier": "Found again in this audit but closed by an earlier decision read from the project's security-audit/findings.json, which anyone with write access to the repository can edit; confirm each decision before relying on it: {items}.",
         "earlier_fp": "{id} ({sev}, {title}): false positive, reason: {why}",
         "earlier_ar": "{id} ({sev}, {title}): risk accepted by {who}, reason: {why}",
+        "earlier_now": " (this audit rated it {sev}: {title})",
         "lim_none": "None.",
         "f_cols": ["Severity", "Verification", "Status", "Category", "Location"],
         "f_desc": "Description", "f_other": "Other locations", "f_impact": "Impact", "f_exploit": "Exploit scenario",
@@ -135,6 +136,7 @@ L10N = {
         "lim_earlier": "以下问题本次审计再次发现，但因项目中 security-audit/findings.json 记录的早先决定而关闭；任何有仓库写权限的人都能修改该文件，采信前请逐条确认：{items}。",
         "earlier_fp": "{id}（{sev}，{title}）：误报，理由：{why}",
         "earlier_ar": "{id}（{sev}，{title}）：已接受风险，接受人 {who}，理由：{why}",
+        "earlier_now": "（本次审计评为 {sev}：{title}）",
         "lim_none": "无。",
         "f_cols": ["级别", "验证", "状态", "类别", "位置"],
         "f_desc": "描述", "f_other": "其他位置", "f_impact": "影响", "f_exploit": "利用场景",
@@ -648,6 +650,8 @@ def auto_limitations(L, doc, findings, client, every=None):
         id=f["id"], sev=f.get("severity", "?"), title=f.get("title", ""),
         who=f.get("acceptedBy") or "?", why=(f.get("acceptedReason") if f.get("status") == "accepted-risk"
                                             else f.get("verification")) or "?")
+        + (L["earlier_now"].format(sev=f["foundAgainAs"].get("severity", "?"), title=f["foundAgainAs"].get("title", ""))
+           if isinstance(f.get("foundAgainAs"), dict) else "")
         for f in (every if every is not None else findings) if f.get("foundAgain") and f.get("status") in ("false-positive", "accepted-risk")]
     if earlier:
         out.append(L["lim_earlier"].format(items="; ".join(earlier)))

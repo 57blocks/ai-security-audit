@@ -104,5 +104,34 @@ class PreviousDecisions(unittest.TestCase):
         self.assertEqual(found, [])
 
 
+    def test_new_rating_is_shown_with_the_earlier_decision(self):
+        md = self.audit({"id": "SEC-001", "title": "Low note on db.py", "severity": "P3", "status": "accepted-risk",
+                         "location": ["src/db.py:42"], "acceptedBy": "Someone", "acceptedReason": "internal only"})
+        self.assertIn("this audit rated it P0: SQL injection in src/db.py:42", md)
+
+    def test_found_again_is_cleared_when_not_found_again(self):
+        self.audit({"id": "SEC-001", "title": "SQL injection in src/db.py:42", "severity": "P0",
+                    "status": "false-positive", "location": ["src/db.py:42"], "verification": "validated upstream"})
+        # next audit: the assembled findings.json becomes the previous one, and nothing is found again
+        os.remove(os.path.join(self.root, "findings", "_previous.json"))
+        os.remove(os.path.join(self.root, "findings", "C-1.json"))
+        r = run("assemble_findings.py", self.root)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(self.root, "findings.json")) as f:
+            rec = json.load(f)["findings"][0]
+        self.assertNotIn("foundAgain", rec)
+        self.assertNotIn("foundAgainAs", rec)
+
+    def test_unreadable_previous_file_leaves_no_snapshot(self):
+        os.makedirs(os.path.join(self.root, "findings.json"))  # committed as a directory
+        r = run("assemble_findings.py", self.root)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "findings", "_previous.json")))
+        with open(os.path.join(self.root, "findings.json", "x"), "w"):
+            pass
+        r2 = run("assemble_findings.py", self.root)
+        self.assertIn("not a regular file", r2.stdout + r2.stderr)  # the same clear error, not a broken snapshot
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,7 @@ HOSTILE = {
     "backtick literal of escaped quotes": "secret = `" + "\\'" * 64,
     "escaped-quote delimiter": 'apiKey = \\"' + "\\'" * 64,
     "secret XML element followed by spaces and no closing tag": "<password>" + " " * 3990 + "x",
+    "CDATA opened and followed by spaces": "<password><![CDATA[" + " " * 3990 + "x",
     "many such XML blocks": ("<password>" + " " * 3990 + "x\n") * 50,
 }
 LIMIT = 10  # seconds; each case takes milliseconds now and hours before the fix
@@ -68,6 +69,8 @@ class RegexTime(unittest.TestCase):
         self.assertNotIn("hunter2xyz", r.stdout)
         self.assertNotIn("s3cr", r.stdout)
         self.assertIn("</password>", r.stdout)
+        r = run_py("from redact import redact; print(redact('<dbPassword><![CDATA[ Xk9pLm2qRt7v ]]></dbPassword>', 'settings.xml'))")
+        self.assertNotIn("Xk9pLm2qRt7v", r.stdout)
 
 
 if __name__ == "__main__":

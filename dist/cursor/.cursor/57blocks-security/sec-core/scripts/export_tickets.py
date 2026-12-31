@@ -114,6 +114,8 @@ def main():
                "Confirm each is your own; otherwise reopen it.", ""]
         md += [f"- **{md_inline(f.get('id'))}** ({md_inline(f.get('severity'))}, {md_inline(f.get('title', ''))}): "
                + md_inline(f"{f.get('status')}, {f.get('acceptedBy') or ''} {f.get('acceptedReason') or f.get('verification') or ''}".rstrip())
+               + (md_inline(f"; this audit rated it {f['foundAgainAs'].get('severity')}: {f['foundAgainAs'].get('title', '')}")
+                  if isinstance(f.get("foundAgainAs"), dict) else "")
                for f in earlier]
     try:
         fh = open_output(os.path.join(a.dir, "tickets.md"), a.dir)

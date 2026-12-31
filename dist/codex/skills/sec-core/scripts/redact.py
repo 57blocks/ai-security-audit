@@ -97,7 +97,7 @@ _XW = r"[\w:.\-]{0,60}?" + WORD
 # The value starts and ends on a non-space: the spaces before it belong to the tag and those after it to the
 # closing tag, each matched one way only. A value that could start or end inside whitespace made a long run of spaces
 # take cubic time (SEC-006)
-XML_ELEM = re.compile(r"(?i)(?P<key><(?P<tag>" + _XW + r"[\w\-]{0,12})(?:\s[^<>]{0,300})?>\s*(?:<!\[CDATA\[)?)(?P<val>[^<\s](?:[^<]{0,3998}?[^<\s])?)(?=(?:\]\]>)?\s*</(?P=tag)\s*>)")
+XML_ELEM = re.compile(r"(?i)(?P<key><(?P<tag>" + _XW + r"[\w\-]{0,12})(?:\s[^<>]{0,300})?>\s*(?:<!\[CDATA\[\s*)?)(?P<val>[^<\s](?:[^<]{0,3998}?[^<\s])?)(?=(?:\s*\]\]>)?\s*</(?P=tag)\s*>)")
 XML_NAMED = re.compile(r"(?i)(?P<key><(?:string|item|entry|setting|property)\b[^<>]{0,300}?\bname\s*=\s*[\"']" + _XW + r"[\w.\-]{0,30}[\"'][^<>]{0,300}>)(?P<val>[^<]{1,4000})(?=</)")
 XML_TAG = re.compile(r"""<[A-Za-z](?:[^<>"']|"[^"<]{0,2000}"|'[^'<]{0,2000}'){0,400}>""")
 XML_NAME_ATTR = re.compile(r"(?i)\b(?:name|key|id)\s*=\s*[\"'][\w:.\-]{0,60}?" + WORD)

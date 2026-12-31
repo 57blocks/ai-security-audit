@@ -10,6 +10,7 @@ BASE = {"title": "SQL injection", "severity": "P0", "category": "WEB-20", "confi
         "location": ["src/db.py:42"], "description": "d", "impact": "i", "recommendation": "r"}
 BAD = {"unknown value": {"status": "closed"}, "wrong case": {"status": "Fixed"}, "null": {"status": None},
        "fixed by this audit": {"status": "fixed", "verification": "done"},
+       "fixed with a previousId naming no record": {"status": "fixed", "verification": "done", "previousId": "SEC-999"},
        "accepted without owner": {"status": "accepted-risk", "acceptedReason": "x"},
        "accepted without reason": {"status": "accepted-risk", "acceptedBy": "Jane Doe", "acceptedReason": " "},
        "false positive without reason": {"status": "false-positive"}}
@@ -52,7 +53,7 @@ class StatusValidation(unittest.TestCase):
 
     def test_check_flags_bad_statuses(self):
         for name, extra in BAD.items():
-            if name == "fixed by this audit":
+            if name.startswith("fixed"):
                 extra = {"status": "fixed"}  # in findings.json a fix needs its verification or commit
             with self.subTest(name):
                 self.assertTrue(self.check(extra), name)

@@ -11,6 +11,7 @@ from helpers import SCRIPTS
 HOSTILE = {
     "unclosed single-quoted literal of escaped double quotes": "password = '" + '\\"' * 64,
     "closed double-quoted literal of escaped double quotes": 'password = "' + '\\"' * 4000 + '"',
+    "64k escaped quotes on one line": 'password = "' + '\\"' * 64000 + '"',
     "backtick literal of escaped quotes": "secret = `" + "\\'" * 64,
     "escaped-quote delimiter": 'apiKey = \\"' + "\\'" * 64,
     "secret XML element followed by spaces and no closing tag": "<password>" + " " * 3990 + "x",

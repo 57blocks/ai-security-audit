@@ -115,7 +115,7 @@ def status_problems(f, new=False):
         out.append("accepted-risk needs acceptedBy (a person) and acceptedReason")
     if st == "false-positive" and not filled("verification"):
         out.append("false-positive needs the reason in verification")
-    if st == "fixed" and new and not f.get("previousId"):
+    if st == "fixed" and new:  # a previousId naming no record must not open a way around this
         out.append("a finding of this audit cannot be fixed already; fixes are recorded by sec-fix on findings.json")
     elif st == "fixed" and not (filled("verification") or filled("fixCommit")):
         out.append("fixed needs verification or fixCommit")

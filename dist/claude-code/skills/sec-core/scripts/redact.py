@@ -75,10 +75,11 @@ WORD = (r"(?:secret|passw(?:or)?d|pwd|passphrase|token|api[_\-]?key|apikey|acces
         r"mnemonic|seed|(?<![A-Za-z0-9])(?:sas|sig)|(?:(?<![A-Za-z])pass|(?-i:Pass))(?![a-z]))")
 # the name must end with the word or a short suffix: "tokenizer", "designDoc" and "AuthService" are not secret names
 KEY = r"(?P<key>(?<!\w)[\w.\-]{0,60}?" + WORD + r"(?:[_\-]?(?:key|value|token|secret|string|data|phrase|[0-9]{1,2}))?s?(?![A-Za-z0-9]))"
-# Each character of a value has one way to match: an escape pair or a plain character. A lone backslash is taken only
-# right before the last closing quote on the line ("C:\\dir\\"); the earlier form let every \" match two ways, so an
-# unclosed literal full of them took exponential time (SEC-005)
-_LONE_BACKSLASH = r"\\(?=(?P=lq)(?![^\n]*(?P=lq)))"
+# Each character of a value has one way to match: an escape pair or a plain character, so a literal full of escaped
+# quotes is matched in linear time (an earlier form let every \" match two ways: exponential, SEC-005). A lone
+# backslash ("C:\\dir\\") is taken only right before a quote that ends the value, one followed by , ; ) ] } or the
+# end of the line; a check of a few characters, not a scan of the rest of the line for another quote.
+_LONE_BACKSLASH = r"\\(?=(?P=lq)[ \t]*(?:[,;)\]}]|\r?\n|$))"
 LITERAL = (r"""(?P<lq>\\?["'`]|\"{3}|'{3})(?P<val>(?:(?!(?P=lq))(?:\\[^\n]|[^\\\n]))+?(?:""" + _LONE_BACKSLASH
            + r")?|" + _LONE_BACKSLASH + r")(?=(?P=lq))")
 # A literal tied to a secret name on one line: password = "x", config["password"] = 'x', define('DB_PASSWORD', 'x'),
